@@ -39,7 +39,7 @@ class SocieteFlagsPropertiesTest {
 
         assertThat(cap.enabled()).isFalse();
         assertThat(cap.limit()).isEqualTo(3);
-        assertThat(cap.effectiveFrom()).isNull();
+        assertThat(cap.startsOn()).isNull();
         assertThat(company.carrierDeadlineHours()).isEqualTo(48);
         assertThat(company.proofReminderDays()).isEqualTo(7);
     }
@@ -50,7 +50,7 @@ class SocieteFlagsPropertiesTest {
         WeeklyCapProperties cap = binder.bindOrCreate("yadony.weekly-cap", WeeklyCapProperties.class);
         assertThat(cap.enabled()).isFalse();
         assertThat(cap.limit()).isEqualTo(3);
-        assertThat(cap.effectiveFrom()).isNull();
+        assertThat(cap.startsOn()).isNull();
     }
 
     @Test
@@ -61,7 +61,7 @@ class SocieteFlagsPropertiesTest {
 
         assertThat(cap.enabled()).isTrue();
         assertThat(cap.limit()).isEqualTo(3);
-        assertThat(cap.effectiveFrom()).isEqualTo(LocalDate.of(2000, 1, 1));
+        assertThat(cap.startsOn()).isEqualTo(LocalDate.of(2000, 1, 1));
         assertThat(company.carrierDeadlineHours()).isEqualTo(48);
         assertThat(company.proofReminderDays()).isEqualTo(7);
     }

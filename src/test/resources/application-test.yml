@@ -55,7 +55,7 @@ yadony:
   weekly-cap:
     enabled: true
     limit: 3
-    effective-from: 2000-01-01
+    starts-on: 2000-01-01
   company:
     carrier-deadline-hours: 48
     proof-reminder-days: 7

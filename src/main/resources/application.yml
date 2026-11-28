@@ -171,11 +171,11 @@ sentry:
 # Toutes les valeurs métier sont surchargeables par variable d'environnement
 # (${VAR:défaut}) — provisioning prod sans rebuild.
 yadony:
-  # Plafond hebdomadaire de trajets publiés ; effective-from vide = jamais actif.
+  # Plafond hebdomadaire de trajets publiés ; starts-on vide = jamais actif.
   weekly-cap:
     enabled: ${YADONY_WEEKLY_CAP_ENABLED:false}
     limit: ${YADONY_WEEKLY_CAP_LIMIT:3}
-    effective-from: ${YADONY_WEEKLY_CAP_EFFECTIVE_FROM:}
+    starts-on: ${YADONY_WEEKLY_CAP_STARTS_ON:}
   # Sociétés et porteurs : délai de rattachement (heures) et rappel de justificatif (jours).
   company:
     carrier-deadline-hours: ${YADONY_COMPANY_CARRIER_DEADLINE_HOURS:48}

@@ -16,7 +16,7 @@
 
 - Un compte = une personne ; **créateur du trajet = bénéficiaire du paiement = la société**. Le porteur ne touche jamais d'argent via Yadony.
 - **Plafond des non-sociétés : 3 trajets par semaine** (`yadony.weekly-cap.limit=3`), semaine **lundi→dimanche, Europe/Paris**, comptée sur **`announcements.departure_date`**, trajets créés ET trajets où la personne est porteur (`carrier_id`). Multi-étapes : une étape = un trajet.
-- Plafond actif seulement après `yadony.weekly-cap.effective-from` (date) et si `yadony.weekly-cap.enabled=true` (faux par défaut). Jamais rétroactif : trajets déjà publiés, réservés ou payés intacts.
+- Plafond actif seulement après `yadony.weekly-cap.starts-on` (date) et si `yadony.weekly-cap.enabled=true` (faux par défaut). Jamais rétroactif : trajets déjà publiés, réservés ou payés intacts.
 - **« Société »** = `gpPro == true` ET raison sociale non vide ET pays non vide. **Le numéro d'entreprise est facultatif** et ne bloque ni demande, ni publication, ni invitation.
 - Justificatif de société : **au moins un** parmi numéro d'entreprise ou document (partout, France comme étranger), exigé **avant le premier versement** ; refus admin → nouvelle demande immédiate ; versement bloqué tant que non accepté.
 - Sans porteur : trajet réservable ; **48 h avant le départ la société devient le voyageur** (aucune annulation, aucun remboursement).
@@ -56,7 +56,7 @@ Chaque ligne a son test dans la tâche indiquée.
 - Copy: le spec et ce plan dans `docs/superpowers/{specs,plans}/` du worktree
 
 - [ ] **Step 1: Créer le worktree** : `git fetch origin && git worktree add .claude/worktrees/societe-porteurs -b feature/societe-porteurs origin/main`. Copier les deux documents, `git add docs && git commit -m "docs: design et plan société et porteurs"`.
-- [ ] **Step 2: Propriétés** `yadony.weekly-cap.enabled` (false), `yadony.weekly-cap.limit` (3), `yadony.weekly-cap.effective-from` (vide = jamais), `yadony.company.carrier-deadline-hours` (48), `yadony.company.proof-reminder-days` (7), liées par un `@ConfigurationProperties(prefix = "yadony")` sous-classe `CompanyProperties` / `WeeklyCapProperties` dans leurs paquets. Même valeurs dans `application-test.yml` avec `weekly-cap.enabled=true`, `effective-from=2000-01-01` pour les tests d'intégration.
+- [ ] **Step 2: Propriétés** `yadony.weekly-cap.enabled` (false), `yadony.weekly-cap.limit` (3), `yadony.weekly-cap.starts-on` (vide = jamais), `yadony.company.carrier-deadline-hours` (48), `yadony.company.proof-reminder-days` (7), liées par un `@ConfigurationProperties(prefix = "yadony")` sous-classe `CompanyProperties` / `WeeklyCapProperties` dans leurs paquets. Même valeurs dans `application-test.yml` avec `weekly-cap.enabled=true`, `starts-on=2000-01-01` pour les tests d'intégration.
 - [ ] **Step 3: Vérifier** que `./mvnw test -Dtest=PublishingEligibilityServiceTest` passe encore (aucun comportement changé), puis commit `chore: drapeaux société et plafond hebdomadaire`.
 
 ---
