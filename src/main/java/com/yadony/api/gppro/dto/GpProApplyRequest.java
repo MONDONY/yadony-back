@@ -14,8 +14,9 @@ import java.util.UUID;
  * ({@code businessCountry}) vont ensemble : dès que le pays ou le numéro est présent, la raison sociale et le pays
  * sont obligatoires ({@code gp-pro-business-incomplete}). Le numéro d'entreprise ({@code businessRegistrationNumber})
  * est facultatif et ne bloque jamais la demande ; seul, il est refusé. Une ancienne app qui n'envoie ni numéro
- * ni pays garde le comportement d'avant. Un champ vide ou blanc vaut absent
- * (donc incomplet si l'autre est présent) ; une erreur de format (numéro trop court, pays en minuscules) reste le 422
+ * ni pays garde le comportement d'avant. Une raison sociale ou un pays vide
+ * ou blanc vaut absent (donc incomplet si le pays ou le numéro est présent) ; un numéro vide ou blanc vaut aucun
+ * numéro et n'empêche rien ; une erreur de format (numéro trop court, pays en minuscules) reste le 422
  * générique de validation. Le numéro est chiffré au repos et
  * n'apparaît dans aucun audit, journal ni message d'erreur.
  */

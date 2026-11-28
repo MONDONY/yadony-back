@@ -90,6 +90,21 @@ public class GpProDocumentService {
         return purged;
     }
 
+    /**
+     * Purge les fichiers de tous les justificatifs de société d'un utilisateur, décidés ou en attente : appelé quand
+     * son identité de société est effacée, pour qu'un dépôt en attente périmé ne laisse pas de fichier en stockage.
+     */
+    @Transactional
+    public int purgeAllOfCompanyProofsOf(UUID ownerId) {
+        int purged = 0;
+        for (GpProDocumentEntity doc : documentRepository.findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(ownerId)) {
+            if (purge(doc)) {
+                purged++;
+            }
+        }
+        return purged;
+    }
+
     /** Purge tous les justificatifs non purgés d'une demande ; rend le nombre purgés. */
     @Transactional
     public int purgeAll(UUID applicationId) {

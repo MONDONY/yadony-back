@@ -120,6 +120,27 @@ class GpProControllerIT {
     }
 
     @Test
+    void applyAvecNomEtPaysSansNumero_201_numeroAbsentOuVideOuBlanc() throws Exception {
+        String head = "{\"travelFrequency\":\"MONTHLY\",\"source\":\"PROFILE\",\"commercialName\":\"Acme Express\","
+                + "\"businessCountry\":\"FR\"";
+        mockMvc.perform(post("/gp-pro/applications").with(auth()).contentType(MediaType.APPLICATION_JSON)
+                        .content(head + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.state").value("PENDING"));
+        GpProApplicationEntity saved = applicationRepository.findFirstByUserIdOrderByCreatedAtDesc(me().getId())
+                .orElseThrow();
+        org.assertj.core.api.Assertions.assertThat(saved.getBusinessRegistrationNumber()).isNull();
+        org.assertj.core.api.Assertions.assertThat(saved.getBusinessCountry()).isEqualTo("FR");
+
+        for (String number : List.of("\"\"", "\"   \"")) {
+            mockMvc.perform(delete("/gp-pro/applications/current").with(auth())).andExpect(status().isNoContent());
+            mockMvc.perform(post("/gp-pro/applications").with(auth()).contentType(MediaType.APPLICATION_JSON)
+                            .content(head + ",\"businessRegistrationNumber\":" + number + "}"))
+                    .andExpect(status().isCreated());
+        }
+    }
+
+    @Test
     void applyAvecNumeroSansPays_422_gpProBusinessIncomplete() throws Exception {
         mockMvc.perform(post("/gp-pro/applications").with(auth()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"travelFrequency\":\"MONTHLY\",\"source\":\"PROFILE\",\"commercialName\":\"Acme\","

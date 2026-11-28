@@ -268,6 +268,7 @@ public class GpProApplicationService {
             userRepository.save(user);
             if (statusChanged) {
                 // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
+                documentService.purgeAllOfCompanyProofsOf(user.getId());
                 companyProofs.softDeleteByUserId(user.getId(), now);
             }
             List<GpProReviewFlagEntity> flags = reviewFlags.findByUserIdAndResolvedAtIsNull(user.getId());

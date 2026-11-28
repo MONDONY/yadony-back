@@ -288,6 +288,7 @@ public class GpProAdminService {
         users.save(user);
         if (statusChanged) {
             // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
+            documentService.purgeAllOfCompanyProofsOf(userId);
             companyProofs.softDeleteByUserId(userId, now);
         }
         List<GpProReviewFlagEntity> active = flags.findByUserIdAndResolvedAtIsNull(userId);
@@ -328,8 +329,8 @@ public class GpProAdminService {
     }
 
     /**
-     * Copie l'entreprise de la demande sur le voyageur et pose le statut professionnel. Sans les trois champs
-     * (ancienne app), le statut n'est pas touché.
+     * Copie l'entreprise de la demande sur le voyageur et pose le statut professionnel. Sans raison sociale et pays
+     * (ancienne app), le statut n'est pas touché ; le numéro d'entreprise est facultatif.
      *
      * @return vrai si le statut professionnel a été posé
      */

@@ -614,12 +614,29 @@ class GpProAdminServiceTest {
     }
 
     @Test
+    void revokeDUneSociete_purgeLesFichiersDUnJustificatifEnAttente() {
+        user.setGpPro(true);
+        user.becomeProfessional("Acme Express", null, "SN", "v1");
+        GpProDocumentEntity pending = document("gp_pro/u/proof.jpg");
+        pending.setApplicationId(null);
+        pending.setCompanyProofId(UUID.randomUUID());
+        when(documents.findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(userId)).thenReturn(List.of(pending));
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        verify(storage).deleteFile("gp_pro/u/proof.jpg");
+        assertThat(pending.getStorageKey()).isNull();
+        assertThat(pending.getPurgedAt()).isNotNull();
+    }
+
+    @Test
     void revokeDUnAncienBadgeSansSociete_neToucheAucunJustificatif() {
         user.setGpPro(true);
 
         service.revoke(userId, adminId, "Activité arrêtée");
 
         verify(companyProofs, never()).softDeleteByUserId(any(), any());
+        verify(documents, never()).findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(any());
         verify(events, never()).publishEvent(any(com.yadony.api.company.events.CompanyStatusLostEvent.class));
     }
 }

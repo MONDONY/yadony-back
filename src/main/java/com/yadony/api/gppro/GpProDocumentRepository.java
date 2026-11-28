@@ -15,6 +15,9 @@ public interface GpProDocumentRepository extends JpaRepository<GpProDocumentEnti
 
     List<GpProDocumentEntity> findByCompanyProofIdAndPurgedAtIsNull(UUID companyProofId);
 
+    /** Documents non purgés que {@code ownerId} a rattachés à un justificatif de société, quel que soit son état. */
+    List<GpProDocumentEntity> findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(UUID ownerId);
+
     /** Documents téléversés par {@code ownerId}, rattachés à rien et non purgés : ceux qu'un justificatif peut prendre. */
     List<GpProDocumentEntity> findByIdInAndOwnerIdAndApplicationIdIsNullAndCompanyProofIdIsNullAndPurgedAtIsNull(
             Collection<UUID> ids, UUID ownerId);

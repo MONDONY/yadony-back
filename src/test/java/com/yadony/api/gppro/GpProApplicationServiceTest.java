@@ -453,6 +453,22 @@ class GpProApplicationServiceTest {
     }
 
     @Test
+    void apply_with_name_and_country_and_badly_formatted_number_is_rejected_business_incomplete() {
+        for (String bad : List.of("ab", "123", "-1234", "12 34 ?!", "x".repeat(41))) {
+            assertCode(() -> service.apply(UID, businessReq("Acme Express", bad, "FR")),
+                    HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
+        }
+        verify(applications, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void apply_with_name_and_country_and_blank_number_is_accepted_without_number() {
+        service.apply(UID, businessReq("Acme Express", "   ", "FR"));
+
+        assertThat(savedApplication().getBusinessRegistrationNumber()).isNull();
+    }
+
+    @Test
     void apply_with_country_only_is_rejected_business_incomplete() {
         assertCode(() -> service.apply(UID, businessReq(null, null, "FR")),
                 HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
@@ -568,6 +584,26 @@ class GpProApplicationServiceTest {
                 new com.yadony.api.company.events.CompanyStatusLostEvent(userId));
         // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
         verify(companyProofs).softDeleteByUserId(eq(userId), any());
+    }
+
+    @Test
+    void resign_dUneSociete_purgeLesFichiersDesJustificatifsDeSociete() {
+        activeProfessionalGpPro();
+
+        service.resign(UID);
+
+        verify(documentService).purgeAllOfCompanyProofsOf(userId);
+    }
+
+    @Test
+    void resign_dUnAncienBadgeSansStatut_nePurgeAucunJustificatifDeSociete() {
+        user.setGpPro(true);
+        when(users.findGpProById(userId)).thenReturn(Optional.of(true));
+        when(users.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+
+        service.resign(UID);
+
+        verify(documentService, never()).purgeAllOfCompanyProofsOf(any());
     }
 
     @Test
