@@ -198,6 +198,8 @@ public class NotificationPrefsService {
      * classification. Tout préfixe {@code DISPUTE_} y est assimilé.
      */
     static final Set<String> ALWAYS_ON = Set.of(
+            // Équipe « Mes voyageurs » : invitation reçue et réponse (acceptée, refusée)
+            "COMPANY_INVITATION", "COMPANY_INVITATION_ACCEPTED", "COMPANY_INVITATION_REFUSED",
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",
