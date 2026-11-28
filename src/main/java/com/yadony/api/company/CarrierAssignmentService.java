@@ -130,7 +130,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
         requireNotStarted(trip);
         if (carrierIdOrNull != null) {
             // Après la ligne société, avant les colis : verrou de la ligne du porteur, puis comptage de sa semaine.
-            requireWeeklyRoom(requireEligibleCarrier(company.getId(), carrierIdOrNull), trip);
+            requireWeeklyRoom(requireEligibleCarrier(company.getId(), carrierIdOrNull), trip.getDepartureDate());
         }
         if (hasRemittance(trip)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "carrier-locked-parcel-remitted",
@@ -157,26 +157,26 @@ public class CarrierAssignmentService implements TripCarrierPort {
                 .orElseThrow(CarrierAssignmentService::userNotFound);
         requireCompany(company);
         requireNotStarted(created);
-        requireWeeklyRoom(requireEligibleCarrier(company.getId(), carrierId), created);
+        requireWeeklyRoom(requireEligibleCarrier(company.getId(), carrierId), created.getDepartureDate());
         announcements.assignCarrier(created.getId(), carrierId);
         assigned(created, company, carrierId, null);
     }
 
     @Override
     @Transactional
-    public void assertCarrierCanTake(AnnouncementEntity trip) {
+    public void assertCarrierCanTake(AnnouncementEntity trip, java.time.LocalDate departureDate) {
         if (trip.getCarrierId() == null) {
             return;
         }
-        users.findById(trip.getCarrierId()).ifPresent(carrier -> requireWeeklyRoom(carrier, trip));
+        users.findById(trip.getCarrierId()).ifPresent(carrier -> requireWeeklyRoom(carrier, departureDate));
     }
 
     /**
-     * Place libre dans la semaine du départ pour ce porteur : verrou de sa ligne puis comptage (créés et portés),
+     * Place libre dans la semaine de ce départ pour ce porteur : verrou de sa ligne puis comptage (créés et portés),
      * 403 {@code weekly-limit-reached} sinon. Un porteur société n'est pas plafonné.
      */
-    private void requireWeeklyRoom(UserEntity carrier, AnnouncementEntity trip) {
-        weeklyCap.assertCanTake(carrier, java.util.Collections.singletonList(trip.getDepartureDate()));
+    private void requireWeeklyRoom(UserEntity carrier, java.time.LocalDate departureDate) {
+        weeklyCap.assertCanTake(carrier, java.util.Collections.singletonList(departureDate));
     }
 
     /**

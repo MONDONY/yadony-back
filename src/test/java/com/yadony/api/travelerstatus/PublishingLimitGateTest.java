@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 class PublishingLimitGateTest {
 
     @Mock PublishingEligibilityService eligibility;
+    @Mock WeeklyTripCapService weeklyCap;
 
     private final UserEntity user = new UserEntity();
 
@@ -33,7 +34,7 @@ class PublishingLimitGateTest {
         when(eligibility.evaluateForPublishing(user, DATES)).thenReturn(new PublishingEligibilityResponse(
                 reason == PublishingEligibilityReason.OK, reason, limit, limit == null ? 0 : limit,
                 LocalDate.of(2026, 12, 1), null));
-        return new PublishingLimitGate(eligibility);
+        return new PublishingLimitGate(eligibility, weeklyCap);
     }
 
     @Test
@@ -83,7 +84,7 @@ class PublishingLimitGateTest {
                 false, PublishingEligibilityReason.WEEKLY_LIMIT_REACHED, null, 1, LocalDate.of(2027, 1, 1), null,
                 3, 3, LocalDate.of(2026, 12, 14)));
 
-        assertThatThrownBy(() -> new PublishingLimitGate(eligibility).assertCanPublish(user, DATES))
+        assertThatThrownBy(() -> new PublishingLimitGate(eligibility, weeklyCap).assertCanPublish(user, DATES))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
                     assertThat(e.getErrorCode()).isEqualTo("weekly-limit-reached");
@@ -97,8 +98,42 @@ class PublishingLimitGateTest {
                 false, PublishingEligibilityReason.WEEKLY_LIMIT_REACHED, null, 0, LocalDate.of(2027, 1, 1), null,
                 1, 1, LocalDate.of(2026, 12, 14)));
 
-        assertThatThrownBy(() -> new PublishingLimitGate(eligibility).assertCanPublish(user, DATES))
+        assertThatThrownBy(() -> new PublishingLimitGate(eligibility, weeklyCap).assertCanPublish(user, DATES))
                 .isInstanceOfSatisfying(YadonyBusinessException.class,
                         e -> assertThat(e.getMessage()).contains("1 trajet par semaine").doesNotContain("1 trajets"));
+    }
+
+    @Test
+    void assertWeeklyRoom_plafondSeul_403_sansConsulterLaLimiteMensuelle() {
+        when(weeklyCap.firstFullWeek(user, DATES))
+                .thenReturn(java.util.Optional.of(new WeeklyTripCapService.WeekUsage(3, 3, LocalDate.of(2026, 12, 14))));
+
+        assertThatThrownBy(() -> new PublishingLimitGate(eligibility, weeklyCap).assertWeeklyRoom(user, DATES))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(e.getErrorCode()).isEqualTo("weekly-limit-reached");
+                    assertThat(e.getMessage()).contains("3 trajets par semaine").contains("14 décembre 2026");
+                });
+        org.mockito.Mockito.verifyNoInteractions(eligibility);
+    }
+
+    @Test
+    void assertWeeklyRoom_semaineLibre_neLevePas() {
+        when(weeklyCap.firstFullWeek(user, DATES)).thenReturn(java.util.Optional.empty());
+
+        assertThatCode(() -> new PublishingLimitGate(eligibility, weeklyCap).assertWeeklyRoom(user, DATES))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void weeklyMessage_justeAussiQuandLaDemandeDepasseSansQueLaSemaineSoitPleine() {
+        // 2 trajets dans la semaine, 2 étapes demandées : la limite n'est pas « atteinte », elle serait dépassée.
+        when(eligibility.evaluateForPublishing(user, DATES)).thenReturn(new PublishingEligibilityResponse(
+                false, PublishingEligibilityReason.WEEKLY_LIMIT_REACHED, null, 0, LocalDate.of(2027, 1, 1), null,
+                3, 2, LocalDate.of(2026, 12, 14)));
+
+        assertThatThrownBy(() -> new PublishingLimitGate(eligibility, weeklyCap).assertCanPublish(user, DATES))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> assertThat(e.getMessage())
+                        .contains("dépasserait votre limite de 3 trajets par semaine").doesNotContain("atteint"));
     }
 }

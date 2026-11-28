@@ -40,7 +40,8 @@ class GlobalExceptionHandlerRetestTitlesIT {
         PublishingEligibilityResponse response = new PublishingEligibilityResponse(false, reason, limit, limit,
                 LocalDate.of(2026, 12, 1), null);
         when(eligibility.evaluateForPublishing(any(UserEntity.class), anyList())).thenReturn(response);
-        return new PublishingLimitGate(eligibility);
+        return new PublishingLimitGate(eligibility,
+                Mockito.mock(com.yadony.api.travelerstatus.WeeklyTripCapService.class));
     }
 
     @RestController

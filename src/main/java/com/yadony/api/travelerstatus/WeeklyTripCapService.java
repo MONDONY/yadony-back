@@ -139,6 +139,11 @@ public class WeeklyTripCapService {
                 mondayOf(today).plusWeeks(1)));
     }
 
+    /** Même semaine (lundi au dimanche) ? Deux dates nulles ou une seule : faux. */
+    public static boolean sameWeek(LocalDate a, LocalDate b) {
+        return a != null && b != null && mondayOf(a).equals(mondayOf(b));
+    }
+
     static LocalDate mondayOf(LocalDate day) {
         return day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
     }

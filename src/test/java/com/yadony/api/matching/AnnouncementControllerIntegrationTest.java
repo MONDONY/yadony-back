@@ -400,6 +400,47 @@ class AnnouncementControllerIntegrationTest {
             .andExpect(jsonPath("$.transportMode").value("TRAIN"));
     }
 
+    /** Corps de création ou de modification d'un trajet avion partant le {@code departure}. */
+    private String planeBodyOn(LocalDate departure) {
+        return validBodyWithMode("PLANE").replace(LocalDate.now().plusDays(10).toString(), departure.toString());
+    }
+
+    private String createPlaneTripOn(String uid, LocalDate departure) throws Exception {
+        var res = mockMvc.perform(post("/announcements").with(authentication(authenticatedAs(uid)))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(departure)))
+                .andExpect(status().isCreated()).andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asText();
+    }
+
+    @Test
+    void updateAnnouncement_movingIntoAFullWeek_isRefused403_andTheCountIsTakenBeforeTheMove() throws Exception {
+        seedTraveler("uid-test-traveler");
+        LocalDate target = LocalDate.now().plusDays(10);
+        createPlaneTripOn("uid-test-traveler", target);
+        createPlaneTripOn("uid-test-traveler", target);
+        String moved = createPlaneTripOn("uid-test-traveler", target.plusWeeks(2));
+
+        // 2 dans la semaine visée + celui qu'on y déplace = 3 : passe. Le comptage lit encore l'ancienne date du
+        // trajet déplacé (sinon 3 + 1 > 3 et ce serait refusé).
+        mockMvc.perform(put("/announcements/" + moved).with(authentication(authenticatedAs("uid-test-traveler")))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(target)))
+                .andExpect(status().isOk());
+
+        // La semaine est pleine : un quatrième trajet publié ailleurs ne peut pas y être ramené.
+        String fourth = createPlaneTripOn("uid-test-traveler", target.plusWeeks(3));
+        mockMvc.perform(put("/announcements/" + fourth).with(authentication(authenticatedAs("uid-test-traveler")))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(target)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("weekly-limit-reached"));
+        org.assertj.core.api.Assertions.assertThat(announcementRepository.findById(UUID.fromString(fourth)).orElseThrow().getDepartureDate())
+                .isEqualTo(target.plusWeeks(3));
+
+        // Modifier un trajet sans changer de semaine reste possible, même semaine pleine.
+        mockMvc.perform(put("/announcements/" + moved).with(authentication(authenticatedAs("uid-test-traveler")))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(target)))
+                .andExpect(status().isOk());
+    }
+
     @Test
     void createAnnouncement_boatWhenSwitchOff_returns422() throws Exception {
         seedTraveler("uid-test-traveler");

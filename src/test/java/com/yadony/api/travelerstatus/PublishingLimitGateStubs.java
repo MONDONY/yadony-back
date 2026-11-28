@@ -21,6 +21,6 @@ public final class PublishingLimitGateStubs {
                 reason == PublishingEligibilityReason.OK, reason, reason == PublishingEligibilityReason.OK ? null : 2,
                 2, LocalDate.of(2026, 12, 1), null);
         lenient().when(eligibility.evaluateForPublishing(any(), anyList())).thenReturn(decision);
-        return new PublishingLimitGate(eligibility);
+        return new PublishingLimitGate(eligibility, Mockito.mock(WeeklyTripCapService.class));
     }
 }

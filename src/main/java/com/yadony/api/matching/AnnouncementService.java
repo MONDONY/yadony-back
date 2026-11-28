@@ -1985,6 +1985,7 @@ public class AnnouncementService {
         // date limite UTC (YADONY-FLUTTER-PROD-1R).
         validateHandoverDeadline(request.handoverDeadline(),
                 request.departureDate(), request.departureTime(), timezone);
+        assertWeeklyRoomOnMove(announcement, user, request.departureDate());
         // Départ déplacé : les rappels de porteur (société sans porteur) repartent pour la nouvelle échéance.
         boolean departureMoved = !java.util.Objects.equals(announcement.getDepartureDate(), request.departureDate())
                 || !java.util.Objects.equals(announcement.getDepartureTime(), request.departureTime())
@@ -2239,7 +2240,7 @@ public class AnnouncementService {
                 ? java.util.Collections.singletonList(announcement.getDepartureDate()) : List.of(),
                 !alreadyCountedThisMonth);
         if (neverPublished && announcement.getCarrierId() != null) {
-            tripCarrierPort.assertCarrierCanTake(announcement);
+            tripCarrierPort.assertCarrierCanTake(announcement, announcement.getDepartureDate());
         }
         assertStripeCapability(user, announcement.getAcceptedPaymentMethods());
 
@@ -2577,6 +2578,27 @@ public class AnnouncementService {
                 : userRepository.findById(announcement.getCarrierId()).orElse(null);
         TripCarrierPort.TripCarrier shown = tripCarrierPort.describe(announcement, creator, carrier);
         return shown == null ? detail : detail.withCarrier(shown.carrier(), shown.state());
+    }
+
+    /**
+     * Plafond hebdomadaire d'une modification : un trajet déjà publié une fois (actif, ou dépublié et repassé en
+     * brouillon, qui garde sa place) dont le départ change de semaine prend une place dans la nouvelle, pour son
+     * créateur (plafond seul, le mois n'est pas recompté) et pour son porteur. Sans lui, on publierait dans des
+     * semaines vides pour tout ramener ensuite dans une seule. À appeler AVANT toute écriture sur l'entité : la
+     * requête native de comptage déclenche un flush automatique, la ligne en base doit encore porter l'ancienne
+     * date pour que le +1 soit exact. Un brouillon jamais publié ne compte pas : il est contrôlé à sa publication. Le report d'un trajet qui
+     * a des colis réservés ({@code TripRescheduleService}) n'est pas contrôlé : les réservations restent intactes.
+     */
+    private void assertWeeklyRoomOnMove(AnnouncementEntity announcement, UserEntity creator, LocalDate newDate) {
+        if (announcement.getPublishedAt() == null || newDate == null
+                || com.yadony.api.travelerstatus.WeeklyTripCapService.sameWeek(announcement.getDepartureDate(), newDate)) {
+            return;
+        }
+        List<LocalDate> newWeek = java.util.Collections.singletonList(newDate);
+        if (publishingLimitGate != null) {
+            publishingLimitGate.assertWeeklyRoom(creator, newWeek);
+        }
+        tripCarrierPort.assertCarrierCanTake(announcement, newDate);
     }
 
     /**

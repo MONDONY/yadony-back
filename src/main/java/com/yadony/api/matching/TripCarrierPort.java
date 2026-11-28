@@ -19,7 +19,7 @@ public interface TripCarrierPort {
         }
 
         @Override
-        public void assertCarrierCanTake(AnnouncementEntity trip) {
+        public void assertCarrierCanTake(AnnouncementEntity trip, java.time.LocalDate departureDate) {
         }
 
         @Override
@@ -35,11 +35,12 @@ public interface TripCarrierPort {
     void assignOnCreate(AnnouncementEntity created, UUID carrierId);
 
     /**
-     * Publication d'un brouillon jamais publié qui a déjà un porteur : le porteur y prend alors une place dans la
-     * semaine du départ (plafond hebdomadaire). Dans la transaction de publication ; un refus (RFC 7807, 403
-     * {@code weekly-limit-reached}) laisse le brouillon tel quel. Sans porteur : rien.
+     * Le porteur du trajet y prend une place dans la semaine de {@code departureDate} (plafond hebdomadaire) :
+     * publication d'un brouillon jamais publié qui a déjà un porteur (sa date actuelle), ou trajet déjà publié dont
+     * le départ change de semaine (la nouvelle date, avant toute écriture). Dans la transaction appelante ; un refus
+     * (RFC 7807, 403 {@code weekly-limit-reached}) laisse le trajet tel quel. Sans porteur : rien.
      */
-    void assertCarrierCanTake(AnnouncementEntity trip);
+    void assertCarrierCanTake(AnnouncementEntity trip, java.time.LocalDate departureDate);
 
     /**
      * Porteur et état à montrer pour ce trajet ; {@code null} pour un trajet ordinaire (créateur qui n'est pas

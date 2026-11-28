@@ -557,15 +557,15 @@ class CarrierAssignmentServiceTest {
         carriedBy(trip, carrier.getId());
         carrierWeek(carrier.getId(), 3);
 
-        assertRefused(() -> service.assertCarrierCanTake(trip), HttpStatus.FORBIDDEN, "weekly-limit-reached");
+        assertRefused(() -> service.assertCarrierCanTake(trip, trip.getDepartureDate()), HttpStatus.FORBIDDEN, "weekly-limit-reached");
         verify(users).findByIdForUpdate(carrier.getId());
 
         carrierWeek(carrier.getId(), 2);
-        service.assertCarrierCanTake(trip);
+        service.assertCarrierCanTake(trip, trip.getDepartureDate());
 
         // Sans porteur : rien à compter.
         AnnouncementEntity bare = tripOf(company.getId(), LocalDate.of(2026, 12, 10));
-        service.assertCarrierCanTake(bare);
+        service.assertCarrierCanTake(bare, bare.getDepartureDate());
         verify(announcements, org.mockito.Mockito.times(2))
                 .countCreatedOrCarriedByDepartureDate(any(), any(), any());
     }

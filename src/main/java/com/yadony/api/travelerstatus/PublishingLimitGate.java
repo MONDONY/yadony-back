@@ -27,9 +27,11 @@ public class PublishingLimitGate {
     public static final String CODE_WEEKLY_LIMIT_REACHED = WeeklyTripCapService.CODE_WEEKLY_LIMIT_REACHED;
 
     private final PublishingEligibilityService eligibility;
+    private final WeeklyTripCapService weeklyCap;
 
-    public PublishingLimitGate(PublishingEligibilityService eligibility) {
+    public PublishingLimitGate(PublishingEligibilityService eligibility, WeeklyTripCapService weeklyCap) {
         this.eligibility = eligibility;
+        this.weeklyCap = weeklyCap;
     }
 
     /**
@@ -45,6 +47,19 @@ public class PublishingLimitGate {
         refuseIfNotAllowed(eligibility.evaluateForPublishing(user, departureDates));
     }
 
+    /**
+     * Plafond hebdomadaire seul, sans recompter le mois (compté sur la date de publication, qui ne bouge pas) : un
+     * trajet déjà publié une fois dont le départ change de semaine y prend une place. Même verrou et même comptage
+     * qu'à la publication, dans la transaction de la modification.
+     *
+     * @throws YadonyBusinessException 403 {@code weekly-limit-reached}
+     */
+    public void assertWeeklyRoom(UserEntity user, List<LocalDate> departureDates) {
+        weeklyCap.firstFullWeek(user, departureDates).ifPresent(week -> {
+            throw weeklyRefusal(week.limit(), week.resetsOn());
+        });
+    }
+
     private static void refuseIfNotAllowed(PublishingEligibilityResponse e) {
         switch (e.reason()) {
             case OK -> { }
@@ -53,10 +68,13 @@ public class PublishingLimitGate {
                     e.limit() > 1 ? "problem.monthly-trip-limit-reached.other" : "problem.monthly-trip-limit-reached.one",
                     e.limit(), new com.yadony.api.common.i18n.LocalizedDate(e.resetsOn()));
             case GP_PRO_PENDING -> throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, CODE_GP_PRO_PENDING, "problem.gp-pro-pending");
-            case WEEKLY_LIMIT_REACHED -> throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN,
-                    CODE_WEEKLY_LIMIT_REACHED,
-                    e.weeklyLimit() > 1 ? "problem.weekly-trip-limit-reached.other" : "problem.weekly-trip-limit-reached.one",
-                    e.weeklyLimit(), new com.yadony.api.common.i18n.LocalizedDate(e.weeklyResetsOn()));
+            case WEEKLY_LIMIT_REACHED -> throw weeklyRefusal(e.weeklyLimit(), e.weeklyResetsOn());
         }
+    }
+
+    private static YadonyBusinessException weeklyRefusal(int limit, LocalDate resetsOn) {
+        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, CODE_WEEKLY_LIMIT_REACHED,
+                limit > 1 ? "problem.weekly-trip-limit-reached.other" : "problem.weekly-trip-limit-reached.one",
+                limit, new com.yadony.api.common.i18n.LocalizedDate(resetsOn));
     }
 }
