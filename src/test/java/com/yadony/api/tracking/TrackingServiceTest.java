@@ -2663,6 +2663,11 @@ class TrackingServiceTest {
                 new ConfirmDeliveryRequest("123456", null, null, null, null, null), "uid-carrier");
 
         assertThat(r.eventType()).isEqualTo("ARRIVEE");
+        ArgumentCaptor<com.yadony.api.tracking.events.DeliveryConfirmedEvent> delivered =
+                ArgumentCaptor.forClass(com.yadony.api.tracking.events.DeliveryConfirmedEvent.class);
+        verify(eventPublisher).publishEvent(delivered.capture());
+        // Le versement va au créateur du trajet, jamais au porteur qui a confirmé.
+        assertThat(delivered.getValue().getTravelerId()).isEqualTo(travelerId).isNotEqualTo(carrierId);
         verify(auditService).log(eq("BID"), eq(bidId), eq("TRACKING_SCAN_BY_CARRIER"), eq(carrierId), any());
     }
 

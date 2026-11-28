@@ -1,6 +1,5 @@
 package com.yadony.api.tracking;
 
-import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
@@ -163,18 +162,8 @@ public class TrackingService {
         this.recetteMode = recetteMode;
     }
 
-    /**
-     * Droit de scanner : le créateur de l'annonce ou son porteur. Le porteur (qui n'est pas le créateur)
-     * doit en plus avoir un KYC vérifié au moment du scan, sinon 403 {@code carrier-kyc-required}.
-     */
     private void assertCanScan(AnnouncementEntity announcement, UserEntity user, String forbiddenKey) {
-        if (!TrackingActors.canScan(announcement, user)) {
-            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", forbiddenKey);
-        }
-        if (TrackingActors.scansAsCarrierOnly(announcement, user) && user.getKycStatus() != KycStatus.VERIFIED) {
-            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "carrier-kyc-required",
-                    "problem.carrier-kyc-required.scan");
-        }
+        TrackingActors.assertCanScan(announcement, user, "forbidden", forbiddenKey);
     }
 
     /** Un scan fait par le porteur laisse une trace au nom du porteur (tracking_events n'a pas de colonne d'auteur). */
@@ -470,7 +459,7 @@ public class TrackingService {
                         "bidId", bid.getId().toString(),
                         "trackingEventId", String.valueOf(event.getId()),
                         "offline", String.valueOf(request.offlineTimestamp() != null)));
-                eventPublisher.publishEvent(new ParcelDepositedEvent(bid.getId(), bid.getSenderId(), traveler.getId()));
+                eventPublisher.publishEvent(new ParcelDepositedEvent(bid.getId(), bid.getSenderId(), announcement.getTravelerId()));
             }
             bidRepository.save(bid);
         }
@@ -962,7 +951,7 @@ public class TrackingService {
         event.setGpsLabel(cleanGpsLabel(request.gpsLabel()));
         trackingEventRepository.save(event);
 
-        eventPublisher.publishEvent(new DeliveryConfirmedEvent(bid.getId(), bid.getSenderId(), traveler.getId()));
+        eventPublisher.publishEvent(new DeliveryConfirmedEvent(bid.getId(), bid.getSenderId(), announcement.getTravelerId()));
 
         auditService.log("TRACKING_DELIVERY_CONFIRMED", event.getId(), "DELIVERY_CONFIRMED",
                 traveler.getId(), Map.of("bidId", bid.getId().toString()));

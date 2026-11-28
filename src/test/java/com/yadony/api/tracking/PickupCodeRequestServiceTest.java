@@ -226,4 +226,37 @@ class PickupCodeRequestServiceTest {
                 PickupCodeRequestService.AUDIT_ENTITY, bidId, PickupCodeRequestService.AUDIT_ACTION))
                 .thenReturn(Optional.of(at));
     }
+
+    @Test
+    void carrier_with_verified_kyc_can_request() {
+        UUID carrierId = UUID.randomUUID();
+        setCarrier(carrierId, com.yadony.api.auth.KycStatus.VERIFIED);
+
+        service.requestNewCode(bidId, "uid-carrier");
+
+        verify(eventPublisher).publishEvent(new ConfirmationCodeRequestedEvent(bidId, senderId));
+    }
+
+    @Test
+    void carrier_without_verified_kyc_is_refused_403() {
+        setCarrier(UUID.randomUUID(), com.yadony.api.auth.KycStatus.NOT_STARTED);
+
+        assertThatThrownBy(() -> service.requestNewCode(bidId, "uid-carrier"))
+                .isInstanceOfSatisfying(com.yadony.api.common.YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("carrier-kyc-required");
+                    assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+                });
+        verify(eventPublisher, never()).publishEvent(any(ConfirmationCodeRequestedEvent.class));
+    }
+
+    private void setCarrier(UUID carrierId, com.yadony.api.auth.KycStatus kyc) {
+        UserEntity carrier = new UserEntity();
+        ReflectionTestUtils.setField(carrier, "id", carrierId);
+        carrier.setKycStatus(kyc);
+        when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(carrier));
+        AnnouncementEntity ann = new AnnouncementEntity();
+        ann.setTravelerId(travelerId);
+        ReflectionTestUtils.setField(ann, "carrierId", carrierId);
+        when(announcementRepository.findById(bid.getAnnouncementId())).thenReturn(Optional.of(ann));
+    }
 }
