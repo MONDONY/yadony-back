@@ -286,11 +286,11 @@ public class GpProAdminService {
         }
     }
 
-    /** Raison sociale, numéro et pays d'une demande qui porte les trois (formulaire GP Pro unifié). */
+    /** Raison sociale et pays d'une demande de société, avec le numéro d'entreprise s'il a été donné (facultatif). */
     private record BusinessDetails(String name, String registrationNumber, String country) {
 
         static BusinessDetails of(GpProApplicationEntity application) {
-            return application.hasBusinessDetails()
+            return application.hasCompanyIdentity()
                     ? new BusinessDetails(application.getCommercialName(),
                             application.getBusinessRegistrationNumber(), application.getBusinessCountry())
                     : null;

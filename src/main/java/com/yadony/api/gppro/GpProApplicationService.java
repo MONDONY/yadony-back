@@ -279,13 +279,14 @@ public class GpProApplicationService {
         return status(firebaseUid);
     }
 
-    /** Données d'entreprise validées de la demande (numéro nettoyé, pays). */
+    /** Données d'entreprise validées de la demande (numéro nettoyé ou nul, pays). */
     private record Business(String registrationNumber, String country) {
     }
 
     /**
-     * Raison sociale, numéro et pays vont ensemble : sans numéro ni pays (ancienne app) rien n'est exigé ;
-     * dès que l'un des deux est présent, les trois sont obligatoires. Les messages ne citent jamais le numéro.
+     * Raison sociale et pays vont ensemble (les deux ou aucun) ; le numéro d'entreprise est facultatif mais, s'il
+     * est donné, il doit être valide. Sans numéro ni pays (ancienne app) rien n'est exigé. Un numéro seul est
+     * incomplet. Les messages ne citent jamais le numéro.
      */
     private static Business validateBusiness(GpProApplyRequest r) {
         String number = blankToNull(r.businessRegistrationNumber());
@@ -294,9 +295,10 @@ public class GpProApplicationService {
             return null;
         }
         String name = blankToNull(r.commercialName());
-        if (number == null || country == null || name == null || name.length() < 2
+        if (country == null || name == null || name.length() < 2
                 || name.codePoints().anyMatch(Character::isISOControl)
-                || number.length() < 4 || number.length() > 40 || !REGISTRATION_NUMBER.matcher(number).matches()
+                || (number != null && (number.length() < 4 || number.length() > 40
+                        || !REGISTRATION_NUMBER.matcher(number).matches()))
                 || !COUNTRY.matcher(country).matches()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete", "problem.gp-pro-business-incomplete");
         }

@@ -432,6 +432,40 @@ class GpProApplicationServiceTest {
     }
 
     @Test
+    void apply_with_name_and_country_without_number_is_accepted() {
+        GpProStatusResponse r = service.apply(UID, businessReq("Acme Express", null, "FR"));
+
+        assertThat(r.state()).isEqualTo("PENDING");
+        GpProApplicationEntity saved = savedApplication();
+        assertThat(saved.getCommercialName()).isEqualTo("Acme Express");
+        assertThat(saved.getBusinessCountry()).isEqualTo("FR");
+        assertThat(saved.getBusinessRegistrationNumber()).isNull();
+        assertThat(saved.hasCompanyIdentity()).isTrue();
+    }
+
+    @Test
+    void apply_with_number_only_is_rejected_business_incomplete() {
+        assertCode(() -> service.apply(UID, businessReq(null, NUMBER, null)),
+                HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
+        verify(applications, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void apply_with_country_only_is_rejected_business_incomplete() {
+        assertCode(() -> service.apply(UID, businessReq(null, null, "FR")),
+                HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
+        verify(applications, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void apply_without_any_business_data_keeps_old_behaviour() {
+        GpProStatusResponse r = service.apply(UID, businessReq(null, null, null));
+
+        assertThat(r.state()).isEqualTo("PENDING");
+        assertThat(savedApplication().hasCompanyIdentity()).isFalse();
+    }
+
+    @Test
     void applyAvecEntreprise_stockeNumeroEtPaysSurLaDemande() {
         GpProStatusResponse r = service.apply(UID, businessReq("Acme Express", NUMBER, "FR"));
 
@@ -466,8 +500,6 @@ class GpProApplicationServiceTest {
     @Test
     void applyEntrepriseIncomplete_422_gpProBusinessIncomplete_rienEnregistre() {
         assertCode(() -> service.apply(UID, businessReq("Acme", NUMBER, null)),
-                HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
-        assertCode(() -> service.apply(UID, businessReq("Acme", null, "FR")),
                 HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
         assertCode(() -> service.apply(UID, businessReq(null, NUMBER, "FR")),
                 HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");

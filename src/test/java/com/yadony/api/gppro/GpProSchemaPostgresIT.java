@@ -181,6 +181,20 @@ class GpProSchemaPostgresIT {
         return a;
     }
 
+    @Test
+    @DisplayName("V404 : un professionnel sans numéro d'entreprise s'enregistre, sans nom ou sans pays il est refusé")
+    void professionalWithoutNumberIsAccepted() {
+        UserEntity ok = persistUser(false);
+        ok.becomeProfessional("Acme Express", null, "FR", "v1");
+        UserEntity saved = userRepository.saveAndFlush(ok);
+        assertThat(userRepository.findById(saved.getId()).orElseThrow().getBusinessRegistrationNumber()).isNull();
+
+        UserEntity noCountry = persistUser(false);
+        noCountry.becomeProfessional("Acme", null, null, "v1");
+        assertThatThrownBy(() -> userRepository.saveAndFlush(noCountry))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private UserEntity persistUser(boolean kiloPro) {
         UserEntity u = new UserEntity();
         u.setFirebaseUid("uid-gppro-" + UUID.randomUUID());
