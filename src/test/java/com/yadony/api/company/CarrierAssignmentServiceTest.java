@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.AuditService;
+import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.AppLanguage;
 import com.yadony.api.common.i18n.MessageSourceFactory;
@@ -16,10 +18,13 @@ import com.yadony.api.company.events.CompanyMemberRemovedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.TripCarrierPort;
 import com.yadony.api.notifications.NotificationDispatcher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -30,6 +35,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,6 +49,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -53,6 +60,8 @@ class CarrierAssignmentServiceTest {
     private static final Instant NOW = Instant.parse("2026-11-28T10:00:00Z");
 
     private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
+    private final BidRepository bids = mock(BidRepository.class);
+    private final BlockVisibility blocks = mock(BlockVisibility.class);
     private final UserRepository users = mock(UserRepository.class);
     private final CompanyMemberService members = mock(CompanyMemberService.class);
     private final NotificationDispatcher notifications = mock(NotificationDispatcher.class);
@@ -111,8 +120,8 @@ class CarrierAssignmentServiceTest {
         when(announcements.findById(trip.getId())).thenReturn(Optional.of(trip));
         when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(true);
         when(notifications.messagesFor(any())).thenReturn(new Messages(MessageSourceFactory.create(), AppLanguage.FR));
-        service = new CarrierAssignmentService(announcements, users, policy, members, notifications, audit, events,
-                Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50));
+        service = new CarrierAssignmentService(announcements, bids, users, policy, members, notifications, audit,
+                events, Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50), blocks);
     }
 
     private void assertRefused(Runnable call, HttpStatus status, String code) {
@@ -143,6 +152,37 @@ class CarrierAssignmentServiceTest {
 
         assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
                 HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
+    }
+
+    @Test
+    void assign_member_blocked_by_the_company_is_rejected_as_not_member() {
+        when(blocks.isHidden(company.getId(), carrier.getId())).thenReturn(true);
+        carrier.setKycStatus(KycStatus.PENDING);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
+        verify(notifications, never()).notifyUser(any(), any(), any(), anyMap());
+    }
+
+    @Test
+    void assign_member_who_blocked_the_company_is_rejected_as_not_member() {
+        when(blocks.isHidden(carrier.getId(), company.getId())).thenReturn(true);
+        carrier.setKycStatus(KycStatus.PENDING);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
+        assertRefused(() -> service.assignOnCreate(trip, carrier.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
+    }
+
+    @Test
+    void assign_suspended_or_banned_member_is_rejected_as_not_member() {
+        for (UserStatus barred : List.of(UserStatus.SUSPENDED, UserStatus.BANNED)) {
+            carrier.setStatus(barred);
+
+            assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                    HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
+        }
     }
 
     @Test
@@ -181,6 +221,20 @@ class CarrierAssignmentServiceTest {
                 HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
         assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
                 HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
+    }
+
+    @Test
+    void the_trip_live_bids_are_locked_after_the_company_and_before_the_remittance_count() {
+        carriedBy(trip, carrier.getId());
+
+        service.assign(trip.getId(), company.getId(), null);
+
+        InOrder order = inOrder(users, bids, announcements);
+        order.verify(users).findByIdForUpdate(company.getId());
+        order.verify(bids).lockByAnnouncementIdAndStatusIn(trip.getId(),
+                EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT));
+        order.verify(announcements).countRemittedBids(trip.getId());
+        order.verify(announcements).assignCarrier(trip.getId(), null);
     }
 
     @Test
@@ -288,8 +342,12 @@ class CarrierAssignmentServiceTest {
         new CarrierMemberRemovedListener(service, members)
                 .onMemberRemoved(new CompanyMemberRemovedEvent(company.getId(), carrier.getId()));
 
-        verify(users).findByIdForUpdate(company.getId());
-        verify(announcements).assignCarrier(free.getId(), null);
+        InOrder order = inOrder(users, bids, announcements);
+        order.verify(users).findByIdForUpdate(company.getId());
+        order.verify(bids).lockByAnnouncementIdAndStatusIn(eq(free.getId()), any());
+        order.verify(announcements).countRemittedBids(free.getId());
+        order.verify(announcements).assignCarrier(free.getId(), null);
+        verify(bids).lockByAnnouncementIdAndStatusIn(eq(remitted.getId()), any());
         verify(announcements, never()).assignCarrier(eq(remitted.getId()), any());
         verify(announcements, never()).assignCarrier(eq(departed.getId()), any());
         verify(events).publishEvent(new CarrierRemovedEvent(free.getId(), company.getId(), carrier.getId()));

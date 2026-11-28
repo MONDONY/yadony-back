@@ -3,7 +3,9 @@ package com.yadony.api.company;
 import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.AuditService;
+import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.company.dto.AssignedTripResponse;
@@ -13,6 +15,8 @@ import com.yadony.api.company.events.CarrierRemovedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.DepartureRules;
 import com.yadony.api.matching.TripCarrierPort;
 import com.yadony.api.notifications.NotificationCaps;
@@ -51,9 +55,20 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private static final Set<AnnouncementStatus> VISIBLE_TO_CARRIER = EnumSet.of(AnnouncementStatus.DRAFT,
             AnnouncementStatus.ACTIVE, AnnouncementStatus.FULL, AnnouncementStatus.IN_PROGRESS);
 
+    /**
+     * Colis qu'un scan DEPART peut encore faire passer à « remis » ({@code TrackingService.recordScan}, seul
+     * point d'écriture d'un DEPART, n'accepte que ces statuts et verrouille d'abord le colis).
+     */
+    static final Set<BidStatus> SCANNABLE = EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER,
+            BidStatus.IN_TRANSIT);
+
+    /** Comptes qui ne peuvent pas porter de trajet, traités comme hors de l'équipe. */
+    private static final Set<UserStatus> BARRED = EnumSet.of(UserStatus.SUSPENDED, UserStatus.BANNED);
+
     private static final String ENTITY = "ANNOUNCEMENT";
 
     private final AnnouncementRepository announcements;
+    private final BidRepository bids;
     private final UserRepository users;
     private final CompanyPolicy policy;
     private final CompanyMemberService members;
@@ -62,12 +77,15 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private final ApplicationEventPublisher events;
     private final Clock clock;
     private final CompanyProperties properties;
+    private final BlockVisibility blocks;
 
-    public CarrierAssignmentService(AnnouncementRepository announcements, UserRepository users, CompanyPolicy policy,
-                                    CompanyMemberService members, NotificationDispatcher notifications,
-                                    AuditService audit, ApplicationEventPublisher events, Clock clock,
-                                    CompanyProperties properties) {
+    public CarrierAssignmentService(AnnouncementRepository announcements, BidRepository bids, UserRepository users,
+                                    CompanyPolicy policy, CompanyMemberService members,
+                                    NotificationDispatcher notifications, AuditService audit,
+                                    ApplicationEventPublisher events, Clock clock, CompanyProperties properties,
+                                    BlockVisibility blocks) {
         this.announcements = announcements;
+        this.bids = bids;
         this.users = users;
         this.policy = policy;
         this.members = members;
@@ -76,6 +94,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
         this.events = events;
         this.clock = clock;
         this.properties = properties;
+        this.blocks = blocks;
     }
 
     /**
@@ -102,7 +121,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
             return;
         }
         requireNotStarted(trip);
-        if (announcements.countRemittedBids(trip.getId()) > 0) {
+        if (hasRemittance(trip)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "carrier-locked-parcel-remitted",
                     "problem.carrier-locked-parcel-remitted");
         }
@@ -143,7 +162,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
     public void detachFromUpcoming(UUID companyId, UUID memberId) {
         users.findByIdForUpdate(companyId);
         for (AnnouncementEntity trip : announcements.findByTravelerIdAndCarrierId(companyId, memberId)) {
-            if (isStarted(trip) || announcements.countRemittedBids(trip.getId()) > 0) {
+            if (isStarted(trip) || hasRemittance(trip)) {
                 continue;
             }
             announcements.assignCarrier(trip.getId(), null);
@@ -184,6 +203,16 @@ public class CarrierAssignmentService implements TripCarrierPort {
         return new TripCarrier(shown ? CarrierView.of(carrier) : null, state.name());
     }
 
+    /**
+     * Un colis est-il déjà remis sur ce trajet ? Les colis encore scannables sont verrouillés AVANT le comptage
+     * (toujours après la ligne société) : un scan DEPART concurrent, qui verrouille d'abord son colis, passe
+     * entièrement avant (et le comptage le voit) ou après le changement de porteur, jamais entre les deux.
+     */
+    private boolean hasRemittance(AnnouncementEntity trip) {
+        bids.lockByAnnouncementIdAndStatusIn(trip.getId(), SCANNABLE);
+        return announcements.countRemittedBids(trip.getId()) > 0;
+    }
+
     private void requireCompany(UserEntity company) {
         if (!policy.isCompany(company)) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "not-a-company", "problem.not-a-company");
@@ -203,12 +232,17 @@ public class CarrierAssignmentService implements TripCarrierPort {
                 || DepartureRules.hasDeparted(trip, now);
     }
 
-    /** Membre accepté de l'équipe d'abord (rien n'est dit du KYC d'un inconnu), puis KYC vérifié. */
+    /**
+     * Membre accepté de l'équipe, sans blocage entre la société et lui (dans un sens ou dans l'autre, comme pour
+     * l'équipe), compte ni suspendu ni banni : sinon le même refus « hors de l'équipe », avant tout KYC (rien
+     * n'est dit du KYC d'un inconnu). Puis KYC vérifié.
+     */
     private void requireEligibleCarrier(UUID companyId, UUID carrierId) {
         UserEntity carrier = members.isAcceptedMember(companyId, carrierId)
+                && !CompanyMemberService.blockedEitherWay(blocks, companyId, carrierId)
                 ? users.findById(carrierId).orElse(null)
                 : null;
-        if (carrier == null) {
+        if (carrier == null || BARRED.contains(carrier.getStatus())) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member",
                     "problem.carrier-not-member");
         }

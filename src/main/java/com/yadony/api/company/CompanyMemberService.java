@@ -185,6 +185,14 @@ public class CompanyMemberService {
     }
 
     private boolean blockedEitherWay(UUID a, UUID b) {
+        return blockedEitherWay(blocks, a, b);
+    }
+
+    /**
+     * Un blocage, dans un sens ou dans l'autre, rend la paire société / voyageur invisible l'une pour l'autre :
+     * règle unique de l'équipe et de l'affectation du porteur.
+     */
+    static boolean blockedEitherWay(BlockVisibility blocks, UUID a, UUID b) {
         return blocks.isHidden(a, b) || blocks.isHidden(b, a);
     }
 
