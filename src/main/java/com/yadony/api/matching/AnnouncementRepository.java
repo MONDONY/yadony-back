@@ -342,6 +342,16 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
            + "AND a.carrierId IS NULL AND a.carrierReminderStage < :stage")
     int advanceCarrierReminderStage(@Param("id") UUID id, @Param("stage") short stage);
 
+    /**
+     * Porteurs distincts des trajets à venir d'une société (ni partis ni annulés, ni brouillons) : ceux qui doivent
+     * apprendre que la société a perdu son statut. Un trajet que la société porte elle-même n'en fait pas partie.
+     */
+    @Query("SELECT DISTINCT a.carrierId FROM AnnouncementEntity a WHERE a.travelerId = :companyId "
+           + "AND a.carrierId IS NOT NULL AND a.carrierId <> a.travelerId AND a.departedAt IS NULL "
+           + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.ACTIVE, "
+           + "com.yadony.api.matching.AnnouncementStatus.FULL)")
+    List<UUID> findDistinctCarrierIdsOfUpcomingTripsByCompany(@Param("companyId") UUID companyId);
+
     /** Trajets d'une société portés par ce membre, tous statuts. */
     List<AnnouncementEntity> findByTravelerIdAndCarrierId(UUID travelerId, UUID carrierId);
 

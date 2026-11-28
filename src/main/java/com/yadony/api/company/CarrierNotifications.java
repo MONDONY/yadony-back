@@ -80,6 +80,18 @@ class CarrierNotifications {
         send(companyId, "carrier-fallback", "COMPANY_CARRIER_FALLBACK", trip.getId(), trip.getArrivalCity());
     }
 
+    /** La société apprend qu'elle n'est plus une société ; ses porteurs finissent leurs trajets en cours. */
+    void companyStatusLost(UUID companyId) {
+        send(companyId, "company-status-lost", "COMPANY_STATUS_LOST", null);
+    }
+
+    /** Un porteur apprend que la société qui lui a confié des trajets n'en est plus une ; ses trajets continuent. */
+    void carrierCompanyStatusLost(UUID carrierId, UUID companyId) {
+        String company = users.findById(companyId).map(UserEntity::publicDisplayName).orElse("?");
+        send(carrierId, "carrier-company-status-lost", "CARRIER_COMPANY_STATUS_LOST", null,
+                NotificationCaps.truncateAtWord(company, 14));
+    }
+
     private void send(UUID userId, String key, String type, UUID announcementId, Object... args) {
         Messages m = notifications.messagesFor(userId);
         Map<String, String> data = announcementId == null

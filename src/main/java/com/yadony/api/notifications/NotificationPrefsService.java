@@ -210,6 +210,8 @@ public class NotificationPrefsService {
             "CARRIER_ASSIGNED", "CARRIER_REMOVED", "CARRIER_TRIP_CANCELLED",
             // Porteur changé sur un colis engagé (expéditeur) ; membre détaché de trajets de la société
             "CARRIER_CHANGED", "COMPANY_CARRIER_DETACHED",
+            // Société qui perd son statut : elle et ses porteurs (trajets en cours conservés)
+            "COMPANY_STATUS_LOST", "CARRIER_COMPANY_STATUS_LOST",
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",
