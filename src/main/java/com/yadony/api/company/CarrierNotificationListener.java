@@ -4,6 +4,7 @@ import com.yadony.api.cancellation.events.TripCancelledEvent;
 import com.yadony.api.company.events.CarrierAssignedEvent;
 import com.yadony.api.company.events.CarrierRemovedEvent;
 import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,24 +27,25 @@ class CarrierNotificationListener {
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onAssigned(CarrierAssignedEvent event) {
         announcements.findById(event.announcementId()).ifPresent(trip -> {
             if (event.notifyCarrier()) {
                 notifications.carrierAssigned(event.carrierId(), event.companyId(), trip);
             }
-            // Un porteur remplacé en cours de route : ceux qui ont déjà réservé doivent le savoir.
-            if (event.previousCarrierId() != null) {
-                notifications.sendersCarrierChanged(trip);
-            }
+            // Remplacé, ou premier porteur associé après des réservations (le voyageur affiché change) : ceux qui
+            // ont déjà réservé doivent le savoir. Sans colis engagé, personne n'est notifié.
+            notifications.sendersCarrierChanged(trip);
         });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onRemoved(CarrierRemovedEvent event) {
         announcements.findById(event.announcementId()).ifPresent(trip -> {
-            notifications.carrierRemoved(event.carrierId(), trip);
+            if (event.notifyCarrier()) {
+                notifications.carrierRemoved(event.carrierId(), trip);
+            }
             // Remplacé : l'événement d'assignation qui suit prévient les expéditeurs, une seule fois.
             if (!event.replaced()) {
                 notifications.sendersCarrierChanged(trip);
@@ -53,10 +55,13 @@ class CarrierNotificationListener {
 
     /** Le trajet annulé était porté par un membre de l'équipe : il en est informé. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onTripCancelled(TripCancelledEvent event) {
         announcements.findById(event.getAnnouncementId()).ifPresent(trip -> {
-            if (trip.getCarrierId() != null && !trip.getCarrierId().equals(trip.getTravelerId())) {
+            // TripCancelledEvent part aussi pour un seul colis (après remise, report refusé) : seul un trajet
+            // réellement annulé concerne le porteur.
+            if (trip.getStatus() == AnnouncementStatus.CANCELLED && trip.getCarrierId() != null
+                    && !trip.getCarrierId().equals(trip.getTravelerId())) {
                 notifications.carrierTripCancelled(trip.getCarrierId(), trip);
             }
         });

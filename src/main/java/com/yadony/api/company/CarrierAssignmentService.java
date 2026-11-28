@@ -263,13 +263,14 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private void assigned(AnnouncementEntity trip, UserEntity company, UUID carrierId, UUID previousCarrierId) {
         audit.log(ENTITY, trip.getId(), "CARRIER_ASSIGNED", company.getId(), Map.of("carrierId", carrierId.toString()));
         events.publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrierId, previousCarrierId,
-                firstPushOfGroup(trip, carrierId)));
+                firstPushOfGroup(trip, carrierId, "A")));
     }
 
     private void removed(AnnouncementEntity trip, UUID companyId, UUID carrierId, String cause, boolean replaced) {
         audit.log(ENTITY, trip.getId(), "CARRIER_REMOVED", companyId,
                 Map.of("carrierId", carrierId.toString(), "cause", cause));
-        events.publishEvent(new CarrierRemovedEvent(trip.getId(), companyId, carrierId, replaced));
+        events.publishEvent(new CarrierRemovedEvent(trip.getId(), companyId, carrierId, replaced,
+                firstPushOfGroup(trip, carrierId, "R")));
     }
 
     private static final String NOTIFIED_KEY = CarrierAssignmentService.class.getName() + ".notified";
@@ -279,7 +280,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
      * pas le porteur. Sans groupe ni transaction, toujours vrai.
      */
     @SuppressWarnings("unchecked")
-    private static boolean firstPushOfGroup(AnnouncementEntity trip, UUID carrierId) {
+    private static boolean firstPushOfGroup(AnnouncementEntity trip, UUID carrierId, String kind) {
         if (trip.getTripGroupId() == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
             return true;
         }
@@ -294,7 +295,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
                 }
             });
         }
-        return seen.add(trip.getTripGroupId() + "/" + carrierId);
+        return seen.add(kind + "/" + trip.getTripGroupId() + "/" + carrierId);
     }
 
     static String companyName(UserEntity company) {

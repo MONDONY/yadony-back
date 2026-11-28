@@ -23,6 +23,8 @@ class CarrierNotifications {
     static final Set<BidStatus> COMMITTED = EnumSet.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED,
             BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT);
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(CarrierNotifications.class);
+
     private final NotificationDispatcher notifications;
     private final UserRepository users;
     private final BidRepository bids;
@@ -50,7 +52,13 @@ class CarrierNotifications {
     /** Une notification par expéditeur ayant un colis engagé sur ce trajet. */
     void sendersCarrierChanged(AnnouncementEntity trip) {
         for (UUID senderId : bids.findDistinctSenderIdsByAnnouncementIdAndStatusIn(trip.getId(), COMMITTED)) {
-            send(senderId, "carrier-changed", "CARRIER_CHANGED", trip.getId(), trip.getArrivalCity());
+            try {
+                send(senderId, "carrier-changed", "CARRIER_CHANGED", trip.getId(), trip.getArrivalCity());
+            } catch (RuntimeException e) {
+                // Un destinataire en échec ne prive pas les suivants.
+                log.warn("Notification de changement de porteur non envoyée (trajet {}) : {}", trip.getId(),
+                        e.getClass().getSimpleName());
+            }
         }
     }
 
@@ -59,7 +67,7 @@ class CarrierNotifications {
         if (count <= 0) {
             return;
         }
-        String member = users.findById(memberId).map(UserEntity::getUsername).orElse("?");
+        String member = users.findById(memberId).map(UserEntity::publicDisplayName).orElse("?");
         send(companyId, "carrier-detached", "COMPANY_CARRIER_DETACHED", null,
                 NotificationCaps.truncateAtWord(member, 20), String.valueOf(count));
     }

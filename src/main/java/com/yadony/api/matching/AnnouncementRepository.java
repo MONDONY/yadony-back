@@ -307,10 +307,13 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     /**
      * Trajets à venir sans porteur dont le jour de départ tombe dans la fenêtre, pas encore au dernier stade de
      * rappel ({@code carrier_reminder_stage < 2}). Fenêtre grossière en dates : l'instant exact (fuseau du trajet)
-     * est tranché par {@code CarrierStates}. Le créateur société se vérifie à part.
+     * est tranché par {@code CarrierStates}. Créateur société seulement (même définition que {@code CompanyPolicy#isCompany}).
      */
     @Query("SELECT a FROM AnnouncementEntity a WHERE a.carrierId IS NULL AND a.departedAt IS NULL "
            + "AND a.carrierReminderStage < 2 AND a.departureDate BETWEEN :from AND :to "
+           + "AND a.travelerId IN (SELECT u.id FROM UserEntity u WHERE u.gpPro = true "
+           + "AND u.businessName IS NOT NULL AND TRIM(u.businessName) <> '' "
+           + "AND u.businessCountry IS NOT NULL AND TRIM(u.businessCountry) <> '') "
            + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.ACTIVE, "
            + "com.yadony.api.matching.AnnouncementStatus.FULL) ORDER BY a.departureDate ASC")
     List<AnnouncementEntity> findCompanyTripsWithoutCarrierDepartingBetween(@Param("from") java.time.LocalDate from,

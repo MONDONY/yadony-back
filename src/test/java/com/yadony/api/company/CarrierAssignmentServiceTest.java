@@ -425,4 +425,27 @@ class CarrierAssignmentServiceTest {
         org.assertj.core.api.Assertions.assertThat(service.detachFromUpcoming(company.getId(), carrier.getId()))
                 .isEqualTo(1);
     }
+
+    @Test
+    void multi_leg_removal_in_one_transaction_notifies_the_carrier_once() {
+        UUID group = UUID.randomUUID();
+        AnnouncementEntity leg2 = tripOf(company.getId(), LocalDate.of(2026, 12, 12));
+        trip.setTripGroupId(group);
+        leg2.setTripGroupId(group);
+        carriedBy(trip, carrier.getId());
+        carriedBy(leg2, carrier.getId());
+        when(announcements.findByTravelerIdAndCarrierId(company.getId(), carrier.getId()))
+                .thenReturn(List.of(trip, leg2));
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.detachFromUpcoming(company.getId(), carrier.getId());
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(0));
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        verify(events).publishEvent(new CarrierRemovedEvent(trip.getId(), company.getId(), carrier.getId(), false, true));
+        verify(events).publishEvent(new CarrierRemovedEvent(leg2.getId(), company.getId(), carrier.getId(), false, false));
+    }
 }

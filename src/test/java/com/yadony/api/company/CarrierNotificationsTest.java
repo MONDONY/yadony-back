@@ -60,6 +60,7 @@ class CarrierNotificationsTest {
         UserEntity member = new UserEntity();
         ReflectionTestUtils.setField(member, "id", carrierId);
         member.setUsername("moussa");
+        member.setFirstName("Prénom");
         when(users.findById(companyId)).thenReturn(Optional.of(company));
         when(users.findById(carrierId)).thenReturn(Optional.of(member));
         when(dispatcher.messagesFor(any())).thenReturn(new Messages(MessageSourceFactory.create(), AppLanguage.FR));
@@ -115,20 +116,79 @@ class CarrierNotificationsTest {
     }
 
     @Test
-    void first_assignment_without_previous_carrier_does_not_notify_senders() {
+    void first_assignment_after_bookings_notifies_each_committed_sender_once() {
+        UUID sender = UUID.randomUUID();
+        when(bids.findDistinctSenderIdsByAnnouncementIdAndStatusIn(eq(trip.getId()), any()))
+                .thenReturn(List.of(sender));
+
         listener.onAssigned(new CarrierAssignedEvent(trip.getId(), companyId, carrierId));
 
-        verify(bids, never()).findDistinctSenderIdsByAnnouncementIdAndStatusIn(any(), any());
+        verify(dispatcher, times(1)).notifyUser(eq(sender), any(), any(),
+                argThat((Map<String, String> d) -> type(d, "CARRIER_CHANGED")));
+    }
+
+    @Test
+    void first_assignment_without_committed_parcel_notifies_no_sender() {
+        when(bids.findDistinctSenderIdsByAnnouncementIdAndStatusIn(eq(trip.getId()), any())).thenReturn(List.of());
+
+        listener.onAssigned(new CarrierAssignedEvent(trip.getId(), companyId, carrierId));
+
+        verify(dispatcher, never()).notifyUser(any(), any(), any(),
+                argThat((Map<String, String> d) -> type(d, "CARRIER_CHANGED")));
+    }
+
+    @Test
+    void later_leg_removed_does_not_renotify_the_carrier_but_senders_still_hear() {
+        UUID sender = UUID.randomUUID();
+        when(bids.findDistinctSenderIdsByAnnouncementIdAndStatusIn(eq(trip.getId()), any()))
+                .thenReturn(List.of(sender));
+
+        listener.onRemoved(new CarrierRemovedEvent(trip.getId(), companyId, carrierId, false, false));
+
+        verify(dispatcher, never()).notifyUser(eq(carrierId), any(), any(), anyMap());
+        verify(dispatcher).notifyUser(eq(sender), any(), any(), anyMap());
+    }
+
+    @Test
+    void one_failing_sender_does_not_stop_the_next_ones() {
+        UUID s1 = UUID.randomUUID();
+        UUID s2 = UUID.randomUUID();
+        when(bids.findDistinctSenderIdsByAnnouncementIdAndStatusIn(eq(trip.getId()), any()))
+                .thenReturn(List.of(s1, s2));
+        org.mockito.Mockito.doThrow(new IllegalStateException("boom")).when(dispatcher)
+                .notifyUser(eq(s1), any(), any(), anyMap());
+
+        listener.onAssigned(new CarrierAssignedEvent(trip.getId(), companyId, carrierId));
+
+        verify(dispatcher).notifyUser(eq(s2), any(), any(), anyMap());
+    }
+
+    @Test
+    void member_name_falls_back_on_the_public_display_name() {
+        new CarrierNotifications(dispatcher, users, bids).companyDetached(companyId, carrierId, 2);
+
+        verify(dispatcher).notifyUser(eq(companyId), any(), contains("Prénom"), anyMap());
     }
 
     @Test
     void cancelled_trip_notifies_its_carrier() {
         ReflectionTestUtils.setField(trip, "carrierId", carrierId);
+        trip.setStatus(com.yadony.api.matching.AnnouncementStatus.CANCELLED);
 
         listener.onTripCancelled(new TripCancelledEvent(trip.getId(), companyId, List.of(), "x", List.of()));
 
         verify(dispatcher).notifyUser(eq(carrierId), any(), contains("Abidjan"),
                 argThat((Map<String, String> d) -> type(d, "CARRIER_TRIP_CANCELLED")));
+    }
+
+    @Test
+    void single_parcel_cancellation_on_a_live_trip_notifies_nobody() {
+        ReflectionTestUtils.setField(trip, "carrierId", carrierId);
+        trip.setStatus(com.yadony.api.matching.AnnouncementStatus.ACTIVE);
+
+        listener.onTripCancelled(new TripCancelledEvent(trip.getId(), companyId, List.of(), "x", List.of()));
+
+        verify(dispatcher, never()).notifyUser(any(), any(), any(), anyMap());
     }
 
     @Test

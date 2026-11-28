@@ -1984,6 +1984,13 @@ public class AnnouncementService {
         // date limite UTC (YADONY-FLUTTER-PROD-1R).
         validateHandoverDeadline(request.handoverDeadline(),
                 request.departureDate(), request.departureTime(), timezone);
+        // Départ déplacé : les rappels de porteur (société sans porteur) repartent pour la nouvelle échéance.
+        boolean departureMoved = !java.util.Objects.equals(announcement.getDepartureDate(), request.departureDate())
+                || !java.util.Objects.equals(announcement.getDepartureTime(), request.departureTime())
+                || !java.util.Objects.equals(announcement.getTimezone(), timezone);
+        if (departureMoved) {
+            announcement.setCarrierReminderStage((short) 0);
+        }
         announcement.setDepartureCity(request.departureCity());
         announcement.setTimezone(timezone);
         announcement.setArrivalCity(request.arrivalCity());

@@ -1978,6 +1978,27 @@ class AnnouncementServiceTest {
             assertThat(a.getAvailableKg()).isEqualByComparingTo("1200");
             assertThat(a.getTotalKg()).isEqualByComparingTo("1200");
         }
+
+        @Test
+        @DisplayName("modification de la date de départ → les rappels de porteur repartent ; sans changement de date, non")
+        void update_departureMoved_restartsCarrierReminders() {
+            UserEntity traveler = buildTraveler();
+            AnnouncementEntity a = buildAnnouncement(traveler);
+            a.setTransportMode(TransportMode.CAR);
+            a.setCarrierReminderStage((short) 2);
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(a));
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(traveler));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(bidRepository.countVisibleByAnnouncementId(any())).thenReturn(0L);
+
+            a.setDepartureDate(java.time.LocalDate.of(2000, 1, 1));
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID, tripRequest(TransportMode.CAR, "100"));
+            assertThat(a.getCarrierReminderStage()).isZero();
+
+            a.setCarrierReminderStage((short) 2);
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID, tripRequest(TransportMode.CAR, "100"));
+            assertThat(a.getCarrierReminderStage()).isEqualTo((short) 2);
+        }
     }
 
     // ─── Taille max et poids max par colis, défaut de capacité (V381, ParcelFitRules) ───
