@@ -86,8 +86,11 @@ public class GpProApplicationService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-kyc-required", "problem.gp-pro-kyc-required");
         }
         List<UUID> ids = r.documentIds() == null ? List.of() : List.copyOf(new LinkedHashSet<>(r.documentIds()));
+        // Un document déjà rattaché à un justificatif de société ne peut pas servir à une demande.
         List<GpProDocumentEntity> docs = ids.isEmpty() ? List.of()
-                : documentRepository.findByIdInAndOwnerIdAndApplicationIdIsNull(ids, user.getId());
+                : documentRepository.findByIdInAndOwnerIdAndApplicationIdIsNull(ids, user.getId()).stream()
+                        .filter(d -> d.getCompanyProofId() == null)
+                        .toList();
         if (docs.size() != ids.size()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-document-invalid", "problem.gp-pro-document-invalid");
         }
@@ -128,7 +131,7 @@ public class GpProApplicationService {
         List<UUID> ids = List.copyOf(new LinkedHashSet<>(r.documentIds()));
         List<GpProDocumentEntity> docs = documentRepository
                 .findByIdInAndOwnerIdAndApplicationIdIsNull(ids, user.getId()).stream()
-                .filter(d -> d.getPurgedAt() == null)
+                .filter(d -> d.getPurgedAt() == null && d.getCompanyProofId() == null)
                 .toList();
         if (docs.size() != ids.size()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-document-invalid", "problem.gp-pro-document-invalid");
@@ -154,14 +157,16 @@ public class GpProApplicationService {
 
     /**
      * Supprime un justificatif non rattaché ou rattaché à la demande encore ouverte. Tout autre cas
-     * (inconnu, d'un autre utilisateur, déjà purgé, demande décidée) rend le même 404.
+     * (inconnu, d'un autre utilisateur, déjà purgé, demande décidée, document d'un justificatif de société)
+     * rend le même 404.
      */
     @Transactional
     public void removeDocument(String firebaseUid, UUID documentId) {
         UserEntity user = findUser(firebaseUid);
         userRepository.findByIdForUpdate(user.getId());
         GpProDocumentEntity doc = documentRepository.findById(documentId)
-                .filter(d -> user.getId().equals(d.getOwnerId()) && d.getPurgedAt() == null)
+                .filter(d -> user.getId().equals(d.getOwnerId()) && d.getPurgedAt() == null
+                        && d.getCompanyProofId() == null)
                 .orElseThrow(GpProApplicationService::documentNotFound);
         UUID applicationId = doc.getApplicationId();
         if (applicationId != null) {

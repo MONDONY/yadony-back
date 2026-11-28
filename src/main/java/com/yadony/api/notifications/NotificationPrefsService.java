@@ -161,6 +161,9 @@ public class NotificationPrefsService {
             // DAC7 (lot 3b) : demande et rappels du numéro fiscal, réglables par « Rappels et conseils » (règle du
             // propriétaire : préférences respectées). L'entrée de la boîte Annonces reste dans tous les cas.
             Map.entry("TAX_INFO_REQUEST",             "pushRemindersTips"),
+            // Rappel du justificatif de société (hebdomadaire, après une livraison en espèces, ou par l'admin) :
+            // un rappel, pas une décision ; même interrupteur que la demande du numéro fiscal.
+            Map.entry("COMPANY_PROOF_REMINDER",       "pushRemindersTips"),
             Map.entry("CALL_MISSED",                  "pushMissedCalls"),
             Map.entry("automation_capacity_free",     "pushTravelerAutomations"),
             Map.entry("automation_loyal_sender",      "pushTravelerAutomations"),
@@ -220,6 +223,8 @@ public class NotificationPrefsService {
             "REFERRAL_WELCOME",
             // Décision de l'admin sur le badge GP Pro
             "GP_PRO_APPROVED", "GP_PRO_REJECTED", "GP_PRO_REVOKED",
+            // Décision de l'admin sur le justificatif de société : elle débloque ou laisse bloqués les versements
+            "COMPANY_PROOF_ACCEPTED", "COMPANY_PROOF_REFUSED",
             // Récapitulatif annuel DAC7 : information légale (art. 1649 ter D, III du CGI), envoyé une fois par an
             // et seulement sur décision de l'équipe
             "TAX_STATEMENT",

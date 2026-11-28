@@ -35,7 +35,13 @@ public record AdminGpProApplicationDetail(
         List<Doc> documents,
         /** Numéro d'entreprise et pays de la demande (formulaire unifié) ; nuls pour une ancienne demande. */
         String businessRegistrationNumber,
-        String businessCountry
+        String businessCountry,
+        /**
+         * Point d'attention « sans numéro » : demande de société (raison sociale et pays) sans numéro d'entreprise.
+         * Une fausse raison sociale contournerait le plafond des particuliers ; le justificatif reste exigé avant le
+         * premier versement.
+         */
+        boolean companyWithoutNumber
 ) {
     /** Sans données d'entreprise. */
     public AdminGpProApplicationDetail(
@@ -46,7 +52,7 @@ public record AdminGpProApplicationDetail(
             long openReports, LocalDateTime memberSince, List<Doc> documents) {
         this(applicationId, userId, displayName, status, source, travelFrequency, commercialName, createdAt,
                 kycStatus, publishedTrips, tripsLast56Days, completedDeliveries, averageRating, lastFiveRatings,
-                openDisputes, openReports, memberSince, documents, null, null);
+                openDisputes, openReports, memberSince, documents, null, null, false);
     }
 
     public record Doc(UUID id, GpProDocumentType type, String url) {

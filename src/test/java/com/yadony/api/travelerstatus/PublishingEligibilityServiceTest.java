@@ -69,7 +69,7 @@ class PublishingEligibilityServiceTest {
     }
 
     private WeeklyTripCapService weeklyCap(boolean enabled) {
-        return new WeeklyTripCapService(announcements, users, new com.yadony.api.company.CompanyPolicy(users),
+        return new WeeklyTripCapService(announcements, users, new com.yadony.api.company.CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class)),
                 new WeeklyCapProperties(enabled, 3, LocalDate.of(2000, 1, 1)), CLOCK);
     }
 
@@ -147,7 +147,7 @@ class PublishingEligibilityServiceTest {
         // Samedi 28 novembre 2026 : semaine du 23 au 29, remise à zéro le lundi 30.
         Clock saturday = Clock.fixed(Instant.parse("2026-11-28T10:00:00Z"), ZoneId.of("UTC"));
         service = new PublishingEligibilityService(announcements, applications, users,
-                new WeeklyTripCapService(announcements, users, new com.yadony.api.company.CompanyPolicy(users),
+                new WeeklyTripCapService(announcements, users, new com.yadony.api.company.CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class)),
                         new WeeklyCapProperties(true, 3, LocalDate.of(2000, 1, 1)), saturday), saturday);
         when(announcements.countCreatedOrCarriedByDepartureDate(userId, LocalDate.of(2026, 11, 23),
                 LocalDate.of(2026, 11, 29))).thenReturn(3L);

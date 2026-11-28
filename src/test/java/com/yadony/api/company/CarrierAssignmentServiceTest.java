@@ -68,7 +68,7 @@ class CarrierAssignmentServiceTest {
     private final CarrierNotifications carrierNotifications = mock(CarrierNotifications.class);
     private final AuditService audit = mock(AuditService.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-    private final CompanyPolicy policy = new CompanyPolicy(users);
+    private final CompanyPolicy policy = new CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class));
 
     private CarrierAssignmentService service;
     private WeeklyTripCapService weeklyCap;

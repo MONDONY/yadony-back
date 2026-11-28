@@ -78,6 +78,18 @@ public class GpProDocumentService {
         return true;
     }
 
+    /** Purge tous les documents non purgés d'un justificatif de société ; rend le nombre purgés. */
+    @Transactional
+    public int purgeAllOfCompanyProof(UUID companyProofId) {
+        int purged = 0;
+        for (GpProDocumentEntity doc : documentRepository.findByCompanyProofIdAndPurgedAtIsNull(companyProofId)) {
+            if (purge(doc)) {
+                purged++;
+            }
+        }
+        return purged;
+    }
+
     /** Purge tous les justificatifs non purgés d'une demande ; rend le nombre purgés. */
     @Transactional
     public int purgeAll(UUID applicationId) {

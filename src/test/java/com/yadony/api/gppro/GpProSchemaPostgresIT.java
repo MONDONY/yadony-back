@@ -40,6 +40,8 @@ class GpProSchemaPostgresIT {
     @Autowired GpProApplicationRepository applicationRepository;
     @Autowired GpProDocumentRepository documentRepository;
     @Autowired GpProReviewFlagRepository flagRepository;
+    @Autowired CompanyProofRepository proofRepository;
+    @Autowired CompanyProofReminderRepository reminderRepository;
     @Autowired JdbcTemplate jdbcTemplate;
 
     @BeforeAll
@@ -192,6 +194,89 @@ class GpProSchemaPostgresIT {
         UserEntity noCountry = persistUser(false);
         noCountry.becomeProfessional("Acme", null, null, "v1");
         assertThatThrownBy(() -> userRepository.saveAndFlush(noCountry))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("V407 : justificatifs de société, rappels, documents rattachés et nouveau motif de gel")
+    void companyProofSchema() {
+        UserEntity company = persistUser(false);
+        company.setGpPro(true);
+        company.becomeProfessional("Acme Express", null, "SN", "v1");
+        company = userRepository.saveAndFlush(company);
+        UUID companyId = company.getId();
+
+        CompanyProofEntity proof = proofRepository.saveAndFlush(new CompanyProofEntity(companyId, "SN-DKR-2024-B-1"));
+        // Le numéro est chiffré au repos, relu en clair par l'entité.
+        String stored = jdbcTemplate.queryForObject(
+                "SELECT business_registration_number FROM company_proofs WHERE id = ?", String.class, proof.getId());
+        assertThat(stored).isNotEqualTo("SN-DKR-2024-B-1");
+        assertThat(proofRepository.findById(proof.getId()).orElseThrow().getBusinessRegistrationNumber())
+                .isEqualTo("SN-DKR-2024-B-1");
+        // Une seule demande en attente par société.
+        assertThatThrownBy(() -> proofRepository.saveAndFlush(new CompanyProofEntity(companyId, null)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("V407 : decide() ne touche qu'un justificatif en attente, les documents décidés sont purgeables")
+    void companyProofDecisionAndDocuments() {
+        UserEntity owner = persistUser(false);
+        CompanyProofEntity proof = proofRepository.saveAndFlush(new CompanyProofEntity(owner.getId(), null));
+        GpProDocumentEntity doc = document(owner.getId(), null);
+        doc.setDocType(GpProDocumentType.COMPANY_PROOF);
+        doc.setCompanyProofId(proof.getId());
+        documentRepository.saveAndFlush(doc);
+        jdbcTemplate.update("UPDATE gp_pro_documents SET created_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusHours(30)), doc.getId());
+
+        assertThat(documentRepository.findOrphansCreatedBefore(java.time.LocalDateTime.now().minusHours(24)))
+                .extracting(GpProDocumentEntity::getId).doesNotContain(doc.getId());
+        assertThat(documentRepository.findUnpurgedOfDecidedCompanyProofs()).isEmpty();
+
+        UUID admin = UUID.randomUUID();
+        assertThat(proofRepository.decide(proof.getId(), CompanyProofStatus.ACCEPTED, admin, null,
+                java.time.LocalDateTime.now())).isEqualTo(1);
+        assertThat(proofRepository.decide(proof.getId(), CompanyProofStatus.REFUSED, admin, "x",
+                java.time.LocalDateTime.now())).isZero();
+        assertThat(documentRepository.findUnpurgedOfDecidedCompanyProofs())
+                .extracting(GpProDocumentEntity::getId).containsExactly(doc.getId());
+        assertThat(proofRepository.existsByUserIdAndStatus(owner.getId(), CompanyProofStatus.ACCEPTED)).isTrue();
+
+        // Un document appartient à une demande GP Pro OU à un justificatif, jamais aux deux.
+        GpProApplicationEntity app = applicationRepository.saveAndFlush(
+                application(owner.getId(), GpProApplicationStatus.PENDING));
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE gp_pro_documents SET application_id = ? WHERE id = ?", app.getId(), doc.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("V407 : payout_holds accepte COMPANY_PROOF_MISSING et refuse un motif inconnu")
+    void payoutHoldAcceptsCompanyProofMissing() {
+        UserEntity owner = persistUser(false);
+        jdbcTemplate.update("INSERT INTO payout_holds (user_id, reason, held_since) VALUES (?, ?, NOW())",
+                owner.getId(), "COMPANY_PROOF_MISSING");
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO payout_holds (user_id, reason, held_since) VALUES (?, ?, NOW())",
+                owner.getId(), "SOMETHING_ELSE")).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("V407 : un seul marqueur de rappel par société, requête des sociétés à relancer valide")
+    void reminderMarkerIsUniquePerCompany() {
+        UserEntity owner = persistUser(false);
+        owner.setGpPro(true);
+        owner.becomeProfessional("Acme Express", null, "SN", "v1");
+        UUID ownerId = userRepository.saveAndFlush(owner).getId();
+        assertThat(reminderRepository.findCompanyIdsDueForReminder(java.time.LocalDateTime.now())).contains(ownerId);
+
+        CompanyProofReminderEntity marker = new CompanyProofReminderEntity(ownerId);
+        marker.setLastReminderAt(java.time.LocalDateTime.now());
+        reminderRepository.saveAndFlush(marker);
+        assertThat(reminderRepository.findCompanyIdsDueForReminder(java.time.LocalDateTime.now().minusDays(6)))
+                .doesNotContain(ownerId);
+        assertThatThrownBy(() -> reminderRepository.saveAndFlush(new CompanyProofReminderEntity(ownerId)))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 

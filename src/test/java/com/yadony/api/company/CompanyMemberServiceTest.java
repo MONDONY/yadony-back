@@ -44,7 +44,7 @@ class CompanyMemberServiceTest {
 
     private final CompanyMemberRepository repository = mock(CompanyMemberRepository.class);
     private final UserRepository users = mock(UserRepository.class);
-    private final CompanyPolicy policy = new CompanyPolicy(users);
+    private final CompanyPolicy policy = new CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class));
     private final NotificationDispatcher notifications = mock(NotificationDispatcher.class);
     private final AuditService audit = mock(AuditService.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);

@@ -36,7 +36,7 @@ class CarrierDeadlineSchedulerTest {
     private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final CarrierNotifications notifications = mock(CarrierNotifications.class);
-    private final CompanyPolicy policy = new CompanyPolicy(users);
+    private final CompanyPolicy policy = new CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class));
 
     private CarrierDeadlineScheduler scheduler;
     private UserEntity company;

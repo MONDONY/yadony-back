@@ -28,6 +28,8 @@ public enum NotificationCategory {
             "ADMIN_BROADCAST", "SYSTEM", "ADMIN_WARNING", "MESSAGING_MUTED",
             "ACCOUNT_DELETION_CANCELLED", "REPORT_RESOLVED",
             "GP_PRO_APPROVED", "GP_PRO_REJECTED", "GP_PRO_REVOKED", "TRAVELER_STATUS_CONFIRMATION",
+            // Justificatif de société : décision et rappels, rangés avec les décisions GP Pro.
+            "COMPANY_PROOF_ACCEPTED", "COMPANY_PROOF_REFUSED", "COMPANY_PROOF_REMINDER",
             // DAC7 (lot 3b) : demande du numéro fiscal et récapitulatif annuel, gardés en entier (fullBody).
             "TAX_INFO_REQUEST", "TAX_STATEMENT");
 

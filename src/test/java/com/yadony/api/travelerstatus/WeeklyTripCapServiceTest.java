@@ -45,7 +45,7 @@ class WeeklyTripCapServiceTest {
 
     private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
     private final UserRepository users = mock(UserRepository.class);
-    private final CompanyPolicy policy = new CompanyPolicy(users);
+    private final CompanyPolicy policy = new CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class));
 
     private UserEntity traveler;
 

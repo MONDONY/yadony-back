@@ -13,6 +13,12 @@ public interface GpProDocumentRepository extends JpaRepository<GpProDocumentEnti
 
     List<GpProDocumentEntity> findByApplicationIdAndPurgedAtIsNull(UUID applicationId);
 
+    List<GpProDocumentEntity> findByCompanyProofIdAndPurgedAtIsNull(UUID companyProofId);
+
+    /** Documents téléversés par {@code ownerId}, rattachés à rien et non purgés : ceux qu'un justificatif peut prendre. */
+    List<GpProDocumentEntity> findByIdInAndOwnerIdAndApplicationIdIsNullAndCompanyProofIdIsNullAndPurgedAtIsNull(
+            Collection<UUID> ids, UUID ownerId);
+
     /** Justificatifs non purgés par demande : lignes {@code [applicationId, count]}. */
     @Query("SELECT d.applicationId, COUNT(d) FROM GpProDocumentEntity d "
             + "WHERE d.applicationId IN :ids AND d.purgedAt IS NULL GROUP BY d.applicationId")
@@ -31,10 +37,10 @@ public interface GpProDocumentRepository extends JpaRepository<GpProDocumentEnti
 
     List<GpProDocumentEntity> findByIdInAndOwnerIdAndApplicationIdIsNull(Collection<UUID> ids, UUID ownerId);
 
-    /** Documents jamais rattachés à une demande et non purgés, créés avant {@code cutoff}. */
+    /** Documents jamais rattachés (ni à une demande ni à un justificatif de société), non purgés, créés avant {@code cutoff}. */
     @Query("""
         SELECT d FROM GpProDocumentEntity d
-        WHERE d.applicationId IS NULL AND d.purgedAt IS NULL AND d.createdAt < :cutoff
+        WHERE d.applicationId IS NULL AND d.companyProofId IS NULL AND d.purgedAt IS NULL AND d.createdAt < :cutoff
     """)
     List<GpProDocumentEntity> findOrphansCreatedBefore(@Param("cutoff") LocalDateTime cutoff);
 
@@ -48,4 +54,14 @@ public interface GpProDocumentRepository extends JpaRepository<GpProDocumentEnti
                                      com.yadony.api.gppro.GpProApplicationStatus.PENDING))
     """)
     List<GpProDocumentEntity> findUnpurgedOfDecidedApplications();
+
+    /** Documents non purgés d'un justificatif de société décidé (accepté ou refusé). */
+    @Query("""
+        SELECT d FROM GpProDocumentEntity d
+        WHERE d.purgedAt IS NULL
+          AND d.companyProofId IN (
+              SELECT p.id FROM CompanyProofEntity p
+              WHERE p.status <> com.yadony.api.gppro.CompanyProofStatus.PENDING)
+    """)
+    List<GpProDocumentEntity> findUnpurgedOfDecidedCompanyProofs();
 }

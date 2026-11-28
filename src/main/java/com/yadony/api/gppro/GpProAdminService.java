@@ -6,10 +6,12 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.company.CompanyPolicy;
 import com.yadony.api.disputes.DisputeRepository;
 import com.yadony.api.gppro.dto.AdminGpProApplicationDetail;
 import com.yadony.api.gppro.dto.AdminGpProApplicationRow;
 import com.yadony.api.gppro.dto.AdminGpProReviewRow;
+import com.yadony.api.gppro.events.CompanyStatusGrantedEvent;
 import com.yadony.api.gppro.events.GpProDecisionEvent;
 import com.yadony.api.gppro.events.GpProStatusChangedEvent;
 import com.yadony.api.matching.AnnouncementRepository;
@@ -74,6 +76,7 @@ public class GpProAdminService {
     private final StorageService storage;
     private final AuditService audit;
     private final ApplicationEventPublisher events;
+    private final CompanyPolicy companyPolicy;
 
     public GpProAdminService(GpProApplicationRepository applications, GpProDocumentRepository documents,
                              GpProDocumentService documentService, GpProReviewFlagRepository flags,
@@ -81,7 +84,7 @@ public class GpProAdminService {
                              BidRepository bids,
                              RatingRepository ratings, DisputeRepository disputes,
                              ReportRepository reports, StorageService storage, AuditService audit,
-                             ApplicationEventPublisher events) {
+                             ApplicationEventPublisher events, CompanyPolicy companyPolicy) {
         this.applications = applications;
         this.documents = documents;
         this.documentService = documentService;
@@ -95,6 +98,7 @@ public class GpProAdminService {
         this.storage = storage;
         this.audit = audit;
         this.events = events;
+        this.companyPolicy = companyPolicy;
     }
 
     @Transactional(readOnly = true)
@@ -143,7 +147,8 @@ public class GpProAdminService {
                 user == null ? null : user.getCreatedAt(),
                 docs,
                 app.getBusinessRegistrationNumber(),
-                app.getBusinessCountry());
+                app.getBusinessCountry(),
+                app.hasCompanyIdentity() && blank(app.getBusinessRegistrationNumber()));
     }
 
     @Transactional(readOnly = true)
@@ -207,6 +212,7 @@ public class GpProAdminService {
         if (professional) {
             events.publishEvent(new TravelerStatusChangedEvent(userId, TravelerStatus.PROFESSIONAL));
         }
+        publishIfCompanyWithoutProof(user, professional);
     }
 
     @Transactional
@@ -259,6 +265,7 @@ public class GpProAdminService {
         if (professional) {
             events.publishEvent(new TravelerStatusChangedEvent(userId, TravelerStatus.PROFESSIONAL));
         }
+        publishIfCompanyWithoutProof(user, professional);
     }
 
     @Transactional
@@ -284,6 +291,20 @@ public class GpProAdminService {
         if (statusChanged) {
             events.publishEvent(new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL));
         }
+    }
+
+    /**
+     * Le voyageur devient une société sans justificatif (validé sans numéro d'entreprise ni justificatif déjà
+     * accepté) : ses versements sont gelés jusqu'à l'acceptation d'un justificatif, dans cette transaction.
+     */
+    private void publishIfCompanyWithoutProof(UserEntity user, boolean professional) {
+        if (professional && companyPolicy.isCompany(user) && !companyPolicy.hasProof(user)) {
+            events.publishEvent(new CompanyStatusGrantedEvent(user.getId()));
+        }
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
     }
 
     /** Raison sociale et pays d'une demande de société, avec le numéro d'entreprise s'il a été donné (facultatif). */
