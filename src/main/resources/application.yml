@@ -180,6 +180,9 @@ yadony:
   company:
     carrier-deadline-hours: ${YADONY_COMPANY_CARRIER_DEADLINE_HOURS:48}
     proof-reminder-days: ${YADONY_COMPANY_PROOF_REMINDER_DAYS:7}
+    # Équipe : délai avant de réinviter un voyageur qui a refusé, quitté ou été retiré ; plafond d'invitations en attente.
+    invitation-cooldown-days: ${YADONY_COMPANY_INVITATION_COOLDOWN_DAYS:7}
+    max-pending-invitations: ${YADONY_COMPANY_MAX_PENDING_INVITATIONS:50}
   # Numéro déclaré sans SMS : clé de l'empreinte HMAC stockée en base (jamais le numéro). Vide au
   # défaut : fonction désactivée (le démarrage n'échoue pas) ; dev/test posent une valeur factice.
   declared-phone:

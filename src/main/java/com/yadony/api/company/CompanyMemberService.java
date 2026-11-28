@@ -2,9 +2,9 @@ package com.yadony.api.company;
 
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
-import com.yadony.api.auth.UserStatus;
-import com.yadony.api.auth.UsernamePolicy;
+import com.yadony.api.addressbook.invitation.UsernameLookupService;
 import com.yadony.api.common.AuditService;
+import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.company.dto.CompanyMemberResponse;
@@ -13,6 +13,7 @@ import com.yadony.api.company.events.CompanyMemberRemovedEvent;
 import com.yadony.api.notifications.NotificationCaps;
 import com.yadony.api.notifications.NotificationDispatcher;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -34,24 +34,34 @@ public class CompanyMemberService {
 
     static final Set<CompanyMemberStatus> LIVE = Set.of(CompanyMemberStatus.INVITED, CompanyMemberStatus.ACCEPTED);
 
+    static final Set<CompanyMemberStatus> ENDED =
+            Set.of(CompanyMemberStatus.REFUSED, CompanyMemberStatus.LEFT, CompanyMemberStatus.REMOVED);
+
     private final CompanyMemberRepository repository;
     private final UserRepository users;
     private final CompanyPolicy policy;
+    private final UsernameLookupService lookup;
     private final NotificationDispatcher notifications;
     private final AuditService audit;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final CompanyProperties properties;
+    private final BlockVisibility blocks;
 
     public CompanyMemberService(CompanyMemberRepository repository, UserRepository users, CompanyPolicy policy,
-                                NotificationDispatcher notifications, AuditService audit,
-                                ApplicationEventPublisher events, Clock clock) {
+                                UsernameLookupService lookup, NotificationDispatcher notifications, AuditService audit,
+                                ApplicationEventPublisher events, Clock clock,
+                                CompanyProperties properties, BlockVisibility blocks) {
         this.repository = repository;
         this.users = users;
         this.policy = policy;
+        this.lookup = lookup;
         this.notifications = notifications;
         this.audit = audit;
         this.events = events;
         this.clock = clock;
+        this.properties = properties;
+        this.blocks = blocks;
     }
 
     @Transactional
@@ -61,7 +71,10 @@ public class CompanyMemberService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "company-required",
                     "problem.company-required");
         }
-        UserEntity member = resolve(username).orElseThrow(CompanyMemberService::unknownUser);
+        // Même protection que les autres recherches par identifiant : plafond horaire, format, blocages
+        // (inconnu, bloqué et mal formé donnent la même réponse 404).
+        lookup.beginLookup(companyId, username);
+        UserEntity member = lookup.resolveVisible(company, username).orElseThrow(UsernameLookupService::notFound);
         if (member.getId().equals(companyId)) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "company-member-self",
                     "problem.company-member-self");
@@ -70,8 +83,21 @@ public class CompanyMemberService {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-member-exists",
                     "problem.company-member-exists");
         }
-        CompanyMemberEntity link = repository.save(
-                new CompanyMemberEntity(companyId, member.getId(), OffsetDateTime.now(clock)));
+        requireNoCooldown(companyId, member.getId());
+        if (repository.countByCompanyIdAndStatus(companyId, CompanyMemberStatus.INVITED)
+                >= properties.maxPendingInvitations()) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "company-invitation-limit",
+                    "problem.company-invitation-limit", properties.maxPendingInvitations());
+        }
+        CompanyMemberEntity link;
+        try {
+            link = repository.saveAndFlush(
+                    new CompanyMemberEntity(companyId, member.getId(), OffsetDateTime.now(clock)));
+        } catch (DataIntegrityViolationException race) {
+            // Deux invitations simultanées : l'index unique partiel a tranché.
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-member-exists",
+                    "problem.company-member-exists");
+        }
         audit.log("COMPANY_MEMBER", link.getId(), "COMPANY_MEMBER_INVITED", companyId,
                 Map.of("memberId", member.getId().toString()));
         Messages m = notifications.messagesFor(member.getId());
@@ -84,6 +110,9 @@ public class CompanyMemberService {
     @Transactional
     public void respond(UUID memberId, UUID linkId, boolean accept) {
         CompanyMemberEntity link = ownedByMember(memberId, linkId);
+        if (blockedEitherWay(memberId, link.getCompanyId())) {
+            throw notFound();
+        }
         requireStatus(link, CompanyMemberStatus.INVITED);
         link.moveTo(accept ? CompanyMemberStatus.ACCEPTED : CompanyMemberStatus.REFUSED, OffsetDateTime.now(clock));
         repository.save(link);
@@ -120,6 +149,7 @@ public class CompanyMemberService {
     @Transactional(readOnly = true)
     public List<CompanyMemberResponse> listForCompany(UUID companyId) {
         return repository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId, LIVE).stream()
+                .filter(l -> !blockedEitherWay(companyId, l.getMemberId()))
                 .map(l -> toMemberResponse(l, users.findById(l.getMemberId()).orElse(null)))
                 .toList();
     }
@@ -127,6 +157,7 @@ public class CompanyMemberService {
     @Transactional(readOnly = true)
     public List<InvitationResponse> invitationsFor(UUID memberId) {
         return repository.findByMemberIdAndStatusOrderByInvitedAtDesc(memberId, CompanyMemberStatus.INVITED).stream()
+                .filter(l -> !blockedEitherWay(memberId, l.getCompanyId()))
                 .map(l -> new InvitationResponse(l.getId(), l.getCompanyId(),
                         users.findById(l.getCompanyId()).map(CompanyMemberService::companyName).orElse(null),
                         l.getStatus().name(), l.getInvitedAt()))
@@ -153,6 +184,22 @@ public class CompanyMemberService {
         return link;
     }
 
+    private boolean blockedEitherWay(UUID a, UUID b) {
+        return blocks.isHidden(a, b) || blocks.isHidden(b, a);
+    }
+
+    /** Après un refus, un départ ou un retrait, la même société attend avant de réinviter le même voyageur. */
+    private void requireNoCooldown(UUID companyId, UUID memberId) {
+        repository.findFirstByCompanyIdAndMemberIdAndStatusInOrderByRespondedAtDesc(companyId, memberId, ENDED)
+                .map(CompanyMemberEntity::getRespondedAt)
+                .filter(at -> at != null
+                        && at.plusDays(properties.invitationCooldownDays()).isAfter(OffsetDateTime.now(clock)))
+                .ifPresent(at -> {
+                    throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-invitation-cooldown",
+                            "problem.company-invitation-cooldown", properties.invitationCooldownDays());
+                });
+    }
+
     private static void requireStatus(CompanyMemberEntity link, CompanyMemberStatus expected) {
         if (link.getStatus() != expected) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-member-state",
@@ -160,18 +207,9 @@ public class CompanyMemberService {
         }
     }
 
-    private java.util.Optional<UserEntity> resolve(String raw) {
-        String normalized = UsernamePolicy.normalize(raw);
-        if (!UsernamePolicy.isWellFormed(normalized)) {
-            return java.util.Optional.empty();
-        }
-        return users.findByUsernameIgnoreCase(normalized.toLowerCase(Locale.ROOT))
-                .filter(u -> u.getStatus() != UserStatus.SUSPENDED && u.getStatus() != UserStatus.BANNED);
-    }
-
     private CompanyMemberResponse toMemberResponse(CompanyMemberEntity l, UserEntity member) {
         return new CompanyMemberResponse(l.getId(), l.getMemberId(),
-                member == null ? null : member.getUsername(), member == null ? null : member.getFirstName(),
+                member == null ? null : member.getUsername(), member == null || l.getStatus() != CompanyMemberStatus.ACCEPTED ? null : member.getFirstName(),
                 l.getStatus().name(), l.getInvitedAt(), l.getRespondedAt());
     }
 
@@ -179,11 +217,6 @@ public class CompanyMemberService {
         String name = company.getBusinessName();
         String shown = name == null || name.isBlank() ? company.getUsername() : name;
         return NotificationCaps.truncateAtWord(shown, 20);
-    }
-
-    /** Même réponse que les autres recherches par identifiant : rien ne trahit l'existence d'un compte. */
-    private static YadonyBusinessException unknownUser() {
-        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found");
     }
 
     private static YadonyBusinessException notFound() {
