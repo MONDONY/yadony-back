@@ -6,7 +6,6 @@ import com.yadony.api.common.AuditLogRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.MessagesResolver;
-import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
@@ -96,10 +95,10 @@ public class PickupCodeRequestService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found", "problem.user-not-found"));
         BidEntity bid = bidRepository.findByIdForUpdate(bidId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found.transaction-introuvable"));
-        UUID travelerId = announcementRepository.findById(bid.getAnnouncementId())
-                .map(AnnouncementEntity::getTravelerId)
-                .orElse(null);
-        if (travelerId == null || !travelerId.equals(caller.getId())) {
+        boolean canHandOver = announcementRepository.findById(bid.getAnnouncementId())
+                .map(a -> TrackingActors.canScan(a, caller))
+                .orElse(false);
+        if (!canHandOver) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.seul-le-voyageur-du-colis-peut-demander-un");
         }
         var m = messagesResolver.forRequest();

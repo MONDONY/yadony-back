@@ -2600,4 +2600,148 @@ class TrackingServiceTest {
                 .isInstanceOfSatisfying(YadonyBusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo("bid-not-accepted"));
     }
+
+    // ── Porteur d'un trajet de société ────────────────────────────────────────
+
+    private final UUID carrierId = UUID.randomUUID();
+
+    private AnnouncementEntity stubCarrierScan(UUID carrier, UUID scannerId, String uid,
+                                               com.yadony.api.auth.KycStatus kyc) {
+        BidEntity bid = buildBid(BidStatus.HANDED_OVER, "qt");
+        AnnouncementEntity ann = buildAnnouncement();
+        ReflectionTestUtils.setField(ann, "carrierId", carrier);
+        UserEntity scanner = buildUser(scannerId, uid);
+        scanner.setKycStatus(kyc);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid(uid)).thenReturn(Optional.of(scanner));
+        lenient().when(trackingEventRepository.save(any())).thenAnswer(inv -> {
+            TrackingEventEntity e = inv.getArgument(0);
+            setId(e, UUID.randomUUID());
+            return e;
+        });
+        return ann;
+    }
+
+    private QrScanRequest transitScan() {
+        return new QrScanRequest(bidId, TrackingEventType.TRANSIT, null, null, null, null, null);
+    }
+
+    @Test
+    void creator_can_scan_when_no_carrier() {
+        stubCarrierScan(null, travelerId, "uid-traveler", com.yadony.api.auth.KycStatus.NOT_STARTED);
+
+        assertThat(service.processScan(transitScan(), "uid-traveler").eventType()).isEqualTo("TRANSIT");
+        verify(auditService, never()).log(eq("BID"), any(), eq("TRACKING_SCAN_BY_CARRIER"), any(), any());
+    }
+
+    @Test
+    void carrier_can_scan_pickup_and_delivery() {
+        stubCarrierScan(carrierId, carrierId, "uid-carrier", com.yadony.api.auth.KycStatus.VERIFIED);
+
+        assertThat(service.processScan(transitScan(), "uid-carrier").eventType()).isEqualTo("TRANSIT");
+    }
+
+    @Test
+    void carrier_can_confirm_delivery() {
+        BidEntity bid = buildBid(BidStatus.IN_TRANSIT, "qt");
+        bid.setConfirmationCode("123456");
+        AnnouncementEntity ann = buildDepartedAnnouncement();
+        ReflectionTestUtils.setField(ann, "carrierId", carrierId);
+        UserEntity carrier = buildUser(carrierId, "uid-carrier");
+        carrier.setKycStatus(com.yadony.api.auth.KycStatus.VERIFIED);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(carrier));
+        lenient().when(trackingEventRepository.save(any())).thenAnswer(inv -> {
+            TrackingEventEntity e = inv.getArgument(0);
+            setId(e, UUID.randomUUID());
+            return e;
+        });
+
+        TrackingEventResponse r = service.confirmDelivery(bidId,
+                new ConfirmDeliveryRequest("123456", null, null, null, null, null), "uid-carrier");
+
+        assertThat(r.eventType()).isEqualTo("ARRIVEE");
+        verify(auditService).log(eq("BID"), eq(bidId), eq("TRACKING_SCAN_BY_CARRIER"), eq(carrierId), any());
+    }
+
+    @Test
+    void creator_can_still_scan_when_carrier_assigned() {
+        stubCarrierScan(carrierId, travelerId, "uid-traveler", com.yadony.api.auth.KycStatus.NOT_STARTED);
+
+        assertThat(service.processScan(transitScan(), "uid-traveler").eventType()).isEqualTo("TRANSIT");
+        verify(auditService, never()).log(eq("BID"), any(), eq("TRACKING_SCAN_BY_CARRIER"), any(), any());
+    }
+
+    @Test
+    void stranger_cannot_scan_403() {
+        stubCarrierScan(carrierId, UUID.randomUUID(), "uid-other", com.yadony.api.auth.KycStatus.VERIFIED);
+
+        assertYadonyError(() -> service.processScan(transitScan(), "uid-other"), "forbidden");
+    }
+
+    @Test
+    void carrier_with_revoked_kyc_gets_403_carrier_kyc_required() {
+        stubCarrierScan(carrierId, carrierId, "uid-carrier", com.yadony.api.auth.KycStatus.REJECTED);
+
+        Throwable thrown = catchThrowable(() -> service.processScan(transitScan(), "uid-carrier"));
+
+        assertThat(thrown).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo("carrier-kyc-required");
+            assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+        });
+        verify(trackingEventRepository, never()).save(any());
+    }
+
+    @Test
+    void scan_by_carrier_is_audited_with_carrier_as_actor() {
+        stubCarrierScan(carrierId, carrierId, "uid-carrier", com.yadony.api.auth.KycStatus.VERIFIED);
+
+        service.processScan(transitScan(), "uid-carrier");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Map<String, Object>> payload = ArgumentCaptor.forClass(java.util.Map.class);
+        verify(auditService).log(eq("BID"), eq(bidId), eq("TRACKING_SCAN_BY_CARRIER"), eq(carrierId), payload.capture());
+        assertThat(payload.getValue())
+                .containsEntry("eventType", "TRANSIT")
+                .containsEntry("announcementId", annId.toString());
+    }
+
+    @Test
+    void removed_member_keeps_scan_right_on_trip_with_remitted_parcel() {
+        // T3 garde carrier_id quand un colis a été remis : l'ancien membre scanne encore la livraison.
+        stubCarrierScan(carrierId, carrierId, "uid-carrier", com.yadony.api.auth.KycStatus.VERIFIED);
+
+        assertThat(service.processScan(transitScan(), "uid-carrier").eventType()).isEqualTo("TRANSIT");
+    }
+
+    @Test
+    void carrier_and_creator_can_read_tracking() {
+        BidEntity bid = buildBid(BidStatus.ACCEPTED, "qt");
+        AnnouncementEntity ann = buildAnnouncement();
+        ReflectionTestUtils.setField(ann, "carrierId", carrierId);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(buildUser(carrierId, "uid-carrier")));
+        when(userRepository.findByFirebaseUid("uid-traveler")).thenReturn(Optional.of(buildUser(travelerId, "uid-traveler")));
+        when(trackingEventRepository.findByBidIdOrderByScannedAtAsc(bidId)).thenReturn(List.of());
+
+        assertThat(service.getEvents(bidId, "uid-carrier")).isEmpty();
+        assertThat(service.getEvents(bidId, "uid-traveler")).isEmpty();
+    }
+
+    @Test
+    void findRecordedDepart_acceptsTheCarrier() {
+        stubCarrierScan(carrierId, carrierId, "uid-carrier", com.yadony.api.auth.KycStatus.VERIFIED);
+        TrackingEventEntity depart = new TrackingEventEntity();
+        setId(depart, UUID.randomUUID());
+        depart.setBidId(bidId);
+        depart.setEventType(TrackingEventType.DEPART);
+        depart.setScannedAt(LocalDateTime.now(ZoneOffset.UTC));
+        when(trackingEventRepository.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART))
+                .thenReturn(Optional.of(depart));
+
+        assertThat(service.findRecordedDepart(bidId, "uid-carrier").eventType()).isEqualTo("DEPART");
+    }
 }
