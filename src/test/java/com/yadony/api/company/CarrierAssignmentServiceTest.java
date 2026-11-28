@@ -1,0 +1,352 @@
+package com.yadony.api.company;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yadony.api.auth.KycStatus;
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.AuditService;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.i18n.AppLanguage;
+import com.yadony.api.common.i18n.MessageSourceFactory;
+import com.yadony.api.common.i18n.Messages;
+import com.yadony.api.company.dto.AssignedTripResponse;
+import com.yadony.api.company.events.CarrierAssignedEvent;
+import com.yadony.api.company.events.CarrierRemovedEvent;
+import com.yadony.api.company.events.CompanyMemberRemovedEvent;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.TripCarrierPort;
+import com.yadony.api.notifications.NotificationDispatcher;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class CarrierAssignmentServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-28T10:00:00Z");
+
+    private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
+    private final UserRepository users = mock(UserRepository.class);
+    private final CompanyMemberService members = mock(CompanyMemberService.class);
+    private final NotificationDispatcher notifications = mock(NotificationDispatcher.class);
+    private final AuditService audit = mock(AuditService.class);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final CompanyPolicy policy = new CompanyPolicy(users);
+
+    private CarrierAssignmentService service;
+    private UserEntity company;
+    private UserEntity carrier;
+    private UserEntity other;
+    private AnnouncementEntity trip;
+
+    private static UserEntity user(String username, boolean isCompany) {
+        UserEntity u = new UserEntity();
+        ReflectionTestUtils.setField(u, "id", UUID.randomUUID());
+        u.setUsername(username);
+        u.setKycStatus(KycStatus.VERIFIED);
+        if (isCompany) {
+            u.setGpPro(true);
+            u.setBusinessName("Acme Transit");
+            u.setBusinessCountry("FR");
+        }
+        return u;
+    }
+
+    private static AnnouncementEntity tripOf(UUID creatorId, LocalDate departure) {
+        AnnouncementEntity a = new AnnouncementEntity();
+        ReflectionTestUtils.setField(a, "id", UUID.randomUUID());
+        a.setTravelerId(creatorId);
+        a.setDepartureCity("Paris");
+        a.setArrivalCity("Abidjan");
+        a.setDepartureDate(departure);
+        a.setDepartureTime(LocalTime.of(10, 0));
+        a.setTimezone("Europe/Paris");
+        a.setStatus(AnnouncementStatus.ACTIVE);
+        a.setPickupAddressLabel("Gare de Lyon");
+        a.setDeliveryAddressLabel("Plateau");
+        return a;
+    }
+
+    private static void carriedBy(AnnouncementEntity a, UUID carrierId) {
+        ReflectionTestUtils.setField(a, "carrierId", carrierId);
+    }
+
+    @BeforeEach
+    void setUp() {
+        company = user("acme", true);
+        carrier = user("moussa", false);
+        other = user("rival", true);
+        for (UserEntity u : List.of(company, carrier, other)) {
+            when(users.findById(u.getId())).thenReturn(Optional.of(u));
+            when(users.findByIdForUpdate(u.getId())).thenReturn(Optional.of(u));
+        }
+        trip = tripOf(company.getId(), LocalDate.of(2026, 12, 10));
+        when(announcements.findById(trip.getId())).thenReturn(Optional.of(trip));
+        when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(true);
+        when(notifications.messagesFor(any())).thenReturn(new Messages(MessageSourceFactory.create(), AppLanguage.FR));
+        service = new CarrierAssignmentService(announcements, users, policy, members, notifications, audit, events,
+                Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50));
+    }
+
+    private void assertRefused(Runnable call, HttpStatus status, String code) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+            assertThat(e.getStatus()).isEqualTo(status);
+            assertThat(e.getErrorCode()).isEqualTo(code);
+        });
+        verify(announcements, never()).assignCarrier(any(), any());
+    }
+
+    @Test
+    void assign_member_with_verified_kyc_sets_carrier_and_notifies() {
+        service.assign(trip.getId(), company.getId(), carrier.getId());
+
+        verify(users).findByIdForUpdate(company.getId());
+        verify(announcements).assignCarrier(trip.getId(), carrier.getId());
+        verify(audit).log(eq("ANNOUNCEMENT"), eq(trip.getId()), eq("CARRIER_ASSIGNED"), eq(company.getId()),
+                argThat(p -> carrier.getId().toString().equals(p.get("carrierId"))));
+        verify(events).publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrier.getId()));
+        verify(notifications).notifyUser(eq(carrier.getId()), any(), contains("Abidjan"),
+                argThat((Map<String, String> d) -> "CARRIER_ASSIGNED".equals(d.get("type"))
+                        && trip.getId().toString().equals(d.get("announcementId"))));
+    }
+
+    @Test
+    void assign_non_member_is_rejected() {
+        when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(false);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
+    }
+
+    @Test
+    void assign_member_without_verified_kyc_is_422() {
+        carrier.setKycStatus(KycStatus.PENDING);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "carrier-kyc-required");
+    }
+
+    @Test
+    void assign_after_departure_is_409() {
+        trip.setDepartureDate(LocalDate.of(2026, 11, 27));
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.CONFLICT, "trip-already-started");
+    }
+
+    @Test
+    void assign_after_traveler_said_departed_is_409() {
+        trip.setDepartedAt(OffsetDateTime.parse("2026-11-28T08:00:00Z"));
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.CONFLICT, "trip-already-started");
+    }
+
+    @Test
+    void change_or_remove_after_a_remittance_scanned_is_409() {
+        carriedBy(trip, carrier.getId());
+        UserEntity second = user("awa", false);
+        when(users.findById(second.getId())).thenReturn(Optional.of(second));
+        when(members.isAcceptedMember(company.getId(), second.getId())).thenReturn(true);
+        when(announcements.countRemittedBids(trip.getId())).thenReturn(1L);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), second.getId()),
+                HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
+                HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
+    }
+
+    @Test
+    void remove_before_remittance_clears_carrier() {
+        carriedBy(trip, carrier.getId());
+        when(announcements.countRemittedBids(trip.getId())).thenReturn(0L);
+
+        service.assign(trip.getId(), company.getId(), null);
+
+        verify(announcements).assignCarrier(trip.getId(), null);
+        verify(audit).log(eq("ANNOUNCEMENT"), eq(trip.getId()), eq("CARRIER_REMOVED"), eq(company.getId()), anyMap());
+        verify(events).publishEvent(new CarrierRemovedEvent(trip.getId(), company.getId(), carrier.getId()));
+        verify(notifications).notifyUser(eq(carrier.getId()), any(), contains("Abidjan"),
+                argThat((Map<String, String> d) -> "CARRIER_REMOVED".equals(d.get("type"))));
+    }
+
+    @Test
+    void change_of_carrier_removes_the_old_one_and_assigns_the_new_one() {
+        UserEntity second = user("awa", false);
+        when(users.findById(second.getId())).thenReturn(Optional.of(second));
+        when(members.isAcceptedMember(company.getId(), second.getId())).thenReturn(true);
+        carriedBy(trip, carrier.getId());
+
+        service.assign(trip.getId(), company.getId(), second.getId());
+
+        verify(announcements).assignCarrier(trip.getId(), second.getId());
+        verify(events).publishEvent(new CarrierRemovedEvent(trip.getId(), company.getId(), carrier.getId()));
+        verify(events).publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), second.getId()));
+        verify(notifications).notifyUser(eq(carrier.getId()), any(), any(), anyMap());
+        verify(notifications).notifyUser(eq(second.getId()), any(), any(), anyMap());
+    }
+
+    @Test
+    void same_carrier_again_changes_nothing() {
+        carriedBy(trip, carrier.getId());
+
+        service.assign(trip.getId(), company.getId(), carrier.getId());
+
+        verify(announcements, never()).assignCarrier(any(), any());
+        verify(notifications, never()).notifyUser(any(), any(), any(), anyMap());
+    }
+
+    @Test
+    void non_creator_cannot_assign_403() {
+        assertRefused(() -> service.assign(trip.getId(), other.getId(), carrier.getId()),
+                HttpStatus.FORBIDDEN, "forbidden");
+    }
+
+    @Test
+    void non_company_creator_cannot_assign_403() {
+        company.setBusinessName(null);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.FORBIDDEN, "not-a-company");
+    }
+
+    @Test
+    void effectiveCarrierId_falls_back_to_creator() {
+        assertThat(trip.effectiveCarrierId()).isEqualTo(company.getId());
+
+        carriedBy(trip, carrier.getId());
+
+        assertThat(trip.effectiveCarrierId()).isEqualTo(carrier.getId());
+        assertThat(trip.getTravelerId()).isEqualTo(company.getId());
+    }
+
+    @Test
+    void assign_on_create_assigns_the_requested_member() {
+        service.assignOnCreate(trip, carrier.getId());
+
+        verify(users).findByIdForUpdate(company.getId());
+        verify(announcements).assignCarrier(trip.getId(), carrier.getId());
+        verify(events).publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrier.getId()));
+    }
+
+    @Test
+    void assign_on_create_without_carrier_does_nothing() {
+        service.assignOnCreate(trip, null);
+
+        verify(announcements, never()).assignCarrier(any(), any());
+        verify(users, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    void assign_on_create_by_non_company_is_403() {
+        company.setGpPro(false);
+
+        assertRefused(() -> service.assignOnCreate(trip, carrier.getId()), HttpStatus.FORBIDDEN, "not-a-company");
+    }
+
+    @Test
+    void member_removed_event_detaches_only_trips_without_remittance() {
+        AnnouncementEntity free = tripOf(company.getId(), LocalDate.of(2026, 12, 12));
+        AnnouncementEntity remitted = tripOf(company.getId(), LocalDate.of(2026, 12, 14));
+        AnnouncementEntity departed = tripOf(company.getId(), LocalDate.of(2026, 11, 20));
+        for (AnnouncementEntity a : List.of(free, remitted, departed)) {
+            carriedBy(a, carrier.getId());
+        }
+        when(announcements.findByTravelerIdAndCarrierId(company.getId(), carrier.getId()))
+                .thenReturn(List.of(free, remitted, departed));
+        when(announcements.countRemittedBids(free.getId())).thenReturn(0L);
+        when(announcements.countRemittedBids(remitted.getId())).thenReturn(2L);
+        when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(false);
+
+        new CarrierMemberRemovedListener(service, members)
+                .onMemberRemoved(new CompanyMemberRemovedEvent(company.getId(), carrier.getId()));
+
+        verify(users).findByIdForUpdate(company.getId());
+        verify(announcements).assignCarrier(free.getId(), null);
+        verify(announcements, never()).assignCarrier(eq(remitted.getId()), any());
+        verify(announcements, never()).assignCarrier(eq(departed.getId()), any());
+        verify(events).publishEvent(new CarrierRemovedEvent(free.getId(), company.getId(), carrier.getId()));
+    }
+
+    @Test
+    void member_removed_event_for_a_member_accepted_again_detaches_nothing() {
+        when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(true);
+
+        new CarrierMemberRemovedListener(service, members)
+                .onMemberRemoved(new CompanyMemberRemovedEvent(company.getId(), carrier.getId()));
+
+        verify(announcements, never()).findByTravelerIdAndCarrierId(any(), any());
+        verify(announcements, never()).assignCarrier(any(), any());
+    }
+
+    @Test
+    void assigned_trips_dto_has_no_phone_number() throws Exception {
+        carriedBy(trip, carrier.getId());
+        when(announcements.findByCarrierIdAndStatusInOrderByDepartureDateAsc(eq(carrier.getId()), any()))
+                .thenReturn(List.of(trip));
+        when(users.findAllById(any())).thenReturn(List.of(company));
+
+        List<AssignedTripResponse> trips = service.assignedTrips(carrier.getId());
+
+        assertThat(trips).singleElement().satisfies(t -> {
+            assertThat(t.announcementId()).isEqualTo(trip.getId());
+            assertThat(t.companyName()).isEqualTo("Acme Transit");
+        });
+        String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(trips);
+        assertThat(json.toLowerCase()).doesNotContain("phone");
+    }
+
+    @Test
+    void describe_shows_the_carrier_without_phone_and_nothing_for_an_ordinary_trip() throws Exception {
+        carriedBy(trip, carrier.getId());
+
+        TripCarrierPort.TripCarrier shown = service.describe(trip, company, carrier);
+
+        assertThat(shown.state()).isEqualTo("ASSIGNED");
+        assertThat(shown.carrier().username()).isEqualTo("moussa");
+        assertThat(new ObjectMapper().writeValueAsString(shown.carrier()).toLowerCase()).doesNotContain("phone");
+
+        UserEntity individual = user("solo", false);
+        AnnouncementEntity ordinary = tripOf(individual.getId(), LocalDate.of(2026, 12, 10));
+        assertThat(service.describe(ordinary, individual, null)).isNull();
+    }
+
+    @Test
+    void describe_without_carrier_is_pending_then_company_fallback_within_48h() {
+        assertThat(service.describe(trip, company, null).state()).isEqualTo("PENDING");
+        assertThat(service.describe(trip, company, null).carrier()).isNull();
+
+        trip.setDepartureDate(LocalDate.of(2026, 11, 30));
+
+        assertThat(service.describe(trip, company, null).state()).isEqualTo("COMPANY_FALLBACK");
+        verify(notifications, never()).notifyUser(any(), any(), any(), anyMap());
+        verify(announcements, never()).assignCarrier(any(), isNull());
+    }
+}

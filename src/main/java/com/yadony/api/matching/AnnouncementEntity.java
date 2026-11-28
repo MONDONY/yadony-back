@@ -57,6 +57,21 @@ public class AnnouncementEntity extends BaseEntity {
     @Column(name = "traveler_id", nullable = false)
     private UUID travelerId;
 
+    /**
+     * Porteur d'un trajet de société (V406) : un membre de son équipe qui voyage et scanne à sa place.
+     * {@code travelerId} reste le créateur, celui qui négocie et touche l'argent. {@code null} : pas de
+     * porteur (trajet ordinaire, ou trajet de société dont la société est elle-même le voyageur).
+     *
+     * <p>Lecture seule pour JPA : la colonne n'est écrite que par {@link AnnouncementRepository#assignCarrier},
+     * pour qu'une entité chargée avant l'affectation ne la remette jamais à son ancienne valeur au flush.
+     */
+    @Column(name = "carrier_id", insertable = false, updatable = false)
+    private UUID carrierId;
+
+    /** Relances « associez un porteur » déjà envoyées (V406) : 0 aucune. Tenu par le rappel planifié. */
+    @Column(name = "carrier_reminder_stage", nullable = false)
+    private short carrierReminderStage = 0;
+
     @Column(name = "source_recurrence_id")
     private UUID sourceRecurrenceId;
 
@@ -481,6 +496,14 @@ public class AnnouncementEntity extends BaseEntity {
 
     public UUID getTravelerId() { return travelerId; }
     public void setTravelerId(UUID travelerId) { this.travelerId = travelerId; }
+
+    public UUID getCarrierId() { return carrierId; }
+
+    /** Qui porte le trajet sur le terrain : le porteur s'il y en a un, sinon le créateur. */
+    public UUID effectiveCarrierId() { return carrierId != null ? carrierId : travelerId; }
+
+    public short getCarrierReminderStage() { return carrierReminderStage; }
+    public void setCarrierReminderStage(short carrierReminderStage) { this.carrierReminderStage = carrierReminderStage; }
 
     public UUID getSourceRecurrenceId() { return sourceRecurrenceId; }
     public void setSourceRecurrenceId(UUID sourceRecurrenceId) { this.sourceRecurrenceId = sourceRecurrenceId; }

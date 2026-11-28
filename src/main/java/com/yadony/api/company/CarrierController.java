@@ -1,0 +1,52 @@
+package com.yadony.api.company;
+
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.company.dto.AssignedTripResponse;
+import com.yadony.api.company.dto.CarrierAssignmentRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+/** Porteur d'un trajet : la société l'associe ou le retire, le porteur voit les trajets qui lui sont confiés. */
+@RestController
+@PreAuthorize("hasRole('TRAVELER')")
+public class CarrierController {
+
+    private final CarrierAssignmentService service;
+    private final UserRepository users;
+
+    public CarrierController(CarrierAssignmentService service, UserRepository users) {
+        this.service = service;
+        this.users = users;
+    }
+
+    /** {@code {"carrierId": "..."}} associe ou change le porteur ; {@code {"carrierId": null}} le retire. */
+    @PutMapping("/announcements/{id}/carrier")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void assign(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID id,
+                       @RequestBody CarrierAssignmentRequest request) {
+        service.assign(id, currentId(firebaseUid), request.carrierId());
+    }
+
+    @GetMapping("/me/carrier-assignments")
+    public List<AssignedTripResponse> mine(@AuthenticationPrincipal String firebaseUid) {
+        return service.assignedTrips(currentId(firebaseUid));
+    }
+
+    private UUID currentId(String firebaseUid) {
+        return users.findByFirebaseUid(firebaseUid)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found",
+                        "problem.user-not-found"))
+                .getId();
+    }
+}

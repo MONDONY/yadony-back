@@ -200,6 +200,8 @@ public class NotificationPrefsService {
     static final Set<String> ALWAYS_ON = Set.of(
             // Équipe « Mes voyageurs » : invitation reçue et réponse (acceptée, refusée)
             "COMPANY_INVITATION", "COMPANY_INVITATION_ACCEPTED", "COMPANY_INVITATION_REFUSED",
+            // Porteur d'un trajet de société : trajet confié, trajet retiré
+            "CARRIER_ASSIGNED", "CARRIER_REMOVED",
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",

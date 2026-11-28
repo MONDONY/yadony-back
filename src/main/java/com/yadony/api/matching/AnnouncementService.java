@@ -906,12 +906,23 @@ public class AnnouncementService {
         // Audience : seulement les trajets du lecteur, les autres restent à null.
         Map<UUID, Long> ownViewCounts = announcementViewService.ownerViewCounts(viewerId, entities);
 
+        // Porteurs des trajets de société de la page, en une requête, à côté des voyageurs.
+        Map<UUID, UserEntity> users = userMap;
+        List<UUID> missingCarriers = entities.stream().map(AnnouncementEntity::getCarrierId)
+                .filter(id -> id != null && !userMap.containsKey(id)).distinct().toList();
+        if (!missingCarriers.isEmpty()) {
+            users = new HashMap<>(userMap);
+            for (UserEntity carrier : userRepository.findAllById(missingCarriers)) {
+                users.putIfAbsent(carrier.getId(), carrier);
+            }
+        }
+
         // J'aime : non calculés ici (0 / faux). La page est mise en cache 5 min ; l'état frais
         // est recollé à chaque requête par withFreshLikes, hors cache.
         List<AnnouncementSearchResponse> result = new java.util.ArrayList<>(entities.size());
         for (AnnouncementEntity a : entities) {
             AnnouncementSearchResponse base = announcementSearchMapper.toSearchResponse(
-                    a, favIds.contains(a.getId()), userMap, bidCountMap, gridItemMap);
+                    a, favIds.contains(a.getId()), users, bidCountMap, gridItemMap);
             AnnouncementSearchResponse priced = !convertPrices
                     ? base
                     : base.withConvertedPrice(
@@ -1443,6 +1454,9 @@ public class AnnouncementService {
                 createdAudit
         );
 
+        // Trajet de société : porteur demandé dès la création. Un refus annule toute la création.
+        tripCarrierPort.assignOnCreate(saved, request.carrierId());
+
         // Un brouillon est invisible des expéditeurs : pas de matching/notification/alerte
         // corridor tant qu'il n'a pas été explicitement publié (voir publishAnnouncement).
         if (!isDraft) {
@@ -1764,6 +1778,7 @@ public class AnnouncementService {
                         com.yadony.api.common.GuestSession.travelerNetOrNull(announcement.getPricePerM3()),
                         pricePerM3Display(announcement))
                 .withHidden(announcement.isHidden());
+        detail = withCarrier(detail, announcement, traveler);
         if (viewerId != null && viewerId.equals(announcement.getTravelerId())) {
             detail = detail.withCurrencyEditable(!isCurrencyLocked(id));
             detail = detail.withParcelsSummary(parcelsSummary(announcement));
@@ -2115,7 +2130,7 @@ public class AnnouncementService {
                         ? priceGridService.getAnnouncementGridItems(saved.getId(), saved.getTravelerId())
                         : List.of();
 
-        return new AnnouncementDetailResponse(
+        AnnouncementDetailResponse updatedDetail = new AnnouncementDetailResponse(
                 saved.getId(),
                 saved.getTravelerId(),
                 saved.getDepartureCity(),
@@ -2171,6 +2186,7 @@ public class AnnouncementService {
                         saved.getAvailableVolumeM3(), saved.getPricePerM3(),
                         pricePerM3Display(saved))
                 .withHidden(saved.isHidden());
+        return withCarrier(updatedDetail, saved, user);
     }
 
     /**
@@ -2524,6 +2540,26 @@ public class AnnouncementService {
     @org.springframework.beans.factory.annotation.Autowired
     void setPublishingLimitGate(com.yadony.api.travelerstatus.PublishingLimitGate publishingLimitGate) {
         this.publishingLimitGate = publishingLimitGate;
+    }
+
+    /**
+     * Porteur des trajets de société, injecté par setter pour la même raison ; sans port (tests construits à la
+     * main), aucun porteur n'est associé ni montré.
+     */
+    private TripCarrierPort tripCarrierPort = TripCarrierPort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTripCarrierPort(TripCarrierPort tripCarrierPort) {
+        this.tripCarrierPort = tripCarrierPort;
+    }
+
+    /** Fiche d'un trajet de société : son porteur et son état ; inchangée pour un trajet ordinaire. */
+    private AnnouncementDetailResponse withCarrier(AnnouncementDetailResponse detail, AnnouncementEntity announcement,
+                                                   UserEntity creator) {
+        UserEntity carrier = announcement.getCarrierId() == null ? null
+                : userRepository.findById(announcement.getCarrierId()).orElse(null);
+        TripCarrierPort.TripCarrier shown = tripCarrierPort.describe(announcement, creator, carrier);
+        return shown == null ? detail : detail.withCarrier(shown.carrier(), shown.state());
     }
 
     /**

@@ -103,7 +103,7 @@ public class TripGroupService {
     }
 
     private TripResponse createTrip(String firebaseUid, TripRequest request, String idempotencyKey) {
-        List<AnnouncementRequest> legs = request.legs();
+        List<AnnouncementRequest> legs = sameCarrierForAllLegs(request.legs());
         TripLegRules.validate(legs);
         assertMonthlyLimitForAllLegs(firebaseUid, legs);
 
@@ -131,6 +131,19 @@ public class TripGroupService {
                 "draft", legs.get(0).isDraft()));
 
         return new TripResponse(tripGroupId, announcementService.toResponses(legIds));
+    }
+
+    /**
+     * Un voyage à étapes a un seul porteur : le premier indiqué (une étape suffit) vaut pour toutes les étapes.
+     * Sans porteur, les étapes passent telles quelles.
+     */
+    static List<AnnouncementRequest> sameCarrierForAllLegs(List<AnnouncementRequest> legs) {
+        if (legs == null) {
+            return null;
+        }
+        UUID carrierId = legs.stream().map(AnnouncementRequest::carrierId)
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        return carrierId == null ? legs : legs.stream().map(leg -> leg.withCarrierId(carrierId)).toList();
     }
 
     /**

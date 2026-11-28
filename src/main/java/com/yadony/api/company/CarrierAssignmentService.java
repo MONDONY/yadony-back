@@ -1,0 +1,249 @@
+package com.yadony.api.company;
+
+import com.yadony.api.auth.KycStatus;
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.AuditService;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.i18n.Messages;
+import com.yadony.api.company.dto.AssignedTripResponse;
+import com.yadony.api.company.dto.CarrierView;
+import com.yadony.api.company.events.CarrierAssignedEvent;
+import com.yadony.api.company.events.CarrierRemovedEvent;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.DepartureRules;
+import com.yadony.api.matching.TripCarrierPort;
+import com.yadony.api.notifications.NotificationCaps;
+import com.yadony.api.notifications.NotificationDispatcher;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Porteur d'un trajet de société : un membre accepté de son équipe, au KYC vérifié, qui voyage et scanne à sa
+ * place. La société reste le créateur ({@code travelerId}) : négociation, argent, annulation et litiges. Le
+ * porteur s'associe à la création ou après, se change et se retire jusqu'au départ, et se fige dès qu'un colis
+ * est remis (scan DEPART). Chaque modification verrouille d'abord la ligne de la société.
+ */
+@Service
+public class CarrierAssignmentService implements TripCarrierPort {
+
+    /** Statuts où le trajet n'accepte plus de changement de porteur, en plus du départ lui-même. */
+    private static final Set<AnnouncementStatus> CLOSED = EnumSet.of(AnnouncementStatus.IN_PROGRESS,
+            AnnouncementStatus.COMPLETED, AnnouncementStatus.CANCELLED, AnnouncementStatus.REMOVED_BY_ADMIN);
+
+    /** « Mes trajets assignés » : préparés, à venir et en cours ; ni terminés, ni annulés, ni retirés. */
+    private static final Set<AnnouncementStatus> VISIBLE_TO_CARRIER = EnumSet.of(AnnouncementStatus.DRAFT,
+            AnnouncementStatus.ACTIVE, AnnouncementStatus.FULL, AnnouncementStatus.IN_PROGRESS);
+
+    private static final String ENTITY = "ANNOUNCEMENT";
+
+    private final AnnouncementRepository announcements;
+    private final UserRepository users;
+    private final CompanyPolicy policy;
+    private final CompanyMemberService members;
+    private final NotificationDispatcher notifications;
+    private final AuditService audit;
+    private final ApplicationEventPublisher events;
+    private final Clock clock;
+    private final CompanyProperties properties;
+
+    public CarrierAssignmentService(AnnouncementRepository announcements, UserRepository users, CompanyPolicy policy,
+                                    CompanyMemberService members, NotificationDispatcher notifications,
+                                    AuditService audit, ApplicationEventPublisher events, Clock clock,
+                                    CompanyProperties properties) {
+        this.announcements = announcements;
+        this.users = users;
+        this.policy = policy;
+        this.members = members;
+        this.notifications = notifications;
+        this.audit = audit;
+        this.events = events;
+        this.clock = clock;
+        this.properties = properties;
+    }
+
+    /**
+     * Associe, change ou retire ({@code carrierIdOrNull} nul) le porteur d'un trajet, par son seul créateur.
+     * Redemander le porteur actuel ne change rien.
+     */
+    @Transactional
+    @CacheEvict(value = "announcements-search", allEntries = true)
+    public void assign(UUID announcementId, UUID companyUserId, UUID carrierIdOrNull) {
+        UserEntity company = users.findByIdForUpdate(companyUserId).orElseThrow(CarrierAssignmentService::userNotFound);
+        AnnouncementEntity trip = announcements.findById(announcementId)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found",
+                        "problem.announcement-not-found"));
+        if (!companyUserId.equals(trip.getTravelerId())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                    "problem.forbidden.modifier-ce-trajet");
+        }
+        // Retirer reste possible pour un créateur qui n'est plus une société : il reprend son trajet.
+        if (carrierIdOrNull != null) {
+            requireCompany(company);
+        }
+        UUID current = trip.getCarrierId();
+        if (Objects.equals(current, carrierIdOrNull)) {
+            return;
+        }
+        requireNotStarted(trip);
+        if (announcements.countRemittedBids(trip.getId()) > 0) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "carrier-locked-parcel-remitted",
+                    "problem.carrier-locked-parcel-remitted");
+        }
+        if (carrierIdOrNull != null) {
+            requireEligibleCarrier(company.getId(), carrierIdOrNull);
+        }
+        announcements.assignCarrier(trip.getId(), carrierIdOrNull);
+        if (current != null) {
+            removed(trip, company.getId(), current, carrierIdOrNull == null ? "REMOVED" : "REPLACED");
+        }
+        if (carrierIdOrNull != null) {
+            assigned(trip, company, carrierIdOrNull);
+        }
+    }
+
+    /** Porteur demandé à la création (brouillon compris), dans la transaction de création. */
+    @Override
+    @Transactional
+    public void assignOnCreate(AnnouncementEntity created, UUID carrierId) {
+        if (carrierId == null) {
+            return;
+        }
+        UserEntity company = users.findByIdForUpdate(created.getTravelerId())
+                .orElseThrow(CarrierAssignmentService::userNotFound);
+        requireCompany(company);
+        requireNotStarted(created);
+        requireEligibleCarrier(company.getId(), carrierId);
+        announcements.assignCarrier(created.getId(), carrierId);
+        assigned(created, company, carrierId);
+    }
+
+    /**
+     * Détache ce membre des trajets de la société qui ne sont pas partis et n'ont aucun colis remis. Un trajet
+     * dont un colis est déjà remis garde son porteur jusqu'à la livraison.
+     */
+    @Transactional
+    @CacheEvict(value = "announcements-search", allEntries = true)
+    public void detachFromUpcoming(UUID companyId, UUID memberId) {
+        users.findByIdForUpdate(companyId);
+        for (AnnouncementEntity trip : announcements.findByTravelerIdAndCarrierId(companyId, memberId)) {
+            if (isStarted(trip) || announcements.countRemittedBids(trip.getId()) > 0) {
+                continue;
+            }
+            announcements.assignCarrier(trip.getId(), null);
+            removed(trip, companyId, memberId, "DETACHED");
+        }
+    }
+
+    /** « Mes trajets assignés » du porteur, par date de départ. Jamais de numéro de téléphone. */
+    @Transactional(readOnly = true)
+    public List<AssignedTripResponse> assignedTrips(UUID carrierId) {
+        List<AnnouncementEntity> trips =
+                announcements.findByCarrierIdAndStatusInOrderByDepartureDateAsc(carrierId, VISIBLE_TO_CARRIER);
+        if (trips.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, UserEntity> companies = users.findAllById(
+                        trips.stream().map(AnnouncementEntity::getTravelerId).distinct().toList()).stream()
+                .collect(Collectors.toMap(UserEntity::getId, Function.identity(), (a, b) -> a));
+        return trips.stream().map(trip -> {
+            UserEntity company = companies.get(trip.getTravelerId());
+            return new AssignedTripResponse(trip.getId(), trip.getTravelerId(),
+                    company == null ? null : companyName(company),
+                    trip.getDepartureCity(), trip.getArrivalCity(), trip.getDepartureDate(), trip.getDepartureTime(),
+                    trip.getTimezone(), trip.getStatus().name(),
+                    trip.getTransportMode() == null ? null : trip.getTransportMode().name(),
+                    trip.getPickupAddressLabel(), trip.getDeliveryAddressLabel());
+        }).toList();
+    }
+
+    @Override
+    public TripCarrier describe(AnnouncementEntity announcement, UserEntity creator, UserEntity carrier) {
+        CarrierState state = CarrierStates.of(announcement, policy.isCompany(creator), clock.instant(),
+                properties.carrierDeadlineHours());
+        if (state == null) {
+            return null;
+        }
+        boolean shown = carrier != null && carrier.getId().equals(announcement.getCarrierId());
+        return new TripCarrier(shown ? CarrierView.of(carrier) : null, state.name());
+    }
+
+    private void requireCompany(UserEntity company) {
+        if (!policy.isCompany(company)) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "not-a-company", "problem.not-a-company");
+        }
+    }
+
+    private void requireNotStarted(AnnouncementEntity trip) {
+        if (isStarted(trip)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "trip-already-started",
+                    "problem.trip-already-started");
+        }
+    }
+
+    private boolean isStarted(AnnouncementEntity trip) {
+        Instant now = clock.instant();
+        return CLOSED.contains(trip.getStatus()) || trip.getDepartedAt() != null
+                || DepartureRules.hasDeparted(trip, now);
+    }
+
+    /** Membre accepté de l'équipe d'abord (rien n'est dit du KYC d'un inconnu), puis KYC vérifié. */
+    private void requireEligibleCarrier(UUID companyId, UUID carrierId) {
+        UserEntity carrier = members.isAcceptedMember(companyId, carrierId)
+                ? users.findById(carrierId).orElse(null)
+                : null;
+        if (carrier == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member",
+                    "problem.carrier-not-member");
+        }
+        if (carrier.getKycStatus() != KycStatus.VERIFIED) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "carrier-kyc-required",
+                    "problem.carrier-kyc-required");
+        }
+    }
+
+    private void assigned(AnnouncementEntity trip, UserEntity company, UUID carrierId) {
+        audit.log(ENTITY, trip.getId(), "CARRIER_ASSIGNED", company.getId(), Map.of("carrierId", carrierId.toString()));
+        events.publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrierId));
+        Messages m = notifications.messagesFor(carrierId);
+        notifications.notifyUser(carrierId, m.get("notification.carrier-assigned.title"),
+                m.get("notification.carrier-assigned.body",
+                        NotificationCaps.truncateAtWord(companyName(company), 20), trip.getArrivalCity()),
+                Map.of("type", "CARRIER_ASSIGNED", "announcementId", trip.getId().toString()));
+    }
+
+    private void removed(AnnouncementEntity trip, UUID companyId, UUID carrierId, String cause) {
+        audit.log(ENTITY, trip.getId(), "CARRIER_REMOVED", companyId,
+                Map.of("carrierId", carrierId.toString(), "cause", cause));
+        events.publishEvent(new CarrierRemovedEvent(trip.getId(), companyId, carrierId));
+        Messages m = notifications.messagesFor(carrierId);
+        notifications.notifyUser(carrierId, m.get("notification.carrier-removed.title"),
+                m.get("notification.carrier-removed.body", trip.getArrivalCity()),
+                Map.of("type", "CARRIER_REMOVED", "announcementId", trip.getId().toString()));
+    }
+
+    private static String companyName(UserEntity company) {
+        String name = company.getBusinessName();
+        return name == null || name.isBlank() ? company.publicDisplayName() : name;
+    }
+
+    private static YadonyBusinessException userNotFound() {
+        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found");
+    }
+}

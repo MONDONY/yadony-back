@@ -290,6 +290,28 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     int incrementShareViewCount(@Param("id") UUID id);
 
     /**
+     * Porteur d'un trajet de société ({@code null} : retiré). Seule écriture de {@code carrier_id}, colonne en
+     * lecture seule dans l'entité : ni {@code updated_at} ni les autres colonnes ne bougent. Les écritures en
+     * attente partent avant (trajet tout juste créé) ; le contexte n'est pas vidé.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE AnnouncementEntity a SET a.carrierId = :carrierId WHERE a.id = :id")
+    int assignCarrier(@Param("id") UUID id, @Param("carrierId") UUID carrierId);
+
+    /** Colis du trajet déjà remis au voyageur : au moins un scan DEPART. Au-delà de 0, le porteur est figé. */
+    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
+           + "AND EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
+           + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART)")
+    long countRemittedBids(@Param("announcementId") UUID announcementId);
+
+    /** Trajets d'une société portés par ce membre, tous statuts. */
+    List<AnnouncementEntity> findByTravelerIdAndCarrierId(UUID travelerId, UUID carrierId);
+
+    /** Trajets confiés à ce porteur, par date de départ. */
+    List<AnnouncementEntity> findByCarrierIdAndStatusInOrderByDepartureDateAsc(
+            UUID carrierId, java.util.Collection<AnnouncementStatus> statuses);
+
+    /**
      * Returns the next upcoming announcement for a given traveler on a specific corridor
      * (departureCity → arrivalCity) with a departure date >= fromDate.
      * Only ACTIVE or FULL announcements are considered (not COMPLETED, CANCELLED, ARCHIVED).
