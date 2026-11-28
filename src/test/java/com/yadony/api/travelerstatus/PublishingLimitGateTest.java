@@ -12,6 +12,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.http.HttpStatus;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -26,8 +27,10 @@ class PublishingLimitGateTest {
 
     private final UserEntity user = new UserEntity();
 
+    private static final List<LocalDate> DATES = List.of(LocalDate.of(2026, 12, 9));
+
     private PublishingLimitGate gate(PublishingEligibilityReason reason, Integer limit) {
-        when(eligibility.evaluateForPublishing(user)).thenReturn(new PublishingEligibilityResponse(
+        when(eligibility.evaluateForPublishing(user, DATES)).thenReturn(new PublishingEligibilityResponse(
                 reason == PublishingEligibilityReason.OK, reason, limit, limit == null ? 0 : limit,
                 LocalDate.of(2026, 12, 1), null));
         return new PublishingLimitGate(eligibility);
@@ -35,13 +38,13 @@ class PublishingLimitGateTest {
 
     @Test
     void ok_neLevePas() {
-        assertThatCode(() -> gate(PublishingEligibilityReason.OK, null).assertCanPublish(user))
+        assertThatCode(() -> gate(PublishingEligibilityReason.OK, null).assertCanPublish(user, DATES))
                 .doesNotThrowAnyException();
     }
 
     @Test
     void statusRequired_403_traveler_status_required() {
-        assertThatThrownBy(() -> gate(PublishingEligibilityReason.STATUS_REQUIRED, 2).assertCanPublish(user))
+        assertThatThrownBy(() -> gate(PublishingEligibilityReason.STATUS_REQUIRED, 2).assertCanPublish(user, DATES))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
                     assertThat(e.getErrorCode()).isEqualTo("traveler-status-required");
@@ -50,7 +53,7 @@ class PublishingLimitGateTest {
 
     @Test
     void limitReached_403_monthly_limit_reached_avecLaDateDeReprise() {
-        assertThatThrownBy(() -> gate(PublishingEligibilityReason.LIMIT_REACHED, 2).assertCanPublish(user))
+        assertThatThrownBy(() -> gate(PublishingEligibilityReason.LIMIT_REACHED, 2).assertCanPublish(user, DATES))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
                     assertThat(e.getErrorCode()).isEqualTo("monthly-limit-reached");
@@ -60,17 +63,42 @@ class PublishingLimitGateTest {
 
     @Test
     void limitReached_singulierPourUneLimiteDeUn() {
-        assertThatThrownBy(() -> gate(PublishingEligibilityReason.LIMIT_REACHED, 1).assertCanPublish(user))
+        assertThatThrownBy(() -> gate(PublishingEligibilityReason.LIMIT_REACHED, 1).assertCanPublish(user, DATES))
                 .isInstanceOfSatisfying(YadonyBusinessException.class,
                         e -> assertThat(e.getMessage()).contains("1 trajet ").doesNotContain("1 trajets"));
     }
 
     @Test
     void gpProPending_403_gp_pro_pending() {
-        assertThatThrownBy(() -> gate(PublishingEligibilityReason.GP_PRO_PENDING, 2).assertCanPublish(user))
+        assertThatThrownBy(() -> gate(PublishingEligibilityReason.GP_PRO_PENDING, 2).assertCanPublish(user, DATES))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
                     assertThat(e.getErrorCode()).isEqualTo("gp-pro-pending");
                 });
+    }
+
+    @Test
+    void weeklyLimitReached_403_weekly_limit_reached_avecLaLimiteEtLaDateDeRemiseAZero() {
+        when(eligibility.evaluateForPublishing(user, DATES)).thenReturn(new PublishingEligibilityResponse(
+                false, PublishingEligibilityReason.WEEKLY_LIMIT_REACHED, null, 1, LocalDate.of(2027, 1, 1), null,
+                3, 3, LocalDate.of(2026, 12, 14)));
+
+        assertThatThrownBy(() -> new PublishingLimitGate(eligibility).assertCanPublish(user, DATES))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(e.getErrorCode()).isEqualTo("weekly-limit-reached");
+                    assertThat(e.getMessage()).contains("3 trajets par semaine").contains("14 décembre 2026");
+                });
+    }
+
+    @Test
+    void weeklyLimitReached_singulierPourUnPlafondDeUn() {
+        when(eligibility.evaluateForPublishing(user, DATES)).thenReturn(new PublishingEligibilityResponse(
+                false, PublishingEligibilityReason.WEEKLY_LIMIT_REACHED, null, 0, LocalDate.of(2027, 1, 1), null,
+                1, 1, LocalDate.of(2026, 12, 14)));
+
+        assertThatThrownBy(() -> new PublishingLimitGate(eligibility).assertCanPublish(user, DATES))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getMessage()).contains("1 trajet par semaine").doesNotContain("1 trajets"));
     }
 }

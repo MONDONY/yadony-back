@@ -1311,8 +1311,9 @@ public class AnnouncementService {
         }
 
         if (!isDraft) {
-            // Publication directe : mêmes contrôles que publishAnnouncement (DRAFT→ACTIVE).
-            assertCanPublish(user);
+            // Publication directe : mêmes contrôles que publishAnnouncement (DRAFT→ACTIVE). Sa date de départ
+            // prend une place dans sa semaine (plafond hebdomadaire).
+            assertCanPublish(user, java.util.Collections.singletonList(request.departureDate()), true);
         }
 
         if (!user.getRoles().contains(Role.TRAVELER)) {
@@ -2230,7 +2231,16 @@ public class AnnouncementService {
         // puis d'un compte encore vérifié (badge retiré depuis la création).
         transportModeGuard.assertTripModeAllowed(announcement.getTransportMode(), null);
         transportModeGuard.assertBoatCarrierAllowed(announcement.getTransportMode(), null, user);
-        assertCanPublish(user, !alreadyCountedThisMonth);
+        // Plafond hebdomadaire : un trajet déjà publié une fois (dépublié depuis) garde sa place dans sa semaine,
+        // le republier ne la reprend pas ; un brouillon jamais publié en prend une, pour son créateur et pour le
+        // porteur déjà associé (sinon associer un porteur à des brouillons puis les publier contournerait le plafond).
+        boolean neverPublished = announcement.getPublishedAt() == null;
+        assertCanPublish(user, neverPublished
+                ? java.util.Collections.singletonList(announcement.getDepartureDate()) : List.of(),
+                !alreadyCountedThisMonth);
+        if (neverPublished && announcement.getCarrierId() != null) {
+            tripCarrierPort.assertCarrierCanTake(announcement);
+        }
         assertStripeCapability(user, announcement.getAcceptedPaymentMethods());
 
         if (announcement.getDepartureDate() != null
@@ -2573,17 +2583,15 @@ public class AnnouncementService {
      * Contrôles de publication partagés entre {@link #createAnnouncement} (chemin non-brouillon)
      * et {@link #publishAnnouncement} (DRAFT→ACTIVE) : suspension de publication, KYC vérifié,
      * limite mensuelle d'annonces (hors PRO, et seulement tant que l'offre PRO est ouverte —
-     * voir {@link PlatformSettingsService#hasProQuotas(boolean)}).
-     */
-    private void assertCanPublish(UserEntity user) {
-        assertCanPublish(user, true);
-    }
-
-    /**
+     * voir {@link PlatformSettingsService#hasProQuotas(boolean)}), plafond hebdomadaire.
+     *
+     * @param departureDates places prises dans leur semaine par cette publication (plafond hebdomadaire) : la date
+     *        de départ d'un trajet jamais publié, rien pour un trajet qui garde déjà la sienne
      * @param checkMonthlyLimit faux pour republier, dans le mois de sa première publication, un trajet déjà
-     *        compté : il a déjà consommé son quota de ce mois, le republier ne le fait pas augmenter
+     *        compté : il a déjà consommé son quota de ce mois (et sa place dans sa semaine), le republier ne le
+     *        fait pas augmenter
      */
-    private void assertCanPublish(UserEntity user, boolean checkMonthlyLimit) {
+    private void assertCanPublish(UserEntity user, List<LocalDate> departureDates, boolean checkMonthlyLimit) {
         assertPublishingNotSuspended(user);
 
         if (enforceKyc && user.getKycStatus() != KycStatus.VERIFIED) {
@@ -2593,7 +2601,7 @@ public class AnnouncementService {
         // Après le KYC, avant la limite PRO. Jamais pour un brouillon : assertCanPublish n'est
         // appelé que pour une publication (directe ou DRAFT vers ACTIVE).
         if (checkMonthlyLimit && publishingLimitGate != null) {
-            publishingLimitGate.assertCanPublish(user);
+            publishingLimitGate.assertCanPublish(user, departureDates);
         }
 
         if (!settings.hasProQuotas(user.isProAccount()) && config.limits() != null) {

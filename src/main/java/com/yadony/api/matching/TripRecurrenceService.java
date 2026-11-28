@@ -80,9 +80,14 @@ public class TripRecurrenceService {
         this.publishingLimitGate = publishingLimitGate;
     }
 
+    /**
+     * Les dates des trajets ne sont pas encore connues ici : seule la limite mensuelle est contrôlée à la source.
+     * Chaque occurrence générée passe ensuite le plafond hebdomadaire de sa semaine à sa création ; une semaine
+     * pleine refuse seulement cette date, les autres continuent de sortir.
+     */
     private void assertCanPublish(UUID userId) {
         if (publishingLimitGate != null) {
-            userRepository.findById(userId).ifPresent(publishingLimitGate::assertCanPublish);
+            userRepository.findById(userId).ifPresent(user -> publishingLimitGate.assertCanPublish(user, List.of()));
         }
     }
 

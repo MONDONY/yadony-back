@@ -9,5 +9,10 @@ public enum PublishingEligibilityReason {
     /** Limite mensuelle atteinte par un particulier : plus de trajet ce mois-ci. */
     LIMIT_REACHED,
     /** Limite mensuelle atteinte, demande GP Pro en cours de validation : il faut attendre la décision. */
-    GP_PRO_PENDING
+    GP_PRO_PENDING,
+    /**
+     * Plafond hebdomadaire atteint pour la semaine d'un départ (non-société) ; la limite mensuelle, elle, laisse
+     * passer : un départ dans une autre semaine reste possible.
+     */
+    WEEKLY_LIMIT_REACHED
 }

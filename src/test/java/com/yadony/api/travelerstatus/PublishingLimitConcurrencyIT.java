@@ -123,7 +123,7 @@ class PublishingLimitConcurrencyIT {
         try {
             tx.executeWithoutResult(status -> {
                 UserEntity u = userRepository.findById(userId).orElseThrow();
-                gate.assertCanPublish(u);
+                gate.assertCanPublish(u, java.util.List.of(LocalDate.now().plusDays(20)));
                 afterGate.run();
                 insertPublishedTrip(userId);
             });

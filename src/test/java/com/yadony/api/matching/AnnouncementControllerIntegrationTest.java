@@ -39,6 +39,8 @@ class AnnouncementControllerIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired UserRepository userRepository;
+    /** H2 ne connaît pas « FOR NO KEY UPDATE » (verrou du plafond hebdomadaire et de la limite mensuelle). */
+    @org.springframework.boot.test.mock.mockito.SpyBean UserRepository spyUsers;
     @Autowired ObjectMapper objectMapper;
     @Autowired PlatformSettingsService platformSettings;
     @Autowired org.springframework.cache.CacheManager cacheManager;
@@ -61,6 +63,9 @@ class AnnouncementControllerIntegrationTest {
 
     @BeforeEach
     void cleanDb() {
+        // H2 ne connaît pas « FOR NO KEY UPDATE » (verrou de la ligne utilisateur) : lecture simple à la place.
+        org.mockito.Mockito.doAnswer(inv -> spyUsers.findById(inv.getArgument(0)))
+                .when(spyUsers).findByIdForUpdate(org.mockito.ArgumentMatchers.any());
         // Recherche mise en cache 5 min : deux tests qui lancent la même requête se verraient l'un l'autre.
         var searchCache = cacheManager.getCache("announcements-search");
         if (searchCache != null) {

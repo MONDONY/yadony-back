@@ -56,6 +56,8 @@ class AnnouncementBoatPublishIT {
     @Autowired ObjectMapper objectMapper;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired UserRepository userRepository;
+    /** H2 ne connaît pas « FOR NO KEY UPDATE » (verrou du plafond hebdomadaire et de la limite mensuelle). */
+    @org.springframework.boot.test.mock.mockito.SpyBean UserRepository spyUsers;
     @Autowired TripTemplateRepository templateRepository;
     @Autowired TripRecurrenceRepository recurrenceRepository;
     @Autowired PlatformSettingsService platformSettings;
@@ -68,6 +70,9 @@ class AnnouncementBoatPublishIT {
 
     @BeforeEach
     void setUp() {
+        // H2 ne connaît pas « FOR NO KEY UPDATE » (verrou de la ligne utilisateur) : lecture simple à la place.
+        org.mockito.Mockito.doAnswer(inv -> spyUsers.findById(inv.getArgument(0)))
+                .when(spyUsers).findByIdForUpdate(org.mockito.ArgumentMatchers.any());
         bidRepository.deleteAll();
         recurrenceRepository.deleteAll();
         templateRepository.deleteAll();

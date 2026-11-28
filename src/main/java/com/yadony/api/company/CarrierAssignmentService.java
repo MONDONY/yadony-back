@@ -18,6 +18,7 @@ import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.DepartureRules;
 import com.yadony.api.matching.TripCarrierPort;
+import com.yadony.api.travelerstatus.WeeklyTripCapService;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -43,6 +44,12 @@ import java.util.stream.Collectors;
  * place. La société reste le créateur ({@code travelerId}) : négociation, argent, annulation et litiges. Le
  * porteur s'associe à la création ou après, se change et se retire jusqu'au départ, et se fige dès qu'un colis
  * est remis (scan DEPART). Chaque modification verrouille d'abord la ligne de la société.
+ *
+ * <p>Le porteur passe le plafond hebdomadaire des non-sociétés ({@link WeeklyTripCapService}) avant d'être associé.
+ * Verrous, toujours dans cet ordre : la ligne de la société, puis celle du porteur (seulement s'il est plafonné,
+ * donc pas une société : jamais deux sociétés qui s'attendent l'une l'autre), puis les colis vivants du trajet.
+ * Deux sociétés qui associent en même temps le même voyageur à deux trajets de la même semaine s'attendent sur
+ * la ligne du voyageur : la seconde recompte après la validation de la première.
  */
 @Service
 public class CarrierAssignmentService implements TripCarrierPort {
@@ -77,12 +84,13 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private final Clock clock;
     private final CompanyProperties properties;
     private final BlockVisibility blocks;
+    private final WeeklyTripCapService weeklyCap;
 
     public CarrierAssignmentService(AnnouncementRepository announcements, BidRepository bids, UserRepository users,
                                     CompanyPolicy policy, CompanyMemberService members,
                                     AuditService audit,
                                     ApplicationEventPublisher events, Clock clock, CompanyProperties properties,
-                                    BlockVisibility blocks) {
+                                    BlockVisibility blocks, WeeklyTripCapService weeklyCap) {
         this.announcements = announcements;
         this.bids = bids;
         this.users = users;
@@ -93,6 +101,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
         this.clock = clock;
         this.properties = properties;
         this.blocks = blocks;
+        this.weeklyCap = weeklyCap;
     }
 
     /**
@@ -119,12 +128,13 @@ public class CarrierAssignmentService implements TripCarrierPort {
             return;
         }
         requireNotStarted(trip);
+        if (carrierIdOrNull != null) {
+            // Après la ligne société, avant les colis : verrou de la ligne du porteur, puis comptage de sa semaine.
+            requireWeeklyRoom(requireEligibleCarrier(company.getId(), carrierIdOrNull), trip);
+        }
         if (hasRemittance(trip)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "carrier-locked-parcel-remitted",
                     "problem.carrier-locked-parcel-remitted");
-        }
-        if (carrierIdOrNull != null) {
-            requireEligibleCarrier(company.getId(), carrierIdOrNull);
         }
         announcements.assignCarrier(trip.getId(), carrierIdOrNull);
         if (current != null) {
@@ -147,9 +157,26 @@ public class CarrierAssignmentService implements TripCarrierPort {
                 .orElseThrow(CarrierAssignmentService::userNotFound);
         requireCompany(company);
         requireNotStarted(created);
-        requireEligibleCarrier(company.getId(), carrierId);
+        requireWeeklyRoom(requireEligibleCarrier(company.getId(), carrierId), created);
         announcements.assignCarrier(created.getId(), carrierId);
         assigned(created, company, carrierId, null);
+    }
+
+    @Override
+    @Transactional
+    public void assertCarrierCanTake(AnnouncementEntity trip) {
+        if (trip.getCarrierId() == null) {
+            return;
+        }
+        users.findById(trip.getCarrierId()).ifPresent(carrier -> requireWeeklyRoom(carrier, trip));
+    }
+
+    /**
+     * Place libre dans la semaine du départ pour ce porteur : verrou de sa ligne puis comptage (créés et portés),
+     * 403 {@code weekly-limit-reached} sinon. Un porteur société n'est pas plafonné.
+     */
+    private void requireWeeklyRoom(UserEntity carrier, AnnouncementEntity trip) {
+        weeklyCap.assertCanTake(carrier, java.util.Collections.singletonList(trip.getDepartureDate()));
     }
 
     /**
@@ -241,7 +268,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
      * l'équipe), compte ni suspendu ni banni : sinon le même refus « hors de l'équipe », avant tout KYC (rien
      * n'est dit du KYC d'un inconnu). Puis KYC vérifié.
      */
-    private void requireEligibleCarrier(UUID companyId, UUID carrierId) {
+    private UserEntity requireEligibleCarrier(UUID companyId, UUID carrierId) {
         UserEntity carrier = members.isAcceptedMember(companyId, carrierId)
                 && !CompanyMemberService.blockedEitherWay(blocks, companyId, carrierId)
                 ? users.findById(carrierId).orElse(null)
@@ -254,6 +281,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "carrier-kyc-required",
                     "problem.carrier-kyc-required");
         }
+        return carrier;
     }
 
     /**

@@ -19,6 +19,10 @@ public interface TripCarrierPort {
         }
 
         @Override
+        public void assertCarrierCanTake(AnnouncementEntity trip) {
+        }
+
+        @Override
         public TripCarrier describe(AnnouncementEntity announcement, UserEntity creator, UserEntity carrier) {
             return null;
         }
@@ -29,6 +33,13 @@ public interface TripCarrierPort {
      * annule la création. {@code carrierId} nul : rien.
      */
     void assignOnCreate(AnnouncementEntity created, UUID carrierId);
+
+    /**
+     * Publication d'un brouillon jamais publié qui a déjà un porteur : le porteur y prend alors une place dans la
+     * semaine du départ (plafond hebdomadaire). Dans la transaction de publication ; un refus (RFC 7807, 403
+     * {@code weekly-limit-reached}) laisse le brouillon tel quel. Sans porteur : rien.
+     */
+    void assertCarrierCanTake(AnnouncementEntity trip);
 
     /**
      * Porteur et état à montrer pour ce trajet ; {@code null} pour un trajet ordinaire (créateur qui n'est pas

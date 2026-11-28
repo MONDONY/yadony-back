@@ -21,6 +21,8 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.TripCarrierPort;
+import com.yadony.api.travelerstatus.WeeklyCapProperties;
+import com.yadony.api.travelerstatus.WeeklyTripCapService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -69,6 +71,7 @@ class CarrierAssignmentServiceTest {
     private final CompanyPolicy policy = new CompanyPolicy(users);
 
     private CarrierAssignmentService service;
+    private WeeklyTripCapService weeklyCap;
     private UserEntity company;
     private UserEntity carrier;
     private UserEntity other;
@@ -118,8 +121,18 @@ class CarrierAssignmentServiceTest {
         trip = tripOf(company.getId(), LocalDate.of(2026, 12, 10));
         when(announcements.findById(trip.getId())).thenReturn(Optional.of(trip));
         when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(true);
+        weeklyCap = new WeeklyTripCapService(announcements, users, policy,
+                new WeeklyCapProperties(true, 3, LocalDate.of(2000, 1, 1)), Clock.fixed(NOW, ZoneOffset.UTC));
         service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50), blocks);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50), blocks, weeklyCap);
+    }
+
+    /** Semaine du départ de {@code trip} (jeudi 10 décembre 2026) : lundi 7 au dimanche 13. */
+    private static final LocalDate TRIP_MONDAY = LocalDate.of(2026, 12, 7);
+
+    private void carrierWeek(UUID carrierId, long used) {
+        when(announcements.countCreatedOrCarriedByDepartureDate(carrierId, TRIP_MONDAY, TRIP_MONDAY.plusDays(6)))
+                .thenReturn(used);
     }
 
     private void assertRefused(Runnable call, HttpStatus status, String code) {
@@ -447,5 +460,113 @@ class CarrierAssignmentServiceTest {
 
         verify(events).publishEvent(new CarrierRemovedEvent(trip.getId(), company.getId(), carrier.getId(), false, true));
         verify(events).publishEvent(new CarrierRemovedEvent(leg2.getId(), company.getId(), carrier.getId(), false, false));
+    }
+
+    // ── Plafond hebdomadaire du porteur ──
+
+    @Test
+    void assigning_fourth_carried_trip_is_refused_403() {
+        carrierWeek(carrier.getId(), 3);
+
+        assertThatThrownBy(() -> service.assign(trip.getId(), company.getId(), carrier.getId()))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(e.getErrorCode()).isEqualTo("weekly-limit-reached");
+                    // Message à la société : c'est le voyageur qui a atteint la limite, avec la date de remise à zéro.
+                    assertThat(e.getMessage()).contains("Ce voyageur").contains("3 trajets")
+                            .contains("14 décembre 2026");
+                });
+        verify(announcements, never()).assignCarrier(any(), any());
+        verify(events, never()).publishEvent(any(CarrierAssignedEvent.class));
+
+        // Même refus à la création du trajet avec porteur : la création est annulée.
+        assertRefused(() -> service.assignOnCreate(trip, carrier.getId()), HttpStatus.FORBIDDEN,
+                "weekly-limit-reached");
+    }
+
+    @Test
+    void carried_trips_count_for_the_carrier() {
+        // La société n'est jamais plafonnée sur ses trajets : c'est la semaine du PORTEUR qui est comptée.
+        carrierWeek(company.getId(), 40);
+        carrierWeek(carrier.getId(), 2);
+
+        service.assign(trip.getId(), company.getId(), carrier.getId());
+
+        verify(announcements).assignCarrier(trip.getId(), carrier.getId());
+        verify(announcements).countCreatedOrCarriedByDepartureDate(carrier.getId(), TRIP_MONDAY,
+                TRIP_MONDAY.plusDays(6));
+        verify(announcements, never()).countCreatedOrCarriedByDepartureDate(eq(company.getId()), any(), any());
+    }
+
+    @Test
+    void the_carrier_row_is_locked_after_the_company_and_before_the_bids() {
+        service.assign(trip.getId(), company.getId(), carrier.getId());
+
+        InOrder order = inOrder(users, bids, announcements);
+        order.verify(users).findByIdForUpdate(company.getId());
+        order.verify(users).findByIdForUpdate(carrier.getId());
+        order.verify(announcements).countCreatedOrCarriedByDepartureDate(carrier.getId(), TRIP_MONDAY,
+                TRIP_MONDAY.plusDays(6));
+        order.verify(bids).lockByAnnouncementIdAndStatusIn(eq(trip.getId()), any());
+        order.verify(announcements).assignCarrier(trip.getId(), carrier.getId());
+    }
+
+    @Test
+    void removed_carrier_frees_a_slot() {
+        // Retirer ne demande aucune place (le compte lit carrier_id, remis à nul : la place se libère d'elle-même).
+        carriedBy(trip, carrier.getId());
+        carrierWeek(carrier.getId(), 3);
+
+        service.assign(trip.getId(), company.getId(), null);
+
+        verify(announcements).assignCarrier(trip.getId(), null);
+        verify(announcements, never()).countCreatedOrCarriedByDepartureDate(any(), any(), any());
+        verify(users, never()).findByIdForUpdate(carrier.getId());
+
+        // Remplacer ne compte que le nouveau porteur ; l'ancien, même à 3, n'est pas consulté.
+        UserEntity second = user("awa", false);
+        when(users.findById(second.getId())).thenReturn(Optional.of(second));
+        when(users.findByIdForUpdate(second.getId())).thenReturn(Optional.of(second));
+        when(members.isAcceptedMember(company.getId(), second.getId())).thenReturn(true);
+        carriedBy(trip, carrier.getId());
+        carrierWeek(second.getId(), 2);
+
+        service.assign(trip.getId(), company.getId(), second.getId());
+
+        verify(announcements).assignCarrier(trip.getId(), second.getId());
+        verify(announcements, never()).countCreatedOrCarriedByDepartureDate(eq(carrier.getId()), any(), any());
+    }
+
+    @Test
+    void a_company_member_carrying_is_not_capped() {
+        // Un porteur lui-même société (GP Pro avec raison sociale et pays) n'est pas plafonné, ni verrouillé.
+        carrier.setGpPro(true);
+        carrier.setBusinessName("Moussa Fret");
+        carrier.setBusinessCountry("CI");
+        carrierWeek(carrier.getId(), 9);
+
+        service.assign(trip.getId(), company.getId(), carrier.getId());
+
+        verify(announcements).assignCarrier(trip.getId(), carrier.getId());
+        verify(users, never()).findByIdForUpdate(carrier.getId());
+    }
+
+    @Test
+    void publishing_a_draft_with_a_carrier_checks_the_carrier_week() {
+        trip.setStatus(AnnouncementStatus.DRAFT);
+        carriedBy(trip, carrier.getId());
+        carrierWeek(carrier.getId(), 3);
+
+        assertRefused(() -> service.assertCarrierCanTake(trip), HttpStatus.FORBIDDEN, "weekly-limit-reached");
+        verify(users).findByIdForUpdate(carrier.getId());
+
+        carrierWeek(carrier.getId(), 2);
+        service.assertCarrierCanTake(trip);
+
+        // Sans porteur : rien à compter.
+        AnnouncementEntity bare = tripOf(company.getId(), LocalDate.of(2026, 12, 10));
+        service.assertCarrierCanTake(bare);
+        verify(announcements, org.mockito.Mockito.times(2))
+                .countCreatedOrCarriedByDepartureDate(any(), any(), any());
     }
 }

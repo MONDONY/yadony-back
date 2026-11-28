@@ -222,6 +222,7 @@ class ServerMessagesGuardTest {
             "travelerstatus/PublishingLimitGate.java",
             "travelerstatus/TravelerStatusController.java",
             "travelerstatus/TravelerStatusService.java",
+            "travelerstatus/WeeklyTripCapService.java",
             "triptemplate/TripTemplateController.java",
             "triptemplate/TripTemplateService.java",
             "videomodal/VideoModalService.java",

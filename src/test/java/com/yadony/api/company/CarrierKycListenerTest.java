@@ -49,7 +49,8 @@ class CarrierKycListenerTest {
     void setUp() {
         CarrierAssignmentService service = new CarrierAssignmentService(announcements, bids, users,
                 new CompanyPolicy(users), mock(CompanyMemberService.class), mock(AuditService.class), events,
-                Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50), mock(BlockVisibility.class));
+                Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50), mock(BlockVisibility.class),
+                mock(com.yadony.api.travelerstatus.WeeklyTripCapService.class));
         listener = new CarrierKycListener(service, memberLinks, notifications);
         when(memberLinks.findByMemberIdAndStatusOrderByInvitedAtDesc(userId, CompanyMemberStatus.ACCEPTED))
                 .thenReturn(List.of(new CompanyMemberEntity(companyId, userId, OffsetDateTime.now(ZoneOffset.UTC))));

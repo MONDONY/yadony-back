@@ -159,6 +159,20 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     long countPublishedInPeriod(@Param("travelerId") UUID travelerId,
                                 @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
+    /**
+     * Plafond hebdomadaire : trajets que la personne a créés ({@code traveler_id}) OU qu'elle porte pour une
+     * société ({@code carrier_id}), dont le jour de départ tombe dans [from, to] (bornes incluses : du lundi au
+     * dimanche). Même prédicat que {@link #countPublishedInPeriod} : publié au moins une fois
+     * ({@code published_at} posée), quel que soit le statut actuel, sans le filtre {@code deleted_at} ; un brouillon
+     * jamais publié ne compte pas. Un porteur retiré ou remplacé ({@code carrier_id} remis à nul ou changé) libère
+     * sa place sans autre écriture.
+     */
+    @Query(value = "SELECT count(*) FROM announcements WHERE (traveler_id = :userId OR carrier_id = :userId) "
+            + "AND published_at IS NOT NULL AND departure_date >= :from AND departure_date <= :to", nativeQuery = true)
+    long countCreatedOrCarriedByDepartureDate(@Param("userId") UUID userId,
+                                              @Param("from") java.time.LocalDate from,
+                                              @Param("to") java.time.LocalDate to);
+
     long countByTravelerIdAndStatusAndCreatedAtBetween(
             UUID travelerId, AnnouncementStatus status, LocalDateTime from, LocalDateTime to);
 

@@ -147,16 +147,18 @@ public class TripGroupService {
     }
 
     /**
-     * Chaque étape publiée compte pour un trajet : la limite mensuelle est évaluée UNE fois, en amont, pour
-     * toutes les étapes. Refus (403 {@code monthly-limit-reached} ou apparentés) avant la première création : rien
+     * Chaque étape publiée compte pour un trajet : la limite mensuelle et le plafond hebdomadaire (une place dans la
+     * semaine du départ de chaque étape) sont évalués UNE fois, en amont, pour toutes les étapes. Refus (403
+     * {@code monthly-limit-reached}, {@code weekly-limit-reached} ou apparentés) avant la première création : rien
      * n'est créé et aucun événement n'est émis par une étape qui serait ensuite annulée. Brouillons exclus.
      */
     private void assertMonthlyLimitForAllLegs(String firebaseUid, List<AnnouncementRequest> legs) {
         if (publishingLimitGate == null || legs.get(0).isDraft()) {
             return;
         }
+        List<java.time.LocalDate> departures = legs.stream().map(AnnouncementRequest::departureDate).toList();
         userRepository.findByFirebaseUid(firebaseUid)
-                .ifPresent(user -> publishingLimitGate.assertCanPublish(user, legs.size()));
+                .ifPresent(user -> publishingLimitGate.assertCanPublish(user, departures));
     }
 
     /**

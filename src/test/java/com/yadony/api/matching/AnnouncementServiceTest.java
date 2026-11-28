@@ -6045,7 +6045,8 @@ class AnnouncementServiceTest {
             AnnouncementResponse resp = announcementService.createAnnouncement(FIREBASE_UID, buildRequest());
 
             assertThat(resp.status()).isEqualTo("ACTIVE");
-            verify(gate).assertCanPublish(user);
+            // Sa date de départ prend une place dans sa semaine (plafond hebdomadaire).
+            verify(gate).assertCanPublish(user, java.util.Collections.singletonList(buildRequest().departureDate()));
         }
 
         @Test
@@ -6066,7 +6067,7 @@ class AnnouncementServiceTest {
             AnnouncementResponse resp = announcementService.createAnnouncement(FIREBASE_UID, draftRequest());
 
             assertThat(resp.status()).isEqualTo("DRAFT");
-            verify(gate, never()).assertCanPublish(any());
+            verify(gate, never()).assertCanPublish(any(), any());
         }
 
         @Test
@@ -6096,6 +6097,47 @@ class AnnouncementServiceTest {
             announcementService.publishAnnouncement(draft.getId(), FIREBASE_UID);
 
             assertThat(draft.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
+            // Jamais publié : sa date de départ prend une place dans sa semaine.
+            verify(gate).assertCanPublish(user, java.util.Collections.singletonList(draft.getDepartureDate()));
+        }
+
+        @Test
+        @DisplayName("brouillon de société jamais publié avec porteur : le porteur passe le plafond hebdomadaire à la publication")
+        void publishAnnouncement_neverPublishedWithCarrier_checksTheCarrierWeeklyCap() {
+            decide(com.yadony.api.travelerstatus.PublishingEligibilityReason.OK);
+            UserEntity user = verifiedProUser();
+            AnnouncementEntity draft = draftEntityOwnedBy(user);
+            org.springframework.test.util.ReflectionTestUtils.setField(draft, "carrierId", UUID.randomUUID());
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+            when(announcementRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+            TripCarrierPort port = org.mockito.Mockito.mock(TripCarrierPort.class);
+            org.mockito.Mockito.doThrow(YadonyBusinessException.localized(HttpStatus.FORBIDDEN,
+                            "weekly-limit-reached", "problem.carrier-weekly-trip-limit-reached.other", 3,
+                            new com.yadony.api.common.i18n.LocalizedDate(java.time.LocalDate.of(2026, 12, 14))))
+                    .when(port).assertCarrierCanTake(draft);
+            announcementService.setTripCarrierPort(port);
+
+            assertThatThrownBy(() -> announcementService.publishAnnouncement(draft.getId(), FIREBASE_UID))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("weekly-limit-reached"));
+            assertThat(draft.getStatus()).isEqualTo(AnnouncementStatus.DRAFT);
+            verify(announcementRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("trajet déjà publié une fois, avec porteur : republié sans recompter le porteur")
+        void publishAnnouncement_alreadyPublishedWithCarrier_doesNotRecountTheCarrier() {
+            decide(com.yadony.api.travelerstatus.PublishingEligibilityReason.OK);
+            AnnouncementEntity draft = unpublishedDraftPublishedAt(
+                    java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusMonths(1));
+            org.springframework.test.util.ReflectionTestUtils.setField(draft, "carrierId", UUID.randomUUID());
+            TripCarrierPort port = org.mockito.Mockito.mock(TripCarrierPort.class);
+            announcementService.setTripCarrierPort(port);
+
+            announcementService.publishAnnouncement(draft.getId(), FIREBASE_UID);
+
+            assertThat(draft.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
+            verify(port, never()).assertCarrierCanTake(any());
         }
 
         @Test
@@ -6143,7 +6185,7 @@ class AnnouncementServiceTest {
 
             assertThat(draft.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
             assertThat(draft.getPublishedAt()).isEqualTo(earlierThisMonth);
-            verify(gate, never()).assertCanPublish(any());
+            verify(gate, never()).assertCanPublish(any(), any());
         }
 
         @Test
@@ -6172,7 +6214,8 @@ class AnnouncementServiceTest {
             assertThat(draft.getPublishedAt()).isAfter(lastMonth.plusDays(20));
             assertThat(java.time.YearMonth.from(draft.getPublishedAt()))
                     .isEqualTo(java.time.YearMonth.now(java.time.ZoneOffset.UTC));
-            verify(gate).assertCanPublish(any());
+            // Déjà publié une fois : il garde sa place dans sa semaine, seul le mois le recompte.
+            verify(gate).assertCanPublish(any(), eq(List.of()));
         }
 
         @Test
@@ -6258,7 +6301,7 @@ class AnnouncementServiceTest {
                     FIREBASE_UID, draftRequest(), UUID.randomUUID(), 1);
 
             assertThat(resp.status()).isEqualTo("DRAFT");
-            verify(gate, never()).assertCanPublish(any());
+            verify(gate, never()).assertCanPublish(any(), any());
         }
 
         @Test
@@ -6272,7 +6315,7 @@ class AnnouncementServiceTest {
             assertThatThrownBy(() -> announcementService.createAnnouncement(FIREBASE_UID, buildRequest()))
                     .isInstanceOfSatisfying(YadonyBusinessException.class,
                             e -> assertThat(e.getErrorCode()).isEqualTo("kyc-not-verified"));
-            verify(gate, never()).assertCanPublish(any());
+            verify(gate, never()).assertCanPublish(any(), any());
         }
     }
 

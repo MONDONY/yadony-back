@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -39,8 +39,7 @@ class GlobalExceptionHandlerRetestTitlesIT {
         PublishingEligibilityService eligibility = Mockito.mock(PublishingEligibilityService.class);
         PublishingEligibilityResponse response = new PublishingEligibilityResponse(false, reason, limit, limit,
                 LocalDate.of(2026, 12, 1), null);
-        when(eligibility.evaluateForPublishing(any(UserEntity.class))).thenReturn(response);
-        when(eligibility.evaluateForPublishing(any(UserEntity.class), anyInt())).thenReturn(response);
+        when(eligibility.evaluateForPublishing(any(UserEntity.class), anyList())).thenReturn(response);
         return new PublishingLimitGate(eligibility);
     }
 
@@ -48,12 +47,12 @@ class GlobalExceptionHandlerRetestTitlesIT {
     static class ThrowingController {
         @GetMapping("/t/limit-one")
         void limitOne() {
-            gate(PublishingEligibilityReason.LIMIT_REACHED, 1).assertCanPublish(new UserEntity());
+            gate(PublishingEligibilityReason.LIMIT_REACHED, 1).assertCanPublish(new UserEntity(), java.util.List.of());
         }
 
         @GetMapping("/t/limit-other")
         void limitOther() {
-            gate(PublishingEligibilityReason.LIMIT_REACHED, 3).assertCanPublish(new UserEntity());
+            gate(PublishingEligibilityReason.LIMIT_REACHED, 3).assertCanPublish(new UserEntity(), java.util.List.of());
         }
 
         @GetMapping("/t/limit-fifteenth")
@@ -65,12 +64,12 @@ class GlobalExceptionHandlerRetestTitlesIT {
 
         @GetMapping("/t/status-required")
         void statusRequired() {
-            gate(PublishingEligibilityReason.STATUS_REQUIRED, 1).assertCanPublish(new UserEntity());
+            gate(PublishingEligibilityReason.STATUS_REQUIRED, 1).assertCanPublish(new UserEntity(), java.util.List.of());
         }
 
         @GetMapping("/t/gp-pro-pending")
         void gpProPending() {
-            gate(PublishingEligibilityReason.GP_PRO_PENDING, 1).assertCanPublish(new UserEntity());
+            gate(PublishingEligibilityReason.GP_PRO_PENDING, 1).assertCanPublish(new UserEntity(), java.util.List.of());
         }
 
         @GetMapping("/t/draft-limit")
