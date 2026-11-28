@@ -2,17 +2,17 @@ package com.yadony.api.payments.hold;
 
 import com.yadony.api.auth.events.UserBannedEvent;
 import com.yadony.api.auth.events.UserReinstatedEvent;
+import com.yadony.api.company.events.CompanyStatusLostEvent;
 import com.yadony.api.gppro.events.CompanyProofAcceptedEvent;
 import com.yadony.api.gppro.events.CompanyStatusGrantedEvent;
-import com.yadony.api.gppro.events.GpProStatusChangedEvent;
 import com.yadony.api.kyc.events.UserKycRevokedEvent;
 import com.yadony.api.kyc.events.UserKycVerifiedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Traduit les decisions de compte ({@code auth/}), d'identite ({@code kyc/}) et de justificatif de
- * societe ({@code gppro/}) en gel ou degel des versements.
+ * Traduit les decisions de compte ({@code auth/}), d'identite ({@code kyc/}), de justificatif de
+ * societe ({@code gppro/}) et de statut de societe ({@code company/}) en gel ou degel des versements.
  *
  * <p>{@code @EventListener} SYNCHRONE, volontairement, et non {@code AFTER_COMMIT} + {@code @Async}
  * comme les ecouteurs de paiement : le gel doit etre commite dans la meme transaction que le
@@ -65,14 +65,13 @@ public class PayoutHoldEventListener {
     }
 
     /**
-     * Badge GP Pro retire (admin, sortie volontaire, suppression demandee) : plus une societe, plus de
-     * justificatif a fournir. Sans cette levee, l'ancien GP Pro resterait gele sans aucun moyen d'en sortir
-     * (le depot lui est refuse). Les versements deja retenus attendent toujours l'admin.
+     * Identite de societe effacee (retrait du badge, sortie volontaire) : plus de justificatif a fournir,
+     * seul ce motif est leve. Sans cette levee, l'ancien GP Pro resterait gele sans aucun moyen d'en sortir
+     * (le depot lui est refuse). Une demande de suppression du compte ne publie pas cet evenement : le
+     * gel tient, et une reactivation le retrouve. Les versements deja retenus attendent toujours l'admin.
      */
     @EventListener
-    public void onGpProStatusChanged(GpProStatusChangedEvent event) {
-        if (!event.gpPro()) {
-            holds.release(event.userId(), PayoutHoldReason.COMPANY_PROOF_MISSING, null);
-        }
+    public void onCompanyStatusLost(CompanyStatusLostEvent event) {
+        holds.release(event.companyId(), PayoutHoldReason.COMPANY_PROOF_MISSING, null);
     }
 }

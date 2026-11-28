@@ -14,7 +14,8 @@ public enum PayoutHoldReason {
     KYC_REVOKED,
     /**
      * Societe sans justificatif (ni numero d'entreprise ni document accepte). Pose a la validation du GP Pro
-     * devenu societe, leve par l'acceptation d'un justificatif ou par la perte du badge GP Pro.
+     * devenu societe, leve par l'acceptation d'un justificatif ou par l'effacement de l'identite de
+     * societe (retrait du badge, sortie volontaire ; jamais par une demande de suppression du compte).
      */
     COMPANY_PROOF_MISSING
 }

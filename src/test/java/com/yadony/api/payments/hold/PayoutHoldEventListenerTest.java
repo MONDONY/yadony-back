@@ -2,9 +2,9 @@ package com.yadony.api.payments.hold;
 
 import com.yadony.api.auth.events.UserBannedEvent;
 import com.yadony.api.auth.events.UserReinstatedEvent;
+import com.yadony.api.company.events.CompanyStatusLostEvent;
 import com.yadony.api.gppro.events.CompanyProofAcceptedEvent;
 import com.yadony.api.gppro.events.CompanyStatusGrantedEvent;
-import com.yadony.api.gppro.events.GpProStatusChangedEvent;
 import com.yadony.api.kyc.events.UserKycRevokedEvent;
 import com.yadony.api.kyc.events.UserKycVerifiedEvent;
 import org.junit.jupiter.api.Test;
@@ -15,9 +15,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.UUID;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class PayoutHoldEventListenerTest {
@@ -65,11 +64,9 @@ class PayoutHoldEventListenerTest {
     }
 
     @Test
-    void badgeRetire_leveLeGelCompanyProofMissing_badgeAttribue_neLeveRien() {
-        listener.onGpProStatusChanged(new GpProStatusChangedEvent(userId, false));
+    void identiteDeSocieteEffacee_leveSeulementLeGelCompanyProofMissing() {
+        listener.onCompanyStatusLost(new CompanyStatusLostEvent(userId));
         verify(holds).release(userId, PayoutHoldReason.COMPANY_PROOF_MISSING, null);
-
-        listener.onGpProStatusChanged(new GpProStatusChangedEvent(UUID.randomUUID(), true));
-        verify(holds, never()).release(org.mockito.ArgumentMatchers.argThat(id -> !userId.equals(id)), any(), any());
+        verifyNoMoreInteractions(holds);
     }
 }

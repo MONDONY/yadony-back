@@ -74,7 +74,7 @@ class GpProAdminServiceTest {
         GpProDocumentService documentService = new GpProDocumentService(documents, users, storage);
         service = new GpProAdminService(applications, documents, documentService, flags, users,
                 announcements, bids, ratings, disputes, reports, storage, audit, events,
-                new com.yadony.api.company.CompanyPolicy(users, companyProofs));
+                new com.yadony.api.company.CompanyPolicy(users, companyProofs), companyProofs);
         user = new UserEntity();
         ReflectionTestUtils.setField(user, "id", userId);
         user.setKycStatus(KycStatus.VERIFIED);
@@ -600,5 +600,26 @@ class GpProAdminServiceTest {
         service.grant(userId, adminId, null);
 
         verify(events).publishEvent(new com.yadony.api.gppro.events.CompanyStatusGrantedEvent(userId));
+    }
+
+    @Test
+    void revokeDUneSociete_retireSesJustificatifs_etPublieCompanyStatusLost() {
+        user.setGpPro(true);
+        user.becomeProfessional("Acme Express", null, "SN", "v1");
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        verify(companyProofs).softDeleteByUserId(eq(userId), any());
+        verify(events).publishEvent(new com.yadony.api.company.events.CompanyStatusLostEvent(userId));
+    }
+
+    @Test
+    void revokeDUnAncienBadgeSansSociete_neToucheAucunJustificatif() {
+        user.setGpPro(true);
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        verify(companyProofs, never()).softDeleteByUserId(any(), any());
+        verify(events, never()).publishEvent(any(com.yadony.api.company.events.CompanyStatusLostEvent.class));
     }
 }

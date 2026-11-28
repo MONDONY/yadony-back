@@ -7,6 +7,7 @@ import com.yadony.api.common.AuditService;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.company.CompanyPolicy;
+import com.yadony.api.company.events.CompanyStatusLostEvent;
 import com.yadony.api.disputes.DisputeRepository;
 import com.yadony.api.gppro.dto.AdminGpProApplicationDetail;
 import com.yadony.api.gppro.dto.AdminGpProApplicationRow;
@@ -77,6 +78,7 @@ public class GpProAdminService {
     private final AuditService audit;
     private final ApplicationEventPublisher events;
     private final CompanyPolicy companyPolicy;
+    private final CompanyProofRepository companyProofs;
 
     public GpProAdminService(GpProApplicationRepository applications, GpProDocumentRepository documents,
                              GpProDocumentService documentService, GpProReviewFlagRepository flags,
@@ -84,7 +86,8 @@ public class GpProAdminService {
                              BidRepository bids,
                              RatingRepository ratings, DisputeRepository disputes,
                              ReportRepository reports, StorageService storage, AuditService audit,
-                             ApplicationEventPublisher events, CompanyPolicy companyPolicy) {
+                             ApplicationEventPublisher events, CompanyPolicy companyPolicy,
+                             CompanyProofRepository companyProofs) {
         this.applications = applications;
         this.documents = documents;
         this.documentService = documentService;
@@ -99,6 +102,7 @@ public class GpProAdminService {
         this.audit = audit;
         this.events = events;
         this.companyPolicy = companyPolicy;
+        this.companyProofs = companyProofs;
     }
 
     @Transactional(readOnly = true)
@@ -282,6 +286,10 @@ public class GpProAdminService {
         // Le statut professionnel suit le badge : particulier, champs d'entreprise effacés (même écriture).
         boolean statusChanged = user.revertProfessionalToIndividual();
         users.save(user);
+        if (statusChanged) {
+            // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
+            companyProofs.softDeleteByUserId(userId, now);
+        }
         List<GpProReviewFlagEntity> active = flags.findByUserIdAndResolvedAtIsNull(userId);
         active.forEach(f -> f.setResolvedAt(now));
         flags.saveAll(active);
@@ -290,6 +298,7 @@ public class GpProAdminService {
         events.publishEvent(new GpProStatusChangedEvent(userId, false));
         if (statusChanged) {
             events.publishEvent(new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL));
+            events.publishEvent(new CompanyStatusLostEvent(userId));
         }
     }
 

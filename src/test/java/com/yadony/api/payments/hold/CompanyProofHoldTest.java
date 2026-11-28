@@ -4,6 +4,7 @@ import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.Role;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.auth.UserService;
 import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.company.CompanyPolicy;
@@ -13,10 +14,12 @@ import com.yadony.api.gppro.CompanyProofState;
 import com.yadony.api.gppro.GpProAdminService;
 import com.yadony.api.gppro.GpProApplicationEntity;
 import com.yadony.api.gppro.GpProApplicationRepository;
+import com.yadony.api.gppro.GpProApplicationService;
 import com.yadony.api.gppro.GpProApplicationSource;
 import com.yadony.api.gppro.GpProApplicationStatus;
 import com.yadony.api.gppro.GpProTravelFrequency;
 import com.yadony.api.gppro.dto.CompanyProofRequest;
+import com.yadony.api.gppro.events.GpProStatusChangedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
@@ -34,8 +37,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -63,6 +68,10 @@ class CompanyProofHoldTest {
     @Autowired UserRepository userRepository;
     @Autowired GpProApplicationRepository applications;
     @Autowired GpProAdminService gpProAdmin;
+    @Autowired GpProApplicationService gpProApplications;
+    @Autowired UserService userService;
+    @Autowired ApplicationEventPublisher events;
+    @Autowired TransactionTemplate tx;
     @Autowired CompanyProofService companyProofs;
     @Autowired CompanyProofRepository proofRepository;
     @Autowired CompanyPolicy companyPolicy;
@@ -96,18 +105,29 @@ class CompanyProofHoldTest {
 
     /** GP Pro validé par l'admin depuis une demande de société (raison sociale et pays, numéro facultatif). */
     private UserEntity approvedCompany(String number) {
-        UserEntity u = persistUser("cph");
+        return approve(persistUser("cph"), "Acme Transit", "CI", number);
+    }
+
+    private UserEntity approve(UserEntity u, String name, String country, String number) {
         GpProApplicationEntity a = new GpProApplicationEntity();
         a.setUserId(u.getId());
         a.setStatus(GpProApplicationStatus.PENDING);
         a.setSource(GpProApplicationSource.PROFILE);
         a.setTravelFrequency(GpProTravelFrequency.WEEKLY);
-        a.setCommercialName("Acme Transit");
+        a.setCommercialName(name);
         a.setBusinessRegistrationNumber(number);
-        a.setBusinessCountry("CI");
+        a.setBusinessCountry(country);
         a = applications.saveAndFlush(a);
         gpProAdmin.approve(a.getId(), adminId);
         return userRepository.findById(u.getId()).orElseThrow();
+    }
+
+    private UUID latestProofId(UUID userId) {
+        return proofRepository.findFirstByUserIdOrderByCreatedAtDesc(userId).orElseThrow().getId();
+    }
+
+    private Object proofDeletedAt(UUID proofId) {
+        return jdbc.queryForObject("SELECT deleted_at FROM company_proofs WHERE id = ?", Object.class, proofId);
     }
 
     /** Colis en cours sur un trajet de la société, payé par carte et en séquestre. */
@@ -231,12 +251,94 @@ class CompanyProofHoldTest {
     }
 
     @Test
-    void losing_the_badge_lifts_the_proof_hold() {
+    void revoke_lifts_the_proof_hold() {
         UserEntity company = approvedCompany(null);
         assertThat(holdPolicy.isHeld(company.getId())).isTrue();
 
         gpProAdmin.revoke(company.getId(), adminId, "Activité professionnelle arrêtée");
 
         assertThat(holdPolicy.isHeld(company.getId())).isFalse();
+    }
+
+    @Test
+    void resign_lifts_the_proof_hold() {
+        UserEntity company = approvedCompany(null);
+        assertThat(holdPolicy.isHeld(company.getId())).isTrue();
+
+        gpProApplications.resign(company.getFirebaseUid());
+
+        assertThat(holdPolicy.isHeld(company.getId())).isFalse();
+    }
+
+    @Test
+    void deletion_request_then_reactivation_keeps_the_proof_hold_and_the_pending_proof() {
+        UserEntity company = approvedCompany(null);
+        companyProofs.submit(company.getFirebaseUid(), new CompanyProofRequest(NUMBER, null));
+        UUID proofId = latestProofId(company.getId());
+
+        userService.requestDeletion(company.getFirebaseUid());
+        // Ce que publie GpProLifecycleListener#onAccountDeletionRequested (en différé) : rejoué ici pour un test
+        // déterministe. C'est cet événement qui levait le gel avant la correction.
+        tx.executeWithoutResult(s -> events.publishEvent(new GpProStatusChangedEvent(company.getId(), false)));
+        userService.reactivateAccount(company.getFirebaseUid());
+
+        UserEntity reactivated = userRepository.findById(company.getId()).orElseThrow();
+        assertThat(companyPolicy.isCompany(reactivated)).isTrue();
+        assertThat(holdPolicy.isHeld(company.getId())).isTrue();
+        assertThat(holdPolicy.statusOf(company.getId()).reasons()).contains(PayoutHoldReason.COMPANY_PROOF_MISSING);
+        // Le justificatif déposé survit à la demande de suppression.
+        assertThat(proofDeletedAt(proofId)).isNull();
+        assertThat(companyProofs.stateOf(reactivated)).isEqualTo(CompanyProofState.PENDING);
+    }
+
+    @Test
+    void revoke_then_reapproval_of_another_identity_does_not_reuse_the_old_proof() {
+        UserEntity company = approvedCompany(null);
+        companyProofs.submit(company.getFirebaseUid(), new CompanyProofRequest(NUMBER, null));
+        UUID accepted = latestProofId(company.getId());
+        companyProofs.accept(accepted, adminId);
+        assertThat(holdPolicy.isHeld(company.getId())).isFalse();
+
+        gpProAdmin.revoke(company.getId(), adminId, "Activité professionnelle arrêtée");
+        UserEntity again = approve(userRepository.findById(company.getId()).orElseThrow(),
+                "Beta Logistique", "SN", null);
+
+        assertThat(proofDeletedAt(accepted)).isNotNull();
+        assertThat(companyPolicy.isCompany(again)).isTrue();
+        assertThat(companyPolicy.hasProof(again)).isFalse();
+        assertThat(holdPolicy.isHeld(again.getId())).isTrue();
+        assertThat(companyProofs.stateOf(again)).isEqualTo(CompanyProofState.NONE);
+    }
+
+    @Test
+    void resign_then_reapproval_of_another_identity_does_not_reuse_the_old_proof() {
+        UserEntity company = approvedCompany(null);
+        companyProofs.submit(company.getFirebaseUid(), new CompanyProofRequest(NUMBER, null));
+        UUID accepted = latestProofId(company.getId());
+        companyProofs.accept(accepted, adminId);
+
+        gpProApplications.resign(company.getFirebaseUid());
+        UserEntity again = approve(userRepository.findById(company.getId()).orElseThrow(),
+                "Beta Logistique", "SN", null);
+
+        assertThat(proofDeletedAt(accepted)).isNotNull();
+        assertThat(companyPolicy.hasProof(again)).isFalse();
+        assertThat(holdPolicy.isHeld(again.getId())).isTrue();
+    }
+
+    @Test
+    void stale_pending_proof_is_purged_on_revoke_and_frees_a_new_submission() {
+        UserEntity company = approvedCompany(null);
+        companyProofs.submit(company.getFirebaseUid(), new CompanyProofRequest(NUMBER, null));
+        UUID stale = latestProofId(company.getId());
+
+        gpProAdmin.revoke(company.getId(), adminId, "Activité professionnelle arrêtée");
+
+        assertThat(proofDeletedAt(stale)).isNotNull();
+        assertThat(proofRepository.findById(stale)).isEmpty();
+        UserEntity again = approve(userRepository.findById(company.getId()).orElseThrow(),
+                "Beta Logistique", "SN", null);
+        assertThat(companyProofs.submit(again.getFirebaseUid(), new CompanyProofRequest("SN-DKR-2025-B-7", null))
+                .companyProofState()).isEqualTo(CompanyProofState.PENDING);
     }
 }

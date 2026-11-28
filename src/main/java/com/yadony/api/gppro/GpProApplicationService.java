@@ -5,6 +5,7 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.company.events.CompanyStatusLostEvent;
 import com.yadony.api.gppro.dto.GpProApplyRequest;
 import com.yadony.api.gppro.dto.GpProAttachDocumentsRequest;
 import com.yadony.api.gppro.dto.GpProStatusResponse;
@@ -42,6 +43,7 @@ public class GpProApplicationService {
     private final AuditService auditService;
     private final GpProReviewFlagRepository reviewFlags;
     private final ApplicationEventPublisher events;
+    private final CompanyProofRepository companyProofs;
 
     /** Motif enregistré quand le voyageur quitte lui-même le statut GP Pro. */
     public static final String RESIGN_REASON = "SELF";
@@ -55,7 +57,8 @@ public class GpProApplicationService {
                                    UserRepository userRepository,
                                    AuditService auditService,
                                    GpProReviewFlagRepository reviewFlags,
-                                   ApplicationEventPublisher events) {
+                                   ApplicationEventPublisher events,
+                                   CompanyProofRepository companyProofs) {
         this.applicationRepository = applicationRepository;
         this.documentRepository = documentRepository;
         this.documentService = documentService;
@@ -63,6 +66,7 @@ public class GpProApplicationService {
         this.auditService = auditService;
         this.reviewFlags = reviewFlags;
         this.events = events;
+        this.companyProofs = companyProofs;
     }
 
     @Transactional
@@ -239,7 +243,8 @@ public class GpProApplicationService {
     /**
      * Sortie en un clic : le voyageur quitte lui-même le statut GP Pro. Retire le badge (motif {@code SELF}),
      * ramène un statut professionnel à particulier en effaçant les champs d'entreprise dans la même
-     * transaction, annule la demande ouverte, clôt les signalements de revue. 409 {@code gp-pro-not-active}
+     * transaction, annule la demande ouverte, clôt les signalements de revue. Une société perd en plus ses
+     * justificatifs de société ({@link CompanyStatusLostEvent}). 409 {@code gp-pro-not-active}
      * quand il n'y a ni badge ni demande ouverte (un second clic ne produit donc aucune erreur 500).
      */
     @Transactional
@@ -261,6 +266,10 @@ public class GpProApplicationService {
             user.setGpProRevokedReason(RESIGN_REASON);
             statusChanged = user.revertProfessionalToIndividual();
             userRepository.save(user);
+            if (statusChanged) {
+                // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
+                companyProofs.softDeleteByUserId(user.getId(), now);
+            }
             List<GpProReviewFlagEntity> flags = reviewFlags.findByUserIdAndResolvedAtIsNull(user.getId());
             flags.forEach(f -> f.setResolvedAt(now));
             reviewFlags.saveAll(flags);
@@ -280,6 +289,7 @@ public class GpProApplicationService {
         }
         if (statusChanged) {
             events.publishEvent(new TravelerStatusChangedEvent(user.getId(), TravelerStatus.INDIVIDUAL));
+            events.publishEvent(new CompanyStatusLostEvent(user.getId()));
         }
         return status(firebaseUid);
     }

@@ -36,6 +36,18 @@ public interface CompanyProofRepository extends JpaRepository<CompanyProofEntity
                @Param("reason") String reason,
                @Param("now") LocalDateTime now);
 
+    /**
+     * Retire (suppression logique) tous les justificatifs de l'utilisateur quand son identité de société est effacée
+     * (retrait du badge, sortie volontaire) : une preuve de l'ancienne identité ne vaut pas pour une nouvelle, et un
+     * dépôt en attente périmé libère l'index « en attente ». Pas de vidage du contexte : l'appelant garde son entité.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+        UPDATE CompanyProofEntity p SET p.deletedAt = :now, p.updatedAt = :now
+        WHERE p.userId = :userId AND p.deletedAt IS NULL
+    """)
+    int softDeleteByUserId(@Param("userId") UUID userId, @Param("now") LocalDateTime now);
+
     /** RGPD : efface le numéro et le motif de tous les dépôts de l'utilisateur (la décision reste). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE company_proofs SET business_registration_number = NULL, decision_reason = NULL, "

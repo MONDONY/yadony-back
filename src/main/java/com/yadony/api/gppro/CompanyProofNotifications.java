@@ -9,7 +9,7 @@ import java.util.UUID;
 
 /**
  * Notifications du justificatif de société, dans la langue de la société. Jamais le numéro d'entreprise ni le motif
- * d'un refus dans le texte : le motif se lit dans l'app.
+ * d'un refus dans le texte (le motif reste côté administration).
  */
 @Component
 class CompanyProofNotifications {

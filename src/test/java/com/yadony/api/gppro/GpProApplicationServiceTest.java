@@ -52,6 +52,7 @@ class GpProApplicationServiceTest {
     @Mock AuditService audit;
     @Mock GpProReviewFlagRepository flags;
     @Mock ApplicationEventPublisher events;
+    @Mock CompanyProofRepository companyProofs;
 
     GpProApplicationService service;
     UserEntity user;
@@ -59,7 +60,8 @@ class GpProApplicationServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new GpProApplicationService(applications, documents, documentService, users, audit, flags, events);
+        service = new GpProApplicationService(applications, documents, documentService, users, audit, flags, events,
+                companyProofs);
         user = new UserEntity();
         setId(user, userId);
         user.setKycStatus(KycStatus.VERIFIED);
@@ -559,10 +561,13 @@ class GpProApplicationServiceTest {
         assertThat(r.state()).isEqualTo("REVOKED");
         assertThat(r.reason()).isEqualTo("SELF");
         ArgumentCaptor<Object> published = ArgumentCaptor.forClass(Object.class);
-        verify(events, org.mockito.Mockito.times(2)).publishEvent(published.capture());
+        verify(events, org.mockito.Mockito.times(3)).publishEvent(published.capture());
         assertThat(published.getAllValues()).containsExactly(
                 new GpProStatusChangedEvent(userId, false),
-                new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL));
+                new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL),
+                new com.yadony.api.company.events.CompanyStatusLostEvent(userId));
+        // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
+        verify(companyProofs).softDeleteByUserId(eq(userId), any());
     }
 
     @Test

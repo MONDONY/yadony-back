@@ -193,6 +193,18 @@ class CompanyProofServiceTest {
     }
 
     @Test
+    void submit_with_a_document_that_is_not_a_company_proof_is_422() {
+        GpProDocumentEntity travel = uploaded(UUID.randomUUID());
+        travel.setDocType(GpProDocumentType.TRAVEL_PROOF);
+        documentsFound(List.of(travel));
+
+        assertProblem(() -> service.submit(UID, new CompanyProofRequest(null, List.of(travel.getId()))),
+                HttpStatus.UNPROCESSABLE_ENTITY, "company-proof-document-type");
+        verify(proofs, never()).saveAndFlush(any());
+        assertThat(travel.getCompanyProofId()).isNull();
+    }
+
+    @Test
     void submit_with_invalid_number_is_422_without_citing_it() {
         assertThatThrownBy(() -> service.submit(UID, new CompanyProofRequest("<script>", null)))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
@@ -288,6 +300,20 @@ class CompanyProofServiceTest {
         assertThat(company.getBusinessRegistrationNumber()).isNull();
         verify(users, never()).save(any());
         verify(events).publishEvent(new CompanyProofAcceptedEvent(userId, adminId));
+    }
+
+    @Test
+    void accept_for_a_user_who_is_no_longer_a_company_is_409_without_copy_nor_event() {
+        storedProof(NUMBER);
+        company.revertProfessionalToIndividual();
+        company.setGpPro(false);
+
+        assertProblem(() -> service.accept(proofId, adminId), HttpStatus.CONFLICT, "company-proof-not-required");
+
+        verify(proofs, never()).decide(any(), any(), any(), any(), any());
+        assertThat(company.getBusinessRegistrationNumber()).isNull();
+        verify(users, never()).save(any());
+        verify(events, never()).publishEvent(any());
     }
 
     @Test

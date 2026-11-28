@@ -125,6 +125,11 @@ public class CompanyProofService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-document-invalid",
                     "problem.gp-pro-document-invalid");
         }
+        // Seul un document téléversé comme justificatif de société compte (pas une preuve de voyage, par exemple).
+        if (docs.stream().anyMatch(d -> d.getDocType() != GpProDocumentType.COMPANY_PROOF)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "company-proof-document-type",
+                    "problem.company-proof-document-type");
+        }
         CompanyProofEntity proof;
         try {
             proof = proofs.saveAndFlush(new CompanyProofEntity(user.getId(), number));
@@ -198,8 +203,9 @@ public class CompanyProofService {
     }
 
     /**
-     * Accepte le justificatif : le numéro déposé rejoint le compte (s'il est encore une société), les fichiers sont
-     * purgés, le gel est levé ({@link CompanyProofAcceptedEvent}) et la société prévenue après validation.
+     * Accepte le justificatif : le numéro déposé rejoint le compte, les fichiers sont purgés, le gel est levé
+     * ({@link CompanyProofAcceptedEvent}) et la société prévenue après validation. 409
+     * {@code company-proof-not-required} si le compte n'est plus une société : rien n'est décidé, copié ni publié.
      */
     @Transactional
     public void accept(UUID proofId, UUID adminId) {
@@ -208,11 +214,14 @@ public class CompanyProofService {
         // Lu avant la décision : l'UPDATE de décision vide le contexte de persistance.
         String number = proof.getBusinessRegistrationNumber();
         users.findByIdForUpdate(userId);
+        if (!policy.isCompany(users.findById(userId).orElse(null))) {
+            throw notRequired();
+        }
         decideOrConflict(proofId, CompanyProofStatus.ACCEPTED, adminId, null);
         boolean numberCopied = false;
         UserEntity user = users.findById(userId).orElse(null);
-        // Un numéro n'existe en base que sur un professionnel (chk_users_traveler_status_pro_fields).
-        if (number != null && policy.isCompany(user)) {
+        // Encore une société sous le verrou : professionnel, le numéro est permis (chk_users_traveler_status_pro_fields).
+        if (number != null && user != null) {
             user.setBusinessRegistrationNumber(number);
             users.save(user);
             numberCopied = true;

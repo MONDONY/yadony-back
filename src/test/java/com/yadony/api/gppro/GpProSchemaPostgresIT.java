@@ -219,6 +219,22 @@ class GpProSchemaPostgresIT {
     }
 
     @Test
+    @DisplayName("V407 : le retrait logique des justificatifs libère l'index « en attente »")
+    void softDeleteFreesThePendingIndex() {
+        UserEntity owner = persistUser(false);
+        CompanyProofEntity stale = proofRepository.saveAndFlush(new CompanyProofEntity(owner.getId(), null));
+
+        assertThat(proofRepository.softDeleteByUserId(owner.getId(), java.time.LocalDateTime.now())).isEqualTo(1);
+        assertThat(proofRepository.softDeleteByUserId(owner.getId(), java.time.LocalDateTime.now())).isZero();
+
+        assertThat(proofRepository.existsByUserIdAndStatus(owner.getId(), CompanyProofStatus.PENDING)).isFalse();
+        assertThat(jdbcTemplate.queryForObject("SELECT deleted_at FROM company_proofs WHERE id = ?",
+                java.sql.Timestamp.class, stale.getId())).isNotNull();
+        assertThat(proofRepository.saveAndFlush(new CompanyProofEntity(owner.getId(), "SN-DKR-2025-B-7")).getId())
+                .isNotNull();
+    }
+
+    @Test
     @DisplayName("V407 : decide() ne touche qu'un justificatif en attente, les documents décidés sont purgeables")
     void companyProofDecisionAndDocuments() {
         UserEntity owner = persistUser(false);
