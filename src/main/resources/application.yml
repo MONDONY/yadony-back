@@ -171,6 +171,15 @@ sentry:
 # Toutes les valeurs métier sont surchargeables par variable d'environnement
 # (${VAR:défaut}) — provisioning prod sans rebuild.
 yadony:
+  # Plafond hebdomadaire de trajets publiés ; effective-from vide = jamais actif.
+  weekly-cap:
+    enabled: ${YADONY_WEEKLY_CAP_ENABLED:false}
+    limit: ${YADONY_WEEKLY_CAP_LIMIT:3}
+    effective-from: ${YADONY_WEEKLY_CAP_EFFECTIVE_FROM:}
+  # Sociétés et porteurs : délai de rattachement (heures) et rappel de justificatif (jours).
+  company:
+    carrier-deadline-hours: ${YADONY_COMPANY_CARRIER_DEADLINE_HOURS:48}
+    proof-reminder-days: ${YADONY_COMPANY_PROOF_REMINDER_DAYS:7}
   # Numéro déclaré sans SMS : clé de l'empreinte HMAC stockée en base (jamais le numéro). Vide au
   # défaut : fonction désactivée (le démarrage n'échoue pas) ; dev/test posent une valeur factice.
   declared-phone:
