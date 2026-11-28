@@ -16,10 +16,13 @@ public class CarrierMemberRemovedListener {
 
     private final CarrierAssignmentService carriers;
     private final CompanyMemberService members;
+    private final CarrierNotifications notifications;
 
-    public CarrierMemberRemovedListener(CarrierAssignmentService carriers, CompanyMemberService members) {
+    CarrierMemberRemovedListener(CarrierAssignmentService carriers, CompanyMemberService members,
+                                 CarrierNotifications notifications) {
         this.carriers = carriers;
         this.members = members;
+        this.notifications = notifications;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -29,6 +32,7 @@ public class CarrierMemberRemovedListener {
         if (members.isAcceptedMember(event.companyId(), event.memberId())) {
             return;
         }
-        carriers.detachFromUpcoming(event.companyId(), event.memberId());
+        notifications.companyDetached(event.companyId(), event.memberId(),
+                carriers.detachFromUpcoming(event.companyId(), event.memberId()));
     }
 }

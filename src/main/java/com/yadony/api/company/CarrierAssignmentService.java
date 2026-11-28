@@ -7,7 +7,6 @@ import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
-import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.company.dto.AssignedTripResponse;
 import com.yadony.api.company.dto.CarrierView;
 import com.yadony.api.company.events.CarrierAssignedEvent;
@@ -19,13 +18,13 @@ import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.DepartureRules;
 import com.yadony.api.matching.TripCarrierPort;
-import com.yadony.api.notifications.NotificationCaps;
-import com.yadony.api.notifications.NotificationDispatcher;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -33,6 +32,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -72,7 +72,6 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private final UserRepository users;
     private final CompanyPolicy policy;
     private final CompanyMemberService members;
-    private final NotificationDispatcher notifications;
     private final AuditService audit;
     private final ApplicationEventPublisher events;
     private final Clock clock;
@@ -81,7 +80,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
 
     public CarrierAssignmentService(AnnouncementRepository announcements, BidRepository bids, UserRepository users,
                                     CompanyPolicy policy, CompanyMemberService members,
-                                    NotificationDispatcher notifications, AuditService audit,
+                                    AuditService audit,
                                     ApplicationEventPublisher events, Clock clock, CompanyProperties properties,
                                     BlockVisibility blocks) {
         this.announcements = announcements;
@@ -89,7 +88,6 @@ public class CarrierAssignmentService implements TripCarrierPort {
         this.users = users;
         this.policy = policy;
         this.members = members;
-        this.notifications = notifications;
         this.audit = audit;
         this.events = events;
         this.clock = clock;
@@ -130,10 +128,11 @@ public class CarrierAssignmentService implements TripCarrierPort {
         }
         announcements.assignCarrier(trip.getId(), carrierIdOrNull);
         if (current != null) {
-            removed(trip, company.getId(), current, carrierIdOrNull == null ? "REMOVED" : "REPLACED");
+            removed(trip, company.getId(), current, carrierIdOrNull == null ? "REMOVED" : "REPLACED",
+                    carrierIdOrNull != null);
         }
         if (carrierIdOrNull != null) {
-            assigned(trip, company, carrierIdOrNull);
+            assigned(trip, company, carrierIdOrNull, current);
         }
     }
 
@@ -150,24 +149,29 @@ public class CarrierAssignmentService implements TripCarrierPort {
         requireNotStarted(created);
         requireEligibleCarrier(company.getId(), carrierId);
         announcements.assignCarrier(created.getId(), carrierId);
-        assigned(created, company, carrierId);
+        assigned(created, company, carrierId, null);
     }
 
     /**
      * Détache ce membre des trajets de la société qui ne sont pas partis et n'ont aucun colis remis. Un trajet
      * dont un colis est déjà remis garde son porteur jusqu'à la livraison.
+     *
+     * @return le nombre de trajets détachés
      */
     @Transactional
     @CacheEvict(value = "announcements-search", allEntries = true)
-    public void detachFromUpcoming(UUID companyId, UUID memberId) {
+    public int detachFromUpcoming(UUID companyId, UUID memberId) {
         users.findByIdForUpdate(companyId);
+        int detached = 0;
         for (AnnouncementEntity trip : announcements.findByTravelerIdAndCarrierId(companyId, memberId)) {
             if (isStarted(trip) || hasRemittance(trip)) {
                 continue;
             }
             announcements.assignCarrier(trip.getId(), null);
-            removed(trip, companyId, memberId, "DETACHED");
+            removed(trip, companyId, memberId, "DETACHED", false);
+            detached++;
         }
+        return detached;
     }
 
     /** « Mes trajets assignés » du porteur, par date de départ. Jamais de numéro de téléphone. */
@@ -252,27 +256,48 @@ public class CarrierAssignmentService implements TripCarrierPort {
         }
     }
 
-    private void assigned(AnnouncementEntity trip, UserEntity company, UUID carrierId) {
+    /**
+     * Les notifications partent après la validation (voir {@link CarrierNotificationListener}) : une création
+     * annulée n'envoie rien. Un trajet multi-étapes créé en une requête n'en envoie qu'une par porteur.
+     */
+    private void assigned(AnnouncementEntity trip, UserEntity company, UUID carrierId, UUID previousCarrierId) {
         audit.log(ENTITY, trip.getId(), "CARRIER_ASSIGNED", company.getId(), Map.of("carrierId", carrierId.toString()));
-        events.publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrierId));
-        Messages m = notifications.messagesFor(carrierId);
-        notifications.notifyUser(carrierId, m.get("notification.carrier-assigned.title"),
-                m.get("notification.carrier-assigned.body",
-                        NotificationCaps.truncateAtWord(companyName(company), 20), trip.getArrivalCity()),
-                Map.of("type", "CARRIER_ASSIGNED", "announcementId", trip.getId().toString()));
+        events.publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrierId, previousCarrierId,
+                firstPushOfGroup(trip, carrierId)));
     }
 
-    private void removed(AnnouncementEntity trip, UUID companyId, UUID carrierId, String cause) {
+    private void removed(AnnouncementEntity trip, UUID companyId, UUID carrierId, String cause, boolean replaced) {
         audit.log(ENTITY, trip.getId(), "CARRIER_REMOVED", companyId,
                 Map.of("carrierId", carrierId.toString(), "cause", cause));
-        events.publishEvent(new CarrierRemovedEvent(trip.getId(), companyId, carrierId));
-        Messages m = notifications.messagesFor(carrierId);
-        notifications.notifyUser(carrierId, m.get("notification.carrier-removed.title"),
-                m.get("notification.carrier-removed.body", trip.getArrivalCity()),
-                Map.of("type", "CARRIER_REMOVED", "announcementId", trip.getId().toString()));
+        events.publishEvent(new CarrierRemovedEvent(trip.getId(), companyId, carrierId, replaced));
     }
 
-    private static String companyName(UserEntity company) {
+    private static final String NOTIFIED_KEY = CarrierAssignmentService.class.getName() + ".notified";
+
+    /**
+     * Premier tronçon de ce groupe (et de ce porteur) dans la transaction en cours : les suivants ne renotifient
+     * pas le porteur. Sans groupe ni transaction, toujours vrai.
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean firstPushOfGroup(AnnouncementEntity trip, UUID carrierId) {
+        if (trip.getTripGroupId() == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return true;
+        }
+        Set<String> seen = (Set<String>) TransactionSynchronizationManager.getResource(NOTIFIED_KEY);
+        if (seen == null) {
+            seen = new HashSet<>();
+            TransactionSynchronizationManager.bindResource(NOTIFIED_KEY, seen);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    TransactionSynchronizationManager.unbindResourceIfPossible(NOTIFIED_KEY);
+                }
+            });
+        }
+        return seen.add(trip.getTripGroupId() + "/" + carrierId);
+    }
+
+    static String companyName(UserEntity company) {
         String name = company.getBusinessName();
         return name == null || name.isBlank() ? company.publicDisplayName() : name;
     }

@@ -304,6 +304,27 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
            + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART)")
     long countRemittedBids(@Param("announcementId") UUID announcementId);
 
+    /**
+     * Trajets à venir sans porteur dont le jour de départ tombe dans la fenêtre, pas encore au dernier stade de
+     * rappel ({@code carrier_reminder_stage < 2}). Fenêtre grossière en dates : l'instant exact (fuseau du trajet)
+     * est tranché par {@code CarrierStates}. Le créateur société se vérifie à part.
+     */
+    @Query("SELECT a FROM AnnouncementEntity a WHERE a.carrierId IS NULL AND a.departedAt IS NULL "
+           + "AND a.carrierReminderStage < 2 AND a.departureDate BETWEEN :from AND :to "
+           + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.ACTIVE, "
+           + "com.yadony.api.matching.AnnouncementStatus.FULL) ORDER BY a.departureDate ASC")
+    List<AnnouncementEntity> findCompanyTripsWithoutCarrierDepartingBetween(@Param("from") java.time.LocalDate from,
+                                                                            @Param("to") java.time.LocalDate to);
+
+    /**
+     * Fait avancer le stade de rappel de façon atomique : 1 seul appelant gagne (retour 1), donc une seule
+     * notification, même si deux exécutions se chevauchent. Rien ne change si un porteur vient d'être associé.
+     */
+    @Modifying
+    @Query("UPDATE AnnouncementEntity a SET a.carrierReminderStage = :stage WHERE a.id = :id "
+           + "AND a.carrierId IS NULL AND a.carrierReminderStage < :stage")
+    int advanceCarrierReminderStage(@Param("id") UUID id, @Param("stage") short stage);
+
     /** Trajets d'une société portés par ce membre, tous statuts. */
     List<AnnouncementEntity> findByTravelerIdAndCarrierId(UUID travelerId, UUID carrierId);
 

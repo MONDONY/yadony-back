@@ -36,6 +36,9 @@ public class NotificationPrefsService {
 
     static final Map<String, String> TYPE_TO_PREF = Map.ofEntries(
             Map.entry("BID_CREATED",                  "pushMyTrips"),
+            // Société sans porteur : rappel à 72 h, puis repli sur elle à 48 h
+            Map.entry("COMPANY_CARRIER_REMINDER",     "pushMyTrips"),
+            Map.entry("COMPANY_CARRIER_FALLBACK",     "pushMyTrips"),
             Map.entry("BID_ACCEPTED",                 "pushActivityBids"),
             Map.entry("BID_REJECTED",                 "pushActivityBids"),
             Map.entry("BID_CANCELLED_BY_ADMIN",       SENDER_OR_TRAVELER),
@@ -201,7 +204,9 @@ public class NotificationPrefsService {
             // Équipe « Mes voyageurs » : invitation reçue et réponse (acceptée, refusée)
             "COMPANY_INVITATION", "COMPANY_INVITATION_ACCEPTED", "COMPANY_INVITATION_REFUSED",
             // Porteur d'un trajet de société : trajet confié, trajet retiré
-            "CARRIER_ASSIGNED", "CARRIER_REMOVED",
+            "CARRIER_ASSIGNED", "CARRIER_REMOVED", "CARRIER_TRIP_CANCELLED",
+            // Porteur changé sur un colis engagé (expéditeur) ; membre détaché de trajets de la société
+            "CARRIER_CHANGED", "COMPANY_CARRIER_DETACHED",
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",

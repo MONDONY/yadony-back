@@ -21,7 +21,6 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.TripCarrierPort;
-import com.yadony.api.notifications.NotificationDispatcher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -64,7 +63,7 @@ class CarrierAssignmentServiceTest {
     private final BlockVisibility blocks = mock(BlockVisibility.class);
     private final UserRepository users = mock(UserRepository.class);
     private final CompanyMemberService members = mock(CompanyMemberService.class);
-    private final NotificationDispatcher notifications = mock(NotificationDispatcher.class);
+    private final CarrierNotifications carrierNotifications = mock(CarrierNotifications.class);
     private final AuditService audit = mock(AuditService.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final CompanyPolicy policy = new CompanyPolicy(users);
@@ -119,8 +118,7 @@ class CarrierAssignmentServiceTest {
         trip = tripOf(company.getId(), LocalDate.of(2026, 12, 10));
         when(announcements.findById(trip.getId())).thenReturn(Optional.of(trip));
         when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(true);
-        when(notifications.messagesFor(any())).thenReturn(new Messages(MessageSourceFactory.create(), AppLanguage.FR));
-        service = new CarrierAssignmentService(announcements, bids, users, policy, members, notifications, audit,
+        service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
                 events, Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50), blocks);
     }
 
@@ -141,9 +139,6 @@ class CarrierAssignmentServiceTest {
         verify(audit).log(eq("ANNOUNCEMENT"), eq(trip.getId()), eq("CARRIER_ASSIGNED"), eq(company.getId()),
                 argThat(p -> carrier.getId().toString().equals(p.get("carrierId"))));
         verify(events).publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrier.getId()));
-        verify(notifications).notifyUser(eq(carrier.getId()), any(), contains("Abidjan"),
-                argThat((Map<String, String> d) -> "CARRIER_ASSIGNED".equals(d.get("type"))
-                        && trip.getId().toString().equals(d.get("announcementId"))));
     }
 
     @Test
@@ -161,7 +156,6 @@ class CarrierAssignmentServiceTest {
 
         assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
                 HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
-        verify(notifications, never()).notifyUser(any(), any(), any(), anyMap());
     }
 
     @Test
@@ -247,8 +241,6 @@ class CarrierAssignmentServiceTest {
         verify(announcements).assignCarrier(trip.getId(), null);
         verify(audit).log(eq("ANNOUNCEMENT"), eq(trip.getId()), eq("CARRIER_REMOVED"), eq(company.getId()), anyMap());
         verify(events).publishEvent(new CarrierRemovedEvent(trip.getId(), company.getId(), carrier.getId()));
-        verify(notifications).notifyUser(eq(carrier.getId()), any(), contains("Abidjan"),
-                argThat((Map<String, String> d) -> "CARRIER_REMOVED".equals(d.get("type"))));
     }
 
     @Test
@@ -261,10 +253,9 @@ class CarrierAssignmentServiceTest {
         service.assign(trip.getId(), company.getId(), second.getId());
 
         verify(announcements).assignCarrier(trip.getId(), second.getId());
-        verify(events).publishEvent(new CarrierRemovedEvent(trip.getId(), company.getId(), carrier.getId()));
-        verify(events).publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), second.getId()));
-        verify(notifications).notifyUser(eq(carrier.getId()), any(), any(), anyMap());
-        verify(notifications).notifyUser(eq(second.getId()), any(), any(), anyMap());
+        verify(events).publishEvent(new CarrierRemovedEvent(trip.getId(), company.getId(), carrier.getId(), true));
+        verify(events).publishEvent(
+                new CarrierAssignedEvent(trip.getId(), company.getId(), second.getId(), carrier.getId(), true));
     }
 
     @Test
@@ -274,7 +265,6 @@ class CarrierAssignmentServiceTest {
         service.assign(trip.getId(), company.getId(), carrier.getId());
 
         verify(announcements, never()).assignCarrier(any(), any());
-        verify(notifications, never()).notifyUser(any(), any(), any(), anyMap());
     }
 
     @Test
@@ -339,7 +329,7 @@ class CarrierAssignmentServiceTest {
         when(announcements.countRemittedBids(remitted.getId())).thenReturn(2L);
         when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(false);
 
-        new CarrierMemberRemovedListener(service, members)
+        new CarrierMemberRemovedListener(service, members, carrierNotifications)
                 .onMemberRemoved(new CompanyMemberRemovedEvent(company.getId(), carrier.getId()));
 
         InOrder order = inOrder(users, bids, announcements);
@@ -357,7 +347,7 @@ class CarrierAssignmentServiceTest {
     void member_removed_event_for_a_member_accepted_again_detaches_nothing() {
         when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(true);
 
-        new CarrierMemberRemovedListener(service, members)
+        new CarrierMemberRemovedListener(service, members, carrierNotifications)
                 .onMemberRemoved(new CompanyMemberRemovedEvent(company.getId(), carrier.getId()));
 
         verify(announcements, never()).findByTravelerIdAndCarrierId(any(), any());
@@ -404,7 +394,35 @@ class CarrierAssignmentServiceTest {
         trip.setDepartureDate(LocalDate.of(2026, 11, 30));
 
         assertThat(service.describe(trip, company, null).state()).isEqualTo("COMPANY_FALLBACK");
-        verify(notifications, never()).notifyUser(any(), any(), any(), anyMap());
         verify(announcements, never()).assignCarrier(any(), isNull());
+    }
+
+    @Test
+    void multi_leg_trip_created_in_one_transaction_notifies_the_carrier_once() {
+        UUID group = UUID.randomUUID();
+        AnnouncementEntity leg2 = tripOf(company.getId(), LocalDate.of(2026, 12, 12));
+        trip.setTripGroupId(group);
+        leg2.setTripGroupId(group);
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.assignOnCreate(trip, carrier.getId());
+            service.assignOnCreate(leg2, carrier.getId());
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(0));
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        verify(events).publishEvent(new CarrierAssignedEvent(trip.getId(), company.getId(), carrier.getId(), null, true));
+        verify(events).publishEvent(new CarrierAssignedEvent(leg2.getId(), company.getId(), carrier.getId(), null, false));
+    }
+
+    @Test
+    void detach_returns_the_number_of_detached_trips() {
+        carriedBy(trip, carrier.getId());
+        when(announcements.findByTravelerIdAndCarrierId(company.getId(), carrier.getId())).thenReturn(List.of(trip));
+
+        org.assertj.core.api.Assertions.assertThat(service.detachFromUpcoming(company.getId(), carrier.getId()))
+                .isEqualTo(1);
     }
 }
