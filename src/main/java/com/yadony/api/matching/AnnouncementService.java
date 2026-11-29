@@ -620,10 +620,10 @@ public class AnnouncementService {
         // Appel compteur (size <= 1) : chemin SQL simple, sans score ni bloc 2.
         boolean counterCall = pageable.getPageSize() <= 1;
         String mode = rankingMode(sortBy);
-        // Tri par score : une carte par série de trajets récurrents (les tris manuels date et prix
-        // gardent une ligne par annonce). Le total et le compteur comptent alors des séries.
+        // Tri par score : une carte par voyageur, corridor et mode de transport (les tris manuels date
+        // et prix gardent une ligne par annonce). Le total et le compteur comptent alors des groupes.
         final boolean groupSeries = SORT_SCORE.equals(mode);
-        // Autres dates des séries affichées, par annonce montrée (page puis bloc 2).
+        // Autres trajets du groupe de chaque annonce montrée (page puis bloc 2).
         Map<UUID, List<SeriesDateResponse>> seriesOthers = new HashMap<>();
         if (counterCall && SORT_SCORE.equals(mode)) {
             mode = "date";
@@ -650,9 +650,9 @@ public class AnnouncementService {
             lookupTravelers(ranked, travelers, lookedUp);
             Comparator<RankingRow> byScore = byScoreDesc(rankingScores(ranked, travelers, today));
             ranked.sort(filters.includeFull() ? fullLast().thenComparing(byScore) : byScore);
-            // Une carte par série, à la place de la meilleure annonce de la série ; les autres dates
-            // voyagent avec elle. Même total qu'une page Spring : COUNT seulement quand le plafond
-            // est atteint (alors compté par série, comme la liste).
+            // Une carte par groupe (même voyageur, même corridor, même mode), à la place de la meilleure
+            // annonce du groupe ; ses autres trajets voyagent avec elle. Même total qu'une page Spring :
+            // COUNT seulement quand le plafond est atteint (alors compté par groupe, comme la liste).
             List<SeriesGroup> groups = groupBySeries(ranked);
             List<RankingRow> heads = groups.stream().map(SeriesGroup::head).toList();
             total = candidates.size() < max ? heads.size() : announcementRepository.countSeriesGroups(exactSpec);
@@ -678,7 +678,7 @@ public class AnnouncementService {
                             PageRequest.of(pageable.getPageNumber(), pageable.getPageSize()))
                     : announcementRepository.findAll(exactSpec,
                             PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort));
-            // Appel compteur d'un tri par score : le total compte des séries, comme la liste complète.
+            // Appel compteur d'un tri par score : le total compte des groupes, comme la liste complète.
             total = groupSeries ? announcementRepository.countSeriesGroups(exactSpec) : page.getTotalElements();
             pageEntities = page.getContent();
             exactRows = pageEntities.stream().map(RankingRow::of).toList();
@@ -702,7 +702,7 @@ public class AnnouncementService {
                     .filter(a -> a.status() == AnnouncementStatus.ACTIVE)
                     .map(RankingRow::id)
                     .collect(Collectors.toSet());
-            // Par série, bookableExact compte des séries : toutes les annonces exactes sont déjà
+            // Par groupe, bookableExact compte des groupes : toutes les annonces exactes sont déjà
             // en mémoire (tri par score), inutile de les relire.
             if (!groupSeries && exactIds.size() != bookableExact) {
                 exactIds = announcementRepository.findRankingRows(
@@ -792,7 +792,7 @@ public class AnnouncementService {
         pool.sort(Comparator.<RankingRow>comparingInt(a -> unmetById.get(a.id()).size())
                 .thenComparing(within));
         if (groupSeries) {
-            // Même règle que le bloc 1 : une carte par série, ses autres dates avec elle.
+            // Même règle que le bloc 1 : une carte par groupe, ses autres trajets avec elle.
             List<SeriesGroup> groups = groupBySeries(pool);
             List<RankingRow> heads = groups.stream().map(SeriesGroup::head).toList();
             List<RankingRow> shown = heads.subList(0, Math.min(heads.size(), rankingProperties.similarMax()));
@@ -802,23 +802,24 @@ public class AnnouncementService {
         return pool.subList(0, Math.min(pool.size(), rankingProperties.similarMax()));
     }
 
-    /** Nombre maximal d'autres dates servies avec la carte d'une série. */
+    /** Nombre maximal d'autres trajets servis avec la carte d'un groupe. */
     private static final int MAX_SERIES_DATES = 60;
 
-    /** Une série de trajets : l'annonce montrée et ses autres dates (par date croissante). */
+    /** Un groupe de trajets : l'annonce montrée et les autres du même voyageur, corridor et mode (par date croissante). */
     record SeriesGroup(RankingRow head, List<RankingRow> others) {
     }
 
     /**
-     * Regroupe une liste déjà triée en une carte par série de trajets récurrents. L'ordre des groupes
+     * Regroupe une liste déjà triée en une carte par voyageur, corridor et mode de transport, que les
+     * trajets aient été créés à la main, en série ou par récurrence. L'ordre des groupes
      * est celui de leur meilleure annonce ; l'annonce montrée est la prochaine date réservable (les
      * complets après), c'est-à-dire la prochaine qui respecte les filtres de dates déjà appliqués.
      * Une annonce isolée forme un groupe d'une seule annonce, sans autres dates.
      */
     static List<SeriesGroup> groupBySeries(List<RankingRow> sorted) {
-        Map<UUID, List<RankingRow>> byKey = new java.util.LinkedHashMap<>();
+        Map<String, List<RankingRow>> byKey = new java.util.LinkedHashMap<>();
         for (RankingRow r : sorted) {
-            byKey.computeIfAbsent(r.seriesKey(), k -> new java.util.ArrayList<>()).add(r);
+            byKey.computeIfAbsent(r.groupKey(), k -> new java.util.ArrayList<>()).add(r);
         }
         Comparator<RankingRow> byDate = Comparator
                 .comparingInt((RankingRow a) -> a.status() == AnnouncementStatus.FULL ? 1 : 0)

@@ -178,8 +178,9 @@ class AnnouncementSearchRankingIT {
     @DisplayName("sept annonces exactes : pas de bloc 2, clé absente du JSON")
     void sevenExact_noSimilarKey() throws Exception {
         LocalDate today = LocalDate.now();
+        // Sept voyageurs : la recherche regroupe les trajets d'un même voyageur sur un même corridor.
         for (int i = 0; i < 7; i++) {
-            trip(traveler, today.plusDays(10));
+            trip(user("rank-seven-" + i), today.plusDays(10));
         }
         trip(traveler, today.plusDays(25));
 
@@ -214,7 +215,7 @@ class AnnouncementSearchRankingIT {
     void counterCall_readsTotalElements() throws Exception {
         LocalDate today = LocalDate.now();
         trip(traveler, today.plusDays(10));
-        trip(traveler, today.plusDays(11));
+        trip(user("rank-second"), today.plusDays(11));
         // Hors dates : candidat du bloc 2 pour une vraie recherche, jamais pour le compteur.
         trip(traveler, today.plusDays(30));
 
