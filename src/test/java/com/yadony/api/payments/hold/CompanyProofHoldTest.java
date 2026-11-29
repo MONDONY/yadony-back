@@ -85,6 +85,13 @@ class CompanyProofHoldTest {
 
     private final UUID adminId = UUID.randomUUID();
 
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate cleanupJdbc;
+
+    @org.junit.jupiter.api.AfterEach
+    void wipeCompanyRows() {
+        com.yadony.api.common.CompanyTestData.wipe(cleanupJdbc);
+    }
+
     @BeforeEach
     void setUp() {
         // H2 ne connaît pas « FOR NO KEY UPDATE » : le verrou devient une lecture simple.

@@ -44,6 +44,13 @@ class PublishingEligibilityControllerTest {
 
     private UserEntity user;
 
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate cleanupJdbc;
+
+    @org.junit.jupiter.api.AfterEach
+    void wipeCompanyRows() {
+        com.yadony.api.common.CompanyTestData.wipe(cleanupJdbc);
+    }
+
     @BeforeEach
     void setUp() {
         applicationRepository.deleteAll();
