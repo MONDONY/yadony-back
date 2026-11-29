@@ -22,9 +22,9 @@ public interface AnnouncementRankingQueries {
     List<RankingRow> findRankingRows(Specification<AnnouncementEntity> spec, Pageable pageable);
 
     /**
-     * Nombre de groupes de la spécification : une série de trajets récurrents (par dates précises ou
-     * récurrence hebdomadaire) compte pour un, une annonce isolée aussi. C'est le total d'une
-     * recherche qui présente une carte par série.
+     * Nombre de groupes de la spécification : tous les trajets d'un même voyageur sur un même corridor
+     * (villes de départ et d'arrivée) et un même mode de transport comptent pour un, une annonce
+     * isolée aussi. C'est le total d'une recherche qui présente une carte par groupe.
      */
     long countSeriesGroups(Specification<AnnouncementEntity> spec);
 

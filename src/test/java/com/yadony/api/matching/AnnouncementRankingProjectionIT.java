@@ -74,6 +74,8 @@ class AnnouncementRankingProjectionIT {
     @Autowired EntityManagerFactory entityManagerFactory;
 
     private final List<UserEntity> travelers = new ArrayList<>();
+    /** Nombre de voyageurs entre lesquels seedTrips répartit les trajets (le test de coût le réduit). */
+    private int travelerPool = 100;
     private int seq;
 
     @BeforeEach
@@ -83,21 +85,24 @@ class AnnouncementRankingProjectionIT {
         userRepository.deleteAll();
         travelers.clear();
         clearSearchCache();
-        // Voyageurs aux historiques variés : sans note, fiables, peu fiables, GP Pro.
-        for (int i = 0; i < 9; i++) {
+        // Voyageurs aux historiques variés : sans note, fiables, peu fiables, GP Pro. Une centaine de
+        // voyageurs : la recherche regroupe les trajets d'un même voyageur sur un même corridor, donc
+        // des résultats distincts en nombre demandent des voyageurs distincts (9 profils, répétés).
+        for (int i = 0; i < 100; i++) {
+            int profile = i % 9;
             UserEntity u = new UserEntity();
             u.setFirebaseUid("proj-traveler-" + i);
             u.setStatus(UserStatus.ACTIVE);
             u.setKycStatus(KycStatus.VERIFIED);
             u.setRoles(new HashSet<>(List.of(Role.TRAVELER, Role.SENDER)));
-            u.setTotalDeliveries((i * 7) % 40);
-            u.setCancellationCount(i % 4 == 0 ? 2 : 0);
-            u.setNoShowCount(i % 5 == 0 ? 1 : 0);
-            if (i % 3 != 0) {
-                u.setRatingCount(i * 2);
-                u.setAverageRating(new BigDecimal("3." + i));
+            u.setTotalDeliveries((profile * 7) % 40);
+            u.setCancellationCount(profile % 4 == 0 ? 2 : 0);
+            u.setNoShowCount(profile % 5 == 0 ? 1 : 0);
+            if (profile % 3 != 0) {
+                u.setRatingCount(profile * 2);
+                u.setAverageRating(new BigDecimal("3." + profile));
             }
-            u.setGpPro(i % 4 == 1);
+            u.setGpPro(profile % 4 == 1);
             travelers.add(userRepository.save(u));
         }
     }
@@ -115,7 +120,7 @@ class AnnouncementRankingProjectionIT {
         for (int i = 0; i < count; i++) {
             int n = seq++;
             AnnouncementEntity e = new AnnouncementEntity();
-            e.setTravelerId(travelers.get(n % travelers.size()).getId());
+            e.setTravelerId(travelers.get(n % travelerPool).getId());
             e.setDepartureCity("Paris");
             e.setArrivalCity("Dakar");
             e.setDepartureDate(TODAY.plusDays(1 + (n * 7) % 60));
@@ -138,7 +143,7 @@ class AnnouncementRankingProjectionIT {
             if (n % 3 == 0) {
                 e.getAcceptedContentTypes().add("Chaussures");
             }
-            e.setTravelerIsGpPro(travelers.get(n % travelers.size()).isGpPro());
+            e.setTravelerIsGpPro(travelers.get(n % travelerPool).isGpPro());
             e.setPickupAddressLabel("CDG");
             e.setPickupLat(BigDecimal.valueOf(49.0));
             e.setPickupLng(BigDecimal.valueOf(2.5));
@@ -206,6 +211,19 @@ class AnnouncementRankingProjectionIT {
                 .thenComparing(AnnouncementEntity::getId);
     }
 
+    /**
+     * Une annonce par voyageur, corridor et mode (la première de la liste triée est celle que la recherche
+     * montre), dans l'ordre de leur première apparition : le regroupement de la recherche appliqué à la
+     * référence, pour que ces tests continuent de comparer l'ordre du classement.
+     */
+    private static List<AnnouncementEntity> groupHeads(List<AnnouncementEntity> sorted) {
+        Map<UUID, AnnouncementEntity> byId = new HashMap<>();
+        sorted.forEach(a -> byId.put(a.getId(), a));
+        return AnnouncementService.groupBySeries(sorted.stream().map(RankingRow::of).toList()).stream()
+                .map(g -> byId.get(g.head().id()))
+                .toList();
+    }
+
     private Ref reference(LocalDate from, LocalDate to, String contentType, boolean includeFull) {
         List<AnnouncementEntity> all = allLoaded();
         Map<UUID, UserEntity> users = travelerMap();
@@ -217,17 +235,20 @@ class AnnouncementRankingProjectionIT {
                         || (a.getStatus() == AnnouncementStatus.FULL && !a.getDepartureDate().isBefore(TODAY))
                 : a -> a.getStatus() == AnnouncementStatus.ACTIVE;
         Comparator<AnnouncementEntity> byScore = refByScore(users);
-        List<AnnouncementEntity> exact = all.stream().filter(statusOk.and(inWindow))
+        List<AnnouncementEntity> exactAll = all.stream().filter(statusOk.and(inWindow))
                 .sorted(includeFull
                         ? Comparator.<AnnouncementEntity>comparingInt(a -> a.getStatus() == AnnouncementStatus.FULL ? 1 : 0)
                                 .thenComparing(byScore)
                         : byScore)
                 .toList();
+        List<AnnouncementEntity> exact = groupHeads(exactAll);
         Set<UUID> exactActive = new HashSet<>();
-        exact.stream().filter(a -> a.getStatus() == AnnouncementStatus.ACTIVE).forEach(a -> exactActive.add(a.getId()));
+        exactAll.stream().filter(a -> a.getStatus() == AnnouncementStatus.ACTIVE).forEach(a -> exactActive.add(a.getId()));
+        int bookableGroups = groupHeads(exactAll.stream()
+                .filter(a -> a.getStatus() == AnnouncementStatus.ACTIVE).toList()).size();
         Map<UUID, List<UnmetCriterion>> unmet = new HashMap<>();
         List<AnnouncementEntity> similar = List.of();
-        if (exactActive.size() < rankingProperties.exactThreshold()) {
+        if (bookableGroups < rankingProperties.exactThreshold()) {
             SearchCriteria criteria = new SearchCriteria(from, to, null, null, null, null, contentType,
                     null, false, false, null, false);
             List<AnnouncementEntity> pool = new ArrayList<>(all.stream()
@@ -244,7 +265,8 @@ class AnnouncementRankingProjectionIT {
             }
             pool.removeIf(a -> !unmet.containsKey(a.getId()));
             pool.sort(Comparator.<AnnouncementEntity>comparingInt(a -> unmet.get(a.getId()).size()).thenComparing(byScore));
-            similar = pool.subList(0, Math.min(pool.size(), rankingProperties.similarMax()));
+            List<AnnouncementEntity> similarHeads = groupHeads(pool);
+            similar = similarHeads.subList(0, Math.min(similarHeads.size(), rankingProperties.similarMax()));
         }
         return new Ref(exact, similar, unmet);
     }
@@ -384,6 +406,9 @@ class AnnouncementRankingProjectionIT {
     @Test
     @DisplayName("recherche classée : nombre de requêtes SQL constant, que le corridor ait 40 ou 160 candidats")
     void scoreSearch_statementCountIndependentOfCandidates() {
+        // 40 voyageurs dans les deux mesures : seuls les trajets (lignes candidates) augmentent, pas
+        // les voyageurs lus ni les groupes affichés.
+        travelerPool = 40;
         seedTrips(40);
         // Chauffe : réglages et caches de démarrage lus une fois, hors mesure.
         search(null, null, null, null, PageRequest.of(0, 20), false);
@@ -398,28 +423,26 @@ class AnnouncementRankingProjectionIT {
 
     // ─── Séries de trajets récurrents ─────────────────────────────────────────
 
-    /** 6 trajets réservables : 3 d'une série (series_id), 2 d'une récurrence hebdomadaire, 1 seul. */
-    private List<AnnouncementEntity> seedSeries() {
+    /**
+     * 6 trajets réservables : 3 d'un voyageur sur Paris-Dakar en avion, 2 d'un autre voyageur sur le même
+     * corridor, 1 d'un troisième voyageur. Les voyageurs et les trajets des autres tests sont écartés.
+     */
+    private List<AnnouncementEntity> seedGroups() {
         List<AnnouncementEntity> trips = seedTrips(6);
-        UUID series = UUID.randomUUID();
-        UUID weekly = UUID.randomUUID();
         for (int i = 0; i < trips.size(); i++) {
             AnnouncementEntity e = trips.get(i);
             e.setStatus(AnnouncementStatus.ACTIVE);
-            if (i < 3) {
-                e.setSeriesId(series);
-            } else if (i < 5) {
-                e.setSourceRecurrenceId(weekly);
-            }
+            e.setTransportMode(TransportMode.PLANE);
+            e.setTravelerId(travelers.get(i < 3 ? 0 : i < 5 ? 1 : 2).getId());
             announcementRepository.save(e);
         }
         return trips;
     }
 
     @Test
-    @DisplayName("countSeriesGroups : une série, une récurrence hebdomadaire et une annonce seule font trois groupes")
+    @DisplayName("countSeriesGroups : un groupe par voyageur, corridor et mode de transport")
     void countSeriesGroups_countsEachSeriesOnce() {
-        seedSeries();
+        seedGroups();
 
         assertThat(announcementRepository.countSeriesGroups(null)).isEqualTo(3);
         assertThat(announcementRepository.countSeriesGroups(
@@ -429,15 +452,15 @@ class AnnouncementRankingProjectionIT {
     }
 
     @Test
-    @DisplayName("recherche classée sur base réelle : une carte par série, total compté par série")
+    @DisplayName("recherche classée sur base réelle : une carte par voyageur et corridor, total compté par groupe")
     void scoreSearch_oneCardPerSeries() {
-        seedSeries();
+        seedGroups();
 
         Page<AnnouncementSearchResponse> page = search(null, null, null, null, PageRequest.of(0, 20), false);
 
         assertThat(page.getContent()).hasSize(3);
         assertThat(page.getTotalElements()).isEqualTo(3);
-        // 3 dates dans la série (2 autres) + 2 dans la récurrence (1 autre).
+        // 3 trajets dans le premier groupe (2 autres) + 2 dans le second (1 autre).
         int others = page.getContent().stream()
                 .mapToInt(r -> r.otherDates() == null ? 0 : r.otherDates().size()).sum();
         assertThat(others).isEqualTo(3);

@@ -218,6 +218,18 @@ class AnnouncementSearchRankingTest {
         return out;
     }
 
+    /**
+     * Un trajet par voyageur distinct, de même qualité : le classement regroupe les trajets d'un même
+     * voyageur sur un même corridor, donc des résultats séparés demandent des voyageurs séparés.
+     */
+    private List<AnnouncementEntity> tripsOfDistinctTravelers(int count, int daysAhead) {
+        List<AnnouncementEntity> out = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            out.add(trip(traveler(), daysAhead));
+        }
+        return out;
+    }
+
     private void stubFindAllById() {
         lenient().when(announcementRepository.findAllById(any())).thenAnswer(inv -> {
             Iterable<UUID> ids = inv.getArgument(0);
@@ -340,9 +352,8 @@ class AnnouncementSearchRankingTest {
     @Test
     @DisplayName("j'aime : à qualité égale, le trajet à 15 j'aime sort avant celui à 0, même avec un id plus grand")
     void likes_breakTieInFavourOfLikedTrip() {
-        UserEntity t = traveler();
-        AnnouncementEntity none = trip(t, 11);
-        AnnouncementEntity liked = trip(t, 11);
+        AnnouncementEntity none = trip(traveler(), 11);
+        AnnouncementEntity liked = trip(traveler(), 11);
         reId(none, UUID.fromString("00000000-0000-0000-0000-000000000001"));
         reId(liked, UUID.fromString("00000000-0000-0000-0000-000000000002"));
         stubFindAll(List.of(none, liked));
@@ -356,9 +367,8 @@ class AnnouncementSearchRankingTest {
     @Test
     @DisplayName("j'aime : sans j'aime, l'id départage toujours")
     void withoutLikes_idStillBreaksTies() {
-        UserEntity t = traveler();
-        AnnouncementEntity a = trip(t, 11);
-        AnnouncementEntity b = trip(t, 11);
+        AnnouncementEntity a = trip(traveler(), 11);
+        AnnouncementEntity b = trip(traveler(), 11);
         reId(a, UUID.fromString("00000000-0000-0000-0000-000000000009"));
         reId(b, UUID.fromString("00000000-0000-0000-0000-000000000003"));
         stubFindAll(List.of(a, b));
@@ -388,7 +398,7 @@ class AnnouncementSearchRankingTest {
     @Test
     @DisplayName("score avec une ville : plafond maxCandidates (1000)")
     void scoreWithCity_usesMaxCandidates() {
-        stubFindAll(trips(traveler(), 7, 11));
+        stubFindAll(tripsOfDistinctTravelers(7, 11));
         Q q = new Q();
 
         q.run();
@@ -435,9 +445,8 @@ class AnnouncementSearchRankingTest {
     @Test
     @DisplayName("6 annonces exactes → bloc 2 avec l'écart de date")
     void sixExact_returnsSimilarBlock() {
-        UserEntity t = traveler();
-        List<AnnouncementEntity> exact = trips(t, 6, 11);
-        AnnouncementEntity offDate = trip(t, 20);
+        List<AnnouncementEntity> exact = tripsOfDistinctTravelers(6, 11);
+        AnnouncementEntity offDate = trip(traveler(), 20);
         List<AnnouncementEntity> pool = new ArrayList<>(exact);
         pool.add(offDate);
         stubFindAll(exact, pool);
@@ -457,7 +466,7 @@ class AnnouncementSearchRankingTest {
     @Test
     @DisplayName("7 annonces exactes → pas de bloc 2, pas de requête du vivier")
     void sevenExact_noSimilarBlock() {
-        stubFindAll(trips(traveler(), 7, 11));
+        stubFindAll(tripsOfDistinctTravelers(7, 11));
         Q q = new Q();
         q.from = TODAY.plusDays(10);
 
@@ -557,7 +566,7 @@ class AnnouncementSearchRankingTest {
     @Test
     @DisplayName("page 2 → pas de bloc 2")
     void similarBlock_onlyOnFirstPage() {
-        stubFindAll(trips(traveler(), 3, 11));
+        stubFindAll(tripsOfDistinctTravelers(3, 11));
         Q q = new Q();
         q.from = TODAY.plusDays(10);
         q.pageable = PageRequest.of(1, 2);
@@ -572,7 +581,7 @@ class AnnouncementSearchRankingTest {
     @Test
     @DisplayName("bloc 2 plafonné à 20 annonces")
     void similarBlock_cappedAt20() {
-        stubFindAll(List.of(), trips(traveler(), 25, 30));
+        stubFindAll(List.of(), tripsOfDistinctTravelers(25, 30));
         Q q = new Q();
         q.to = TODAY.plusDays(10);
 
@@ -952,15 +961,6 @@ class AnnouncementSearchRankingTest {
 
     // ─── Séries de trajets récurrents : une carte par série ───────────────────
 
-    /** Rattache les annonces à une même série par dates précises (series_id). */
-    private static UUID inSeries(AnnouncementEntity... members) {
-        UUID series = UUID.randomUUID();
-        for (AnnouncementEntity m : members) {
-            m.setSeriesId(series);
-        }
-        return series;
-    }
-
     @Test
     @DisplayName("série : une seule carte, la prochaine date, avec les autres dates par ordre croissant")
     void series_oneCardWithOtherDates() {
@@ -968,7 +968,6 @@ class AnnouncementSearchRankingTest {
         AnnouncementEntity d3 = trip(pro, 19);
         AnnouncementEntity d1 = trip(pro, 5);
         AnnouncementEntity d2 = trip(pro, 12);
-        inSeries(d1, d2, d3);
         AnnouncementEntity other = trip(traveler(), 6);
         stubFindAll(List.of(d1, other, d2, d3));
         Q q = new Q();
@@ -996,7 +995,6 @@ class AnnouncementSearchRankingTest {
         for (int i = 0; i < 30; i++) {
             thirty.add(trip(pro, 2 + i));
         }
-        inSeries(thirty.toArray(new AnnouncementEntity[0]));
         AnnouncementEntity awa = trip(traveler(), 3);
         AnnouncementEntity ibra = trip(traveler(), 4);
         List<AnnouncementEntity> all = new ArrayList<>(thirty);
@@ -1021,7 +1019,6 @@ class AnnouncementSearchRankingTest {
         UserEntity great = greatTraveler();
         AnnouncementEntity a = trip(great, 5);
         AnnouncementEntity b = trip(great, 6);
-        inSeries(a, b);
         AnnouncementEntity middle = trip(traveler(), 4);
         AnnouncementEntity worst = trip(badTraveler(), 2);
         stubFindAll(List.of(worst, middle, a, b));
@@ -1033,22 +1030,60 @@ class AnnouncementSearchRankingTest {
     }
 
     @Test
-    @DisplayName("série : la récurrence hebdomadaire regroupe aussi, sans series_id")
-    void series_weeklyRecurrenceGroupsToo() {
+    @DisplayName("regroupement : un autre corridor ou un autre mode du même voyageur reste une carte à part")
+    void group_differentCorridorOrMode_staysSeparate() {
         UserEntity t = traveler();
-        UUID recurrence = UUID.randomUUID();
-        AnnouncementEntity w1 = trip(t, 7);
-        AnnouncementEntity w2 = trip(t, 14);
-        w1.setSourceRecurrenceId(recurrence);
-        w2.setSourceRecurrenceId(recurrence);
-        stubFindAll(List.of(w1, w2));
+        AnnouncementEntity parisDakar1 = trip(t, 5);
+        AnnouncementEntity parisDakar2 = trip(t, 12);
+        AnnouncementEntity parisAbidjan = trip(t, 6);
+        parisAbidjan.setArrivalCity("Abidjan");
+        AnnouncementEntity car = trip(t, 7);
+        car.setTransportMode(TransportMode.CAR);
+        stubFindAll(List.of(parisDakar1, parisAbidjan, car, parisDakar2));
         Q q = new Q();
+        q.dep = null;
+        q.arr = null;
 
         TripSearchPage<AnnouncementSearchResponse> page = q.run();
 
-        assertThat(ids(page)).containsExactly(w1.getId());
-        assertThat(page.getContent().get(0).otherDates()).extracting(d -> d.announcementId())
-                .containsExactly(w2.getId());
+        assertThat(page.getContent()).hasSize(3);
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        AnnouncementSearchResponse grouped = page.getContent().stream()
+                .filter(r -> r.id().equals(parisDakar1.getId())).findFirst().orElseThrow();
+        assertThat(grouped.otherDates()).extracting(d -> d.announcementId()).containsExactly(parisDakar2.getId());
+    }
+
+    @Test
+    @DisplayName("regroupement : même corridor écrit avec une autre casse ou des espaces = même groupe")
+    void group_cityCaseAndSpacesIgnored() {
+        UserEntity t = traveler();
+        AnnouncementEntity a = trip(t, 5);
+        AnnouncementEntity b = trip(t, 9);
+        b.setDepartureCity("  PARIS ");
+        b.setArrivalCity("dakar");
+        stubFindAll(List.of(a, b));
+
+        TripSearchPage<AnnouncementSearchResponse> page = new Q().run();
+
+        assertThat(ids(page)).containsExactly(a.getId());
+    }
+
+    @Test
+    @DisplayName("regroupement : deux annonces le même jour, kilos et prix différents, forment un groupe")
+    void group_sameDayDifferentKilosAndPrice() {
+        UserEntity t = traveler();
+        AnnouncementEntity big = trip(t, 8);
+        AnnouncementEntity small = trip(t, 8);
+        small.setAvailableKg(BigDecimal.valueOf(8));
+        small.setPricePerKgEur(BigDecimal.valueOf(15));
+        stubFindAll(List.of(big, small));
+
+        TripSearchPage<AnnouncementSearchResponse> page = new Q().run();
+
+        assertThat(page.getContent()).hasSize(1);
+        assertThat(page.getContent().get(0).otherDates()).hasSize(1);
+        assertThat(page.getContent().get(0).otherDates().get(0).availableKg())
+                .isIn(BigDecimal.valueOf(8), BigDecimal.valueOf(20));
     }
 
     @Test
@@ -1058,7 +1093,6 @@ class AnnouncementSearchRankingTest {
         AnnouncementEntity fullSoon = trip(t, 3);
         fullSoon.setStatus(AnnouncementStatus.FULL);
         AnnouncementEntity bookableLater = trip(t, 10);
-        inSeries(fullSoon, bookableLater);
         stubFindAll(List.of(fullSoon, bookableLater));
         when(announcementRepository.countSeriesGroups(ArgumentMatchers.<Specification<AnnouncementEntity>>any()))
                 .thenReturn(1L);
@@ -1094,7 +1128,6 @@ class AnnouncementSearchRankingTest {
         UserEntity t = traveler();
         AnnouncementEntity a = trip(t, 5);
         AnnouncementEntity b = trip(t, 6);
-        inSeries(a, b);
         stubFindAll(List.of(a, b));
         Q q = new Q();
         q.sortBy = "date";
@@ -1112,7 +1145,6 @@ class AnnouncementSearchRankingTest {
     void series_countsAsOneExactForTheSimilarThreshold() {
         UserEntity t = traveler();
         List<AnnouncementEntity> exact = trips(t, 6, 11);
-        inSeries(exact.toArray(new AnnouncementEntity[0]));
         AnnouncementEntity offDate = trip(traveler(), 20);
         List<AnnouncementEntity> pool = new ArrayList<>(exact);
         pool.add(offDate);
@@ -1135,7 +1167,6 @@ class AnnouncementSearchRankingTest {
         UserEntity serial = traveler();
         AnnouncementEntity s1 = trip(serial, 20);
         AnnouncementEntity s2 = trip(serial, 27);
-        inSeries(s1, s2);
         stubFindAll(List.of(exact), List.of(exact, s1, s2));
         Q q = new Q();
         q.from = TODAY.plusDays(10);
@@ -1154,7 +1185,6 @@ class AnnouncementSearchRankingTest {
         UserEntity t = traveler();
         AnnouncementEntity a = trip(t, 5);
         AnnouncementEntity b = trip(t, 9);
-        inSeries(a, b);
         stubFindAll(List.of(a, b));
         AnnouncementSearchResponse card = new Q().run().getContent().get(0);
         com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper()
