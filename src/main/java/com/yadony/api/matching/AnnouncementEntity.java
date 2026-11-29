@@ -499,9 +499,6 @@ public class AnnouncementEntity extends BaseEntity {
 
     public UUID getCarrierId() { return carrierId; }
 
-    /** Qui porte le trajet sur le terrain : le porteur s'il y en a un, sinon le créateur. */
-    public UUID effectiveCarrierId() { return carrierId != null ? carrierId : travelerId; }
-
     public short getCarrierReminderStage() { return carrierReminderStage; }
     public void setCarrierReminderStage(short carrierReminderStage) { this.carrierReminderStage = carrierReminderStage; }
 

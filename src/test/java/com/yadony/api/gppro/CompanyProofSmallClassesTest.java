@@ -77,9 +77,22 @@ class CompanyProofSmallClassesTest {
         when(bids.findById(bidId)).thenReturn(Optional.of(bid));
         doThrow(new IllegalStateException("boom")).when(service).remindAfterCashDelivery(traveler);
 
+        // Le rappel échoue : l'écouteur avale l'erreur (la livraison n'en dépend pas).
         listener.onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, UUID.randomUUID(), traveler));
-        listener.onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, UUID.randomUUID(), null));
-
         verify(service).remindAfterCashDelivery(traveler);
+        verify(bids).findById(bidId);
+
+        // Sans voyageur : ni recherche du colis ni rappel.
+        org.mockito.Mockito.clearInvocations(bids, service);
+        listener.onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, UUID.randomUUID(), null));
+        org.mockito.Mockito.verifyNoInteractions(bids, service);
+
+        // Colis payé autrement qu'en espèces : aucun rappel.
+        BidEntity card = new BidEntity();
+        card.setPaymentMethod(PaymentMethod.STRIPE);
+        UUID cardBid = UUID.randomUUID();
+        when(bids.findById(cardBid)).thenReturn(Optional.of(card));
+        listener.onDeliveryConfirmed(new DeliveryConfirmedEvent(cardBid, UUID.randomUUID(), traveler));
+        verify(service, never()).remindAfterCashDelivery(any());
     }
 }

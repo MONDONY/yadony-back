@@ -295,12 +295,10 @@ class CarrierAssignmentServiceTest {
     }
 
     @Test
-    void effectiveCarrierId_falls_back_to_creator() {
-        assertThat(trip.effectiveCarrierId()).isEqualTo(company.getId());
-
+    void the_creator_stays_the_trip_owner_when_a_carrier_is_assigned() {
         carriedBy(trip, carrier.getId());
 
-        assertThat(trip.effectiveCarrierId()).isEqualTo(carrier.getId());
+        assertThat(trip.getCarrierId()).isEqualTo(carrier.getId());
         assertThat(trip.getTravelerId()).isEqualTo(company.getId());
     }
 
