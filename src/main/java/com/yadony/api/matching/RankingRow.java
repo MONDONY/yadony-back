@@ -18,13 +18,27 @@ import java.util.UUID;
 public record RankingRow(UUID id, UUID travelerId, LocalDate departureDate, LocalDateTime createdAt,
                          Set<PaymentMethod> acceptedPaymentMethods, AnnouncementStatus status,
                          BigDecimal availableKg, CapacityUnit capacityUnit, TransportMode transportMode,
-                         BigDecimal pricePerKgEur, Boolean travelerIsGpPro) {
+                         BigDecimal pricePerKgEur, Boolean travelerIsGpPro,
+                         UUID seriesId, UUID sourceRecurrenceId) {
 
     /** Même lecture qu'une entité chargée (tests et chemins sans projection). */
     public static RankingRow of(AnnouncementEntity a) {
         return new RankingRow(a.getId(), a.getTravelerId(), a.getDepartureDate(), a.getCreatedAt(),
                 a.getAcceptedPaymentMethods(), a.getStatus(), a.getAvailableKg(), a.getCapacityUnit(),
-                a.getTransportMode(), a.getPricePerKgEur(), a.isTravelerIsGpPro());
+                a.getTransportMode(), a.getPricePerKgEur(), a.isTravelerIsGpPro(),
+                a.getSeriesId(), a.getSourceRecurrenceId());
+    }
+
+    /**
+     * Clé de regroupement des trajets récurrents : la série par dates précises, à défaut la
+     * récurrence hebdomadaire, à défaut l'annonce seule. Même clé que
+     * {@link AnnouncementRankingQueries#countSeriesGroups}.
+     */
+    UUID seriesKey() {
+        if (seriesId != null) {
+            return seriesId;
+        }
+        return sourceRecurrenceId != null ? sourceRecurrenceId : id;
     }
 
     boolean gpPro() {

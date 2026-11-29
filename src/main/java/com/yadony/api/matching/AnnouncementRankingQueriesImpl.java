@@ -39,7 +39,7 @@ class AnnouncementRankingQueriesImpl implements AnnouncementRankingQueries {
                 root.get("id"), root.get("travelerId"), root.get("departureDate"), root.get("createdAt"),
                 root.get("acceptedPaymentMethods"), root.get("status"), root.get("availableKg"),
                 root.get("capacityUnit"), root.get("transportMode"), root.get("pricePerKgEur"),
-                root.get("travelerIsGpPro")));
+                root.get("travelerIsGpPro"), root.get("seriesId"), root.get("sourceRecurrenceId")));
         if (pageable.getSort().isSorted()) {
             query.orderBy(QueryUtils.toOrders(pageable.getSort(), root, cb));
         }
@@ -49,6 +49,24 @@ class AnnouncementRankingQueriesImpl implements AnnouncementRankingQueries {
             typed.setMaxResults(pageable.getPageSize());
         }
         return typed.getResultList();
+    }
+
+    @Override
+    public long countSeriesGroups(Specification<AnnouncementEntity> spec) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Long> query = cb.createQuery(Long.class);
+        Root<AnnouncementEntity> root = query.from(AnnouncementEntity.class);
+        if (spec != null) {
+            Predicate predicate = spec.toPredicate(root, query, cb);
+            if (predicate != null) {
+                query.where(predicate);
+            }
+        }
+        // Même clé que RankingRow.seriesKey : série, sinon récurrence, sinon l'annonce elle-même.
+        query.select(cb.countDistinct(cb.coalesce(
+                cb.coalesce(root.<UUID>get("seriesId"), root.<UUID>get("sourceRecurrenceId")),
+                root.<UUID>get("id"))));
+        return em.createQuery(query).getSingleResult();
     }
 
     @Override
