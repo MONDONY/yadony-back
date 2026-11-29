@@ -227,4 +227,17 @@ class CarrierNotificationsTest {
             }
         }
     }
+
+    @Test
+    void company_reminder_and_fallback_notify_the_company_about_the_trip() {
+        CarrierNotifications notifications = new CarrierNotifications(dispatcher, users, bids);
+
+        notifications.companyReminder(companyId, trip);
+        notifications.companyFallback(companyId, trip);
+
+        verify(dispatcher).notifyUser(eq(companyId), any(), contains("Abidjan"),
+                argThat((Map<String, String> d) -> type(d, "COMPANY_CARRIER_REMINDER")));
+        verify(dispatcher).notifyUser(eq(companyId), any(), contains("Abidjan"),
+                argThat((Map<String, String> d) -> type(d, "COMPANY_CARRIER_FALLBACK")));
+    }
 }

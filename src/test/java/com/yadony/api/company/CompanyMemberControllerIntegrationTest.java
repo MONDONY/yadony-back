@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -99,5 +100,37 @@ class CompanyMemberControllerIntegrationTest {
                 .andExpect(status().isNoContent());
         mockMvc.perform(get("/company/members").with(as(COMPANY_UID)))
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void voyageur_refuse_une_invitation() throws Exception {
+        mockMvc.perform(post("/company/members").with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"cmtraveler\"}"))
+                .andExpect(status().isCreated());
+        String linkId = memberRepository.findAll().get(0).getId().toString();
+
+        mockMvc.perform(post("/company/invitations/" + linkId + "/refuse").with(as(TRAVELER_UID)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/company/invitations").with(as(TRAVELER_UID)))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void societe_retire_un_membre_accepte() throws Exception {
+        mockMvc.perform(post("/company/members").with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"cmtraveler\"}"))
+                .andExpect(status().isCreated());
+        String linkId = memberRepository.findAll().get(0).getId().toString();
+        mockMvc.perform(post("/company/invitations/" + linkId + "/accept").with(as(TRAVELER_UID)))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(delete("/company/members/" + linkId).with(as(COMPANY_UID)))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void utilisateur_inconnu_404() throws Exception {
+        mockMvc.perform(get("/company/members").with(as("uid-inconnu")))
+                .andExpect(status().isNotFound());
     }
 }
