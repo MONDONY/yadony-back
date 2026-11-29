@@ -600,6 +600,8 @@ yadony:
     daily-quota: ${ASSISTANT_DAILY_QUOTA:20}
     # Score BM25 brut de Lucene (pas normalisé). Mesuré sur les vraies fiches : questions complètes 16 à 30,
     # mots seuls 8,7 à 13, hors-sujet 0 à 6,6 (KnowledgeBaseFichesTest ; le score monte avec le nombre de fiches).
+    # Seuil relevé de 6,5 à 7,0 : « météo à Dakar demain » valait 6,52 (fiche des villes) une fois la fiche société
+    # ajoutée. Le score hors-sujet monte avec le nombre de fiches : revérifier ce seuil à chaque nouvelle fiche.
     min-score: 7.0
     # Formulaires remplis par l'IA (spec 2026-10-17-formulaires-ia) : exige aussi enabled ci-dessus.
     form-draft:
