@@ -58,13 +58,16 @@ public interface GpProDocumentRepository extends JpaRepository<GpProDocumentEnti
     """)
     List<GpProDocumentEntity> findUnpurgedOfDecidedApplications();
 
-    /** Documents non purgés d'un justificatif de société décidé (accepté ou refusé). */
-    @Query("""
-        SELECT d FROM GpProDocumentEntity d
-        WHERE d.purgedAt IS NULL
-          AND d.companyProofId IN (
-              SELECT p.id FROM CompanyProofEntity p
-              WHERE p.status <> com.yadony.api.gppro.CompanyProofStatus.PENDING)
-    """)
+    /**
+     * Documents non purgés d'un justificatif de société décidé (accepté ou refusé) OU retiré (suppression logique,
+     * quand la société perd son identité). Requête native : le {@code @Where} de l'entité justificatif cacherait
+     * un justificatif retiré, et ses fichiers resteraient en stockage si leur suppression avait échoué.
+     */
+    @Query(value = """
+        SELECT d.* FROM gp_pro_documents d
+        WHERE d.purged_at IS NULL AND d.deleted_at IS NULL
+          AND d.company_proof_id IN (
+              SELECT p.id FROM company_proofs p WHERE p.status <> 'PENDING' OR p.deleted_at IS NOT NULL)
+    """, nativeQuery = true)
     List<GpProDocumentEntity> findUnpurgedOfDecidedCompanyProofs();
 }

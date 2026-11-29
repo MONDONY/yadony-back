@@ -630,6 +630,24 @@ class GpProAdminServiceTest {
     }
 
     @Test
+    void revokeDUneSociete_reussitMemeSiLeStockageEchoue_etGardeLaCle() {
+        user.setGpPro(true);
+        user.becomeProfessional("Acme Express", null, "SN", "v1");
+        GpProDocumentEntity pending = document("gp_pro/u/proof.jpg");
+        pending.setApplicationId(null);
+        pending.setCompanyProofId(UUID.randomUUID());
+        when(documents.findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(userId)).thenReturn(List.of(pending));
+        org.mockito.Mockito.doThrow(new IllegalStateException("R2 indisponible")).when(storage).deleteFile(any());
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        assertThat(user.isGpPro()).isFalse();
+        assertThat(pending.getStorageKey()).isEqualTo("gp_pro/u/proof.jpg");
+        assertThat(pending.getPurgedAt()).isNull();
+        verify(companyProofs).softDeleteByUserId(eq(userId), any());
+    }
+
+    @Test
     void revokeDUnAncienBadgeSansSociete_neToucheAucunJustificatif() {
         user.setGpPro(true);
 
