@@ -244,7 +244,8 @@ public class GpProApplicationService {
      * Sortie en un clic : le voyageur quitte lui-même le statut GP Pro. Retire le badge (motif {@code SELF}),
      * ramène un statut professionnel à particulier en effaçant les champs d'entreprise dans la même
      * transaction, annule la demande ouverte, clôt les signalements de revue. Une société perd en plus ses
-     * justificatifs de société ({@link CompanyStatusLostEvent}). 409 {@code gp-pro-not-active}
+     * justificatifs de société ({@link CompanyStatusLostEvent}) ; son gel « justificatif manquant » est conservé
+     * (seul un admin peut le lever). 409 {@code gp-pro-not-active}
      * quand il n'y a ni badge ni demande ouverte (un second clic ne produit donc aucune erreur 500).
      */
     @Transactional
@@ -290,7 +291,7 @@ public class GpProApplicationService {
         }
         if (statusChanged) {
             events.publishEvent(new TravelerStatusChangedEvent(user.getId(), TravelerStatus.INDIVIDUAL));
-            events.publishEvent(new CompanyStatusLostEvent(user.getId()));
+            events.publishEvent(new CompanyStatusLostEvent(user.getId(), false));
         }
         return status(firebaseUid);
     }

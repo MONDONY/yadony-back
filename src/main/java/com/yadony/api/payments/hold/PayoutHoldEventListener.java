@@ -65,13 +65,16 @@ public class PayoutHoldEventListener {
     }
 
     /**
-     * Identite de societe effacee (retrait du badge, sortie volontaire) : plus de justificatif a fournir,
-     * seul ce motif est leve. Sans cette levee, l'ancien GP Pro resterait gele sans aucun moyen d'en sortir
-     * (le depot lui est refuse). Une demande de suppression du compte ne publie pas cet evenement : le
+     * Identite de societe effacee. Retrait decide par l'admin ({@code releaseHold}) : plus de justificatif a
+     * fournir, seul ce motif est leve (sinon l'ancien GP Pro resterait gele sans issue, le depot lui etant refuse).
+     * Sortie volontaire : le gel est conserve, seul un admin peut le lever, pour qu'un clic ne debloque pas les
+     * versements d'une societe qui n'a jamais prouve son existence. Une demande de suppression du compte ne publie pas cet evenement : le
      * gel tient, et une reactivation le retrouve. Les versements deja retenus attendent toujours l'admin.
      */
     @EventListener
     public void onCompanyStatusLost(CompanyStatusLostEvent event) {
-        holds.release(event.companyId(), PayoutHoldReason.COMPANY_PROOF_MISSING, null);
+        if (event.releaseHold()) {
+            holds.release(event.companyId(), PayoutHoldReason.COMPANY_PROOF_MISSING, null);
+        }
     }
 }

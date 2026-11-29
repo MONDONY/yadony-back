@@ -69,4 +69,10 @@ class PayoutHoldEventListenerTest {
         verify(holds).release(userId, PayoutHoldReason.COMPANY_PROOF_MISSING, null);
         verifyNoMoreInteractions(holds);
     }
+
+    @Test
+    void sortieVolontaire_conserveLeGel() {
+        listener.onCompanyStatusLost(new CompanyStatusLostEvent(userId, false));
+        verifyNoMoreInteractions(holds);
+    }
 }

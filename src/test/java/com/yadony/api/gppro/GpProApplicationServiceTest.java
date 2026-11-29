@@ -581,7 +581,7 @@ class GpProApplicationServiceTest {
         assertThat(published.getAllValues()).containsExactly(
                 new GpProStatusChangedEvent(userId, false),
                 new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL),
-                new com.yadony.api.company.events.CompanyStatusLostEvent(userId));
+                new com.yadony.api.company.events.CompanyStatusLostEvent(userId, false));
         // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
         verify(companyProofs).softDeleteByUserId(eq(userId), any());
     }

@@ -299,7 +299,7 @@ public class GpProAdminService {
         events.publishEvent(new GpProStatusChangedEvent(userId, false));
         if (statusChanged) {
             events.publishEvent(new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL));
-            events.publishEvent(new CompanyStatusLostEvent(userId));
+            events.publishEvent(new CompanyStatusLostEvent(userId, true));
         }
     }
 

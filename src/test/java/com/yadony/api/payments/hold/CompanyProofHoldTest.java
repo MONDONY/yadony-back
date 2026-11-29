@@ -261,13 +261,18 @@ class CompanyProofHoldTest {
     }
 
     @Test
-    void resign_lifts_the_proof_hold() {
+    void resign_keeps_the_proof_hold_and_later_deliveries_stay_held() {
         UserEntity company = approvedCompany(null);
         assertThat(holdPolicy.isHeld(company.getId())).isTrue();
 
         gpProApplications.resign(company.getFirebaseUid());
 
-        assertThat(holdPolicy.isHeld(company.getId())).isFalse();
+        assertThat(holdPolicy.isHeld(company.getId())).isTrue();
+        BidEntity bid = escrowedParcel(company, persistUser("cphr"));
+        EscrowReleaseOutcome outcome = deliveryEventListener.releaseAfterLateEscrow(
+                bid.getId(), bid.getSenderId(), company.getId(), "late-escrow");
+        assertThat(outcome).isEqualTo(EscrowReleaseOutcome.PAYOUT_HELD);
+        assertThat(paymentStatus(bid.getId())).isEqualTo("ESCROW");
     }
 
     @Test
