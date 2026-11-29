@@ -34,17 +34,20 @@ public class CarrierDeadlineScheduler {
     private final UserRepository users;
     private final CompanyPolicy policy;
     private final CarrierNotifications notifications;
+    private final CompanyMemberRepository members;
     private final CompanyProperties properties;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     CarrierDeadlineScheduler(AnnouncementRepository announcements, UserRepository users, CompanyPolicy policy,
-                             CarrierNotifications notifications, CompanyProperties properties,
+                             CarrierNotifications notifications, CompanyMemberRepository members,
+                             CompanyProperties properties,
                              TransactionTemplate tx, Clock clock) {
         this.announcements = announcements;
         this.users = users;
         this.policy = policy;
         this.notifications = notifications;
+        this.members = members;
         this.properties = properties;
         this.tx = tx;
         this.clock = clock;
@@ -56,6 +59,9 @@ public class CarrierDeadlineScheduler {
     }
 
     public void run(Instant now) {
+        if (!properties.carrierUiEnabled()) {
+            return; // l'app n'a pas encore les écrans du porteur : aucun rappel ni repli annoncé
+        }
         // Fenêtre grossière en dates (un jour de marge pour les fuseaux) ; l'instant exact se tranche ensuite.
         var from = now.atZone(ZoneOffset.UTC).toLocalDate().minusDays(1);
         var to = now.plus(Duration.ofHours(REMINDER_HOURS)).atZone(ZoneOffset.UTC).toLocalDate().plusDays(1);
@@ -72,6 +78,9 @@ public class CarrierDeadlineScheduler {
         Instant departure = CarrierStates.departureInstant(trip);
         if (departure == null || !departure.isAfter(now)) {
             return; // parti : plus rien à rappeler
+        }
+        if (!members.existsByCompanyIdAndStatus(trip.getTravelerId(), CompanyMemberStatus.ACCEPTED)) {
+            return; // une société sans membre accepté ne peut jamais avoir de porteur : rien à rappeler
         }
         boolean company = users.findById(trip.getTravelerId()).map(policy::isCompany).orElse(false);
         CarrierState state = CarrierStates.of(trip, company, now, properties.carrierDeadlineHours());

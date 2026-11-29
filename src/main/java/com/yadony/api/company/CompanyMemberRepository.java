@@ -19,6 +19,8 @@ public interface CompanyMemberRepository extends JpaRepository<CompanyMemberEnti
     boolean existsByCompanyIdAndMemberIdAndStatusIn(UUID companyId, UUID memberId,
                                                     Collection<CompanyMemberStatus> statuses);
 
+    boolean existsByCompanyIdAndStatus(UUID companyId, CompanyMemberStatus status);
+
     long countByCompanyIdAndStatus(UUID companyId, CompanyMemberStatus status);
 
     Optional<CompanyMemberEntity> findFirstByCompanyIdAndMemberIdAndStatusInOrderByRespondedAtDesc(

@@ -124,7 +124,7 @@ class CarrierAssignmentServiceTest {
         weeklyCap = new WeeklyTripCapService(announcements, users, policy,
                 new WeeklyCapProperties(true, 3, LocalDate.of(2000, 1, 1)), Clock.fixed(NOW, ZoneOffset.UTC));
         service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), new CompanyProperties(48, 7, 7, 50), blocks, weeklyCap);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true), blocks, weeklyCap);
     }
 
     /** Semaine du départ de {@code trip} (jeudi 10 décembre 2026) : lundi 7 au dimanche 13. */
@@ -391,8 +391,8 @@ class CarrierAssignmentServiceTest {
         TripCarrierPort.TripCarrier shown = service.describe(trip, company, carrier);
 
         assertThat(shown.state()).isEqualTo("ASSIGNED");
-        assertThat(shown.carrier().username()).isEqualTo("moussa");
-        assertThat(new ObjectMapper().writeValueAsString(shown.carrier()).toLowerCase()).doesNotContain("phone");
+        String json = new ObjectMapper().writeValueAsString(shown.carrier()).toLowerCase();
+        assertThat(json).doesNotContain("phone").doesNotContain("username");
 
         UserEntity individual = user("solo", false);
         AnnouncementEntity ordinary = tripOf(individual.getId(), LocalDate.of(2026, 12, 10));
@@ -568,5 +568,15 @@ class CarrierAssignmentServiceTest {
         service.assertCarrierCanTake(bare, bare.getDepartureDate());
         verify(announcements, org.mockito.Mockito.times(2))
                 .countCreatedOrCarriedByDepartureDate(any(), any(), any());
+    }
+
+    @Test
+    void describe_is_null_while_the_carrier_screens_are_not_in_the_app() {
+        carriedBy(trip, carrier.getId());
+        CarrierAssignmentService off = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(false), blocks, weeklyCap);
+
+        assertThat(off.describe(trip, company, carrier)).isNull();
+        assertThat(off.describe(trip, company, null)).isNull();
     }
 }

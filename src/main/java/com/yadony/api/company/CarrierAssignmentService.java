@@ -225,6 +225,9 @@ public class CarrierAssignmentService implements TripCarrierPort {
 
     @Override
     public TripCarrier describe(AnnouncementEntity announcement, UserEntity creator, UserEntity carrier) {
+        if (!properties.carrierUiEnabled()) {
+            return null; // écrans du porteur pas encore dans l'app : réponses inchangées
+        }
         CarrierState state = CarrierStates.of(announcement, policy.isCompany(creator), clock.instant(),
                 properties.carrierDeadlineHours());
         if (state == null) {

@@ -59,6 +59,7 @@ class CarrierControllerIntegrationTest {
     @Autowired CompanyMemberRepository memberRepository;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
+    @Autowired org.springframework.cache.CacheManager cacheManager;
     @Autowired TrackingEventRepository trackingEventRepository;
     @org.springframework.boot.test.mock.mockito.SpyBean UserRepository spyUsers;
 
@@ -184,7 +185,8 @@ class CarrierControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.carrierState").value("ASSIGNED"))
                 .andExpect(jsonPath("$.carrier.id").value(carrier.getId().toString()))
-                .andExpect(jsonPath("$.carrier.username").value("crcarrier"))
+                .andExpect(jsonPath("$.carrier.displayName").exists())
+                .andExpect(jsonPath("$.carrier.username").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
         assertThat(detail.toLowerCase()).doesNotContain("phone");
 
@@ -252,6 +254,26 @@ class CarrierControllerIntegrationTest {
 
         assertThat(carrierIdOf(free)).isNull();
         assertThat(carrierIdOf(remitted)).isEqualTo(carrier.getId());
+    }
+
+    @Test
+    void recherche_montre_le_porteur_sans_pseudo_ni_telephone() throws Exception {
+        AnnouncementEntity a = trip(company.getId());
+        mockMvc.perform(put("/announcements/" + a.getId() + "/carrier").with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content(body(carrier.getId())))
+                .andExpect(status().isNoContent());
+        var cache = cacheManager.getCache("announcements-search");
+        if (cache != null) {
+            cache.clear();
+        }
+
+        String json = mockMvc.perform(get("/announcements").param("size", "50").with(as(OTHER_UID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].carrierState").value("ASSIGNED"))
+                .andExpect(jsonPath("$.content[0].carrier.id").value(carrier.getId().toString()))
+                .andExpect(jsonPath("$.content[0].carrier.username").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.toLowerCase()).doesNotContain("crcarrier").doesNotContain("phone");
     }
 
     @Test

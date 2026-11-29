@@ -76,7 +76,7 @@ class CompanyProofServiceTest {
         CompanyPolicy policy = new CompanyPolicy(users, proofs);
         GpProDocumentService documentService = new GpProDocumentService(documents, users, storage);
         service = new CompanyProofService(proofs, reminders, documents, documentService, users, policy, audit,
-                events, notifications, storage, new CompanyProperties(48, 7, 7, 50),
+                events, notifications, storage, CompanyProperties.defaults(true),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         company = new UserEntity();
         ReflectionTestUtils.setField(company, "id", userId);

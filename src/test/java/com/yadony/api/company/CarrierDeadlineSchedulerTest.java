@@ -36,6 +36,7 @@ class CarrierDeadlineSchedulerTest {
     private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final CarrierNotifications notifications = mock(CarrierNotifications.class);
+    private final CompanyMemberRepository members = mock(CompanyMemberRepository.class);
     private final CompanyPolicy policy = new CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class));
 
     private CarrierDeadlineScheduler scheduler;
@@ -49,8 +50,9 @@ class CarrierDeadlineSchedulerTest {
         company.setBusinessName("Acme Transit");
         company.setBusinessCountry("FR");
         when(users.findById(company.getId())).thenReturn(Optional.of(company));
-        scheduler = new CarrierDeadlineScheduler(announcements, users, policy, notifications,
-                new CompanyProperties(48, 7, 7, 50), new TransactionTemplate(mock(PlatformTransactionManager.class)),
+        when(members.existsByCompanyIdAndStatus(company.getId(), CompanyMemberStatus.ACCEPTED)).thenReturn(true);
+        scheduler = new CarrierDeadlineScheduler(announcements, users, policy, notifications, members,
+                CompanyProperties.defaults(true), new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -179,5 +181,30 @@ class CarrierDeadlineSchedulerTest {
         scheduler.run(NOW);
 
         verify(notifications).companyReminder(company.getId(), b);
+    }
+
+    @Test
+    void flag_off_sends_nothing_and_keeps_the_stage() {
+        scheduler = new CarrierDeadlineScheduler(announcements, users, policy, notifications, members,
+                CompanyProperties.defaults(false), new TransactionTemplate(mock(PlatformTransactionManager.class)),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        trip(LocalDate.of(2026, 11, 30), 1);
+
+        scheduler.run(NOW);
+
+        verifyNoInteractions(notifications);
+        verify(announcements, never()).advanceCarrierReminderStage(any(), anyShort());
+        verify(announcements, never()).findCompanyTripsWithoutCarrierDepartingBetween(any(), any());
+    }
+
+    @Test
+    void company_without_accepted_member_is_left_alone() {
+        when(members.existsByCompanyIdAndStatus(company.getId(), CompanyMemberStatus.ACCEPTED)).thenReturn(false);
+        trip(LocalDate.of(2026, 12, 1), 0);
+
+        scheduler.run(NOW);
+
+        verifyNoInteractions(notifications);
+        verify(announcements, never()).advanceCarrierReminderStage(any(), anyShort());
     }
 }

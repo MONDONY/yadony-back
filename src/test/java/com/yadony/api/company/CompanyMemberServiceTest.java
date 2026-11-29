@@ -117,7 +117,7 @@ class CompanyMemberServiceTest {
         when(repository.saveAndFlush(any())).thenAnswer(inv -> repository.save(inv.getArgument(0)));
         service = new CompanyMemberService(repository, users, policy,
                 new UsernameLookupService(users, blocks, limiter), notifications, audit, events, clock,
-                new CompanyProperties(48, 7, 7, 50), blocks);
+                CompanyProperties.defaults(true), blocks);
     }
 
     private UUID invited() {
