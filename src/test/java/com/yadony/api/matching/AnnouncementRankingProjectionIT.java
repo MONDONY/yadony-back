@@ -395,4 +395,55 @@ class AnnouncementRankingProjectionIT {
         assertThat(large).isEqualTo(small);
         assertThat(large).isLessThanOrEqualTo(15);
     }
+
+    // ─── Séries de trajets récurrents ─────────────────────────────────────────
+
+    /** 6 trajets réservables : 3 d'une série (series_id), 2 d'une récurrence hebdomadaire, 1 seul. */
+    private List<AnnouncementEntity> seedSeries() {
+        List<AnnouncementEntity> trips = seedTrips(6);
+        UUID series = UUID.randomUUID();
+        UUID weekly = UUID.randomUUID();
+        for (int i = 0; i < trips.size(); i++) {
+            AnnouncementEntity e = trips.get(i);
+            e.setStatus(AnnouncementStatus.ACTIVE);
+            if (i < 3) {
+                e.setSeriesId(series);
+            } else if (i < 5) {
+                e.setSourceRecurrenceId(weekly);
+            }
+            announcementRepository.save(e);
+        }
+        return trips;
+    }
+
+    @Test
+    @DisplayName("countSeriesGroups : une série, une récurrence hebdomadaire et une annonce seule font trois groupes")
+    void countSeriesGroups_countsEachSeriesOnce() {
+        seedSeries();
+
+        assertThat(announcementRepository.countSeriesGroups(null)).isEqualTo(3);
+        assertThat(announcementRepository.countSeriesGroups(
+                AnnouncementSpecification.hasStatus(AnnouncementStatus.ACTIVE))).isEqualTo(3);
+        assertThat(announcementRepository.countSeriesGroups(
+                AnnouncementSpecification.hasStatus(AnnouncementStatus.FULL))).isZero();
+    }
+
+    @Test
+    @DisplayName("recherche classée sur base réelle : une carte par série, total compté par série")
+    void scoreSearch_oneCardPerSeries() {
+        seedSeries();
+
+        Page<AnnouncementSearchResponse> page = search(null, null, null, null, PageRequest.of(0, 20), false);
+
+        assertThat(page.getContent()).hasSize(3);
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        // 3 dates dans la série (2 autres) + 2 dans la récurrence (1 autre).
+        int others = page.getContent().stream()
+                .mapToInt(r -> r.otherDates() == null ? 0 : r.otherDates().size()).sum();
+        assertThat(others).isEqualTo(3);
+        // Le compteur de l'accueil (size=1) compte aussi des séries.
+        assertThat(search(null, null, null, null, PageRequest.of(0, 1), false).getTotalElements()).isEqualTo(3);
+        // Un tri manuel garde une ligne par annonce.
+        assertThat(search(null, null, null, "date", PageRequest.of(0, 20), false).getTotalElements()).isEqualTo(6);
+    }
 }

@@ -21,6 +21,13 @@ public interface AnnouncementRankingQueries {
      */
     List<RankingRow> findRankingRows(Specification<AnnouncementEntity> spec, Pageable pageable);
 
+    /**
+     * Nombre de groupes de la spécification : une série de trajets récurrents (par dates précises ou
+     * récurrence hebdomadaire) compte pour un, une annonce isolée aussi. C'est le total d'une
+     * recherche qui présente une carte par série.
+     */
+    long countSeriesGroups(Specification<AnnouncementEntity> spec);
+
     /** Types de contenu acceptés des annonces données, en une requête (absentes = aucune entrée). */
     Map<UUID, List<String>> findAcceptedContentTypes(Collection<UUID> announcementIds);
 }
