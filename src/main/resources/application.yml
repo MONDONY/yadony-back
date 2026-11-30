@@ -186,6 +186,14 @@ yadony:
       enabled: ${YADONY_COMPANY_CARRIER_UI_ENABLED:false}
     invitation-cooldown-days: ${YADONY_COMPANY_INVITATION_COOLDOWN_DAYS:7}
     max-pending-invitations: ${YADONY_COMPANY_MAX_PENDING_INVITATIONS:50}
+    # Magasins et magasiniers : éteint par défaut ; plafond de magasins actifs par société.
+    stores:
+      enabled: ${YADONY_COMPANY_STORES_ENABLED:false}
+      max-active: ${YADONY_COMPANY_STORES_MAX_ACTIVE:20}
+    # Liens d'invitation magasinier : plafond de liens actifs et durée de vie (jours).
+    invite-links:
+      max-active: ${YADONY_COMPANY_INVITE_LINKS_MAX_ACTIVE:20}
+      ttl-days: ${YADONY_COMPANY_INVITE_LINKS_TTL_DAYS:7}
   # Numéro déclaré sans SMS : clé de l'empreinte HMAC stockée en base (jamais le numéro). Vide au
   # défaut : fonction désactivée (le démarrage n'échoue pas) ; dev/test posent une valeur factice.
   declared-phone:

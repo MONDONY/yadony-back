@@ -54,6 +54,48 @@ class SocieteFlagsPropertiesTest {
     }
 
     @Test
+    void stores_flag_defaults_to_false() throws IOException {
+        Binder vide = new Binder(ConfigurationPropertySources.from(
+                new MapPropertySource("vide", java.util.Map.of())));
+        assertThat(vide.bindOrCreate("yadony.company", CompanyProperties.class).storesEnabled()).isFalse();
+        // application.yml (prod) garde le drapeau éteint.
+        CompanyProperties prod = binderOf("application.yml")
+                .bindOrCreate("yadony.company", CompanyProperties.class);
+        assertThat(prod.storesEnabled()).isFalse();
+        assertThat(CompanyProperties.defaults(true).storesEnabled()).isFalse();
+        assertThat(CompanyProperties.defaults(true, true).storesEnabled()).isTrue();
+    }
+
+    @Test
+    void store_limits_default_to_20_20_7() throws IOException {
+        Binder vide = new Binder(ConfigurationPropertySources.from(
+                new MapPropertySource("vide", java.util.Map.of())));
+        CompanyProperties company = vide.bindOrCreate("yadony.company", CompanyProperties.class);
+        assertThat(company.maxActiveStores()).isEqualTo(20);
+        assertThat(company.maxActiveInviteLinks()).isEqualTo(20);
+        assertThat(company.inviteLinkTtlDays()).isEqualTo(7);
+
+        CompanyProperties prod = binderOf("application.yml")
+                .bindOrCreate("yadony.company", CompanyProperties.class);
+        assertThat(prod.maxActiveStores()).isEqualTo(20);
+        assertThat(prod.maxActiveInviteLinks()).isEqualTo(20);
+        assertThat(prod.inviteLinkTtlDays()).isEqualTo(7);
+
+        CompanyProperties defaults = CompanyProperties.defaults(false);
+        assertThat(defaults.maxActiveStores()).isEqualTo(20);
+        assertThat(defaults.maxActiveInviteLinks()).isEqualTo(20);
+        assertThat(defaults.inviteLinkTtlDays()).isEqualTo(7);
+    }
+
+    @Test
+    void test_profile_turns_stores_on() throws IOException {
+        CompanyProperties company = binderOf("application.yml", "application-test.yml")
+                .bindOrCreate("yadony.company", CompanyProperties.class);
+        assertThat(company.storesEnabled()).isTrue();
+        assertThat(company.maxActiveStores()).isEqualTo(20);
+    }
+
+    @Test
     void testProfileTurnsTheCapOn() throws IOException {
         Binder binder = binderOf("application.yml", "application-test.yml");
         WeeklyCapProperties cap = binder.bindOrCreate("yadony.weekly-cap", WeeklyCapProperties.class);
