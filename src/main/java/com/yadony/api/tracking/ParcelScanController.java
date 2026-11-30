@@ -71,6 +71,14 @@ public class ParcelScanController {
     private final String storeIos;
     private final String storeAndroid;
 
+    /** Nom du magasin de départ pour les libellés ; sans magasins tant que Spring ne l'a pas injecté. */
+    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
+        this.actorPolicy = actorPolicy;
+    }
+
     public ParcelScanController(BidRepository bidRepository,
                                 AnnouncementRepository announcementRepository,
                                 TrackingEventRepository trackingEventRepository,
@@ -113,9 +121,10 @@ public class ParcelScanController {
         }
 
         TransportMode mode = announcement.getTransportMode();
+        String departureStore = actorPolicy.departureStoreName(announcement);
         ParcelScanView parcel = new ParcelScanView(
                 bid.getTrackingNumber(),
-                delivered ? "Livré" : ParcelSteps.currentStep(rawEvents, mode),
+                delivered ? "Livré" : ParcelSteps.currentStep(rawEvents, mode, departureStore),
                 delivered,
                 announcement.getDepartureCity(),
                 announcement.getArrivalCity(),
@@ -128,7 +137,7 @@ public class ParcelScanController {
                 PublicNameFormatter.shortName(bid.getRecipientName()),
                 publicUserName(announcement.getTravelerId()),
                 rawEvents.stream().map(e -> new RecipientController.RecipientEventDto(
-                        ParcelSteps.label(e.getEventType(), mode),
+                        ParcelSteps.label(e.getEventType(), mode, departureStore),
                         e.getScannedAt().format(EVENT_FMT),
                         // Jamais le lieu : il commence par la rue, souvent celle de l'expéditeur.
                         null,

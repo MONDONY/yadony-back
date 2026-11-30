@@ -319,6 +319,16 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     long countRemittedBids(@Param("announcementId") UUID announcementId);
 
     /**
+     * Colis du trajet déjà remis au voyageur depuis le magasin de départ : au moins un scan TRANSIT (passage 2). Sur
+     * un trajet avec magasin de départ, c'est ce comptage, et non {@link #countRemittedBids}, qui fige le porteur
+     * (point tranché 2) : un DEPART n'y est que la réception du colis au magasin.
+     */
+    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
+           + "AND EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
+           + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.TRANSIT)")
+    long countBidsHandedToCarrier(@Param("announcementId") UUID announcementId);
+
+    /**
      * Colis du trajet arrivés ou livrés : statut ARRIVED ou COMPLETED, ou scan ARRIVEE (livraison confirmée). Au-delà
      * de 0, le magasin d'arrivée du trajet est figé. L'arrivée au magasin (STORE_ARRIVAL) passe le colis en ARRIVED.
      */

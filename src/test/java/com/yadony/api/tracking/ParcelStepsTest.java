@@ -57,6 +57,36 @@ class ParcelStepsTest {
     }
 
     @Test
+    void trajetAvecMagasinDeDepart_auMagasinPuisEnRoute() {
+        assertThat(ParcelSteps.label(TrackingEventType.DEPART, TransportMode.PLANE, "Paris 18e"))
+                .isEqualTo("Au magasin de Paris 18e");
+        assertThat(ParcelSteps.label(TrackingEventType.TRANSIT, TransportMode.PLANE, "Paris 18e"))
+                .isEqualTo("En route");
+        assertThat(ParcelSteps.label(TrackingEventType.ARRIVEE, TransportMode.PLANE, "Paris 18e"))
+                .isEqualTo("Arrivée confirmée");
+        assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART)), TransportMode.PLANE, "Paris 18e"))
+                .isEqualTo("Au magasin de Paris 18e");
+        assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART), event(TrackingEventType.TRANSIT)),
+                TransportMode.PLANE, "Paris 18e")).isEqualTo("En route");
+        assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.ARRIVEE)), TransportMode.PLANE, "Paris 18e"))
+                .isEqualTo("Livraison confirmée");
+    }
+
+    @Test
+    void sansMagasin_libellesInchanges() {
+        for (TransportMode mode : new TransportMode[] {TransportMode.PLANE, TransportMode.BOAT, null}) {
+            for (TrackingEventType type : TrackingEventType.values()) {
+                assertThat(ParcelSteps.label(type, mode, null)).as("%s %s", type, mode)
+                        .isEqualTo(ParcelSteps.label(type, mode));
+            }
+            assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART)), mode, null))
+                    .isEqualTo(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART)), mode));
+            assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.TRANSIT)), mode, null))
+                    .isEqualTo("En transit");
+        }
+    }
+
+    @Test
     void autresModesEtModeInconnu_gardentLesLibellesNeutres() {
         for (TransportMode mode : new TransportMode[] {TransportMode.PLANE, TransportMode.CAR, TransportMode.BUS,
                 TransportMode.TRAIN, TransportMode.OTHER, null}) {

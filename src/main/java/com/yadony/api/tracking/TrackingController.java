@@ -2,6 +2,8 @@ package com.yadony.api.tracking;
 
 import com.yadony.api.tracking.dto.ConfirmCodeResponse;
 import com.yadony.api.tracking.dto.ConfirmDeliveryRequest;
+import com.yadony.api.tracking.dto.HandoverBatchRequest;
+import com.yadony.api.tracking.dto.HandoverBatchResponse;
 import com.yadony.api.tracking.dto.PickupCodeRequestResponse;
 import com.yadony.api.tracking.dto.QrCodeResponse;
 import com.yadony.api.tracking.dto.QrScanRequest;
@@ -33,11 +35,14 @@ public class TrackingController {
 
     private final TrackingService trackingService;
     private final PickupCodeRequestService pickupCodeRequestService;
+    private final HandoverBatchService handoverBatchService;
 
     public TrackingController(TrackingService trackingService,
-                              PickupCodeRequestService pickupCodeRequestService) {
+                              PickupCodeRequestService pickupCodeRequestService,
+                              HandoverBatchService handoverBatchService) {
         this.trackingService = trackingService;
         this.pickupCodeRequestService = pickupCodeRequestService;
+        this.handoverBatchService = handoverBatchService;
     }
 
     @GetMapping("/{bidId}/qr-code")
@@ -99,6 +104,21 @@ public class TrackingController {
             @PathVariable UUID announcementId,
             @AuthenticationPrincipal String firebaseUid) {
         return ResponseEntity.ok(trackingService.getTripScanHistory(announcementId, firebaseUid));
+    }
+
+    /**
+     * Passage 2 en lot (spec §6) : remet au voyageur tous les colis du trajet reçus au départ, un TRANSIT par colis.
+     * Magasinier du magasin de départ (« Remettre les N colis »), porteur (« J'ai pris les colis ») ou créateur. Corps
+     * facultatif ({@code offlineTimestamp}). Rejouable : les colis déjà en route comptent dans {@code alreadyDone}.
+     */
+    @PostMapping("/announcements/{announcementId}/handover-to-carrier")
+    @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")
+    public ResponseEntity<HandoverBatchResponse> handOverToCarrier(
+            @PathVariable UUID announcementId,
+            @RequestBody(required = false) HandoverBatchRequest request,
+            @AuthenticationPrincipal String firebaseUid) {
+        return ResponseEntity.ok(handoverBatchService.handOver(announcementId,
+                request != null ? request.offlineTimestamp() : null, firebaseUid));
     }
 
     @GetMapping("/{bidId}/confirmation-code")

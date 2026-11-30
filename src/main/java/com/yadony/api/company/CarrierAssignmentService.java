@@ -43,7 +43,7 @@ import java.util.stream.Collectors;
  * Porteur d'un trajet de société : un membre accepté de son équipe, au KYC vérifié, qui voyage et scanne à sa
  * place. La société reste le créateur ({@code travelerId}) : négociation, argent, annulation et litiges. Le
  * porteur s'associe à la création ou après, se change et se retire jusqu'au départ, et se fige dès qu'un colis
- * est remis (scan DEPART). Chaque modification verrouille d'abord la ligne de la société.
+ * lui est remis (scan DEPART ; avec un magasin de départ, scan TRANSIT). Chaque modification verrouille d'abord la ligne de la société.
  *
  * <p>Le porteur passe le plafond hebdomadaire des non-sociétés ({@link WeeklyTripCapService}) avant d'être associé.
  * Verrous, toujours dans cet ordre : la ligne de la société, puis celle du porteur (seulement s'il est plafonné,
@@ -238,12 +238,18 @@ public class CarrierAssignmentService implements TripCarrierPort {
     }
 
     /**
-     * Un colis est-il déjà remis sur ce trajet ? Les colis encore scannables sont verrouillés AVANT le comptage
-     * (toujours après la ligne société) : un scan DEPART concurrent, qui verrouille d'abord son colis, passe
-     * entièrement avant (et le comptage le voit) ou après le changement de porteur, jamais entre les deux.
+     * Un colis est-il déjà remis au porteur sur ce trajet ? Sans magasin de départ : au premier scan DEPART. Avec un
+     * magasin de départ (point tranché 2) : le DEPART n'est que la réception au magasin, le colis reste chez la
+     * société ; le porteur se fige au premier TRANSIT (remise au voyageur, passage 2), le départ du trajet le figeant
+     * aussi ({@link #isStarted}). Les colis encore scannables sont verrouillés AVANT le comptage (toujours après la
+     * ligne société) : un scan DEPART ou TRANSIT concurrent, qui verrouille d'abord son colis, passe entièrement
+     * avant (et le comptage le voit) ou après le changement de porteur, jamais entre les deux.
      */
     private boolean hasRemittance(AnnouncementEntity trip) {
         bids.lockByAnnouncementIdAndStatusIn(trip.getId(), SCANNABLE);
+        if (trip.getDepartureStoreId() != null) {
+            return announcements.countBidsHandedToCarrier(trip.getId()) > 0;
+        }
         return announcements.countRemittedBids(trip.getId()) > 0;
     }
 

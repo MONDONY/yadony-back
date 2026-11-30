@@ -293,16 +293,20 @@ public class TrackingService {
             boolean hasDepart = events.stream()
                     .anyMatch(e -> e.getEventType() == TrackingEventType.DEPART);
 
+            // Trajet avec magasin de départ (spec §6) : le DEPART est la réception au magasin, le TRANSIT la
+            // remise au voyageur.
+            String departureStore = actorPolicy.departureStoreName(announcement);
             if (hasArrivee) {
                 currentStep = "DELIVERED";
                 stepLabel = m.get("tracking.step.delivery-confirmed");
             } else if (hasTransit) {
                 currentStep = "IN_TRANSIT";
-                stepLabel = m.get("tracking.step.in-transit");
+                stepLabel = m.get(departureStore != null ? "tracking.step.in-transit-store" : "tracking.step.in-transit");
             } else if (hasDepart) {
                 currentStep = "DEPARTED";
                 // Bateau : le colis est déposé à l'entrepôt, il n'est pas remis au voyageur.
-                stepLabel = m.get(announcement.getTransportMode() == TransportMode.BOAT
+                stepLabel = departureStore != null ? m.get("tracking.step.departed-store", departureStore)
+                        : m.get(announcement.getTransportMode() == TransportMode.BOAT
                         ? "tracking.step.departed-boat" : "tracking.step.departed");
             }
         }
@@ -359,6 +363,57 @@ public class TrackingService {
         TrackingActorPolicy.ScanActor actor = assertCanScan(announcement, traveler, TrackingSide.of(request.eventType()),
                 "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
 
+        return applyScan(bid, announcement, traveler, actor, request);
+    }
+
+    /** Issue de la remise d'un colis au voyageur dans un lot ({@link #handOverToCarrier}). */
+    public enum HandoverOutcome { HANDED_OVER, ALREADY_DONE, SKIPPED }
+
+    /**
+     * Passage 2 en lot (spec §6), un colis du trajet : le TRANSIT de {@link #recordScan}, mêmes contrôles et mêmes
+     * effets (étape, audit SCAN_TRANSIT, passage IN_TRANSIT, {@link ParcelInTransitEvent}). L'appelant
+     * ({@link HandoverBatchService}) a vérifié le droit de l'auteur du côté du départ et verrouillé les colis du
+     * trajet AVANT de les charger. Un colis déjà en route ne reçoit rien ({@code ALREADY_DONE}, même sans magasin de
+     * départ : le lot ne crée pas d'escale) ; un colis pas encore reçu ou déjà arrivé est laissé ({@code SKIPPED}).
+     */
+    @Transactional
+    public HandoverOutcome handOverToCarrier(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
+                                             TrackingActorPolicy.ScanActor actor, LocalDateTime offlineTimestamp) {
+        if (!announcement.getId().equals(bid.getAnnouncementId())) {
+            return HandoverOutcome.SKIPPED;
+        }
+        if (bid.getStatus() == BidStatus.IN_TRANSIT) {
+            return HandoverOutcome.ALREADY_DONE;
+        }
+        if (bid.getStatus() != BidStatus.HANDED_OVER) {
+            return HandoverOutcome.SKIPPED;
+        }
+        QrScanRequest transit = new QrScanRequest(bid.getId(), TrackingEventType.TRANSIT, null, null, null, null,
+                offlineTimestamp, null, null, null);
+        return applyScan(bid, announcement, actorUser, actor, transit).created()
+                ? HandoverOutcome.HANDED_OVER : HandoverOutcome.ALREADY_DONE;
+    }
+
+    /**
+     * Heure hors ligne plus de 5 minutes dans le futur : 422 {@code invalid-timestamp}, avec la trace
+     * {@code FRAUD_FUTURE_TIMESTAMP} sur {@code entityId} (colis, ou trajet pour un lot).
+     */
+    void assertOfflineTimestampNotFuture(LocalDateTime offlineTimestamp, UUID entityId, UUID actorId) {
+        if (offlineTimestamp != null
+                && offlineTimestamp.isAfter(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(5))) {
+            // 5-minute tolerance accounts for typical client clock skew while still
+            // rejecting clearly fraudulent backdating attempts.
+            auditService.log("TRACKING_EVENT", entityId, "FRAUD_FUTURE_TIMESTAMP",
+                    actorId, Map.of("offlineTimestamp", offlineTimestamp.toString()));
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-timestamp", "problem.invalid-timestamp");
+        }
+    }
+
+    /** Le scan, colis verrouillé et droit de l'auteur vérifiés ({@code actor}). */
+    private ScanOutcome applyScan(BidEntity bid, AnnouncementEntity announcement, UserEntity traveler,
+                                  TrackingActorPolicy.ScanActor actor, QrScanRequest request) {
+        StepContext labels = stepContext(announcement);
+
         // Un DEPART ne s'enregistre qu'une fois par colis (index unique V48). Le rejeu du
         // même scan par le même voyageur, même après la suite du parcours, renvoie l'étape
         // existante : le code de confirmation déjà généré reste intact.
@@ -367,7 +422,20 @@ public class TrackingService {
                     .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bid.getId(), TrackingEventType.DEPART);
             if (recorded.isPresent()) {
                 log.info("Scan DEPART déjà enregistré pour le colis {}, rejeu idempotent", bid.getId());
-                return new ScanOutcome(toEventResponse(recorded.get(), null), false);
+                return new ScanOutcome(toEventResponse(recorded.get(), null, labels), false);
+            }
+        }
+
+        // Point tranché 5 : sur un trajet avec magasin de départ, la remise au voyageur (TRANSIT, passage 2) ne
+        // compte qu'une fois ; un second TRANSIT renvoie l'étape existante, sans ligne, audit ni événement. Sans
+        // magasin de départ, le TRANSIT reste répétable (escales).
+        if (request.eventType() == TrackingEventType.TRANSIT && announcement.getDepartureStoreId() != null) {
+            Optional<TrackingEventEntity> recorded = trackingEventRepository
+                    .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bid.getId(), TrackingEventType.TRANSIT);
+            if (recorded.isPresent()) {
+                log.info("Scan TRANSIT déjà enregistré pour le colis {} (trajet avec magasin), rejeu idempotent",
+                        bid.getId());
+                return new ScanOutcome(toEventResponse(recorded.get(), null, labels), false);
             }
         }
 
@@ -386,14 +454,7 @@ public class TrackingService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "use-confirm-delivery", "problem.use-confirm-delivery");
         }
 
-        if (request.offlineTimestamp() != null
-                && request.offlineTimestamp().isAfter(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(5))) {
-            // 5-minute tolerance accounts for typical client clock skew while still
-            // rejecting clearly fraudulent backdating attempts.
-            auditService.log("TRACKING_EVENT", bid.getId(), "FRAUD_FUTURE_TIMESTAMP",
-                    traveler.getId(), Map.of("offlineTimestamp", request.offlineTimestamp().toString()));
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-timestamp", "problem.invalid-timestamp");
-        }
+        assertOfflineTimestampNotFuture(request.offlineTimestamp(), bid.getId(), traveler.getId());
 
         if (request.eventType() == TrackingEventType.DEPART) {
             assertTrackingNumberOnDepart(bid, request.trackingNumber(), request.scanMethod());
@@ -494,7 +555,7 @@ public class TrackingService {
             eventPublisher.publishEvent(new ParcelInTransitEvent(bid.getId(), bid.getAnnouncementId()));
         }
 
-        return new ScanOutcome(toEventResponse(event, null), true);
+        return new ScanOutcome(toEventResponse(event, null, labels), true);
     }
 
     /**
@@ -575,7 +636,7 @@ public class TrackingService {
                 "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
         return trackingEventRepository
                 .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART)
-                .map(e -> toEventResponse(e, null))
+                .map(e -> toEventResponse(e, null, stepContext(announcement)))
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.CONFLICT, "scan-already-recorded", "problem.scan-already-recorded"));
     }
 
@@ -601,8 +662,9 @@ public class TrackingService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.acces-interdit-a-ces-evenements-de-tracking");
         }
 
+        StepContext labels = stepContext(announcement);
         return trackingEventRepository.findByBidIdOrderByScannedAtAsc(bidId).stream()
-                .map(e -> toEventResponse(e, resolvePhotoUrl(e.getPhotoUrl())))
+                .map(e -> toEventResponse(e, resolvePhotoUrl(e.getPhotoUrl()), labels))
                 .toList();
     }
 
@@ -656,13 +718,41 @@ public class TrackingService {
                 .toList();
     }
 
-    private TrackingEventResponse toEventResponse(TrackingEventEntity e, String resolvedPhotoUrl) {
+    /**
+     * Ce qu'il faut pour nommer les étapes d'un colis : mode du trajet, nom du magasin de départ ({@code null} sans
+     * magasin ou drapeau éteint) et langue de la requête.
+     */
+    private record StepContext(TransportMode mode, String departureStoreName, Messages messages) {
+
+        String label(TrackingEventType type) {
+            return switch (type) {
+                case DEPART -> departureStoreName != null
+                        ? messages.get("tracking.event.depart-store", departureStoreName)
+                        : messages.get(mode == TransportMode.BOAT ? "tracking.event.depart-boat" : "tracking.event.depart");
+                case TRANSIT -> messages.get(departureStoreName != null
+                        ? "tracking.event.transit-store" : "tracking.event.transit");
+                case ARRIVEE -> messages.get("tracking.event.arrivee");
+            };
+        }
+    }
+
+    private StepContext stepContext(AnnouncementEntity announcement) {
+        return new StepContext(announcement.getTransportMode(), actorPolicy.departureStoreName(announcement),
+                messagesResolver.forRequest());
+    }
+
+    /**
+     * {@code eventType} reste la valeur historique lue par les apps installées ; {@code step} porte le vrai type et
+     * {@code stepLabel} son libellé dans la langue de la requête (spec §6, point tranché 7).
+     */
+    private TrackingEventResponse toEventResponse(TrackingEventEntity e, String resolvedPhotoUrl, StepContext labels) {
         return new TrackingEventResponse(
                 e.getId(), e.getBidId(), e.getEventType().name(),
                 e.getScannedAt(), e.getGpsLat(), e.getGpsLon(), e.getGpsLabel(),
                 resolvedPhotoUrl != null ? resolvedPhotoUrl : e.getPhotoUrl(),
                 e.getOfflineTimestamp(), e.getCreatedAt(), scanMethodName(e),
-                e.getPhotoPurgedAt() != null);
+                e.getPhotoPurgedAt() != null,
+                e.getEventType().name(), labels.label(e.getEventType()));
     }
 
     private static String scanMethodName(TrackingEventEntity e) {
@@ -996,7 +1086,7 @@ public class TrackingService {
                 traveler.getId(), Map.of("bidId", bid.getId().toString()));
         auditDelegatedScan(announcement, actor, bid, TrackingEventType.ARRIVEE);
 
-        return toEventResponse(event, null);
+        return toEventResponse(event, null, stepContext(announcement));
     }
 
     /**

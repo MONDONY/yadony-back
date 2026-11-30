@@ -53,6 +53,14 @@ public class RecipientController {
     private final RevokedTrackingTokenRepository revokedTokenRepository;
     private final TravelerTrackingQuery travelerTrackingQuery;
 
+    /** Nom du magasin de départ pour les libellés ; sans magasins tant que Spring ne l'a pas injecté. */
+    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
+        this.actorPolicy = actorPolicy;
+    }
+
     /** Statuts de colis pour lesquels le suivi approximatif du voyageur a un sens (colis pris en charge). */
     private static final java.util.Set<BidStatus> TRAVELER_TRACKING_STATUSES = java.util.EnumSet.of(
             BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED, BidStatus.COMPLETED);
@@ -105,9 +113,10 @@ public class RecipientController {
                 trackingEventRepository.findByBidIdOrderByScannedAtAsc(bid.getId());
 
         TransportMode mode = announcementOpt.map(AnnouncementEntity::getTransportMode).orElse(null);
+        String departureStore = announcementOpt.map(actorPolicy::departureStoreName).orElse(null);
         List<Map<String, Object>> events = rawEvents.stream()
                 .map(e -> Map.<String, Object>of(
-                        "label", ParcelSteps.label(e.getEventType(), mode),
+                        "label", ParcelSteps.label(e.getEventType(), mode, departureStore),
                         "scannedAt", e.getScannedAt().format(FMT),
                         "offline", e.getOfflineTimestamp() != null,
                         "gpsLabel", e.getGpsLabel() != null ? e.getGpsLabel() : "",
@@ -115,7 +124,7 @@ public class RecipientController {
                 ))
                 .toList();
 
-        String currentStep = ParcelSteps.currentStep(rawEvents, mode);
+        String currentStep = ParcelSteps.currentStep(rawEvents, mode, departureStore);
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("currentStep", currentStep);
         body.put("events", events);
@@ -168,9 +177,10 @@ public class RecipientController {
                 trackingEventRepository.findByBidIdOrderByScannedAtAsc(bid.getId());
 
         TransportMode mode = announcementOpt.map(AnnouncementEntity::getTransportMode).orElse(null);
+        String departureStore = announcementOpt.map(actorPolicy::departureStoreName).orElse(null);
         List<RecipientEventDto> events = rawEvents.stream()
                 .map(e -> new RecipientEventDto(
-                        ParcelSteps.label(e.getEventType(), mode),
+                        ParcelSteps.label(e.getEventType(), mode, departureStore),
                         e.getScannedAt().format(FMT),
                         e.getGpsLabel(),
                         resolvePhoto(e.getPhotoUrl()),
@@ -178,7 +188,7 @@ public class RecipientController {
                 ))
                 .toList();
 
-        String currentStepLabel = ParcelSteps.currentStep(rawEvents, mode);
+        String currentStepLabel = ParcelSteps.currentStep(rawEvents, mode, departureStore);
 
         model.addAttribute("trackingNumber", bid.getTrackingNumber());
         model.addAttribute("corridor", corridor);

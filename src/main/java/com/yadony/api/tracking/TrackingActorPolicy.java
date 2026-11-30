@@ -150,6 +150,19 @@ public class TrackingActorPolicy {
         return isCarrier(announcement, user) ? ReadAccess.MASKED_CARRIER : ReadAccess.NONE;
     }
 
+    /**
+     * Nom du magasin de départ du trajet, pour les libellés des étapes (« Au magasin de … », spec §6) ; {@code null}
+     * sans magasin de départ, drapeau éteint ou magasin introuvable : libellés d'avant. Un magasin archivé garde son
+     * nom (l'étape a eu lieu chez lui).
+     */
+    public String departureStoreName(AnnouncementEntity announcement) {
+        UUID storeId = announcement == null ? null : announcement.getDepartureStoreId();
+        if (storeId == null || stores == null || properties == null || !properties.storesEnabled()) {
+            return null;
+        }
+        return stores.findById(storeId).map(StoreEntity::getName).orElse(null);
+    }
+
     /** 403 {@code wrong-store} : le nom du magasin attendu (écran 29), jamais son identifiant interne ni son téléphone. */
     private YadonyBusinessException wrongStore(UUID expectedStoreId) {
         String name = stores.findById(expectedStoreId).map(StoreEntity::getName).orElse(null);

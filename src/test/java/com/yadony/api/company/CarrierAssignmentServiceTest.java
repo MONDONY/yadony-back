@@ -243,6 +243,60 @@ class CarrierAssignmentServiceTest {
     }
 
     @Test
+    void carrier_can_change_after_store_depart_but_not_after_transit() {
+        // Point tranché 2 : avec un magasin de départ, le colis reçu au magasin (DEPART) reste chez la société ; le
+        // porteur ne se fige qu'à la remise au voyageur (TRANSIT).
+        trip.setDepartureStoreId(UUID.randomUUID());
+        carriedBy(trip, carrier.getId());
+        when(announcements.countRemittedBids(trip.getId())).thenReturn(3L);
+        when(announcements.countBidsHandedToCarrier(trip.getId())).thenReturn(0L);
+
+        service.assign(trip.getId(), company.getId(), null);
+
+        verify(announcements).assignCarrier(trip.getId(), null);
+        InOrder order = inOrder(users, bids, announcements);
+        order.verify(users).findByIdForUpdate(company.getId());
+        order.verify(bids).lockByAnnouncementIdAndStatusIn(trip.getId(),
+                EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT));
+        order.verify(announcements).countBidsHandedToCarrier(trip.getId());
+
+        // remise au voyageur (TRANSIT) : le porteur est figé
+        org.mockito.Mockito.clearInvocations(announcements);
+        carriedBy(trip, carrier.getId());
+        when(announcements.countBidsHandedToCarrier(trip.getId())).thenReturn(1L);
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
+                HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
+    }
+
+    @Test
+    void carrier_freeze_without_store_unchanged() {
+        carriedBy(trip, carrier.getId());
+        when(announcements.countRemittedBids(trip.getId())).thenReturn(1L);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
+                HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
+        verify(announcements, never()).countBidsHandedToCarrier(any());
+    }
+
+    @Test
+    void member_removed_keeps_store_trip_carrier_only_after_a_transit() {
+        AnnouncementEntity atStore = tripOf(company.getId(), LocalDate.of(2026, 12, 12));
+        atStore.setDepartureStoreId(UUID.randomUUID());
+        carriedBy(atStore, carrier.getId());
+        AnnouncementEntity handed = tripOf(company.getId(), LocalDate.of(2026, 12, 13));
+        handed.setDepartureStoreId(UUID.randomUUID());
+        carriedBy(handed, carrier.getId());
+        when(announcements.findByTravelerIdAndCarrierId(company.getId(), carrier.getId()))
+                .thenReturn(List.of(atStore, handed));
+        when(announcements.countBidsHandedToCarrier(atStore.getId())).thenReturn(0L);
+        when(announcements.countBidsHandedToCarrier(handed.getId())).thenReturn(1L);
+
+        assertThat(service.detachFromUpcoming(company.getId(), carrier.getId())).isEqualTo(1);
+        verify(announcements).assignCarrier(atStore.getId(), null);
+        verify(announcements, never()).assignCarrier(handed.getId(), null);
+    }
+
+    @Test
     void the_trip_live_bids_are_locked_after_the_company_and_before_the_remittance_count() {
         carriedBy(trip, carrier.getId());
 
