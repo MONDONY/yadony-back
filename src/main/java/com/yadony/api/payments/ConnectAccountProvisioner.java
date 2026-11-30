@@ -2,6 +2,7 @@ package com.yadony.api.payments;
 
 import com.stripe.exception.StripeException;
 import com.yadony.api.auth.UserEntity;
+import com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse;
 
 /**
  * Seul point de contact pour la création d'un compte Stripe Connect voyageur.
@@ -17,7 +18,16 @@ import com.yadony.api.auth.UserEntity;
 public interface ConnectAccountProvisioner {
 
     /**
+     * @param accountToken account token Stripe v2 émis par l'application avec la clé publiable.
+     *                     Obligatoire pour les pays qui exigent la configuration marchande
+     *                     (US, Canada), ignoré ailleurs.
      * @return l'identifiant du compte connecté créé ({@code acct_...})
      */
-    String provision(UserEntity user) throws StripeException;
+    String provision(UserEntity user, String accountToken) throws StripeException;
+
+    /**
+     * Contenu de l'account token que l'application doit créer avant {@link #provision}.
+     * Ne crée rien chez Stripe ; applique les mêmes gardes que {@link #provision}.
+     */
+    ConnectAccountTokenDraftResponse tokenDraft(UserEntity user);
 }

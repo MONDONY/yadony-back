@@ -68,7 +68,7 @@ class StripeV2AccountProvisionerTest {
                 ArgumentCaptor.forClass(AccountCreateParams.class);
         when(stripeGateway.createAccountV2(captor.capture())).thenReturn(created);
 
-        provisioner.provision(user);
+        provisioner.provision(user, null);
 
         return captor.getValue();
     }
@@ -80,7 +80,7 @@ class StripeV2AccountProvisionerTest {
     void refusesToProvisionWithoutCountry() throws Exception {
         UserEntity user = buildUser(false, null);
 
-        assertThatThrownBy(() -> provisioner.provision(user))
+        assertThatThrownBy(() -> provisioner.provision(user, null))
                 .isInstanceOf(YadonyBusinessException.class)
                 .satisfies(e -> {
                     YadonyBusinessException ex = (YadonyBusinessException) e;
@@ -96,7 +96,7 @@ class StripeV2AccountProvisionerTest {
     void refusesToProvisionWithBlankCountry() throws Exception {
         UserEntity user = buildUser(false, "");
 
-        assertThatThrownBy(() -> provisioner.provision(user))
+        assertThatThrownBy(() -> provisioner.provision(user, null))
                 .isInstanceOf(YadonyBusinessException.class)
                 .satisfies(e -> assertThat(((YadonyBusinessException) e).getErrorCode())
                         .isEqualTo("country-required"));
@@ -109,7 +109,7 @@ class StripeV2AccountProvisionerTest {
     void refusesCountryNotCoveredByStripe() throws Exception {
         UserEntity user = buildUser(false, "SN");
 
-        assertThatThrownBy(() -> provisioner.provision(user))
+        assertThatThrownBy(() -> provisioner.provision(user, null))
                 .isInstanceOf(YadonyBusinessException.class)
                 .satisfies(e -> {
                     YadonyBusinessException ex = (YadonyBusinessException) e;
@@ -131,7 +131,7 @@ class StripeV2AccountProvisionerTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            assertThatThrownBy(() -> provisioner.provision(user))
+            assertThatThrownBy(() -> provisioner.provision(user, null))
                     .isInstanceOf(YadonyBusinessException.class)
                     .satisfies(e -> {
                         YadonyBusinessException ex = (YadonyBusinessException) e;
@@ -162,7 +162,7 @@ class StripeV2AccountProvisionerTest {
                 .thenReturn(new FirebaseContactService.Contact("+33600000000", null));
         UserEntity user = buildUser(false, "FR");
 
-        assertThatThrownBy(() -> provisioner.provision(user))
+        assertThatThrownBy(() -> provisioner.provision(user, null))
                 .isInstanceOf(YadonyBusinessException.class)
                 .satisfies(e -> {
                     YadonyBusinessException ex = (YadonyBusinessException) e;
@@ -180,7 +180,7 @@ class StripeV2AccountProvisionerTest {
                 .thenReturn(new FirebaseContactService.Contact("+33600000000", "   "));
         UserEntity user = buildUser(false, "FR");
 
-        assertThatThrownBy(() -> provisioner.provision(user))
+        assertThatThrownBy(() -> provisioner.provision(user, null))
                 .isInstanceOf(YadonyBusinessException.class)
                 .satisfies(e -> assertThat(((YadonyBusinessException) e).getErrorCode())
                         .isEqualTo("contact-email-required"));
@@ -189,18 +189,17 @@ class StripeV2AccountProvisionerTest {
     }
 
     @Test
-    @DisplayName("La garde precede le branchement merchant : aucun token US sans email de contact")
+    @DisplayName("La garde precede le branchement merchant : aucun compte US sans email de contact")
     void refusesMerchantCountryWithoutContactEmail() throws Exception {
         when(firebaseContact.getFreshContact(any()))
                 .thenReturn(new FirebaseContactService.Contact("+15550000000", null));
         UserEntity user = buildUser(false, "US");
 
-        assertThatThrownBy(() -> provisioner.provision(user))
+        assertThatThrownBy(() -> provisioner.provision(user, "accttok_test_123"))
                 .isInstanceOf(YadonyBusinessException.class)
                 .satisfies(e -> assertThat(((YadonyBusinessException) e).getErrorCode())
                         .isEqualTo("contact-email-required"));
 
-        verify(stripeGateway, never()).createAccountToken(any());
         verify(stripeGateway, never()).createAccountV2(any());
     }
 
@@ -311,7 +310,7 @@ class StripeV2AccountProvisionerTest {
         when(created.getId()).thenReturn("acct_returned");
         when(stripeGateway.createAccountV2(any())).thenReturn(created);
 
-        String accountId = provisioner.provision(buildUser(false, "FR"));
+        String accountId = provisioner.provision(buildUser(false, "FR"), null);
 
         assertThat(accountId).isEqualTo("acct_returned");
     }
@@ -438,17 +437,12 @@ class StripeV2AccountProvisionerTest {
         org.mockito.Mockito.verify(verifiedIdentity, never()).forUser(any());
     }
 
-    // ── Chemin US / Canada : merchant + recipient via account token ──────────────
+    // ── Chemin US / Canada : merchant + recipient via un account token émis par l'app ──
 
-    /** Capture token et params compte pour un pays merchant-required. */
-    private CapturedMerchantCreation captureMerchantCreation(UserEntity user) throws Exception {
-        com.stripe.model.v2.core.AccountToken token =
-                org.mockito.Mockito.mock(com.stripe.model.v2.core.AccountToken.class);
-        when(token.getId()).thenReturn("accttok_test_123");
-        ArgumentCaptor<com.stripe.param.v2.core.AccountTokenCreateParams> tokenCaptor =
-                ArgumentCaptor.forClass(com.stripe.param.v2.core.AccountTokenCreateParams.class);
-        when(stripeGateway.createAccountToken(tokenCaptor.capture())).thenReturn(token);
+    private static final String ACCOUNT_TOKEN = "accttok_test_123";
 
+    /** Capture les params de création pour un pays merchant-required, token fourni par l'app. */
+    private AccountCreateParams captureMerchantCreation(UserEntity user) throws Exception {
         com.stripe.model.v2.core.Account created =
                 org.mockito.Mockito.mock(com.stripe.model.v2.core.Account.class);
         when(created.getId()).thenReturn("acct_created_na");
@@ -456,35 +450,25 @@ class StripeV2AccountProvisionerTest {
                 ArgumentCaptor.forClass(AccountCreateParams.class);
         when(stripeGateway.createAccountV2(accountCaptor.capture())).thenReturn(created);
 
-        provisioner.provision(user);
-        return new CapturedMerchantCreation(tokenCaptor.getValue(), accountCaptor.getValue());
-    }
-
-    private record CapturedMerchantCreation(
-            com.stripe.param.v2.core.AccountTokenCreateParams token,
-            AccountCreateParams account) {
+        provisioner.provision(user, ACCOUNT_TOKEN);
+        return accountCaptor.getValue();
     }
 
     @Test
-    @DisplayName("US : merchant + recipient via account token, identite hors du compte")
-    void usAccountGoesThroughAccountTokenWithMerchantAndRecipient() throws Exception {
-        CapturedMerchantCreation captured = captureMerchantCreation(buildUser(false, "US"));
-
-        // Le token porte email de contact et type d'entite.
-        assertThat(captured.token().getContactEmail()).isEqualTo("test@yadony.app");
-        assertThat(captured.token().getIdentity().getEntityType())
-                .isEqualTo(com.stripe.param.v2.core.AccountTokenCreateParams.Identity
-                        .EntityType.INDIVIDUAL);
+    @DisplayName("US : merchant + recipient via le token de l'app, identite hors du compte")
+    void usAccountUsesTheClientAccountTokenWithMerchantAndRecipient() throws Exception {
+        AccountCreateParams account = captureMerchantCreation(buildUser(false, "US"));
 
         // Le compte ne porte que le pays cote identite, le reste vient du token —
         // contact_email ou entity_type a cote du token seraient refuses par Stripe
         // (param_alongside_account_token).
-        AccountCreateParams account = captured.account();
-        assertThat(account.getAccountToken()).isEqualTo("accttok_test_123");
+        assertThat(account.getAccountToken()).isEqualTo(ACCOUNT_TOKEN);
         assertThat(account.getContactEmail()).isNull();
         assertThat(account.getIdentity().getCountry()).isEqualTo("US");
         assertThat(account.getIdentity().getEntityType()).isNull();
+        assertThat(account.getIdentity().getIndividual()).isNull();
         assertThat(account.getDashboard()).isEqualTo(AccountCreateParams.Dashboard.EXPRESS);
+        assertThat(account.getMetadata()).containsKey("user_id");
 
         // Les deux configurations sont demandees des la creation : la greffe de
         // card_payments apres coup desactivait tout le compte (incident 2026-09-02).
@@ -497,35 +481,162 @@ class StripeV2AccountProvisionerTest {
 
     @Test
     @DisplayName("Canada : meme chemin token que les Etats-Unis")
-    void canadaAlsoGoesThroughAccountToken() throws Exception {
-        CapturedMerchantCreation captured = captureMerchantCreation(buildUser(false, "CA"));
+    void canadaAlsoUsesTheClientAccountToken() throws Exception {
+        AccountCreateParams account = captureMerchantCreation(buildUser(false, "CA"));
 
-        assertThat(captured.account().getIdentity().getCountry()).isEqualTo("CA");
-        assertThat(captured.account().getConfiguration().getMerchant()).isNotNull();
+        assertThat(account.getAccountToken()).isEqualTo(ACCOUNT_TOKEN);
+        assertThat(account.getIdentity().getCountry()).isEqualTo("CA");
+        assertThat(account.getConfiguration().getMerchant()).isNotNull();
     }
 
     @Test
-    @DisplayName("US : le nom verifie prefille l'individual du token")
-    void usTokenCarriesVerifiedName() throws Exception {
+    @DisplayName("Pays en minuscules : le chemin merchant est tout de meme pris")
+    void lowercaseCountryStillTakesMerchantPath() throws Exception {
+        AccountCreateParams account = captureMerchantCreation(buildUser(false, "us"));
+
+        assertThat(account.getAccountToken()).isEqualTo(ACCOUNT_TOKEN);
+    }
+
+    @Test
+    @DisplayName("US sans token : 422 account-token-required, rien n'est cree chez Stripe")
+    void merchantCountryWithoutTokenIsRefused() throws Exception {
+        assertThatThrownBy(() -> provisioner.provision(buildUser(false, "US"), null))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> {
+                    YadonyBusinessException ex = (YadonyBusinessException) e;
+                    assertThat(ex.getErrorCode()).isEqualTo("account-token-required");
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                });
+
+        verify(stripeGateway, never()).createAccountV2(any());
+    }
+
+    @Test
+    @DisplayName("Canada avec un token vide : meme refus")
+    void merchantCountryWithBlankTokenIsRefused() throws Exception {
+        assertThatThrownBy(() -> provisioner.provision(buildUser(false, "CA"), "  "))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> assertThat(((YadonyBusinessException) e).getErrorCode())
+                        .isEqualTo("account-token-required"));
+
+        verify(stripeGateway, never()).createAccountV2(any());
+    }
+
+    @Test
+    @DisplayName("France : un token fourni est ignore, le chemin recipient-only ne l'utilise jamais")
+    void frenchAccountIgnoresAnyAccountToken() throws Exception {
+        com.stripe.model.v2.core.Account created =
+                org.mockito.Mockito.mock(com.stripe.model.v2.core.Account.class);
+        org.mockito.Mockito.lenient().when(created.getId()).thenReturn("acct_created");
+        ArgumentCaptor<AccountCreateParams> captor =
+                ArgumentCaptor.forClass(AccountCreateParams.class);
+        when(stripeGateway.createAccountV2(captor.capture())).thenReturn(created);
+
+        provisioner.provision(buildUser(false, "FR"), ACCOUNT_TOKEN);
+
+        assertThat(captor.getValue().getAccountToken()).isNull();
+        assertThat(captor.getValue().getConfiguration().getMerchant()).isNull();
+    }
+
+    // ── Brouillon du token (GET account-token-draft) ───────────────────────────────
+
+    @Test
+    @DisplayName("Brouillon US particulier : e-mail, individual, nom declare et version d'API du SDK")
+    void draftForUsIndividual() throws Exception {
         UserEntity user = buildUser(false, "US");
+        user.setFirstName("Awa");
+        user.setLastName("Diallo");
+
+        com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse draft =
+                provisioner.tokenDraft(user);
+
+        assertThat(draft.tokenRequired()).isTrue();
+        assertThat(draft.contactEmail()).isEqualTo("test@yadony.app");
+        assertThat(draft.entityType()).isEqualTo("individual");
+        assertThat(draft.givenName()).isEqualTo("Awa");
+        assertThat(draft.surname()).isEqualTo("Diallo");
+        assertThat(draft.stripeApiVersion()).isEqualTo(com.stripe.Stripe.API_VERSION);
+        verify(stripeGateway, never()).createAccountV2(any());
+    }
+
+    @Test
+    @DisplayName("Brouillon : le nom verifie prime sur le nom declare")
+    void draftPrefersVerifiedName() {
+        UserEntity user = buildUser(false, "CA");
+        user.setFirstName("Declare");
+        user.setLastName("Tape");
         when(verifiedIdentity.forUser(any())).thenReturn(java.util.Optional.of(
                 new VerifiedIdentitySnapshot("Awa", "Diallo")));
 
-        CapturedMerchantCreation captured = captureMerchantCreation(user);
+        com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse draft =
+                provisioner.tokenDraft(user);
 
-        assertThat(captured.token().getIdentity().getIndividual().getGivenName())
-                .isEqualTo("Awa");
-        assertThat(captured.token().getIdentity().getIndividual().getSurname())
-                .isEqualTo("Diallo");
+        assertThat(draft.givenName()).isEqualTo("Awa");
+        assertThat(draft.surname()).isEqualTo("Diallo");
     }
 
     @Test
-    @DisplayName("France : le chemin recipient-only n'utilise jamais de token")
-    void frenchAccountNeverUsesAccountToken() throws Exception {
-        AccountCreateParams params = captureParams(buildUser(false, "FR"));
+    @DisplayName("Brouillon sans aucun nom : individual sans nom, pas de prefill")
+    void draftWithoutAnyNameHasNoNames() {
+        com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse draft =
+                provisioner.tokenDraft(buildUser(false, "US"));
 
-        assertThat(params.getAccountToken()).isNull();
-        assertThat(params.getConfiguration().getMerchant()).isNull();
-        org.mockito.Mockito.verify(stripeGateway, never()).createAccountToken(any());
+        assertThat(draft.tokenRequired()).isTrue();
+        assertThat(draft.givenName()).isNull();
+        assertThat(draft.surname()).isNull();
+    }
+
+    @Test
+    @DisplayName("Brouillon Canada pro : company, jamais de nom ni de lecture d'identite verifiee")
+    void draftForCanadaProIsCompanyWithoutNames() {
+        UserEntity pro = buildUser(true, "CA");
+        pro.setFirstName("Awa");
+
+        com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse draft =
+                provisioner.tokenDraft(pro);
+
+        assertThat(draft.tokenRequired()).isTrue();
+        assertThat(draft.entityType()).isEqualTo("company");
+        assertThat(draft.givenName()).isNull();
+        assertThat(draft.surname()).isNull();
+        verify(verifiedIdentity, never()).forUser(any());
+    }
+
+    @Test
+    @DisplayName("Brouillon France : aucun token a creer, aucun champ")
+    void draftForFranceIsNotRequired() {
+        com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse draft =
+                provisioner.tokenDraft(buildUser(false, "FR"));
+
+        assertThat(draft.tokenRequired()).isFalse();
+        assertThat(draft.stripeApiVersion()).isNull();
+        assertThat(draft.contactEmail()).isNull();
+        assertThat(draft.entityType()).isNull();
+        assertThat(draft.givenName()).isNull();
+        assertThat(draft.surname()).isNull();
+    }
+
+    @Test
+    @DisplayName("Brouillon : memes gardes que la creation (pays absent, non couvert, e-mail absent)")
+    void draftAppliesTheSameGuards() {
+        assertThatThrownBy(() -> provisioner.tokenDraft(buildUser(false, null)))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> assertThat(((YadonyBusinessException) e).getErrorCode())
+                        .isEqualTo("country-required"));
+
+        assertThatThrownBy(() -> provisioner.tokenDraft(buildUser(false, "CI")))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> assertThat(((YadonyBusinessException) e).getErrorCode())
+                        .isEqualTo("country-not-supported-by-stripe"));
+
+        when(firebaseContact.getFreshContact(any()))
+                .thenReturn(new FirebaseContactService.Contact("+15550000000", null));
+        assertThatThrownBy(() -> provisioner.tokenDraft(buildUser(false, "US")))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> {
+                    YadonyBusinessException ex = (YadonyBusinessException) e;
+                    assertThat(ex.getErrorCode()).isEqualTo("contact-email-required");
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                });
     }
 }

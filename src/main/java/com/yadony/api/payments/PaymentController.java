@@ -4,6 +4,8 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.stripe.StripeWebhookIngestService;
 import com.yadony.api.common.stripe.StripeWebhookSource;
 import com.yadony.api.payments.dto.ConnectAccountResponse;
+import com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse;
+import com.yadony.api.payments.dto.CreateConnectAccountRequest;
 import com.yadony.api.payments.dto.CreatePaymentRequest;
 import com.yadony.api.payments.dto.EphemeralKeyRequest;
 import com.yadony.api.payments.dto.EphemeralKeyResponse;
@@ -50,12 +52,23 @@ public class PaymentController {
         return ResponseEntity.ok(paymentService.getConnectAccountStatus(requireFirebaseUid()));
     }
 
+    // US / Canada : contenu de l'account token que l'application crée avec la clé publiable
+    // (Stripe refuse en live un token créé avec la clé secrète). Ne crée rien chez Stripe.
+    @GetMapping("/connect/account-token-draft")
+    @PreAuthorize("hasAnyRole('SENDER', 'TRAVELER')")
+    public ResponseEntity<ConnectAccountTokenDraftResponse> getConnectAccountTokenDraft() {
+        return ResponseEntity.ok(paymentService.getConnectAccountTokenDraft(requireFirebaseUid()));
+    }
+
     // Story 6.2 — Créer un compte Stripe Express pour le voyageur
     // SENDER autorisé : l'onboarding Stripe précède l'activation du rôle TRAVELER
+    // Corps optionnel : l'account token (US / Canada), ignoré pour les autres pays.
     @PostMapping("/connect/account")
     @PreAuthorize("hasAnyRole('SENDER', 'TRAVELER')")
-    public ResponseEntity<ConnectAccountResponse> createConnectAccount() {
-        return ResponseEntity.ok(paymentService.createConnectAccount(requireFirebaseUid()));
+    public ResponseEntity<ConnectAccountResponse> createConnectAccount(
+            @Valid @RequestBody(required = false) CreateConnectAccountRequest request) {
+        String accountToken = request != null ? request.accountToken() : null;
+        return ResponseEntity.ok(paymentService.createConnectAccount(requireFirebaseUid(), accountToken));
     }
 
     // Story 6.2 — Générer le lien d'onboarding Stripe (WebView)

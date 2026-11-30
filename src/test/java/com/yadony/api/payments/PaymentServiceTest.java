@@ -334,7 +334,7 @@ class PaymentServiceTest {
     @Test
     void createConnectAccount_userNotFound_throwsNotFound() {
         when(userRepository.findByFirebaseUid("uid-x")).thenReturn(Optional.empty());
-        assertYadonyError(() -> service.createConnectAccount("uid-x"), "user-not-found");
+        assertYadonyError(() -> service.createConnectAccount("uid-x", null), "user-not-found");
     }
 
     @Test
@@ -349,7 +349,7 @@ class PaymentServiceTest {
             Account mockAcct = mock(Account.class);
             acctStatic.when(() -> Account.retrieve("acct_existing")).thenReturn(mockAcct);
 
-            ConnectAccountResponse resp = service.createConnectAccount("uid-sender");
+            ConnectAccountResponse resp = service.createConnectAccount("uid-sender", null);
             assertThat(resp.stripeAccountId()).isEqualTo("acct_existing");
         }
     }
@@ -363,9 +363,9 @@ class PaymentServiceTest {
         when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         // La construction des paramètres Stripe est extraite dans
         // ConnectAccountProvisioner — testée isolément par StripeV2AccountProvisionerTest.
-        when(connectAccountProvisioner.provision(user)).thenReturn("acct_new");
+        when(connectAccountProvisioner.provision(user, null)).thenReturn("acct_new");
 
-        ConnectAccountResponse resp = service.createConnectAccount("uid-sender");
+        ConnectAccountResponse resp = service.createConnectAccount("uid-sender", null);
         assertThat(resp.stripeAccountId()).isEqualTo("acct_new");
         assertThat(resp.stripeAccountStatus()).isEqualTo(StripeAccountStatus.PENDING_ONBOARDING);
     }
@@ -379,7 +379,7 @@ class PaymentServiceTest {
         user.setKycStatus(KycStatus.NOT_STARTED);
         when(userRepository.findByFirebaseUid("uid-sender")).thenReturn(Optional.of(user));
 
-        assertYadonyError(() -> service.createConnectAccount("uid-sender"), "kyc-required");
+        assertYadonyError(() -> service.createConnectAccount("uid-sender", null), "kyc-required");
         // Rien ne doit avoir ete tente cote Stripe : la barriere precede le provisioning.
         verifyNoInteractions(connectAccountProvisioner);
         verify(userRepository, never()).save(any());
@@ -392,7 +392,7 @@ class PaymentServiceTest {
         user.setKycStatus(KycStatus.REJECTED);
         when(userRepository.findByFirebaseUid("uid-sender")).thenReturn(Optional.of(user));
 
-        assertYadonyError(() -> service.createConnectAccount("uid-sender"), "kyc-required");
+        assertYadonyError(() -> service.createConnectAccount("uid-sender", null), "kyc-required");
     }
 
     @Test
@@ -403,7 +403,7 @@ class PaymentServiceTest {
         user.setKycStatus(KycStatus.PENDING);
         when(userRepository.findByFirebaseUid("uid-sender")).thenReturn(Optional.of(user));
 
-        assertYadonyError(() -> service.createConnectAccount("uid-sender"), "kyc-required");
+        assertYadonyError(() -> service.createConnectAccount("uid-sender", null), "kyc-required");
     }
 
     @Test

@@ -118,11 +118,11 @@ class ResidenceCountryPendingConnectIntegrationTest {
         verify(stripeGateway).closeAccountV2(pendingAccountId);
 
         // Prochaine activation : un nouveau compte est cree, pour le nouveau pays.
-        when(connectAccountProvisioner.provision(any())).thenReturn("acct_new_be");
+        when(connectAccountProvisioner.provision(any(), any())).thenReturn("acct_new_be");
         mockMvc.perform(post("/payments/connect/account").with(authentication(asUser())))
                 .andExpect(status().is2xxSuccessful());
 
-        verify(connectAccountProvisioner).provision(argThat(u -> "BE".equals(u.getCountry())));
+        verify(connectAccountProvisioner).provision(argThat(u -> "BE".equals(u.getCountry())), any());
         UserEntity recreated = userRepository.findById(user.getId()).orElseThrow();
         assertThat(recreated.getStripeAccountId()).isEqualTo("acct_new_be");
         assertThat(recreated.getStripeAccountStatus()).isEqualTo(StripeAccountStatus.PENDING_ONBOARDING);

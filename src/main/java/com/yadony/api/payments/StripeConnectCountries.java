@@ -15,8 +15,12 @@ import java.util.Set;
  *       {@code merchant.card_payments} dans ces pays
  *       ({@code capability_not_available_without_other_capability}, vérifié en test mode le
  *       2026-09-03). La création passe alors par un account token v2
- *       ({@code account_token_required} pour une plateforme française) et l'onboarding
- *       hébergé collecte la vérification marchande (SSN aux US, activité…).</li>
+ *       ({@code account_token_required} pour une plateforme française) <b>créé par
+ *       l'application avec la clé publiable</b> : en live, Stripe refuse un token créé avec la
+ *       clé secrète ({@code token_must_be_created_with_publishable_key}, vu en production le
+ *       2026-11-29). Le back en prépare le contenu ({@code GET /payments/connect/account-token-draft})
+ *       puis reçoit le token. L'onboarding hébergé collecte la vérification marchande
+ *       (SSN aux US, activité…).</li>
  * </ul>
  *
  * <p>{@code CountryCatalog} décrit les 38 pays desservis par yadony ; les pays restants
@@ -38,7 +42,8 @@ public final class StripeConnectCountries {
 
     /**
      * Pays où Stripe exige la configuration {@code merchant} (card_payments) en plus du
-     * {@code recipient} — création par account token, onboarding marchand complet.
+     * {@code recipient} — création par account token (émis côté client), onboarding marchand
+     * complet.
      */
     private static final Set<String> MERCHANT_REQUIRED = Set.of("US", "CA");
 
