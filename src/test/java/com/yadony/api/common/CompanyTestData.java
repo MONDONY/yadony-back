@@ -17,6 +17,7 @@ public final class CompanyTestData {
             "UPDATE gp_pro_documents SET company_proof_id = NULL",
             "DELETE FROM company_proofs",
             "DELETE FROM company_members",
+            "DELETE FROM company_stores",
             "UPDATE announcements SET carrier_id = NULL",
             "DELETE FROM notifications",
             "DELETE FROM payout_holds",
