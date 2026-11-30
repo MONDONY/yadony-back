@@ -238,17 +238,21 @@ public class CarrierAssignmentService implements TripCarrierPort {
     }
 
     /**
-     * Un colis est-il déjà remis au porteur sur ce trajet ? Sans magasin de départ : au premier scan DEPART. Avec un
-     * magasin de départ (point tranché 2) : le DEPART n'est que la réception au magasin, le colis reste chez la
-     * société ; le porteur se fige au premier TRANSIT (remise au voyageur, passage 2), le départ du trajet le figeant
-     * aussi ({@link #isStarted}). Les colis encore scannables sont verrouillés AVANT le comptage (toujours après la
+     * Un colis est-il déjà remis au porteur sur ce trajet ? Sans magasin de départ, ou drapeau des magasins éteint :
+     * au premier scan DEPART. Avec un magasin de départ (point tranché 2, {@link CompanyProperties#usesDepartureStore})
+     * : le DEPART n'est que la réception au magasin, le colis reste chez la société ; le porteur se fige au premier
+     * TRANSIT (remise au voyageur, passage 2) ou au premier DEPART qu'il a scanné lui-même, le départ du trajet le
+     * figeant aussi ({@link #isStarted}). Les colis encore scannables sont verrouillés AVANT le comptage (toujours après la
      * ligne société) : un scan DEPART ou TRANSIT concurrent, qui verrouille d'abord son colis, passe entièrement
      * avant (et le comptage le voit) ou après le changement de porteur, jamais entre les deux.
      */
     private boolean hasRemittance(AnnouncementEntity trip) {
         bids.lockByAnnouncementIdAndStatusIn(trip.getId(), SCANNABLE);
-        if (trip.getDepartureStoreId() != null) {
-            return announcements.countBidsHandedToCarrier(trip.getId()) > 0;
+        if (properties.usesDepartureStore(trip)) {
+            // Décision A (relecture tour 1) : un DEPART scanné par le porteur lui-même le fige aussi, il tient le colis.
+            return announcements.countBidsHandedToCarrier(trip.getId()) > 0
+                    || (trip.getCarrierId() != null
+                        && announcements.countBidsDepartedBy(trip.getId(), trip.getCarrierId()) > 0);
         }
         return announcements.countRemittedBids(trip.getId()) > 0;
     }

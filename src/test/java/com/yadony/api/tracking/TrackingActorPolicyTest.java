@@ -339,6 +339,21 @@ class TrackingActorPolicyTest {
     }
 
     @Test
+    void departure_store_rules_apply_only_with_flag_on_and_a_departure_store() {
+        AnnouncementEntity withStore = tripWithStores();
+        AnnouncementEntity plain = announcement(null);
+
+        assertThat(policy(true).usesDepartureStore(withStore)).isTrue();
+        assertThat(policy(true).departureStoreName(withStore)).isEqualTo("Paris 18e");
+        assertThat(policy(true).usesDepartureStore(plain)).isFalse();
+        assertThat(policy(true).departureStoreName(plain)).isNull();
+        // drapeau éteint : règles d'avant, même si le trajet garde un magasin de départ
+        assertThat(policy(false).usesDepartureStore(withStore)).isFalse();
+        assertThat(policy(false).departureStoreName(withStore)).isNull();
+        assertThat(TrackingActorPolicy.withoutStores().usesDepartureStore(withStore)).isFalse();
+    }
+
+    @Test
     void read_access_full_for_creator_masked_for_carrier_and_storekeeper_none_for_stranger() {
         TrackingActorPolicy p = policy(true);
         AnnouncementEntity a = tripWithStores();

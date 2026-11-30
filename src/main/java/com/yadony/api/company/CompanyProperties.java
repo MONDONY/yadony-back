@@ -38,6 +38,16 @@ public record CompanyProperties(@DefaultValue("48") int carrierDeadlineHours,
         return stores != null && stores.enabled();
     }
 
+    /**
+     * Règles du magasin de départ (spec §6, points tranchés 2 et 5) : le DEPART est la réception au magasin, le
+     * TRANSIT la remise au voyageur, unique et qui fige le porteur. Seulement drapeau allumé ET magasin de départ sur
+     * le trajet ; sinon, règles d'avant (gel au DEPART, TRANSIT répétable, libellés d'avant). Prédicat unique partagé
+     * par le suivi ({@code TrackingActorPolicy}) et le porteur ({@code CarrierAssignmentService}).
+     */
+    public boolean usesDepartureStore(com.yadony.api.matching.AnnouncementEntity trip) {
+        return storesEnabled() && trip != null && trip.getDepartureStoreId() != null;
+    }
+
     public int maxActiveStores() {
         return stores != null ? stores.maxActive() : 20;
     }

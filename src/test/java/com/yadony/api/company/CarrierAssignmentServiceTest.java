@@ -127,6 +127,12 @@ class CarrierAssignmentServiceTest {
                 events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true), blocks, weeklyCap);
     }
 
+    /** Magasins allumés ({@code yadony.company.stores.enabled}). */
+    private void storesOn() {
+        service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true, true), blocks, weeklyCap);
+    }
+
     /** Semaine du départ de {@code trip} (jeudi 10 décembre 2026) : lundi 7 au dimanche 13. */
     private static final LocalDate TRIP_MONDAY = LocalDate.of(2026, 12, 7);
 
@@ -246,10 +252,12 @@ class CarrierAssignmentServiceTest {
     void carrier_can_change_after_store_depart_but_not_after_transit() {
         // Point tranché 2 : avec un magasin de départ, le colis reçu au magasin (DEPART) reste chez la société ; le
         // porteur ne se fige qu'à la remise au voyageur (TRANSIT).
+        storesOn();
         trip.setDepartureStoreId(UUID.randomUUID());
         carriedBy(trip, carrier.getId());
         when(announcements.countRemittedBids(trip.getId())).thenReturn(3L);
         when(announcements.countBidsHandedToCarrier(trip.getId())).thenReturn(0L);
+        when(announcements.countBidsDepartedBy(trip.getId(), carrier.getId())).thenReturn(0L);
 
         service.assign(trip.getId(), company.getId(), null);
 
@@ -279,7 +287,33 @@ class CarrierAssignmentServiceTest {
     }
 
     @Test
+    void carrier_frozen_on_store_trip_once_he_scanned_a_depart_himself() {
+        // Décision A (relecture tour 1) : le porteur qui a scanné lui-même la remise (DEPART à son nom) tient le colis.
+        storesOn();
+        trip.setDepartureStoreId(UUID.randomUUID());
+        carriedBy(trip, carrier.getId());
+        when(announcements.countBidsHandedToCarrier(trip.getId())).thenReturn(0L);
+        when(announcements.countBidsDepartedBy(trip.getId(), carrier.getId())).thenReturn(1L);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
+                HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
+    }
+
+    @Test
+    void carrier_freeze_with_store_but_flag_off_is_at_depart_as_before() {
+        // Drapeau éteint (service par défaut) : règles d'avant, même si le trajet garde un magasin de départ.
+        trip.setDepartureStoreId(UUID.randomUUID());
+        carriedBy(trip, carrier.getId());
+        when(announcements.countRemittedBids(trip.getId())).thenReturn(1L);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
+                HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
+        verify(announcements, never()).countBidsHandedToCarrier(any());
+    }
+
+    @Test
     void member_removed_keeps_store_trip_carrier_only_after_a_transit() {
+        storesOn();
         AnnouncementEntity atStore = tripOf(company.getId(), LocalDate.of(2026, 12, 12));
         atStore.setDepartureStoreId(UUID.randomUUID());
         carriedBy(atStore, carrier.getId());

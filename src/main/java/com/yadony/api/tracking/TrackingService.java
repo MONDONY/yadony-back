@@ -375,9 +375,10 @@ public class TrackingService {
      * ({@link HandoverBatchService}) a vérifié le droit de l'auteur du côté du départ et verrouillé les colis du
      * trajet AVANT de les charger. Un colis déjà en route ne reçoit rien ({@code ALREADY_DONE}, même sans magasin de
      * départ : le lot ne crée pas d'escale) ; un colis pas encore reçu ou déjà arrivé est laissé ({@code SKIPPED}).
+     * Réservé au paquet : il fait confiance au {@code actor} reçu, déjà contrôlé par l'appelant.
      */
     @Transactional
-    public HandoverOutcome handOverToCarrier(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
+    HandoverOutcome handOverToCarrier(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
                                              TrackingActorPolicy.ScanActor actor, LocalDateTime offlineTimestamp) {
         if (!announcement.getId().equals(bid.getAnnouncementId())) {
             return HandoverOutcome.SKIPPED;
@@ -429,7 +430,7 @@ public class TrackingService {
         // Point tranché 5 : sur un trajet avec magasin de départ, la remise au voyageur (TRANSIT, passage 2) ne
         // compte qu'une fois ; un second TRANSIT renvoie l'étape existante, sans ligne, audit ni événement. Sans
         // magasin de départ, le TRANSIT reste répétable (escales).
-        if (request.eventType() == TrackingEventType.TRANSIT && announcement.getDepartureStoreId() != null) {
+        if (request.eventType() == TrackingEventType.TRANSIT && actorPolicy.usesDepartureStore(announcement)) {
             Optional<TrackingEventEntity> recorded = trackingEventRepository
                     .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bid.getId(), TrackingEventType.TRANSIT);
             if (recorded.isPresent()) {

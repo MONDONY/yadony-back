@@ -28,15 +28,24 @@ import java.util.UUID;
  * {@link TrackingService#recordScan} (mêmes contrôles et effets, rien de recopié), dans une seule transaction.
  *
  * <p>Le droit de l'appelant est vérifié une fois, du côté du départ (créateur, porteur ou magasinier du magasin de
- * départ), avant toute écriture : 403 sinon. L'heure hors ligne est contrôlée elle aussi avant toute écriture (422
- * {@code invalid-timestamp}). Les colis vivants du trajet sont verrouillés AVANT d'être lus, comme le changement de
- * porteur ({@code CarrierAssignmentService}) : les deux se sérialisent.
+ * départ), avant toute écriture métier : 403 sinon. L'heure hors ligne est contrôlée elle aussi avant (422
+ * {@code invalid-timestamp}). Les colis vivants du trajet (ACCEPTED compris) sont verrouillés AVANT la lecture du
+ * trajet et le contrôle du droit, comme le changement de porteur ({@code CarrierAssignmentService}) : les deux se
+ * sérialisent. Ouvert aussi aux trajets sans magasin (« J'ai pris les colis »), drapeau éteint compris.
  */
 @Service
 public class HandoverBatchService {
 
     /** Colis qu'un lot regarde : à remettre (HANDED_OVER) ou déjà en route (IN_TRANSIT). */
     private static final EnumSet<BidStatus> CONCERNED = EnumSet.of(BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT);
+
+    /**
+     * Colis verrouillés avant tout : les mêmes que {@code CarrierAssignmentService.SCANNABLE}, ACCEPTED compris. Un
+     * colis qu'un DEPART concurrent fait passer HANDED_OVER est donc soit vu avec son nouveau statut, soit attendu ;
+     * jamais traité sans verrou (sinon un TRANSIT unitaire concurrent pourrait en créer un second).
+     */
+    private static final EnumSet<BidStatus> LOCKED = EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER,
+            BidStatus.IN_TRANSIT);
 
     private final AnnouncementRepository announcementRepository;
     private final BidRepository bidRepository;
@@ -58,17 +67,21 @@ public class HandoverBatchService {
 
     @Transactional
     public HandoverBatchResponse handOver(UUID announcementId, LocalDateTime offlineTimestamp, String firebaseUid) {
-        AnnouncementEntity announcement = announcementRepository.findById(announcementId)
-                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found",
-                        "problem.announcement-not-found"));
         UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",
                         "problem.user-not-found"));
+        // Verrou d'abord, puis le trajet relu, puis le droit (relecture tour 1) : un changement de porteur
+        // (CarrierAssignmentService, qui verrouille les mêmes colis) passe entièrement avant ou après. Un ancien
+        // porteur qui attendait est refusé sur le trajet relu. Même instruction de verrou des deux côtés : les
+        // lignes sont prises dans le même ordre. Refus 403/422 avant toute écriture métier.
+        bidRepository.lockByAnnouncementIdAndStatusIn(announcementId, LOCKED);
+        AnnouncementEntity announcement = announcementRepository.findById(announcementId)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found",
+                        "problem.announcement-not-found"));
         TrackingActorPolicy.ScanActor actor = actorPolicy.assertCanScan(announcement, user, TrackingSide.DEPARTURE,
                 "forbidden", "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
         trackingService.assertOfflineTimestampNotFuture(offlineTimestamp, announcementId, user.getId());
 
-        bidRepository.lockByAnnouncementIdAndStatusIn(announcementId, CONCERNED);
         List<BidEntity> bids = bidRepository.findByAnnouncementId(announcementId).stream()
                 .filter(b -> CONCERNED.contains(b.getStatus()))
                 .sorted(Comparator.comparing(BidEntity::getId))

@@ -330,6 +330,62 @@ class StorePassagesIT {
     }
 
     @Test
+    void batch_on_trip_without_store_moves_handed_over_to_in_transit_once() throws Exception {
+        // Décision B : « J'ai pris les colis » reste ouvert aux trajets sans magasin.
+        AnnouncementEntity trip = trip(null, null);
+        BidEntity bid = persistBid(trip, BidStatus.ACCEPTED);
+        depart(company, bid);
+
+        mockMvc.perform(post("/tracking/announcements/" + trip.getId() + "/handover-to-carrier").with(both(company)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.handedOver").value(1))
+                .andExpect(jsonPath("$.alreadyDone").value(0));
+        mockMvc.perform(post("/tracking/announcements/" + trip.getId() + "/handover-to-carrier").with(both(company)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.handedOver").value(0))
+                .andExpect(jsonPath("$.alreadyDone").value(1));
+
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.IN_TRANSIT);
+        assertThat(count("SELECT COUNT(*) FROM tracking_events WHERE bid_id = ? AND event_type = 'TRANSIT'",
+                bid.getId())).isEqualTo(1);
+    }
+
+    @Test
+    void batch_and_single_transit_at_the_same_time_create_one_transit() throws Exception {
+        UserEntity keeper = keeperOf(paris);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 8; round++) {
+                AnnouncementEntity trip = trip(paris, abidjan);
+                BidEntity bid = persistBid(trip, BidStatus.ACCEPTED);
+                depart(keeper, bid);
+                java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+                java.util.concurrent.Future<Integer> batch = pool.submit(() -> {
+                    start.await();
+                    return mockMvc.perform(post("/tracking/announcements/" + trip.getId() + "/handover-to-carrier")
+                            .with(senderOnly(keeper))).andReturn().getResponse().getStatus();
+                });
+                java.util.concurrent.Future<Integer> single = pool.submit(() -> {
+                    start.await();
+                    return mockMvc.perform(post("/tracking/events").with(senderOnly(keeper))
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(scanBody(bid.getId(), "TRANSIT", null)))
+                            .andReturn().getResponse().getStatus();
+                });
+                start.countDown();
+                assertThat(batch.get(30, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(200);
+                assertThat(single.get(30, java.util.concurrent.TimeUnit.SECONDS)).isIn(200, 201);
+                assertThat(count("SELECT COUNT(*) FROM tracking_events WHERE bid_id = ? AND event_type = 'TRANSIT'",
+                        bid.getId())).as("round %d", round).isEqualTo(1);
+                assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus())
+                        .isEqualTo(BidStatus.IN_TRANSIT);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void offline_batch_with_future_timestamp_is_422() throws Exception {
         UserEntity keeper = keeperOf(paris);
         AnnouncementEntity trip = trip(paris, abidjan);
