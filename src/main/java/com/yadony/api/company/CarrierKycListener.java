@@ -32,7 +32,8 @@ class CarrierKycListener {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onKycRevoked(UserKycRevokedEvent event) {
         List<UUID> companies = members.findByMemberIdAndStatusOrderByInvitedAtDesc(event.userId(),
-                CompanyMemberStatus.ACCEPTED).stream().map(CompanyMemberEntity::getCompanyId).toList();
+                CompanyMemberStatus.ACCEPTED).stream().filter(l -> l.getRole() == CompanyMemberRole.TRAVELER)
+                .map(CompanyMemberEntity::getCompanyId).toList();
         for (UUID companyId : companies) {
             notifications.companyDetached(companyId, event.userId(),
                     carriers.detachFromUpcoming(companyId, event.userId()));

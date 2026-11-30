@@ -9,6 +9,7 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.company.dto.CompanyMemberResponse;
 import com.yadony.api.company.dto.InvitationResponse;
+import com.yadony.api.company.dto.MembershipResponse;
 import com.yadony.api.company.events.CompanyMemberRemovedEvent;
 import com.yadony.api.notifications.NotificationCaps;
 import com.yadony.api.notifications.NotificationDispatcher;
@@ -20,19 +21,29 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * Équipe « Mes voyageurs » : une société invite un voyageur par son identifiant, le voyageur accepte ou refuse,
- * l'un ou l'autre peut ensuite mettre fin au lien. Le KYC du voyageur n'est pas vérifié ici mais à l'affectation.
+ * Équipe d'une société : elle invite un voyageur ou un magasinier (rattaché à l'un de ses magasins) par son
+ * identifiant, la personne accepte ou refuse, l'un ou l'autre peut ensuite mettre fin au lien. Une personne peut être
+ * voyageur ET magasinier de la même société (deux liens), jamais deux fois le même rôle. Le KYC n'est vérifié ni ici
+ * (accepter une invitation par identifiant ne l'exige pas) ni à la confirmation, mais à l'affectation du porteur et
+ * à chaque geste du magasinier. Un lien {@code PENDING_CONFIRMATION} (accepté par un lien d'invitation) attend la
+ * confirmation de la société et ne donne aucun droit.
  */
 @Service
 public class CompanyMemberService {
 
-    static final Set<CompanyMemberStatus> LIVE = Set.of(CompanyMemberStatus.INVITED, CompanyMemberStatus.ACCEPTED);
+    static final Set<CompanyMemberStatus> LIVE = Set.of(CompanyMemberStatus.INVITED,
+            CompanyMemberStatus.PENDING_CONFIRMATION, CompanyMemberStatus.ACCEPTED);
 
     static final Set<CompanyMemberStatus> ENDED =
             Set.of(CompanyMemberStatus.REFUSED, CompanyMemberStatus.LEFT, CompanyMemberStatus.REMOVED);
@@ -47,11 +58,14 @@ public class CompanyMemberService {
     private final Clock clock;
     private final CompanyProperties properties;
     private final BlockVisibility blocks;
+    private final StoreService storeService;
+    private final StoreRepository storeRepository;
 
     public CompanyMemberService(CompanyMemberRepository repository, UserRepository users, CompanyPolicy policy,
                                 UsernameLookupService lookup, NotificationDispatcher notifications, AuditService audit,
                                 ApplicationEventPublisher events, Clock clock,
-                                CompanyProperties properties, BlockVisibility blocks) {
+                                CompanyProperties properties, BlockVisibility blocks,
+                                StoreService storeService, StoreRepository storeRepository) {
         this.repository = repository;
         this.users = users;
         this.policy = policy;
@@ -62,15 +76,30 @@ public class CompanyMemberService {
         this.clock = clock;
         this.properties = properties;
         this.blocks = blocks;
+        this.storeService = storeService;
+        this.storeRepository = storeRepository;
     }
 
+    /** Invite un voyageur. */
     @Transactional
     public CompanyMemberResponse invite(UUID companyId, String username) {
+        return invite(companyId, username, CompanyMemberRole.TRAVELER, null);
+    }
+
+    /**
+     * Invite par identifiant, avec le rôle ({@code null} : voyageur). Un magasinier porte le magasin ACTIVE de la
+     * société (404 {@code store-not-found} sinon) ; un voyageur n'en porte pas.
+     */
+    @Transactional
+    public CompanyMemberResponse invite(UUID companyId, String username, CompanyMemberRole roleOrNull,
+                                        UUID storeIdOrNull) {
+        CompanyMemberRole role = roleOrNull == null ? CompanyMemberRole.TRAVELER : roleOrNull;
         UserEntity company = users.findById(companyId).orElseThrow(CompanyMemberService::notFound);
         if (!policy.isCompany(company)) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "company-required",
                     "problem.company-required");
         }
+        StoreEntity store = requireStoreMatchingRole(companyId, role, storeIdOrNull);
         // Même protection que les autres recherches par identifiant : plafond horaire, format, blocages
         // (inconnu, bloqué et mal formé donnent la même réponse 404).
         lookup.beginLookup(companyId, username);
@@ -79,11 +108,11 @@ public class CompanyMemberService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "company-member-self",
                     "problem.company-member-self");
         }
-        if (repository.existsByCompanyIdAndMemberIdAndStatusIn(companyId, member.getId(), LIVE)) {
+        if (repository.existsByCompanyIdAndMemberIdAndRoleAndStatusIn(companyId, member.getId(), role, LIVE)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-member-exists",
                     "problem.company-member-exists");
         }
-        requireNoCooldown(companyId, member.getId());
+        requireNoCooldown(companyId, member.getId(), role);
         if (repository.countByCompanyIdAndStatus(companyId, CompanyMemberStatus.INVITED)
                 >= properties.maxPendingInvitations()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "company-invitation-limit",
@@ -91,20 +120,104 @@ public class CompanyMemberService {
         }
         CompanyMemberEntity link;
         try {
-            link = repository.saveAndFlush(
-                    new CompanyMemberEntity(companyId, member.getId(), OffsetDateTime.now(clock)));
+            link = repository.saveAndFlush(new CompanyMemberEntity(companyId, member.getId(),
+                    OffsetDateTime.now(clock), role, store == null ? null : store.getId()));
         } catch (DataIntegrityViolationException race) {
             // Deux invitations simultanées : l'index unique partiel a tranché.
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-member-exists",
                     "problem.company-member-exists");
         }
-        audit.log("COMPANY_MEMBER", link.getId(), "COMPANY_MEMBER_INVITED", companyId,
-                Map.of("memberId", member.getId().toString()));
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("memberId", member.getId().toString());
+        payload.put("role", role.name());
+        if (store != null) {
+            payload.put("storeId", store.getId().toString());
+        }
+        audit.log("COMPANY_MEMBER", link.getId(), "COMPANY_MEMBER_INVITED", companyId, payload);
         Messages m = notifications.messagesFor(member.getId());
         notifications.notifyUser(member.getId(), m.get("notification.company-invitation.title"),
-                m.get("notification.company-invitation.body", companyName(company)),
+                store == null ? m.get("notification.company-invitation.body", companyName(company))
+                        : m.get("notification.company-invitation-storekeeper.body", companyName(company),
+                                NotificationCaps.truncateAtWord(store.getName(), 20)),
                 Map.of("type", "COMPANY_INVITATION", "linkId", link.getId().toString()));
-        return toMemberResponse(link, member);
+        return toMemberResponse(link, member, store == null ? null : store.getName());
+    }
+
+    /**
+     * Le magasin doit accompagner le rôle : obligatoire (422) pour un magasinier, interdit (422) pour un voyageur ;
+     * celui d'un magasinier est un magasin ACTIVE de la même société (404 sinon, comme un magasin inconnu).
+     */
+    private StoreEntity requireStoreMatchingRole(UUID companyId, CompanyMemberRole role, UUID storeId) {
+        if (role == CompanyMemberRole.TRAVELER) {
+            if (storeId != null) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "store-not-allowed-for-traveler", "problem.store-not-allowed-for-traveler");
+            }
+            return null;
+        }
+        if (storeId == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "store-required-for-storekeeper", "problem.store-required-for-storekeeper");
+        }
+        return storeService.findActiveOwned(companyId, storeId);
+    }
+
+    /** Change le magasin d'un magasinier de la société (audité). Un voyageur n'a pas de magasin : 422. */
+    @Transactional
+    public CompanyMemberResponse changeStore(UUID companyId, UUID linkId, UUID storeId) {
+        CompanyMemberEntity link = ownedByCompany(companyId, linkId);
+        if (!LIVE.contains(link.getStatus())) {
+            throw notFound();
+        }
+        if (link.getRole() != CompanyMemberRole.STOREKEEPER) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "store-not-allowed-for-traveler", "problem.store-not-allowed-for-traveler");
+        }
+        if (storeId == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "store-required-for-storekeeper", "problem.store-required-for-storekeeper");
+        }
+        StoreEntity store = storeService.findActiveOwned(companyId, storeId);
+        UUID previous = link.getStoreId();
+        if (!store.getId().equals(previous)) {
+            link.changeStore(store.getId());
+            repository.save(link);
+            audit.log("COMPANY_MEMBER", linkId, "COMPANY_MEMBER_STORE_CHANGED", companyId,
+                    Map.of("memberId", link.getMemberId().toString(), "fromStoreId", String.valueOf(previous),
+                            "toStoreId", store.getId().toString()));
+        }
+        return toMemberResponse(link, users.findById(link.getMemberId()).orElse(null), store.getName());
+    }
+
+    /** La société confirme un lien en attente (accepté via un lien d'invitation) : il devient ACCEPTED. */
+    @Transactional
+    public void confirm(UUID companyId, UUID linkId) {
+        decide(companyId, linkId, CompanyMemberStatus.ACCEPTED, "COMPANY_MEMBER_CONFIRMED",
+                "notification.company-member-confirmed", "COMPANY_MEMBER_CONFIRMED");
+    }
+
+    /** La société refuse un lien en attente : il devient REFUSED (même délai avant réinvitation qu'un refus). */
+    @Transactional
+    public void reject(UUID companyId, UUID linkId) {
+        decide(companyId, linkId, CompanyMemberStatus.REFUSED, "COMPANY_MEMBER_REJECTED",
+                "notification.company-member-rejected", "COMPANY_MEMBER_REJECTED");
+    }
+
+    private void decide(UUID companyId, UUID linkId, CompanyMemberStatus target, String auditAction,
+                        String messageKey, String notificationType) {
+        CompanyMemberEntity link = ownedByCompany(companyId, linkId);
+        if (blockedEitherWay(companyId, link.getMemberId())) {
+            throw notFound();
+        }
+        requireStatus(link, CompanyMemberStatus.PENDING_CONFIRMATION);
+        link.moveTo(target, OffsetDateTime.now(clock));
+        repository.save(link);
+        audit.log("COMPANY_MEMBER", linkId, auditAction, companyId,
+                Map.of("memberId", link.getMemberId().toString(), "role", link.getRole().name()));
+        String who = users.findById(companyId).map(CompanyMemberService::companyName).orElse("?");
+        Messages m = notifications.messagesFor(link.getMemberId());
+        notifications.notifyUser(link.getMemberId(), m.get(messageKey + ".title"), m.get(messageKey + ".body", who),
+                Map.of("type", notificationType, "linkId", linkId.toString()));
     }
 
     @Transactional
@@ -117,10 +230,11 @@ public class CompanyMemberService {
         link.moveTo(accept ? CompanyMemberStatus.ACCEPTED : CompanyMemberStatus.REFUSED, OffsetDateTime.now(clock));
         repository.save(link);
         audit.log("COMPANY_MEMBER", linkId, accept ? "COMPANY_MEMBER_ACCEPTED" : "COMPANY_MEMBER_REFUSED", memberId,
-                Map.of("companyId", link.getCompanyId().toString()));
+                Map.of("companyId", link.getCompanyId().toString(), "role", link.getRole().name()));
         String who = users.findById(memberId).map(u -> NotificationCaps.truncateAtWord(u.getUsername(), 20)).orElse("?");
         Messages m = notifications.messagesFor(link.getCompanyId());
-        String key = accept ? "notification.company-invitation-accepted" : "notification.company-invitation-refused";
+        String key = (accept ? "notification.company-invitation-accepted" : "notification.company-invitation-refused")
+                + (link.getRole() == CompanyMemberRole.STOREKEEPER ? "-storekeeper" : "");
         notifications.notifyUser(link.getCompanyId(), m.get(key + ".title"), m.get(key + ".body", who),
                 Map.of("type", accept ? "COMPANY_INVITATION_ACCEPTED" : "COMPANY_INVITATION_REFUSED",
                         "linkId", linkId.toString()));
@@ -129,9 +243,7 @@ public class CompanyMemberService {
     /** Retrait d'un voyageur (ou annulation d'une invitation) par la société. */
     @Transactional
     public void remove(UUID companyId, UUID linkId) {
-        CompanyMemberEntity link = repository.findById(linkId)
-                .filter(l -> l.getCompanyId().equals(companyId)).orElseThrow(CompanyMemberService::notFound);
-        end(link, CompanyMemberStatus.REMOVED, "COMPANY_MEMBER_REMOVED", companyId);
+        end(ownedByCompany(companyId, linkId), CompanyMemberStatus.REMOVED, "COMPANY_MEMBER_REMOVED", companyId);
     }
 
     /** Départ du voyageur de l'équipe d'une société. */
@@ -141,16 +253,83 @@ public class CompanyMemberService {
         end(link, CompanyMemberStatus.LEFT, "COMPANY_MEMBER_LEFT", memberId);
     }
 
+    /**
+     * Voyageur accepté de cette société : le seul lien qui permet d'être porteur d'un trajet. Un magasinier seul
+     * n'en est pas un.
+     */
     @Transactional(readOnly = true)
     public boolean isAcceptedMember(UUID companyId, UUID memberId) {
-        return repository.existsByCompanyIdAndMemberIdAndStatus(companyId, memberId, CompanyMemberStatus.ACCEPTED);
+        return isAcceptedMember(companyId, memberId, CompanyMemberRole.TRAVELER);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isAcceptedMember(UUID companyId, UUID memberId, CompanyMemberRole role) {
+        return repository.existsByCompanyIdAndMemberIdAndRoleAndStatus(companyId, memberId, role,
+                CompanyMemberStatus.ACCEPTED);
+    }
+
+    /** Magasins ACTIVE où cette personne est magasinier accepté (un archivé ne compte plus). */
+    @Transactional(readOnly = true)
+    public Set<UUID> acceptedStorekeeperStoreIds(UUID memberId) {
+        List<UUID> ids = repository.findByMemberIdAndRoleAndStatus(memberId, CompanyMemberRole.STOREKEEPER,
+                CompanyMemberStatus.ACCEPTED).stream().map(CompanyMemberEntity::getStoreId).toList();
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        return storeRepository.findAllById(ids).stream().filter(s -> s.getStatus() == StoreStatus.ACTIVE)
+                .map(StoreEntity::getId).collect(Collectors.toSet());
+    }
+
+    /** Appartenances acceptées de cette personne : société, rôle et, pour un magasinier, son magasin actif. */
+    @Transactional(readOnly = true)
+    public List<MembershipResponse> membershipsOf(UUID memberId) {
+        List<CompanyMemberEntity> links = repository
+                .findByMemberIdAndStatusOrderByInvitedAtDesc(memberId, CompanyMemberStatus.ACCEPTED).stream()
+                .filter(l -> !blockedEitherWay(memberId, l.getCompanyId())).toList();
+        Map<UUID, StoreEntity> stores = storesOf(links);
+        return links.stream()
+                .filter(l -> l.getRole() == CompanyMemberRole.TRAVELER
+                        || stores.get(l.getStoreId()) != null && stores.get(l.getStoreId()).getStatus() == StoreStatus.ACTIVE)
+                .map(l -> new MembershipResponse(l.getId(), l.getCompanyId(),
+                        users.findById(l.getCompanyId()).map(CompanyMemberService::companyName).orElse(null),
+                        l.getRole().name(), l.getStoreId(),
+                        l.getStoreId() == null ? null : stores.get(l.getStoreId()).getName()))
+                .toList();
+    }
+
+    /**
+     * Le magasin est archivé : ses magasiniers (invités, en attente ou acceptés) sont retirés. Aucun événement
+     * « membre retiré » : il détache les porteurs de trajets, et un magasinier n'en est pas un.
+     */
+    @Transactional
+    public void removeStorekeepersOfArchivedStore(UUID companyId, UUID storeId) {
+        for (CompanyMemberEntity link : repository.findByStoreIdAndRoleAndStatusIn(storeId,
+                CompanyMemberRole.STOREKEEPER, LIVE)) {
+            if (!link.getCompanyId().equals(companyId)) {
+                continue;
+            }
+            link.moveTo(CompanyMemberStatus.REMOVED, OffsetDateTime.now(clock));
+            repository.save(link);
+            audit.log("COMPANY_MEMBER", link.getId(), "COMPANY_MEMBER_REMOVED", companyId,
+                    Map.of("companyId", companyId.toString(), "memberId", link.getMemberId().toString(),
+                            "role", link.getRole().name(), "cause", "STORE_ARCHIVED"));
+            String who = users.findById(companyId).map(CompanyMemberService::companyName).orElse("?");
+            Messages m = notifications.messagesFor(link.getMemberId());
+            notifications.notifyUser(link.getMemberId(), m.get("notification.store-archived.title"),
+                    m.get("notification.store-archived.body", who),
+                    Map.of("type", "COMPANY_STORE_ARCHIVED", "linkId", link.getId().toString()));
+        }
     }
 
     @Transactional(readOnly = true)
     public List<CompanyMemberResponse> listForCompany(UUID companyId) {
-        return repository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId, LIVE).stream()
-                .filter(l -> !blockedEitherWay(companyId, l.getMemberId()))
-                .map(l -> toMemberResponse(l, users.findById(l.getMemberId()).orElse(null)))
+        List<CompanyMemberEntity> links = repository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId, LIVE)
+                .stream().filter(l -> !blockedEitherWay(companyId, l.getMemberId())).toList();
+        Map<UUID, StoreEntity> stores = storesOf(links);
+        return links.stream()
+                .map(l -> toMemberResponse(l, users.findById(l.getMemberId()).orElse(null),
+                        l.getStoreId() == null || stores.get(l.getStoreId()) == null ? null
+                                : stores.get(l.getStoreId()).getName()))
                 .toList();
     }
 
@@ -160,7 +339,9 @@ public class CompanyMemberService {
                 .filter(l -> !blockedEitherWay(memberId, l.getCompanyId()))
                 .map(l -> new InvitationResponse(l.getId(), l.getCompanyId(),
                         users.findById(l.getCompanyId()).map(CompanyMemberService::companyName).orElse(null),
-                        l.getStatus().name(), l.getInvitedAt()))
+                        l.getStatus().name(), l.getInvitedAt(), l.getRole().name(),
+                        l.getStoreId() == null ? null
+                                : storeRepository.findById(l.getStoreId()).map(StoreEntity::getName).orElse(null)))
                 .toList();
     }
 
@@ -172,7 +353,30 @@ public class CompanyMemberService {
         repository.save(link);
         audit.log("COMPANY_MEMBER", link.getId(), action, actorId,
                 Map.of("companyId", link.getCompanyId().toString(), "memberId", link.getMemberId().toString()));
-        events.publishEvent(new CompanyMemberRemovedEvent(link.getCompanyId(), link.getMemberId()));
+        // Seul un voyageur peut porter un trajet : retirer un magasinier ne détache personne.
+        if (link.getRole() == CompanyMemberRole.TRAVELER) {
+            events.publishEvent(new CompanyMemberRemovedEvent(link.getCompanyId(), link.getMemberId()));
+        }
+    }
+
+    private CompanyMemberEntity ownedByCompany(UUID companyId, UUID linkId) {
+        return repository.findById(linkId).filter(l -> l.getCompanyId().equals(companyId))
+                .orElseThrow(CompanyMemberService::notFound);
+    }
+
+    /** Magasins des liens donnés, par identifiant (une seule requête). */
+    private Map<UUID, StoreEntity> storesOf(Collection<CompanyMemberEntity> links) {
+        Set<UUID> ids = new HashSet<>();
+        links.forEach(l -> {
+            if (l.getStoreId() != null) {
+                ids.add(l.getStoreId());
+            }
+        });
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return storeRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(StoreEntity::getId, Function.identity(), (a, b) -> a));
     }
 
     private CompanyMemberEntity ownedByMember(UUID memberId, UUID linkId) {
@@ -197,8 +401,9 @@ public class CompanyMemberService {
     }
 
     /** Après un refus, un départ ou un retrait, la même société attend avant de réinviter le même voyageur. */
-    private void requireNoCooldown(UUID companyId, UUID memberId) {
-        repository.findFirstByCompanyIdAndMemberIdAndStatusInOrderByRespondedAtDesc(companyId, memberId, ENDED)
+    private void requireNoCooldown(UUID companyId, UUID memberId, CompanyMemberRole role) {
+        repository.findFirstByCompanyIdAndMemberIdAndRoleAndStatusInOrderByRespondedAtDesc(companyId, memberId, role,
+                        ENDED)
                 .map(CompanyMemberEntity::getRespondedAt)
                 .filter(at -> at != null
                         && at.plusDays(properties.invitationCooldownDays()).isAfter(OffsetDateTime.now(clock)))
@@ -215,10 +420,11 @@ public class CompanyMemberService {
         }
     }
 
-    private CompanyMemberResponse toMemberResponse(CompanyMemberEntity l, UserEntity member) {
+    private CompanyMemberResponse toMemberResponse(CompanyMemberEntity l, UserEntity member, String storeName) {
         return new CompanyMemberResponse(l.getId(), l.getMemberId(),
                 member == null ? null : member.getUsername(), member == null || l.getStatus() != CompanyMemberStatus.ACCEPTED ? null : member.getFirstName(),
-                l.getStatus().name(), l.getInvitedAt(), l.getRespondedAt());
+                l.getStatus().name(), l.getInvitedAt(), l.getRespondedAt(), l.getRole().name(), l.getStoreId(),
+                storeName);
     }
 
     private static String companyName(UserEntity company) {

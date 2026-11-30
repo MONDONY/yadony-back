@@ -14,15 +14,22 @@ public interface CompanyMemberRepository extends JpaRepository<CompanyMemberEnti
 
     List<CompanyMemberEntity> findByMemberIdAndStatusOrderByInvitedAtDesc(UUID memberId, CompanyMemberStatus status);
 
-    boolean existsByCompanyIdAndMemberIdAndStatus(UUID companyId, UUID memberId, CompanyMemberStatus status);
+    List<CompanyMemberEntity> findByMemberIdAndRoleAndStatus(UUID memberId, CompanyMemberRole role,
+                                                             CompanyMemberStatus status);
 
-    boolean existsByCompanyIdAndMemberIdAndStatusIn(UUID companyId, UUID memberId,
-                                                    Collection<CompanyMemberStatus> statuses);
+    List<CompanyMemberEntity> findByStoreIdAndRoleAndStatusIn(UUID storeId, CompanyMemberRole role,
+                                                              Collection<CompanyMemberStatus> statuses);
 
-    boolean existsByCompanyIdAndStatus(UUID companyId, CompanyMemberStatus status);
+    boolean existsByCompanyIdAndMemberIdAndRoleAndStatus(UUID companyId, UUID memberId, CompanyMemberRole role,
+                                                         CompanyMemberStatus status);
+
+    boolean existsByCompanyIdAndMemberIdAndRoleAndStatusIn(UUID companyId, UUID memberId, CompanyMemberRole role,
+                                                           Collection<CompanyMemberStatus> statuses);
+
+    boolean existsByCompanyIdAndRoleAndStatus(UUID companyId, CompanyMemberRole role, CompanyMemberStatus status);
 
     long countByCompanyIdAndStatus(UUID companyId, CompanyMemberStatus status);
 
-    Optional<CompanyMemberEntity> findFirstByCompanyIdAndMemberIdAndStatusInOrderByRespondedAtDesc(
-            UUID companyId, UUID memberId, Collection<CompanyMemberStatus> statuses);
+    Optional<CompanyMemberEntity> findFirstByCompanyIdAndMemberIdAndRoleAndStatusInOrderByRespondedAtDesc(
+            UUID companyId, UUID memberId, CompanyMemberRole role, Collection<CompanyMemberStatus> statuses);
 }

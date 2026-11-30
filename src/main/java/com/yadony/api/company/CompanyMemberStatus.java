@@ -1,5 +1,5 @@
 package com.yadony.api.company;
 
 public enum CompanyMemberStatus {
-    INVITED, ACCEPTED, REFUSED, REMOVED, LEFT
+    INVITED, PENDING_CONFIRMATION, ACCEPTED, REFUSED, REMOVED, LEFT
 }

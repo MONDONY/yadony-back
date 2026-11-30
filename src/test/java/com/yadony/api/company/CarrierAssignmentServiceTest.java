@@ -163,6 +163,18 @@ class CarrierAssignmentServiceTest {
     }
 
     @Test
+    void carrier_must_be_traveler_link_a_storekeeper_link_does_not_make_a_carrier() {
+        // La personne est magasinière acceptée de la société mais n'a aucun lien voyageur.
+        when(members.isAcceptedMember(company.getId(), carrier.getId())).thenReturn(false);
+        when(members.isAcceptedMember(company.getId(), carrier.getId(), CompanyMemberRole.STOREKEEPER))
+                .thenReturn(true);
+
+        assertRefused(() -> service.assign(trip.getId(), company.getId(), carrier.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "carrier-not-member");
+        verify(announcements, never()).assignCarrier(any(), any());
+    }
+
+    @Test
     void assign_member_blocked_by_the_company_is_rejected_as_not_member() {
         when(blocks.isHidden(company.getId(), carrier.getId())).thenReturn(true);
         carrier.setKycStatus(KycStatus.PENDING);

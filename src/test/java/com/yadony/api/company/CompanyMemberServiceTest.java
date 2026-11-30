@@ -21,6 +21,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -57,6 +58,9 @@ class CompanyMemberServiceTest {
     private final BlockVisibility blocks = mock(BlockVisibility.class);
     private final LookupRateLimiter limiter = mock(LookupRateLimiter.class);
     private final List<CompanyMemberEntity> store = new ArrayList<>();
+    private final StoreService stores = mock(StoreService.class);
+    private final StoreRepository storeRepository = mock(StoreRepository.class);
+    private final List<StoreEntity> allStores = new ArrayList<>();
 
     private CompanyMemberService service;
     private UserEntity company;
@@ -92,21 +96,26 @@ class CompanyMemberServiceTest {
         });
         when(repository.findById(any())).thenAnswer(inv ->
                 store.stream().filter(e -> e.getId().equals(inv.getArgument(0))).findFirst());
-        when(repository.existsByCompanyIdAndMemberIdAndStatusIn(any(), any(), any())).thenAnswer(inv -> {
-            Collection<CompanyMemberStatus> statuses = inv.getArgument(2);
+        when(repository.existsByCompanyIdAndMemberIdAndRoleAndStatusIn(any(), any(), any(), any())).thenAnswer(inv -> {
+            Collection<CompanyMemberStatus> statuses = inv.getArgument(3);
             return store.stream().anyMatch(e -> e.getCompanyId().equals(inv.getArgument(0))
-                    && e.getMemberId().equals(inv.getArgument(1)) && statuses.contains(e.getStatus()));
+                    && e.getMemberId().equals(inv.getArgument(1)) && e.getRole() == inv.getArgument(2)
+                    && statuses.contains(e.getStatus()));
         });
+        when(repository.existsByCompanyIdAndMemberIdAndRoleAndStatus(any(), any(), any(), any())).thenAnswer(inv ->
+                store.stream().anyMatch(e -> e.getCompanyId().equals(inv.getArgument(0))
+                        && e.getMemberId().equals(inv.getArgument(1)) && e.getRole() == inv.getArgument(2)
+                        && e.getStatus() == inv.getArgument(3)));
         Messages fr = new Messages(MessageSourceFactory.create(), AppLanguage.FR);
         when(notifications.messagesFor(any())).thenReturn(fr);
         when(limiter.tryAcquire(any())).thenReturn(true);
         when(repository.countByCompanyIdAndStatus(any(), any())).thenAnswer(inv ->
                 store.stream().filter(e -> e.getCompanyId().equals(inv.getArgument(0))
                         && e.getStatus() == inv.getArgument(1)).count());
-        when(repository.findFirstByCompanyIdAndMemberIdAndStatusInOrderByRespondedAtDesc(any(), any(), any()))
-                .thenAnswer(inv -> store.stream().filter(e -> e.getCompanyId().equals(inv.getArgument(0))
-                        && e.getMemberId().equals(inv.getArgument(1))
-                        && ((Collection<CompanyMemberStatus>) inv.getArgument(2)).contains(e.getStatus()))
+        when(repository.findFirstByCompanyIdAndMemberIdAndRoleAndStatusInOrderByRespondedAtDesc(any(), any(), any(),
+                any())).thenAnswer(inv -> store.stream().filter(e -> e.getCompanyId().equals(inv.getArgument(0))
+                        && e.getMemberId().equals(inv.getArgument(1)) && e.getRole() == inv.getArgument(2)
+                        && ((Collection<CompanyMemberStatus>) inv.getArgument(3)).contains(e.getStatus()))
                         .max(java.util.Comparator.comparing(CompanyMemberEntity::getRespondedAt)));
         when(repository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(any(), any())).thenAnswer(inv ->
                 store.stream().filter(e -> e.getCompanyId().equals(inv.getArgument(0))
@@ -115,9 +124,28 @@ class CompanyMemberServiceTest {
                 store.stream().filter(e -> e.getMemberId().equals(inv.getArgument(0))
                         && e.getStatus() == inv.getArgument(1)).toList());
         when(repository.saveAndFlush(any())).thenAnswer(inv -> repository.save(inv.getArgument(0)));
+        when(repository.findByMemberIdAndRoleAndStatus(any(), any(), any())).thenAnswer(inv ->
+                store.stream().filter(e -> e.getMemberId().equals(inv.getArgument(0))
+                        && e.getRole() == inv.getArgument(1) && e.getStatus() == inv.getArgument(2)).toList());
+        when(repository.findByStoreIdAndRoleAndStatusIn(any(), any(), any())).thenAnswer(inv ->
+                store.stream().filter(e -> inv.getArgument(0).equals(e.getStoreId())
+                        && e.getRole() == inv.getArgument(1)
+                        && ((Collection<CompanyMemberStatus>) inv.getArgument(2)).contains(e.getStatus())).toList());
+        when(stores.findActiveOwned(any(), any())).thenAnswer(inv -> allStores.stream()
+                .filter(st -> st.getCompanyId().equals(inv.getArgument(0)) && st.getId().equals(inv.getArgument(1))
+                        && st.getStatus() == StoreStatus.ACTIVE)
+                .findFirst().orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND,
+                        "store-not-found", "problem.store-not-found")));
+        when(storeRepository.findAllById(any())).thenAnswer(inv -> {
+            java.util.Set<UUID> ids = new java.util.HashSet<>();
+            ((Iterable<UUID>) inv.getArgument(0)).forEach(ids::add);
+            return allStores.stream().filter(st -> ids.contains(st.getId())).toList();
+        });
+        when(storeRepository.findById(any())).thenAnswer(inv ->
+                allStores.stream().filter(st -> st.getId().equals(inv.getArgument(0))).findFirst());
         service = new CompanyMemberService(repository, users, policy,
                 new UsernameLookupService(users, blocks, limiter), notifications, audit, events, clock,
-                CompanyProperties.defaults(true), blocks);
+                CompanyProperties.defaults(true), blocks, stores, storeRepository);
     }
 
     private UUID invited() {
@@ -227,9 +255,6 @@ class CompanyMemberServiceTest {
         service.respond(traveler.getId(), first, true);
         service.respond(traveler.getId(), second, true);
 
-        when(repository.existsByCompanyIdAndMemberIdAndStatus(any(), any(), any())).thenAnswer(inv ->
-                store.stream().anyMatch(e -> e.getCompanyId().equals(inv.getArgument(0))
-                        && e.getMemberId().equals(inv.getArgument(1)) && e.getStatus() == inv.getArgument(2)));
         assertThat(service.isAcceptedMember(company.getId(), traveler.getId())).isTrue();
         assertThat(service.isAcceptedMember(other.getId(), traveler.getId())).isTrue();
     }
@@ -323,5 +348,413 @@ class CompanyMemberServiceTest {
 
         Mockito.reset(blocks);
         assertThat(service.invitationsFor(traveler.getId())).hasSize(1);
+    }
+
+    // ---------- Rôle et magasin ----------
+
+    private StoreEntity storeOf(UserEntity owner, String name) {
+        StoreEntity st = new StoreEntity(owner.getId(), name, "12 rue Marcadet", "Paris", "FR",
+                new BigDecimal("48.891200"), new BigDecimal("2.345600"), null, "Europe/Paris", "{}");
+        ReflectionTestUtils.setField(st, "id", UUID.randomUUID());
+        allStores.add(st);
+        return st;
+    }
+
+    private CompanyMemberEntity inviteStorekeeper(StoreEntity st) {
+        UUID id = service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, st.getId()).id();
+        return store.stream().filter(e -> e.getId().equals(id)).findFirst().orElseThrow();
+    }
+
+    private CompanyMemberEntity pendingLink() {
+        CompanyMemberEntity link = new CompanyMemberEntity(company.getId(), traveler.getId(),
+                OffsetDateTime.now(clock), CompanyMemberRole.TRAVELER, null);
+        link.moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, OffsetDateTime.now(clock));
+        ReflectionTestUtils.setField(link, "id", UUID.randomUUID());
+        store.add(link);
+        return link;
+    }
+
+    @Test
+    void invite_storekeeper_requires_store_422() {
+        assertRefused(() -> service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, null),
+                HttpStatus.UNPROCESSABLE_ENTITY, "store-required-for-storekeeper");
+        assertThat(store).isEmpty();
+    }
+
+    @Test
+    void invite_traveler_with_store_is_422() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        assertRefused(() -> service.invite(company.getId(), "moussa", CompanyMemberRole.TRAVELER, st.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "store-not-allowed-for-traveler");
+        // Le rôle absent vaut voyageur : même refus.
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, st.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "store-not-allowed-for-traveler");
+        assertThat(store).isEmpty();
+    }
+
+    @Test
+    void invite_storekeeper_of_other_company_store_is_404() {
+        UserEntity other = user("globex", true);
+        StoreEntity foreign = storeOf(other, "Chez Globex");
+        assertRefused(() -> service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, foreign.getId()),
+                HttpStatus.NOT_FOUND, "store-not-found");
+        assertRefused(() -> service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, UUID.randomUUID()),
+                HttpStatus.NOT_FOUND, "store-not-found");
+        assertThat(store).isEmpty();
+    }
+
+    @Test
+    void invite_storekeeper_creates_link_with_role_store_audit_and_store_named_notification() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+
+        var response = service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, st.getId());
+
+        assertThat(response.role()).isEqualTo("STOREKEEPER");
+        assertThat(response.storeId()).isEqualTo(st.getId());
+        assertThat(response.storeName()).isEqualTo("Paris 18e");
+        assertThat(response.status()).isEqualTo("INVITED");
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(notifications).notifyUser(eq(traveler.getId()), any(), body.capture(), anyMap());
+        assertThat(body.getValue()).contains("Paris 18e").contains("magasinier");
+        ArgumentCaptor<java.util.Map<String, Object>> payload = ArgumentCaptor.forClass(java.util.Map.class);
+        verify(audit).log(eq("COMPANY_MEMBER"), any(), eq("COMPANY_MEMBER_INVITED"), eq(company.getId()),
+                payload.capture());
+        assertThat(payload.getValue()).containsEntry("role", "STOREKEEPER").containsEntry("storeId",
+                st.getId().toString());
+    }
+
+    @Test
+    void same_person_can_be_traveler_and_storekeeper() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        UUID travelerLink = invited();
+        CompanyMemberEntity keeperLink = inviteStorekeeper(st);
+        service.respond(traveler.getId(), travelerLink, true);
+        service.respond(traveler.getId(), keeperLink.getId(), true);
+
+        assertThat(store).hasSize(2);
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId())).isTrue();
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId(), CompanyMemberRole.STOREKEEPER)).isTrue();
+        assertThat(service.listForCompany(company.getId())).extracting(r -> r.role())
+                .containsExactlyInAnyOrder("TRAVELER", "STOREKEEPER");
+    }
+
+    @Test
+    void same_person_same_role_twice_is_409() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        StoreEntity other = storeOf(company, "Paris 11e");
+        inviteStorekeeper(st);
+        assertRefused(() -> service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, other.getId()),
+                HttpStatus.CONFLICT, "company-member-exists");
+        invited();
+        assertRefused(() -> service.invite(company.getId(), "moussa", CompanyMemberRole.TRAVELER, null),
+                HttpStatus.CONFLICT, "company-member-exists");
+    }
+
+    @Test
+    void a_refusal_as_traveler_does_not_start_a_cooldown_for_the_storekeeper_role() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        service.respond(traveler.getId(), invited(), false);
+        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.CONFLICT,
+                "company-invitation-cooldown");
+
+        assertThat(service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, st.getId()).status())
+                .isEqualTo("INVITED");
+    }
+
+    @Test
+    void change_store_audited_and_other_company_404() {
+        StoreEntity first = storeOf(company, "Paris 18e");
+        StoreEntity second = storeOf(company, "Paris 11e");
+        StoreEntity foreign = storeOf(user("globex", true), "Chez Globex");
+        CompanyMemberEntity link = inviteStorekeeper(first);
+
+        var response = service.changeStore(company.getId(), link.getId(), second.getId());
+
+        assertThat(link.getStoreId()).isEqualTo(second.getId());
+        assertThat(response.storeId()).isEqualTo(second.getId());
+        assertThat(response.storeName()).isEqualTo("Paris 11e");
+        ArgumentCaptor<java.util.Map<String, Object>> payload = ArgumentCaptor.forClass(java.util.Map.class);
+        verify(audit).log(eq("COMPANY_MEMBER"), eq(link.getId()), eq("COMPANY_MEMBER_STORE_CHANGED"),
+                eq(company.getId()), payload.capture());
+        assertThat(payload.getValue()).containsEntry("fromStoreId", first.getId().toString())
+                .containsEntry("toStoreId", second.getId().toString());
+
+        // Magasin d'une autre société, ou inconnu : 404 store-not-found, le lien ne bouge pas.
+        assertRefused(() -> service.changeStore(company.getId(), link.getId(), foreign.getId()),
+                HttpStatus.NOT_FOUND, "store-not-found");
+        assertThat(link.getStoreId()).isEqualTo(second.getId());
+        // Lien d'une autre société : 404 company-member-not-found.
+        UserEntity other = user("globex2", true);
+        assertRefused(() -> service.changeStore(other.getId(), link.getId(), second.getId()),
+                HttpStatus.NOT_FOUND, "company-member-not-found");
+    }
+
+    @Test
+    void change_store_to_the_same_store_writes_no_audit() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity link = inviteStorekeeper(st);
+
+        service.changeStore(company.getId(), link.getId(), st.getId());
+
+        verify(audit, Mockito.never()).log(any(), any(), eq("COMPANY_MEMBER_STORE_CHANGED"), any(), anyMap());
+    }
+
+    @Test
+    void change_store_of_a_traveler_link_or_without_store_is_422_and_of_an_ended_link_404() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        UUID travelerLink = invited();
+        assertRefused(() -> service.changeStore(company.getId(), travelerLink, st.getId()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "store-not-allowed-for-traveler");
+
+        CompanyMemberEntity keeper = inviteStorekeeper(st);
+        assertRefused(() -> service.changeStore(company.getId(), keeper.getId(), null),
+                HttpStatus.UNPROCESSABLE_ENTITY, "store-required-for-storekeeper");
+
+        service.remove(company.getId(), keeper.getId());
+        assertRefused(() -> service.changeStore(company.getId(), keeper.getId(), st.getId()),
+                HttpStatus.NOT_FOUND, "company-member-not-found");
+    }
+
+    @Test
+    void confirm_moves_pending_to_accepted_and_notifies_member() {
+        CompanyMemberEntity link = pendingLink();
+
+        service.confirm(company.getId(), link.getId());
+
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.ACCEPTED);
+        assertThat(link.getRespondedAt()).isNotNull();
+        verify(notifications).notifyUser(eq(traveler.getId()), any(), any(), anyMap());
+        verify(audit).log(eq("COMPANY_MEMBER"), eq(link.getId()), eq("COMPANY_MEMBER_CONFIRMED"),
+                eq(company.getId()), anyMap());
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId())).isTrue();
+    }
+
+    @Test
+    void reject_moves_pending_to_refused() {
+        CompanyMemberEntity link = pendingLink();
+
+        service.reject(company.getId(), link.getId());
+
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.REFUSED);
+        verify(audit).log(eq("COMPANY_MEMBER"), eq(link.getId()), eq("COMPANY_MEMBER_REJECTED"),
+                eq(company.getId()), anyMap());
+        verify(notifications).notifyUser(eq(traveler.getId()), any(), any(), anyMap());
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId())).isFalse();
+    }
+
+    @Test
+    void confirm_non_pending_is_409() {
+        UUID invited = invited();
+        assertRefused(() -> service.confirm(company.getId(), invited), HttpStatus.CONFLICT, "company-member-state");
+        assertRefused(() -> service.reject(company.getId(), invited), HttpStatus.CONFLICT, "company-member-state");
+        service.respond(traveler.getId(), invited, true);
+        assertRefused(() -> service.confirm(company.getId(), invited), HttpStatus.CONFLICT, "company-member-state");
+    }
+
+    @Test
+    void confirm_of_other_company_link_or_blocked_pair_is_404() {
+        CompanyMemberEntity link = pendingLink();
+        UserEntity other = user("globex", true);
+        assertRefused(() -> service.confirm(other.getId(), link.getId()), HttpStatus.NOT_FOUND,
+                "company-member-not-found");
+        assertRefused(() -> service.reject(other.getId(), link.getId()), HttpStatus.NOT_FOUND,
+                "company-member-not-found");
+
+        when(blocks.isHidden(traveler.getId(), company.getId())).thenReturn(true);
+        assertRefused(() -> service.confirm(company.getId(), link.getId()), HttpStatus.NOT_FOUND,
+                "company-member-not-found");
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.PENDING_CONFIRMATION);
+    }
+
+    @Test
+    void pending_link_gives_no_right_and_company_can_remove_it() {
+        CompanyMemberEntity link = pendingLink();
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId())).isFalse();
+        assertThat(service.listForCompany(company.getId())).extracting(r -> r.status())
+                .containsExactly("PENDING_CONFIRMATION");
+
+        service.remove(company.getId(), link.getId());
+
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.REMOVED);
+    }
+
+    @Test
+    void store_archived_removes_its_storekeepers_only() {
+        UserEntity other = user("awa", false);
+        when(users.findById(other.getId())).thenReturn(Optional.of(other));
+        when(users.findByUsernameIgnoreCase("awa")).thenReturn(Optional.of(other));
+        StoreEntity archived = storeOf(company, "Paris 18e");
+        StoreEntity kept = storeOf(company, "Paris 11e");
+        CompanyMemberEntity inArchived = inviteStorekeeper(archived);
+        service.respond(traveler.getId(), inArchived.getId(), true);
+        UUID otherLink = service.invite(company.getId(), "awa", CompanyMemberRole.STOREKEEPER, kept.getId()).id();
+        UUID travelerLink = service.invite(company.getId(), "awa").id();
+        service.respond(other.getId(), otherLink, true);
+        service.respond(other.getId(), travelerLink, true);
+        Mockito.clearInvocations(events, notifications, audit);
+
+        service.removeStorekeepersOfArchivedStore(company.getId(), archived.getId());
+
+        assertThat(inArchived.getStatus()).isEqualTo(CompanyMemberStatus.REMOVED);
+        assertThat(store).filteredOn(e -> e.getMemberId().equals(other.getId()))
+                .extracting(CompanyMemberEntity::getStatus).containsOnly(CompanyMemberStatus.ACCEPTED);
+        verify(audit).log(eq("COMPANY_MEMBER"), eq(inArchived.getId()), eq("COMPANY_MEMBER_REMOVED"),
+                eq(company.getId()), anyMap());
+        verify(notifications).notifyUser(eq(traveler.getId()), any(), any(), anyMap());
+        // Pas d'événement « membre retiré » : il détache les porteurs, et un magasinier n'en est pas un.
+        Mockito.verifyNoInteractions(events);
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId(), CompanyMemberRole.STOREKEEPER)).isFalse();
+    }
+
+    @Test
+    void store_archived_also_removes_invited_and_pending_storekeepers() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity invited = inviteStorekeeper(st);
+        CompanyMemberEntity pending = new CompanyMemberEntity(company.getId(), UUID.randomUUID(),
+                OffsetDateTime.now(clock), CompanyMemberRole.STOREKEEPER, st.getId());
+        pending.moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, OffsetDateTime.now(clock));
+        ReflectionTestUtils.setField(pending, "id", UUID.randomUUID());
+        store.add(pending);
+
+        service.removeStorekeepersOfArchivedStore(company.getId(), st.getId());
+
+        assertThat(invited.getStatus()).isEqualTo(CompanyMemberStatus.REMOVED);
+        assertThat(pending.getStatus()).isEqualTo(CompanyMemberStatus.REMOVED);
+    }
+
+    @Test
+    void store_archived_leaves_a_link_of_another_company_alone() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity link = inviteStorekeeper(st);
+
+        service.removeStorekeepersOfArchivedStore(UUID.randomUUID(), st.getId());
+
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.INVITED);
+    }
+
+    @Test
+    void removing_or_leaving_a_storekeeper_does_not_detach_carriers() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity first = inviteStorekeeper(st);
+        service.respond(traveler.getId(), first.getId(), true);
+        service.remove(company.getId(), first.getId());
+        now = now.plus(java.time.Duration.ofDays(8));
+        CompanyMemberEntity second = inviteStorekeeper(st);
+        service.respond(traveler.getId(), second.getId(), true);
+        service.leave(traveler.getId(), second.getId());
+
+        assertThat(first.getStatus()).isEqualTo(CompanyMemberStatus.REMOVED);
+        assertThat(second.getStatus()).isEqualTo(CompanyMemberStatus.LEFT);
+        Mockito.verifyNoInteractions(events);
+    }
+
+    @Test
+    void carrier_must_be_traveler_link_storekeeper_alone_is_not_an_accepted_member() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity keeper = inviteStorekeeper(st);
+        service.respond(traveler.getId(), keeper.getId(), true);
+
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId())).isFalse();
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId(), CompanyMemberRole.TRAVELER)).isFalse();
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId(), CompanyMemberRole.STOREKEEPER)).isTrue();
+    }
+
+    @Test
+    void memberships_of_lists_role_and_store() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        UUID travelerLink = invited();
+        CompanyMemberEntity keeper = inviteStorekeeper(st);
+        service.respond(traveler.getId(), travelerLink, true);
+        service.respond(traveler.getId(), keeper.getId(), true);
+
+        var memberships = service.membershipsOf(traveler.getId());
+
+        assertThat(memberships).hasSize(2);
+        var asKeeper = memberships.stream().filter(m -> m.role().equals("STOREKEEPER")).findFirst().orElseThrow();
+        assertThat(asKeeper.companyId()).isEqualTo(company.getId());
+        assertThat(asKeeper.companyName()).isEqualTo("Acme");
+        assertThat(asKeeper.storeId()).isEqualTo(st.getId());
+        assertThat(asKeeper.storeName()).isEqualTo("Paris 18e");
+        var asTraveler = memberships.stream().filter(m -> m.role().equals("TRAVELER")).findFirst().orElseThrow();
+        assertThat(asTraveler.storeId()).isNull();
+        assertThat(asTraveler.storeName()).isNull();
+    }
+
+    @Test
+    void memberships_of_ignores_invited_pending_archived_store_and_blocked_company() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        pendingLink();
+        CompanyMemberEntity keeper = inviteStorekeeper(st);
+        assertThat(service.membershipsOf(traveler.getId())).isEmpty();
+
+        service.respond(traveler.getId(), keeper.getId(), true);
+        assertThat(service.membershipsOf(traveler.getId())).hasSize(1);
+
+        ReflectionTestUtils.setField(st, "status", StoreStatus.ARCHIVED);
+        assertThat(service.membershipsOf(traveler.getId())).isEmpty();
+
+        ReflectionTestUtils.setField(st, "status", StoreStatus.ACTIVE);
+        when(blocks.isHidden(company.getId(), traveler.getId())).thenReturn(true);
+        assertThat(service.membershipsOf(traveler.getId())).isEmpty();
+    }
+
+    @Test
+    void accepted_storekeeper_store_ids_are_the_active_stores_of_accepted_links() {
+        StoreEntity active = storeOf(company, "Paris 18e");
+        StoreEntity archived = storeOf(company, "Paris 11e");
+        CompanyMemberEntity a = inviteStorekeeper(active);
+        service.respond(traveler.getId(), a.getId(), true);
+        CompanyMemberEntity b = new CompanyMemberEntity(UUID.randomUUID(), traveler.getId(), OffsetDateTime.now(clock),
+                CompanyMemberRole.STOREKEEPER, archived.getId());
+        b.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now(clock));
+        ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+        store.add(b);
+        ReflectionTestUtils.setField(archived, "status", StoreStatus.ARCHIVED);
+
+        assertThat(service.acceptedStorekeeperStoreIds(traveler.getId())).containsExactly(active.getId());
+        assertThat(service.acceptedStorekeeperStoreIds(company.getId())).isEmpty();
+    }
+
+    @Test
+    void invitations_for_shows_role_and_store_name() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        inviteStorekeeper(st);
+
+        var invitations = service.invitationsFor(traveler.getId());
+
+        assertThat(invitations).hasSize(1);
+        assertThat(invitations.get(0).role()).isEqualTo("STOREKEEPER");
+        assertThat(invitations.get(0).storeName()).isEqualTo("Paris 18e");
+    }
+
+    @Test
+    void a_sender_only_member_accepts_a_storekeeper_invitation_without_kyc() {
+        // Spec §2 : accepter par identifiant n'exige pas le KYC (il est vérifié à chaque geste du magasinier).
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity keeper = inviteStorekeeper(st);
+
+        service.respond(traveler.getId(), keeper.getId(), true);
+
+        assertThat(keeper.getStatus()).isEqualTo(CompanyMemberStatus.ACCEPTED);
+        verify(notifications).notifyUser(eq(company.getId()), any(), any(), anyMap());
+    }
+
+    @Test
+    void new_notification_texts_fit_the_caps_with_the_longest_variables_in_both_languages() {
+        String twenty = "x".repeat(20);
+        for (AppLanguage lang : AppLanguage.values()) {
+            Messages m = new Messages(MessageSourceFactory.create(), lang);
+            for (String key : List.of("notification.company-invitation-accepted-storekeeper",
+                    "notification.company-invitation-refused-storekeeper", "notification.company-member-confirmed",
+                    "notification.company-member-rejected", "notification.store-archived")) {
+                assertThat(m.get(key + ".title").length()).as(lang + " " + key + ".title")
+                        .isLessThanOrEqualTo(com.yadony.api.notifications.NotificationCaps.TITLE_MAX);
+                assertThat(m.get(key + ".body", twenty).length()).as(lang + " " + key + ".body")
+                        .isLessThanOrEqualTo(com.yadony.api.notifications.NotificationCaps.BODY_MAX);
+            }
+            assertThat(m.get("notification.company-invitation-storekeeper.body", twenty, twenty).length())
+                    .as(lang + " invitation storekeeper body")
+                    .isLessThanOrEqualTo(com.yadony.api.notifications.NotificationCaps.BODY_MAX);
+        }
     }
 }
