@@ -339,13 +339,15 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     long countBidsDepartedBy(@Param("announcementId") UUID announcementId, @Param("actorId") UUID actorId);
 
     /**
-     * Colis du trajet arrivés ou livrés : statut ARRIVED ou COMPLETED, ou scan ARRIVEE (livraison confirmée). Au-delà
-     * de 0, le magasin d'arrivée du trajet est figé. L'arrivée au magasin (STORE_ARRIVAL) passe le colis en ARRIVED.
+     * Colis du trajet arrivés ou livrés : statut ARRIVED ou COMPLETED, ou scan ARRIVEE (livraison confirmée) ou
+     * STORE_ARRIVAL (reçu au magasin d'arrivée, même si le colis a changé de statut depuis). Au-delà de 0, le magasin
+     * d'arrivée du trajet est figé.
      */
     @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
            + "AND (b.status IN (com.yadony.api.matching.BidStatus.ARRIVED, com.yadony.api.matching.BidStatus.COMPLETED) "
            + "OR EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
-           + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.ARRIVEE))")
+           + "AND t.eventType IN (com.yadony.api.tracking.TrackingEventType.ARRIVEE, "
+           + "com.yadony.api.tracking.TrackingEventType.STORE_ARRIVAL)))")
     long countArrivedOrDeliveredBids(@Param("announcementId") UUID announcementId);
 
     /**

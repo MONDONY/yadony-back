@@ -354,6 +354,24 @@ class TrackingActorPolicyTest {
     }
 
     @Test
+    void arrival_store_rules_apply_only_with_flag_on_and_an_arrival_store() {
+        AnnouncementEntity withStore = tripWithStores();
+        AnnouncementEntity departureOnly = announcement(null);
+        departureOnly.setDepartureStoreId(departureStore.getId());
+
+        assertThat(policy(true).usesArrivalStore(withStore)).isTrue();
+        assertThat(policy(true).arrivalStoreName(withStore)).isEqualTo("Abidjan Cocody");
+        assertThat(policy(true).usesArrivalStore(departureOnly)).isFalse();
+        assertThat(policy(true).arrivalStoreName(departureOnly)).isNull();
+        // drapeau éteint : « Je suis arrivé » retombe sur mark-arrived, libellés d'avant
+        assertThat(policy(false).usesArrivalStore(withStore)).isFalse();
+        assertThat(policy(false).arrivalStoreName(withStore)).isNull();
+        assertThat(TrackingActorPolicy.withoutStores().usesArrivalStore(withStore)).isFalse();
+        // passage 3 du côté de l'arrivée
+        assertThat(TrackingSide.of(TrackingEventType.STORE_ARRIVAL)).isEqualTo(TrackingSide.ARRIVAL);
+    }
+
+    @Test
     void read_access_full_for_creator_masked_for_carrier_and_storekeeper_none_for_stranger() {
         TrackingActorPolicy p = policy(true);
         AnnouncementEntity a = tripWithStores();

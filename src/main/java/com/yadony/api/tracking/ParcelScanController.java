@@ -122,9 +122,10 @@ public class ParcelScanController {
 
         TransportMode mode = announcement.getTransportMode();
         String departureStore = actorPolicy.departureStoreName(announcement);
+        String arrivalStore = actorPolicy.arrivalStoreName(announcement);
         ParcelScanView parcel = new ParcelScanView(
                 bid.getTrackingNumber(),
-                delivered ? "Livré" : ParcelSteps.currentStep(rawEvents, mode, departureStore),
+                delivered ? "Livré" : ParcelSteps.currentStep(rawEvents, mode, departureStore, arrivalStore),
                 delivered,
                 announcement.getDepartureCity(),
                 announcement.getArrivalCity(),
@@ -137,7 +138,7 @@ public class ParcelScanController {
                 PublicNameFormatter.shortName(bid.getRecipientName()),
                 publicUserName(announcement.getTravelerId()),
                 rawEvents.stream().map(e -> new RecipientController.RecipientEventDto(
-                        ParcelSteps.label(e.getEventType(), mode, departureStore),
+                        ParcelSteps.label(e.getEventType(), mode, departureStore, arrivalStore),
                         e.getScannedAt().format(EVENT_FMT),
                         // Jamais le lieu : il commence par la rue, souvent celle de l'expéditeur.
                         null,

@@ -29,6 +29,8 @@ import com.yadony.api.tracking.events.LateHandoverScanEvent;
 import com.yadony.api.tracking.events.ParcelDepartedEvent;
 import com.yadony.api.tracking.events.ParcelDepositedEvent;
 import com.yadony.api.tracking.events.ParcelInTransitEvent;
+import com.yadony.api.tracking.events.StoreArrivalRecordedEvent;
+import com.yadony.api.matching.events.TripArrivedEvent;
 import com.yadony.api.matching.PayoutTrigger;
 import com.yadony.api.matching.reception.BidRecipientLinkRepository;
 import com.yadony.api.matching.reception.ReceptionLinkStatus;
@@ -66,6 +68,12 @@ public class TrackingService {
 
     /** Livraison confirmée avant le départ du trajet (FLUTTER-CB). */
     static final String TRIP_NOT_DEPARTED = "trip-not-departed";
+
+    /** Arrivée au magasin (STORE_ARRIVAL) sur un trajet sans magasin d'arrivée, ou drapeau éteint. */
+    static final String NO_ARRIVAL_STORE = "no-arrival-store";
+
+    /** Arrivée au magasin d'un colis jamais remis (encore ACCEPTED). */
+    static final String BID_NOT_DEPARTED = "bid-not-departed";
 
     private final BidRepository bidRepository;
     private final PaymentRepository paymentRepository;
@@ -288,6 +296,8 @@ public class TrackingService {
                     trackingEventRepository.findByBidIdOrderByScannedAtAsc(bid.getId());
             boolean hasArrivee = events.stream()
                     .anyMatch(e -> e.getEventType() == TrackingEventType.ARRIVEE);
+            boolean hasStoreArrival = events.stream()
+                    .anyMatch(e -> e.getEventType() == TrackingEventType.STORE_ARRIVAL);
             boolean hasTransit = events.stream()
                     .anyMatch(e -> e.getEventType() == TrackingEventType.TRANSIT);
             boolean hasDepart = events.stream()
@@ -299,6 +309,11 @@ public class TrackingService {
             if (hasArrivee) {
                 currentStep = "DELIVERED";
                 stepLabel = m.get("tracking.step.delivery-confirmed");
+            } else if (hasStoreArrival) {
+                // Passage 3 : étape historique IN_TRANSIT pour les apps installées (point tranché 7), libellé du
+                // magasin d'arrivée.
+                currentStep = "IN_TRANSIT";
+                stepLabel = storeArrivalLabel(m, actorPolicy.arrivalStoreName(announcement));
             } else if (hasTransit) {
                 currentStep = "IN_TRANSIT";
                 stepLabel = m.get(departureStore != null ? "tracking.step.in-transit-store" : "tracking.step.in-transit");
@@ -440,9 +455,34 @@ public class TrackingService {
             }
         }
 
+        // Passage 3 (spec §6, point tranché 3) : une arrivée au magasin par colis (index unique V412). Un second scan
+        // renvoie l'étape existante, avec son auteur et son heure (écran 28 « Colis déjà reçu »), sans rien créer.
+        boolean storeArrival = request.eventType() == TrackingEventType.STORE_ARRIVAL;
+        if (storeArrival) {
+            Optional<TrackingEventEntity> recorded = trackingEventRepository
+                    .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bid.getId(), TrackingEventType.STORE_ARRIVAL);
+            if (recorded.isPresent()) {
+                log.info("Arrivée au magasin déjà enregistrée pour le colis {}, rejeu idempotent", bid.getId());
+                return new ScanOutcome(toEventResponse(recorded.get(), null, labels,
+                        storeArrivalActorName(recorded.get(), actor)), false);
+            }
+            if (!actorPolicy.usesArrivalStore(announcement)) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, NO_ARRIVAL_STORE,
+                        "problem.no-arrival-store");
+            }
+            if (bid.getStatus() == BidStatus.ACCEPTED) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, BID_NOT_DEPARTED,
+                        "problem.bid-not-departed");
+            }
+        }
+
+        // Un colis déjà marqué arrivé par « mark-arrived » peut encore être reçu au magasin d'arrivée : l'étape est
+        // enregistrée, sans toucher au statut ni relancer le push d'arrivée.
+        boolean arrivedWithoutStoreScan = storeArrival && bid.getStatus() == BidStatus.ARRIVED;
         if (bid.getStatus() != BidStatus.ACCEPTED
                 && bid.getStatus() != BidStatus.HANDED_OVER
-                && bid.getStatus() != BidStatus.IN_TRANSIT) {
+                && bid.getStatus() != BidStatus.IN_TRANSIT
+                && !arrivedWithoutStoreScan) {
             reportLateHandoverIfAny(bid, request, traveler);
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-accepted", "problem.bid-not-accepted.ce-colis-n-est-pas-dans-un-etat");
         }
@@ -556,7 +596,77 @@ public class TrackingService {
             eventPublisher.publishEvent(new ParcelInTransitEvent(bid.getId(), bid.getAnnouncementId()));
         }
 
+        if (storeArrival) {
+            recordStoreArrivalEffects(bid, announcement, event, arrivedWithoutStoreScan);
+            return new ScanOutcome(toEventResponse(event, null, labels, storeArrivalActorName(event, actor)), true);
+        }
+
         return new ScanOutcome(toEventResponse(event, null, labels), true);
+    }
+
+    /**
+     * Effets d'une arrivée au magasin (point tranché 3), colis par colis : le colis passe ARRIVED avec son
+     * {@code arrivedAt} (départ du délai d'absence du destinataire) et son expéditeur reçoit le push d'arrivée
+     * existant ({@link TripArrivedEvent} avec ce seul colis). Le trajet, lui, est traité une fois par {@code matching/}
+     * ({@link StoreArrivalRecordedEvent} : instructions du magasin si vides, fermeture aux nouveaux colis). Un colis
+     * déjà ARRIVED (« mark-arrived ») ne reçoit ni nouveau statut ni second push.
+     */
+    private void recordStoreArrivalEffects(BidEntity bid, AnnouncementEntity announcement, TrackingEventEntity event,
+                                           boolean alreadyArrived) {
+        if (!alreadyArrived) {
+            bid.setStatus(BidStatus.ARRIVED);
+            bid.setArrivedAt(event.getScannedAt());
+            bidRepository.save(bid);
+            boolean recipientIsSender = com.yadony.api.matching.RecipientIsSender.resolve(
+                    bid, userRepository.findById(bid.getSenderId()).orElse(null), firebaseContact);
+            eventPublisher.publishEvent(new TripArrivedEvent(announcement.getId(), List.of(
+                    new TripArrivedEvent.BidTarget(bid.getId(), bid.getSenderId(), bid.getRecipientName(),
+                            recipientIsSender))));
+        }
+        eventPublisher.publishEvent(new StoreArrivalRecordedEvent(announcement.getId(), bid.getId(),
+                event.getStoreId(), event.getActorId()));
+    }
+
+    /**
+     * Auteur d'une arrivée au magasin en prénom + initiale, pour l'écran « Colis déjà reçu » ; jamais pour le
+     * porteur (aucun nom de personne, spec §8), ni pour une étape sans auteur connu.
+     */
+    private String storeArrivalActorName(TrackingEventEntity event, TrackingActorPolicy.ScanActor reader) {
+        if (reader.kind() == TrackingActorPolicy.ActorKind.CARRIER || event.getActorId() == null) {
+            return null;
+        }
+        return userRepository.findById(event.getActorId())
+                .map(u -> com.yadony.api.common.PublicNameFormatter.shortName(
+                        ((u.getFirstName() != null ? u.getFirstName() : "") + " "
+                                + (u.getLastName() != null ? u.getLastName() : "")).trim()))
+                .orElse(null);
+    }
+
+    /** Issue de l'arrivée d'un colis au magasin dans « Je suis arrivé » ({@link #receiveAtArrivalStore}). */
+    public enum ArrivalOutcome { ARRIVED, ALREADY_DONE, SKIPPED }
+
+    /**
+     * « Je suis arrivé » avec magasin d'arrivée, un colis du trajet : le {@code STORE_ARRIVAL} de {@link #recordScan},
+     * mêmes contrôles et mêmes effets. L'appelant ({@link ArrivalBatchService}) a verrouillé les colis du trajet et
+     * vérifié le droit de l'auteur du côté de l'arrivée. Un colis déjà arrivé ne reçoit rien ({@code ALREADY_DONE}) ;
+     * un colis pas encore parti ou déjà livré est laissé ({@code SKIPPED}). Réservé au paquet.
+     */
+    @Transactional
+    ArrivalOutcome receiveAtArrivalStore(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
+                                         TrackingActorPolicy.ScanActor actor, LocalDateTime offlineTimestamp) {
+        if (!announcement.getId().equals(bid.getAnnouncementId())) {
+            return ArrivalOutcome.SKIPPED;
+        }
+        if (bid.getStatus() == BidStatus.ARRIVED) {
+            return ArrivalOutcome.ALREADY_DONE;
+        }
+        if (bid.getStatus() != BidStatus.HANDED_OVER && bid.getStatus() != BidStatus.IN_TRANSIT) {
+            return ArrivalOutcome.SKIPPED;
+        }
+        QrScanRequest arrival = new QrScanRequest(bid.getId(), TrackingEventType.STORE_ARRIVAL, null, null, null,
+                null, offlineTimestamp, null, null, null);
+        return applyScan(bid, announcement, actorUser, actor, arrival).created()
+                ? ArrivalOutcome.ARRIVED : ArrivalOutcome.ALREADY_DONE;
     }
 
     /**
@@ -627,17 +737,26 @@ public class TrackingService {
      * Mêmes gardes que le scan : seul le voyageur de l'annonce y accède.
      */
     public TrackingEventResponse findRecordedDepart(UUID bidId, String firebaseUid) {
+        return findRecordedStep(bidId, TrackingEventType.DEPART, firebaseUid);
+    }
+
+    /**
+     * Comme {@link #findRecordedDepart}, pour l'étape unique par colis {@code type} (DEPART ou STORE_ARRIVAL), avec
+     * le contrôle du droit du côté de cette étape.
+     */
+    public TrackingEventResponse findRecordedStep(UUID bidId, TrackingEventType type, String firebaseUid) {
         BidEntity bid = bidRepository.findById(bidId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found.transaction-introuvable"));
         AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId())
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
         UserEntity traveler = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found", "problem.user-not-found"));
-        assertCanScan(announcement, traveler, TrackingSide.DEPARTURE,
+        TrackingActorPolicy.ScanActor actor = assertCanScan(announcement, traveler, TrackingSide.of(type),
                 "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
         return trackingEventRepository
-                .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART)
-                .map(e -> toEventResponse(e, null, stepContext(announcement)))
+                .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, type)
+                .map(e -> toEventResponse(e, null, stepContext(announcement),
+                        type == TrackingEventType.STORE_ARRIVAL ? storeArrivalActorName(e, actor) : null))
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.CONFLICT, "scan-already-recorded", "problem.scan-already-recorded"));
     }
 
@@ -712,7 +831,8 @@ public class TrackingService {
                     return new TripScanHistoryEntryDto(
                             bid != null ? bid.getTrackingNumber() : null,
                             recipientName,
-                            event.getEventType().name(),
+                            // Anciens clients : TRANSIT pour une arrivée au magasin (point tranché 7).
+                            event.getEventType().legacyName(),
                             event.getScannedAt(),
                             scanMethodName(event));
                 })
@@ -723,7 +843,8 @@ public class TrackingService {
      * Ce qu'il faut pour nommer les étapes d'un colis : mode du trajet, nom du magasin de départ ({@code null} sans
      * magasin ou drapeau éteint) et langue de la requête.
      */
-    private record StepContext(TransportMode mode, String departureStoreName, Messages messages) {
+    private record StepContext(TransportMode mode, String departureStoreName, String arrivalStoreName,
+                               Messages messages) {
 
         String label(TrackingEventType type) {
             return switch (type) {
@@ -733,13 +854,20 @@ public class TrackingService {
                 case TRANSIT -> messages.get(departureStoreName != null
                         ? "tracking.event.transit-store" : "tracking.event.transit");
                 case ARRIVEE -> messages.get("tracking.event.arrivee");
+                case STORE_ARRIVAL -> storeArrivalLabel(messages, arrivalStoreName);
             };
         }
     }
 
     private StepContext stepContext(AnnouncementEntity announcement) {
         return new StepContext(announcement.getTransportMode(), actorPolicy.departureStoreName(announcement),
-                messagesResolver.forRequest());
+                actorPolicy.arrivalStoreName(announcement), messagesResolver.forRequest());
+    }
+
+    /** « Arrivé au magasin de … », ou « Arrivé au magasin » quand le nom est inconnu (drapeau éteint, magasin absent). */
+    private static String storeArrivalLabel(Messages messages, String arrivalStoreName) {
+        return arrivalStoreName != null ? messages.get("tracking.event.store-arrival", arrivalStoreName)
+                : messages.get("tracking.event.store-arrival-neutral");
     }
 
     /**
@@ -747,13 +875,18 @@ public class TrackingService {
      * {@code stepLabel} son libellé dans la langue de la requête (spec §6, point tranché 7).
      */
     private TrackingEventResponse toEventResponse(TrackingEventEntity e, String resolvedPhotoUrl, StepContext labels) {
+        return toEventResponse(e, resolvedPhotoUrl, labels, null);
+    }
+
+    private TrackingEventResponse toEventResponse(TrackingEventEntity e, String resolvedPhotoUrl, StepContext labels,
+                                                  String actorName) {
         return new TrackingEventResponse(
-                e.getId(), e.getBidId(), e.getEventType().name(),
+                e.getId(), e.getBidId(), e.getEventType().legacyName(),
                 e.getScannedAt(), e.getGpsLat(), e.getGpsLon(), e.getGpsLabel(),
                 resolvedPhotoUrl != null ? resolvedPhotoUrl : e.getPhotoUrl(),
                 e.getOfflineTimestamp(), e.getCreatedAt(), scanMethodName(e),
                 e.getPhotoPurgedAt() != null,
-                e.getEventType().name(), labels.label(e.getEventType()));
+                e.getEventType().name(), labels.label(e.getEventType()), actorName);
     }
 
     private static String scanMethodName(TrackingEventEntity e) {

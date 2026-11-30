@@ -16,7 +16,7 @@ public enum TrackingSide {
         }
         return switch (type) {
             case DEPART, TRANSIT -> DEPARTURE;
-            case ARRIVEE -> ARRIVAL;
+            case ARRIVEE, STORE_ARRIVAL -> ARRIVAL;
         };
     }
 

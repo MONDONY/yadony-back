@@ -2440,8 +2440,9 @@ public class AnnouncementService {
 
     /**
      * Charge le trajet verrouillé pour mise à jour et vérifie que l'appelant en
-     * est le voyageur propriétaire. Commun à {@link #markArrived} et
-     * {@link #updateArrivalInstructions}.
+     * est le voyageur propriétaire (créateur seul). Utilisé par
+     * {@link #updateArrivalInstructions} ; {@link #markArrived} accepte aussi le
+     * porteur ({@link #loadCreatorOrCarrierForUpdate}).
      */
     private OwnedAnnouncement loadOwnedAnnouncementForUpdate(UUID id, String firebaseUid) {
         UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
@@ -2458,6 +2459,32 @@ public class AnnouncementService {
     }
 
     /**
+     * Comme {@link #loadOwnedAnnouncementForUpdate}, en acceptant aussi le porteur du trajet de société (spec §6,
+     * passage 3 : « Je suis arrivé » sans magasin d'arrivée appelle {@code mark-arrived}). Le porteur doit avoir
+     * vérifié son identité, comme pour scanner (403 {@code carrier-kyc-required}). Un magasinier n'y a pas droit : il
+     * reçoit chaque colis par son scan. Réservé à {@link #markArrived} ; les instructions restent au créateur.
+     */
+    private OwnedAnnouncement loadCreatorOrCarrierForUpdate(UUID id, String firebaseUid) {
+        UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
+
+        AnnouncementEntity announcement = announcementRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
+
+        if (announcement.getTravelerId().equals(user.getId())) {
+            return new OwnedAnnouncement(user, announcement);
+        }
+        if (announcement.getCarrierId() != null && announcement.getCarrierId().equals(user.getId())) {
+            if (user.getKycStatus() != KycStatus.VERIFIED) {
+                throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "carrier-kyc-required",
+                        "problem.carrier-kyc-required.arrival");
+            }
+            return new OwnedAnnouncement(user, announcement);
+        }
+        throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.modifier-ce-trajet");
+    }
+
+    /**
      * Marque les colis récupérés sur ce trajet comme arrivés à destination
      * (HANDED_OVER ou IN_TRANSIT → ARRIVED), en une action groupée par le
      * voyageur. Le scan Transit est facultatif : seuls le départ (récupération du
@@ -2465,11 +2492,26 @@ public class AnnouncementService {
      * récupérés (ACCEPTED) restent tels quels ; relancer l'action plus tard marque
      * ceux récupérés entre-temps.
      *
+     * <p>Créateur ou porteur du trajet (spec §6). Sur un trajet avec magasin d'arrivée (drapeau allumé), des
+     * instructions vides prennent celles du magasin (nom, adresse, horaires du jour).
+     *
      * <p>Refuse si aucun colis n'est pris en charge, ou si aucun n'a été récupéré.
      */
     @Transactional
     public AnnouncementDetailResponse markArrived(UUID id, String firebaseUid, String arrivalInstructions) {
-        OwnedAnnouncement owned = loadOwnedAnnouncementForUpdate(id, firebaseUid);
+        markArrivedAndCount(id, firebaseUid, arrivalInstructions);
+        return getAnnouncementDetail(id, firebaseUid);
+    }
+
+    /**
+     * {@link #markArrived} sans la fiche du trajet : « Je suis arrivé » d'un trajet sans magasin d'arrivée
+     * ({@code tracking/}, par {@code TripArrivalAdapter}).
+     *
+     * @return nombre de colis passés ARRIVED
+     */
+    @Transactional
+    public int markArrivedAndCount(UUID id, String firebaseUid, String arrivalInstructions) {
+        OwnedAnnouncement owned = loadCreatorOrCarrierForUpdate(id, firebaseUid);
         UserEntity user = owned.user();
         AnnouncementEntity announcement = owned.announcement();
 
@@ -2486,7 +2528,9 @@ public class AnnouncementService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "trip/no-parcel-departed", "problem.trip-no-parcel-departed");
         }
 
-        announcement.setArrivalInstructions(arrivalInstructions);
+        String storeInstructions = normalizeInstructions(arrivalInstructions) == null
+                ? arrivalStoreInstructions(announcement) : null;
+        announcement.setArrivalInstructions(storeInstructions != null ? storeInstructions : arrivalInstructions);
         // Heure de l'arrivée déclarée : point de départ du délai d'attente avant de pouvoir
         // signaler un destinataire absent (CancellationService#reportDeliveryNoShow).
         java.time.LocalDateTime arrivedAt = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
@@ -2518,7 +2562,44 @@ public class AnnouncementService {
             applyInProgressTransition(saved, "TRIP_ARRIVED");
         }
 
-        return getAnnouncementDetail(saved.getId(), firebaseUid);
+        return enRoute.size();
+    }
+
+    /**
+     * Premier colis reçu au magasin d'arrivée (point tranché 3, {@code StoreArrivalTripListener}) : ce que
+     * {@link #markArrived} fait au trajet, une fois. Instructions de retrait du magasin si elles sont vides, et trajet
+     * ACTIVE ou FULL passé IN_PROGRESS (déclencheur {@code STORE_ARRIVAL}). Idempotent : les arrivées suivantes ne
+     * trouvent ni instructions vides ni trajet encore ouvert. Le statut et l'{@code arrivedAt} de chaque colis, et
+     * son push d'arrivée, sont posés par le scan lui-même.
+     */
+    @Transactional
+    public void closeOnArrival(UUID announcementId) {
+        announcementRepository.findByIdForUpdate(announcementId).ifPresent(announcement -> {
+            if (normalizeInstructions(announcement.getArrivalInstructions()) == null) {
+                String fromStore = arrivalStoreInstructions(announcement);
+                if (fromStore != null) {
+                    announcement.setArrivalInstructions(fromStore);
+                    announcementRepository.save(announcement);
+                }
+            }
+            if (announcement.getStatus() == AnnouncementStatus.ACTIVE
+                    || announcement.getStatus() == AnnouncementStatus.FULL) {
+                applyInProgressTransition(announcement, "STORE_ARRIVAL");
+            }
+        });
+    }
+
+    /**
+     * Instructions de retrait tirées du magasin d'arrivée (« {nom}, {adresse}. {horaires du jour} ») ; {@code null}
+     * sans magasin d'arrivée, drapeau éteint ou magasin introuvable. Horaires lus par la vue du magasin
+     * ({@code StoreService#view}, fuseau du magasin), jamais en UTC.
+     */
+    private String arrivalStoreInstructions(AnnouncementEntity announcement) {
+        if (announcement.getArrivalStoreId() == null) {
+            return null;
+        }
+        com.yadony.api.company.dto.StoreView view = tripStorePort.view(announcement.getArrivalStoreId(), false);
+        return view != null ? StoreArrivalInstructions.of(view, Instant.now()) : null;
     }
 
     /**

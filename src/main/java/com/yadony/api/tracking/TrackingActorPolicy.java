@@ -167,6 +167,22 @@ public class TrackingActorPolicy {
         return stores.findById(announcement.getDepartureStoreId()).map(StoreEntity::getName).orElse(null);
     }
 
+    /** {@link CompanyProperties#usesArrivalStore} ; faux sans réglages (services construits à la main). */
+    public boolean usesArrivalStore(AnnouncementEntity announcement) {
+        return properties != null && properties.usesArrivalStore(announcement);
+    }
+
+    /**
+     * Nom du magasin d'arrivée, pour le libellé « Arrivé au magasin de … » ; {@code null} sans magasin d'arrivée,
+     * drapeau éteint ou magasin introuvable. Un magasin archivé garde son nom.
+     */
+    public String arrivalStoreName(AnnouncementEntity announcement) {
+        if (stores == null || !usesArrivalStore(announcement)) {
+            return null;
+        }
+        return stores.findById(announcement.getArrivalStoreId()).map(StoreEntity::getName).orElse(null);
+    }
+
     /** 403 {@code wrong-store} : le nom du magasin attendu (écran 29), jamais son identifiant interne ni son téléphone. */
     private YadonyBusinessException wrongStore(UUID expectedStoreId) {
         String name = stores.findById(expectedStoreId).map(StoreEntity::getName).orElse(null);

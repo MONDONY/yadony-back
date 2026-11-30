@@ -48,6 +48,16 @@ public record CompanyProperties(@DefaultValue("48") int carrierDeadlineHours,
         return storesEnabled() && trip != null && trip.getDepartureStoreId() != null;
     }
 
+    /**
+     * Règles du magasin d'arrivée (spec §6, passage 3) : {@code STORE_ARRIVAL} permis, « Je suis arrivé » crée une
+     * arrivée au magasin par colis, libellé « Arrivé au magasin de … ». Seulement drapeau allumé ET magasin d'arrivée
+     * sur le trajet ; sinon {@code STORE_ARRIVAL} est refusé (422 {@code no-arrival-store}) et « Je suis arrivé »
+     * retombe sur {@code mark-arrived}.
+     */
+    public boolean usesArrivalStore(com.yadony.api.matching.AnnouncementEntity trip) {
+        return storesEnabled() && trip != null && trip.getArrivalStoreId() != null;
+    }
+
     public int maxActiveStores() {
         return stores != null ? stores.maxActive() : 20;
     }

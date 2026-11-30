@@ -114,9 +114,10 @@ public class RecipientController {
 
         TransportMode mode = announcementOpt.map(AnnouncementEntity::getTransportMode).orElse(null);
         String departureStore = announcementOpt.map(actorPolicy::departureStoreName).orElse(null);
+        String arrivalStore = announcementOpt.map(actorPolicy::arrivalStoreName).orElse(null);
         List<Map<String, Object>> events = rawEvents.stream()
                 .map(e -> Map.<String, Object>of(
-                        "label", ParcelSteps.label(e.getEventType(), mode, departureStore),
+                        "label", ParcelSteps.label(e.getEventType(), mode, departureStore, arrivalStore),
                         "scannedAt", e.getScannedAt().format(FMT),
                         "offline", e.getOfflineTimestamp() != null,
                         "gpsLabel", e.getGpsLabel() != null ? e.getGpsLabel() : "",
@@ -124,7 +125,7 @@ public class RecipientController {
                 ))
                 .toList();
 
-        String currentStep = ParcelSteps.currentStep(rawEvents, mode, departureStore);
+        String currentStep = ParcelSteps.currentStep(rawEvents, mode, departureStore, arrivalStore);
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("currentStep", currentStep);
         body.put("events", events);
@@ -178,9 +179,10 @@ public class RecipientController {
 
         TransportMode mode = announcementOpt.map(AnnouncementEntity::getTransportMode).orElse(null);
         String departureStore = announcementOpt.map(actorPolicy::departureStoreName).orElse(null);
+        String arrivalStore = announcementOpt.map(actorPolicy::arrivalStoreName).orElse(null);
         List<RecipientEventDto> events = rawEvents.stream()
                 .map(e -> new RecipientEventDto(
-                        ParcelSteps.label(e.getEventType(), mode, departureStore),
+                        ParcelSteps.label(e.getEventType(), mode, departureStore, arrivalStore),
                         e.getScannedAt().format(FMT),
                         e.getGpsLabel(),
                         resolvePhoto(e.getPhotoUrl()),
@@ -188,7 +190,7 @@ public class RecipientController {
                 ))
                 .toList();
 
-        String currentStepLabel = ParcelSteps.currentStep(rawEvents, mode, departureStore);
+        String currentStepLabel = ParcelSteps.currentStep(rawEvents, mode, departureStore, arrivalStore);
 
         model.addAttribute("trackingNumber", bid.getTrackingNumber());
         model.addAttribute("corridor", corridor);

@@ -1,0 +1,122 @@
+package com.yadony.api.tracking;
+
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.AuditService;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.BidEntity;
+import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.BidStatus;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * « Je suis arrivé » : avec magasin d'arrivée, même ordre que le lot du passage 2 (verrou des colis, trajet relu,
+ * droit du côté de l'arrivée, heure hors ligne, puis les colis) ; sans magasin, l'arrivée de {@code mark-arrived}, sans
+ * verrou des colis pris ici (markArrived verrouille le trajet avant ses colis).
+ */
+class ArrivalBatchServiceTest {
+
+    private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
+    private final BidRepository bids = mock(BidRepository.class);
+    private final UserRepository users = mock(UserRepository.class);
+    private final TrackingActorPolicy policy = mock(TrackingActorPolicy.class);
+    private final TrackingService tracking = mock(TrackingService.class);
+    private final AuditService audit = mock(AuditService.class);
+    private final TripArrivalPort port = mock(TripArrivalPort.class);
+    private final ArrivalBatchService service =
+            new ArrivalBatchService(announcements, bids, users, policy, tracking, audit, port);
+
+    private AnnouncementEntity trip;
+    private UserEntity caller;
+    private BidEntity inTransit;
+
+    @BeforeEach
+    void setUp() {
+        trip = new AnnouncementEntity();
+        ReflectionTestUtils.setField(trip, "id", UUID.randomUUID());
+        caller = new UserEntity();
+        ReflectionTestUtils.setField(caller, "id", UUID.randomUUID());
+        inTransit = new BidEntity();
+        ReflectionTestUtils.setField(inTransit, "id", UUID.randomUUID());
+        inTransit.setAnnouncementId(trip.getId());
+        inTransit.setStatus(BidStatus.IN_TRANSIT);
+        when(users.findByFirebaseUid("uid")).thenReturn(Optional.of(caller));
+        when(announcements.findById(trip.getId())).thenReturn(Optional.of(trip));
+        when(bids.findByAnnouncementId(trip.getId())).thenReturn(List.of(inTransit));
+    }
+
+    @Test
+    void with_arrival_store_rights_are_checked_after_the_lock_then_one_store_arrival_per_parcel() {
+        when(policy.usesArrivalStore(trip)).thenReturn(true);
+        TrackingActorPolicy.ScanActor actor =
+                new TrackingActorPolicy.ScanActor(caller.getId(), null, TrackingActorPolicy.ActorKind.CARRIER);
+        when(policy.assertCanScan(eq(trip), eq(caller), eq(TrackingSide.ARRIVAL), anyString(), anyString()))
+                .thenReturn(actor);
+        when(tracking.receiveAtArrivalStore(inTransit, trip, caller, actor, null))
+                .thenReturn(TrackingService.ArrivalOutcome.ARRIVED);
+
+        var response = service.arrive(trip.getId(), null, null, "uid");
+
+        assertThat(response.arrived()).isEqualTo(1);
+        assertThat(response.viaStore()).isTrue();
+        InOrder order = inOrder(bids, policy, tracking);
+        order.verify(bids).lockByAnnouncementIdAndStatusIn(trip.getId(),
+                EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT));
+        order.verify(policy).assertCanScan(eq(trip), eq(caller), eq(TrackingSide.ARRIVAL), anyString(), anyString());
+        order.verify(bids).findByAnnouncementId(trip.getId());
+        order.verify(tracking).receiveAtArrivalStore(inTransit, trip, caller, actor, null);
+        verify(port, never()).markTripArrived(any(), any(), any());
+        verify(audit).log(eq("ANNOUNCEMENT"), eq(trip.getId()), eq("STORE_ARRIVAL_BATCH"), eq(caller.getId()),
+                anyMap());
+    }
+
+    @Test
+    void storekeeper_is_refused_before_any_write() {
+        when(policy.usesArrivalStore(trip)).thenReturn(true);
+        when(policy.assertCanScan(any(), any(), any(), anyString(), anyString())).thenReturn(
+                new TrackingActorPolicy.ScanActor(caller.getId(), UUID.randomUUID(),
+                        TrackingActorPolicy.ActorKind.STOREKEEPER));
+
+        assertThatThrownBy(() -> service.arrive(trip.getId(), null, null, "uid"))
+                .isInstanceOf(YadonyBusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", "forbidden");
+
+        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any());
+        verify(audit, never()).log(anyString(), any(), anyString(), any(), anyMap());
+    }
+
+    @Test
+    void without_arrival_store_delegates_to_mark_arrived_without_locking_the_parcels() {
+        when(policy.usesArrivalStore(trip)).thenReturn(false);
+        when(port.markTripArrived(trip.getId(), "uid", "Marché de Cocody")).thenReturn(2);
+
+        var response = service.arrive(trip.getId(), null, "Marché de Cocody", "uid");
+
+        assertThat(response.arrived()).isEqualTo(2);
+        assertThat(response.viaStore()).isFalse();
+        verify(bids, never()).lockByAnnouncementIdAndStatusIn(any(), any());
+        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any());
+    }
+}
