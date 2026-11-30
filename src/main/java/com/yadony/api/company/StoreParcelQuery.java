@@ -247,17 +247,12 @@ public class StoreParcelQuery {
         return categories == null || categories.isBlank() ? null : categories.trim();
     }
 
-    /** Prénom et initiale ({@link PublicNameFormatter#shortName}), jamais le nom complet. */
+    /** Prénom et initiale ({@link UserEntity#publicDisplayName()}), jamais le nom complet. */
     private static String senderShortName(UserEntity sender) {
         if (sender == null) {
             return PublicNameFormatter.UNKNOWN;
         }
-        String first = sender.getFirstName();
-        if (first == null || first.isBlank()) {
-            return PublicNameFormatter.shortName(sender.getUsername());
-        }
-        String last = sender.getLastName();
-        return PublicNameFormatter.shortName(last == null ? first : first + " " + last);
+        return sender.publicDisplayName();
     }
 
     /**

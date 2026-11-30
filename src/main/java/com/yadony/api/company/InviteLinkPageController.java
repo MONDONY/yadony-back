@@ -3,11 +3,13 @@ package com.yadony.api.company;
 import com.yadony.api.company.dto.InviteLinkPreview;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.MessageSource;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -24,14 +26,16 @@ public class InviteLinkPageController {
 
     private final InviteLinkService service;
     private final CompanyProperties properties;
+    private final MessageSource messages;
     private final String storeIos;
     private final String storeAndroid;
 
-    public InviteLinkPageController(InviteLinkService service, CompanyProperties properties,
+    public InviteLinkPageController(InviteLinkService service, CompanyProperties properties, MessageSource messages,
                                     @Value("${app.store.ios:}") String storeIos,
                                     @Value("${app.store.android:}") String storeAndroid) {
         this.service = service;
         this.properties = properties;
+        this.messages = messages;
         this.storeIos = storeIos;
         this.storeAndroid = storeAndroid;
     }
@@ -45,7 +49,9 @@ public class InviteLinkPageController {
         model.addAttribute("valid", preview.isPresent());
         preview.ifPresent(p -> {
             model.addAttribute("companyName", p.companyName());
-            model.addAttribute("roleLabel", p.role() == CompanyMemberRole.STOREKEEPER ? "Magasinier" : "Voyageur");
+            model.addAttribute("roleLabel", messages.getMessage(
+                    p.role() == CompanyMemberRole.STOREKEEPER ? "invite.page.role.storekeeper" : "invite.page.role.traveler",
+                    null, Locale.FRENCH));
             model.addAttribute("storeName", p.storeName());
         });
         if (preview.isEmpty()) {
