@@ -133,6 +133,20 @@ class StoreHoursTest {
     }
 
     @Test
+    void next_change_follows_touching_ranges_within_the_day() {
+        StoreHours h = hours("{\"monday\":[{\"open\":\"09:00\",\"close\":\"12:00\"},{\"open\":\"12:00\",\"close\":\"14:00\"},"
+                + "{\"open\":\"14:00\",\"close\":\"18:00\"}]}");
+        assertThat(h.nextChange(at(PARIS, 0, 10, 0)))
+                .contains(new StoreHours.Change(false, DayOfWeek.MONDAY, LocalTime.of(18, 0)));
+        assertThat(h.nextChange(at(PARIS, 0, 12, 0)))
+                .contains(new StoreHours.Change(false, DayOfWeek.MONDAY, LocalTime.of(18, 0)));
+        // une vraie pause (12:00 puis 12:30) reste un changement
+        StoreHours gap = hours("{\"monday\":[{\"open\":\"09:00\",\"close\":\"12:00\"},{\"open\":\"12:30\",\"close\":\"14:00\"}]}");
+        assertThat(gap.nextChange(at(PARIS, 0, 10, 0)))
+                .contains(new StoreHours.Change(false, DayOfWeek.MONDAY, LocalTime.of(12, 0)));
+    }
+
+    @Test
     void next_change_is_empty_when_never_open_or_always_open() {
         assertThat(hours("{}").nextChange(at(PARIS, 0, 10, 0))).isEmpty();
         StringBuilder allDay = new StringBuilder("{");

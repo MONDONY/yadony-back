@@ -112,22 +112,34 @@ public final class StoreHours {
         return out;
     }
 
+    /**
+     * Fermeture réelle à partir de la plage en cours : on enchaîne toute plage qui commence exactement à la fin de la
+     * précédente (dans la journée, ou à minuit avec une plage du lendemain qui commence à 00:00).
+     */
     private Optional<Change> closingFrom(DayOfWeek startDay, Range current) {
         DayOfWeek day = startDay;
         int end = current.close();
-        int guard = 0;
-        while (end == END_OF_DAY) {
-            if (++guard > 7) {
+        int steps = 0;
+        while (true) {
+            if (++steps > 7 * MAX_RANGES_PER_DAY + 7) {
                 return Optional.empty(); // ouvert en permanence
             }
-            day = day.plus(1);
-            Range continuation = days.get(day).stream().filter(r -> r.open() == 0).findFirst().orElse(null);
-            if (continuation == null) {
-                return Optional.of(new Change(false, day, LocalTime.MIDNIGHT));
+            int from = end;
+            DayOfWeek nextDay = day;
+            if (end == END_OF_DAY) {
+                nextDay = day.plus(1);
+                from = 0;
             }
+            final int wanted = from;
+            Range continuation = days.get(nextDay).stream().filter(r -> r.open() == wanted).findFirst().orElse(null);
+            if (continuation == null) {
+                return Optional.of(end == END_OF_DAY
+                        ? new Change(false, nextDay, LocalTime.MIDNIGHT)
+                        : new Change(false, day, atMinute(end)));
+            }
+            day = nextDay;
             end = continuation.close();
         }
-        return Optional.of(new Change(false, day, atMinute(end)));
     }
 
     private Range rangeContaining(DayOfWeek day, int minute) {
