@@ -1,6 +1,7 @@
 package com.yadony.api.signalements;
 
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.tracking.TrackingSide;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -28,9 +29,11 @@ import java.util.UUID;
 public class ReportController {
 
     private final ReportService reportService;
+    private final StoreParcelIssueService parcelIssueService;
 
-    public ReportController(ReportService reportService) {
+    public ReportController(ReportService reportService, StoreParcelIssueService parcelIssueService) {
         this.reportService = reportService;
+        this.parcelIssueService = parcelIssueService;
     }
 
     @PostMapping("/photos")
@@ -39,8 +42,25 @@ public class ReportController {
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("key", key));
     }
 
+    /**
+     * Problème constaté au guichet d'un magasin (spec §9). Le contrôle réel (magasinier du bon côté, société ou
+     * porteur) est dans le service : tout compte authentifié peut appeler, seuls ceux qui ont un droit sur le colis
+     * aboutissent.
+     */
+    @PostMapping("/parcel-issue")
+    public ResponseEntity<Map<String, String>> parcelIssue(@Valid @RequestBody ParcelIssueRequest request) {
+        ReportEntity report = parcelIssueService.report(requireFirebaseUid(), request.bidId(), request.reason(),
+                request.photoKey(), request.side());
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", report.getId().toString()));
+    }
+
     @PostMapping
     public ResponseEntity<Map<String, String>> create(@Valid @RequestBody CreateReportRequest request) {
+        // Les motifs du guichet n'ont de sens qu'avec le contrôle du droit sur le colis : POST /reports/parcel-issue.
+        if (request.reason() != null && request.reason().isParcelIssue()) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "reason-not-applicable",
+                    "problem.reason-not-applicable");
+        }
         ReportEntity report = reportService.createReport(
                 requireFirebaseUid(),
                 request.targetType(),
@@ -61,6 +81,17 @@ public class ReportController {
         }
         return (String) auth.getPrincipal();
     }
+
+    /**
+     * @param photoKey clé d'une photo déjà envoyée par {@code POST /reports/photos}, facultative
+     * @param side     {@code DEPARTURE} ou {@code ARRIVAL}, facultatif (voir {@link StoreParcelIssueService})
+     */
+    public record ParcelIssueRequest(
+            @NotNull UUID bidId,
+            @NotNull ReportReason reason,
+            @Size(max = 300) String photoKey,
+            TrackingSide side
+    ) {}
 
     public record CreateReportRequest(
             @NotNull ReportTargetType targetType,
