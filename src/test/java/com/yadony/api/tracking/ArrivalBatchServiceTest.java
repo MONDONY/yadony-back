@@ -12,8 +12,10 @@ import com.yadony.api.matching.BidStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -85,11 +87,30 @@ class ArrivalBatchServiceTest {
         order.verify(bids).lockByAnnouncementIdAndStatusIn(trip.getId(),
                 EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT));
         order.verify(policy).assertCanScan(eq(trip), eq(caller), eq(TrackingSide.ARRIVAL), anyString(), anyString());
+        order.verify(tracking).assertOfflineTimestampNotFuture(null, trip.getId(), caller.getId());
         order.verify(bids).findByAnnouncementId(trip.getId());
         order.verify(tracking).receiveAtArrivalStore(inTransit, trip, caller, actor, null);
         verify(port, never()).markTripArrived(any(), any(), any());
         verify(audit).log(eq("ANNOUNCEMENT"), eq(trip.getId()), eq("STORE_ARRIVAL_BATCH"), eq(caller.getId()),
                 anyMap());
+    }
+
+    @Test
+    void third_party_with_future_timestamp_gets_403_not_422_and_leaves_no_fraud_trace() {
+        when(policy.usesArrivalStore(trip)).thenReturn(true);
+        when(policy.assertCanScan(any(), any(), any(), anyString(), anyString()))
+                .thenThrow(YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                        "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner"));
+        LocalDateTime future = LocalDateTime.now().plusHours(1);
+
+        assertThatThrownBy(() -> service.arrive(trip.getId(), future, null, "uid"))
+                .isInstanceOf(YadonyBusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", "forbidden");
+
+        // l'heure n'est jamais contrôlée : ni 422, ni audit FRAUD_FUTURE_TIMESTAMP
+        verify(tracking, never()).assertOfflineTimestampNotFuture(any(), any(), any());
+        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any());
+        verify(audit, never()).log(anyString(), any(), anyString(), any(), anyMap());
     }
 
     @Test

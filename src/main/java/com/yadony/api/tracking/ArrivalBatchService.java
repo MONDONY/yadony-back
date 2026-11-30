@@ -30,7 +30,8 @@ import java.util.UUID;
  *   <li><b>Avec magasin d'arrivée</b> (drapeau allumé) : un {@code STORE_ARRIVAL} par colis HANDED_OVER ou IN_TRANSIT,
  *       celui de {@link TrackingService#recordScan} (mêmes contrôles et effets), dans une seule transaction. Même ordre
  *       que le lot du passage 2 ({@link HandoverBatchService}) : verrou des colis vivants du trajet, trajet relu, droit
- *       du côté de l'arrivée, heure hors ligne, puis les colis par ordre d'identifiant. Rejouable.</li>
+ *       du côté de l'arrivée (un tiers reçoit 403 avant tout contrôle de l'heure), heure hors ligne (422
+ *       {@code invalid-timestamp}), puis les colis par ordre d'identifiant. Rejouable.</li>
  *   <li><b>Sans</b> : l'arrivée de {@code mark-arrived} ({@link TripArrivalPort}), sans verrou des colis pris ici
  *       (markArrived verrouille le trajet puis ses colis : jamais l'ordre inverse).</li>
  * </ul>
@@ -78,9 +79,11 @@ public class ArrivalBatchService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",
                         "problem.user-not-found"));
         AnnouncementEntity trip = loadTrip(announcementId);
-        trackingService.assertOfflineTimestampNotFuture(offlineTimestamp, announcementId, user.getId());
 
         if (!actorPolicy.usesArrivalStore(trip)) {
+            // Le droit (créateur ou porteur) est vérifié par markArrived ; l'heure hors ligne n'y sert pas, mais un
+            // geste daté du futur est refusé partout de la même façon.
+            trackingService.assertOfflineTimestampNotFuture(offlineTimestamp, announcementId, user.getId());
             int arrived = tripArrivalPort.markTripArrived(announcementId, firebaseUid, arrivalInstructions);
             return new ArrivalBatchResponse(arrived, 0, false);
         }
@@ -104,6 +107,8 @@ public class ArrivalBatchService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
                     "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
         }
+        // Après le droit : un tiers sans droit reçoit 403, jamais 422, et ne laisse aucune trace FRAUD_FUTURE_TIMESTAMP.
+        trackingService.assertOfflineTimestampNotFuture(offlineTimestamp, announcementId, user.getId());
 
         List<BidEntity> bids = bidRepository.findByAnnouncementId(announcementId).stream()
                 .filter(b -> CONCERNED.contains(b.getStatus()))

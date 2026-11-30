@@ -247,6 +247,42 @@ class StoreArrivalIT {
     }
 
     @Test
+    void store_arrival_on_parcel_already_marked_arrived_records_step_without_push() throws Exception {
+        UserEntity keeper = keeperOf(abidjan, "Awa", "Diallo");
+        AnnouncementEntity trip = trip(paris, abidjan, false);
+        BidEntity bid = persistBid(trip);
+        depart(company, bid);
+        mockMvc.perform(post("/announcements/" + trip.getId() + "/mark-arrived").with(both(company)))
+                .andExpect(status().isOk());
+        BidEntity arrived = bidRepository.findById(bid.getId()).orElseThrow();
+        assertThat(arrived.getStatus()).isEqualTo(BidStatus.ARRIVED);
+        LocalDateTime arrivedAt = arrived.getArrivedAt();
+        assertThat(arrivedAt).isNotNull();
+        assertThat(events.stream(TripArrivedEvent.class).count()).isEqualTo(1);
+
+        storeArrival(keeper, bid)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.step").value("STORE_ARRIVAL"))
+                .andExpect(jsonPath("$.actorName").value("Awa D."));
+
+        assertThat(count("SELECT COUNT(*) FROM tracking_events WHERE bid_id = ? AND event_type = 'STORE_ARRIVAL'",
+                bid.getId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM tracking_events WHERE bid_id = ?"
+                + " AND event_type = 'STORE_ARRIVAL'", UUID.class, bid.getId())).isEqualTo(keeper.getId());
+        assertThat(jdbc.queryForObject("SELECT store_id FROM tracking_events WHERE bid_id = ?"
+                + " AND event_type = 'STORE_ARRIVAL'", UUID.class, bid.getId())).isEqualTo(abidjan.getId());
+        assertThat(count("SELECT COUNT(*) FROM audit_log WHERE action = 'SCAN_STORE_ARRIVAL' AND actor_id = ?",
+                keeper.getId())).isEqualTo(1);
+        BidEntity after = bidRepository.findById(bid.getId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(BidStatus.ARRIVED);
+        assertThat(after.getArrivedAt()).isEqualTo(arrivedAt);
+        // aucun second push d'arrivée ; le trajet est quand même prévenu
+        assertThat(events.stream(TripArrivedEvent.class).count()).isEqualTo(1);
+        assertThat(events.stream(com.yadony.api.tracking.events.StoreArrivalRecordedEvent.class)
+                .filter(e -> e.bidId().equals(bid.getId()))).hasSize(1);
+    }
+
+    @Test
     void first_store_arrival_closes_trip_once() throws Exception {
         UserEntity keeper = keeperOf(abidjan, "Awa", "Diallo");
         AnnouncementEntity trip = trip(paris, abidjan, false);
