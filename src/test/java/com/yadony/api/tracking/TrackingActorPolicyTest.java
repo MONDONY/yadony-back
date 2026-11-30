@@ -335,7 +335,7 @@ class TrackingActorPolicyTest {
         assertThat(bare.canScan(a, user(creatorId), TrackingSide.ARRIVAL)).isTrue();
         assertThat(bare.canScan(a, user(carrierId), TrackingSide.DEPARTURE)).isTrue();
         assertThat(bare.canScan(a, keeper, TrackingSide.DEPARTURE)).isFalse();
-        assertThat(bare.readAccess(a, user(carrierId))).isEqualTo(ReadAccess.MASKED);
+        assertThat(bare.readAccess(a, user(carrierId))).isEqualTo(ReadAccess.MASKED_CARRIER);
     }
 
     @Test
@@ -344,12 +344,59 @@ class TrackingActorPolicyTest {
         AnnouncementEntity a = tripWithStores();
         ReflectionTestUtils.setField(a, "carrierId", carrierId);
         assertThat(p.readAccess(a, user(creatorId))).isEqualTo(ReadAccess.FULL);
-        assertThat(p.readAccess(a, user(carrierId))).isEqualTo(ReadAccess.MASKED);
-        assertThat(p.readAccess(a, keeperOf(departureStore))).isEqualTo(ReadAccess.MASKED);
-        assertThat(p.readAccess(a, keeperOf(arrivalStore))).isEqualTo(ReadAccess.MASKED);
+        assertThat(p.readAccess(a, user(carrierId))).isEqualTo(ReadAccess.MASKED_CARRIER);
+        assertThat(p.readAccess(a, keeperOf(departureStore))).isEqualTo(ReadAccess.MASKED_DEPARTURE_STORE);
+        assertThat(p.readAccess(a, keeperOf(arrivalStore))).isEqualTo(ReadAccess.MASKED_ARRIVAL_STORE);
+        // ce que montre chaque lecture (décision de relecture, tour 1)
+        assertThat(ReadAccess.FULL.masked()).isFalse();
+        assertThat(ReadAccess.MASKED_CARRIER.masked()).isTrue();
+        assertThat(ReadAccess.MASKED_CARRIER.showsSenderInitials()).isFalse();
+        assertThat(ReadAccess.MASKED_CARRIER.showsRecipientInitials()).isFalse();
+        assertThat(ReadAccess.MASKED_DEPARTURE_STORE.showsSenderInitials()).isTrue();
+        assertThat(ReadAccess.MASKED_DEPARTURE_STORE.showsRecipientInitials()).isFalse();
+        assertThat(ReadAccess.MASKED_ARRIVAL_STORE.showsSenderInitials()).isTrue();
+        assertThat(ReadAccess.MASKED_ARRIVAL_STORE.showsRecipientInitials()).isTrue();
+        // magasinier des deux magasins du trajet : la lecture la plus large, celle de l'arrivée
+        UserEntity both = keeperOf(departureStore);
+        CompanyMemberEntity second = new CompanyMemberEntity(creatorId, both.getId(), OffsetDateTime.now(),
+                CompanyMemberRole.STOREKEEPER, arrivalStore.getId());
+        second.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        links.add(second);
+        assertThat(p.readAccess(a, both)).isEqualTo(ReadAccess.MASKED_ARRIVAL_STORE);
         assertThat(p.readAccess(a, user(UUID.randomUUID()))).isEqualTo(ReadAccess.NONE);
         // porteur = créateur : lecture complète
         assertThat(p.readAccess(announcement(creatorId), user(creatorId))).isEqualTo(ReadAccess.FULL);
+    }
+
+    @Test
+    void incoherent_link_company_and_store_is_refused() {
+        // lien d'équipe avec la société A, mais store_id d'un magasin de la société B (le créateur du trajet)
+        TrackingActorPolicy p = policy(true);
+        AnnouncementEntity a = tripWithStores();
+        UserEntity keeper = user(UUID.randomUUID());
+        CompanyMemberEntity link = new CompanyMemberEntity(otherCompanyId, keeper.getId(), OffsetDateTime.now(),
+                CompanyMemberRole.STOREKEEPER, departureStore.getId());
+        link.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        links.add(link);
+
+        assertThat(p.canScan(a, keeper, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(p.readAccess(a, keeper)).isEqualTo(ReadAccess.NONE);
+        YadonyBusinessException e = denied(() -> p.assertCanScan(a, keeper, TrackingSide.DEPARTURE, "forbidden",
+                "problem.not-bid-traveler"));
+        assertThat(e.getErrorCode()).isEqualTo("forbidden");
+
+        // lien avec la société du trajet mais magasin d'une autre société : refusé aussi
+        AnnouncementEntity foreignStoreTrip = announcement(null);
+        foreignStoreTrip.setDepartureStoreId(otherCompanyStore.getId());
+        UserEntity other = user(UUID.randomUUID());
+        CompanyMemberEntity crossed = new CompanyMemberEntity(creatorId, other.getId(), OffsetDateTime.now(),
+                CompanyMemberRole.STOREKEEPER, otherCompanyStore.getId());
+        crossed.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        links.add(crossed);
+        assertThat(p.canScan(foreignStoreTrip, other, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(p.readAccess(foreignStoreTrip, other)).isEqualTo(ReadAccess.NONE);
+        assertThat(denied(() -> p.assertCanScan(foreignStoreTrip, other, TrackingSide.DEPARTURE, "forbidden",
+                "problem.not-bid-traveler")).getErrorCode()).isEqualTo("forbidden");
     }
 
     @Test

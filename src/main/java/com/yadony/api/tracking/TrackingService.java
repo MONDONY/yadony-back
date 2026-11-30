@@ -245,8 +245,9 @@ public class TrackingService {
         if (!isSender && access == TrackingActorPolicy.ReadAccess.NONE) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "tracking/forbidden", "problem.tracking-forbidden");
         }
-        // Porteur et magasinier (point tranché 6) : l'étape et les lieux, jamais le paiement.
-        boolean masked = !isSender && access == TrackingActorPolicy.ReadAccess.MASKED;
+        // Porteur et magasinier (point tranché 6) : l'étape et les lieux, jamais le paiement. La réponse ne porte
+        // aucun nom de personne.
+        boolean masked = !isSender && access.masked();
 
         java.util.Optional<PaymentEntity> paymentOpt = paymentRepository.findByBidId(bid.getId());
         Messages m = messagesResolver.forRequest();
@@ -617,8 +618,10 @@ public class TrackingService {
         if (access == TrackingActorPolicy.ReadAccess.NONE) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.acces-interdit-a-l-historique-de-ce-trajet");
         }
-        // Porteur et magasinier : prénom et initiale du destinataire seulement (point tranché 6).
-        boolean masked = access == TrackingActorPolicy.ReadAccess.MASKED;
+        // Lecture masquée (spec §8, relecture tour 1) : le destinataire en prénom + initiale pour le magasinier
+        // d'arrivée seulement ; ni le porteur ni le magasinier de départ ne voient son nom.
+        boolean masked = access.masked();
+        boolean recipientInitials = access.showsRecipientInitials();
 
         List<BidEntity> bids = bidRepository.findByAnnouncementId(announcementId);
         if (bids.isEmpty()) {
@@ -640,7 +643,8 @@ public class TrackingService {
                     String recipientName = bid != null && !recipientHidden.contains(bid.getId())
                             ? bid.getRecipientName() : null;
                     if (masked && recipientName != null) {
-                        recipientName = com.yadony.api.common.PublicNameFormatter.shortName(recipientName);
+                        recipientName = recipientInitials
+                                ? com.yadony.api.common.PublicNameFormatter.shortName(recipientName) : null;
                     }
                     return new TripScanHistoryEntryDto(
                             bid != null ? bid.getTrackingNumber() : null,

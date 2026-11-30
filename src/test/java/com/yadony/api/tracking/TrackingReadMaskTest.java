@@ -79,6 +79,7 @@ class TrackingReadMaskTest {
     private final UUID bidId = UUID.randomUUID();
     private final UUID annId = UUID.randomUUID();
     private final UUID storeId = UUID.randomUUID();
+    private final UUID arrivalStoreId = UUID.randomUUID();
     private final LocalDateTime scannedAt = LocalDateTime.of(2026, 11, 30, 10, 0);
 
     private TrackingService service;
@@ -100,6 +101,7 @@ class TrackingReadMaskTest {
         ann.setPricePerKg(new BigDecimal("8.00"));
         ann.setDepartureDate(LocalDate.now(ZoneOffset.UTC).plusDays(2));
         ann.setDepartureStoreId(storeId);
+        ann.setArrivalStoreId(arrivalStoreId);
         ReflectionTestUtils.setField(ann, "carrierId", carrierId);
 
         BidEntity bid = new BidEntity();
@@ -154,6 +156,20 @@ class TrackingReadMaskTest {
                 .doesNotContain("ESCROW").doesNotContain("Traoré").doesNotContain("Koné").doesNotContain("8.00");
     }
 
+    /** Magasinier ACCEPTED du magasin {@code store} de la société créatrice du trajet. */
+    private void stubKeeper(String uid, UUID store, String storeName) {
+        UserEntity keeper = stubUser(uid, UUID.randomUUID());
+        CompanyMemberEntity link = new CompanyMemberEntity(creatorId, keeper.getId(), OffsetDateTime.now(),
+                CompanyMemberRole.STOREKEEPER, store);
+        link.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        when(memberRepository.findByMemberIdAndRoleAndStatus(keeper.getId(), CompanyMemberRole.STOREKEEPER,
+                CompanyMemberStatus.ACCEPTED)).thenReturn(List.of(link));
+        StoreEntity entity = new StoreEntity(creatorId, storeName, "1 rue X", "Paris", "FR",
+                new BigDecimal("48.000000"), new BigDecimal("2.000000"), null, "Europe/Paris", "{}");
+        ReflectionTestUtils.setField(entity, "id", store);
+        when(storeRepository.findAllById(anyCollection())).thenReturn(List.of(entity));
+    }
+
     @Test
     void carrier_read_has_no_amount_no_phone_initials_only() throws Exception {
         TrackingSearchResponse search = service.searchByTrackingNumber("DON-ABC123", "uid-carrier");
@@ -162,32 +178,43 @@ class TrackingReadMaskTest {
         assertThat(search.arrivalInstructions()).isEqualTo("Retrait au magasin");
         assertNoSensitiveData(search);
 
+        // le porteur (voyageur) ne voit aucun nom de personne (spec §8, écran 32)
         List<TripScanHistoryEntryDto> history = service.getTripScanHistory(annId, "uid-carrier");
         assertThat(history).hasSize(1);
-        assertThat(history.get(0).recipientName()).isEqualTo("Aminata K.");
+        assertThat(history.get(0).recipientName()).isNull();
+        assertThat(history.get(0).donNumber()).isEqualTo("DON-ABC123");
         assertNoSensitiveData(history);
+        assertThat(json.writeValueAsString(history)).doesNotContain("Aminata");
 
         assertThat(service.getEvents(bidId, "uid-carrier")).hasSize(1);
         assertNoSensitiveData(service.getEvents(bidId, "uid-carrier"));
+    }
 
-        // même lecture pour le magasinier du magasin de départ
-        UserEntity keeper = stubUser("uid-keeper", UUID.randomUUID());
-        CompanyMemberEntity link = new CompanyMemberEntity(creatorId, keeper.getId(), OffsetDateTime.now(),
-                CompanyMemberRole.STOREKEEPER, storeId);
-        link.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
-        when(memberRepository.findByMemberIdAndRoleAndStatus(keeper.getId(), CompanyMemberRole.STOREKEEPER,
-                CompanyMemberStatus.ACCEPTED)).thenReturn(List.of(link));
-        StoreEntity store = new StoreEntity(creatorId, "Paris 18e", "1 rue X", "Paris", "FR",
-                new BigDecimal("48.000000"), new BigDecimal("2.000000"), null, "Europe/Paris", "{}");
-        ReflectionTestUtils.setField(store, "id", storeId);
-        when(storeRepository.findAllById(anyCollection())).thenReturn(List.of(store));
+    @Test
+    void departure_storekeeper_read_has_no_recipient_name() throws Exception {
+        stubKeeper("uid-keeper-dep", storeId, "Paris 18e");
 
-        TrackingSearchResponse keeperSearch = service.searchByTrackingNumber("DON-ABC123", "uid-keeper");
-        assertThat(keeperSearch.paymentStatus()).isNull();
-        assertNoSensitiveData(keeperSearch);
-        List<TripScanHistoryEntryDto> keeperHistory = service.getTripScanHistory(annId, "uid-keeper");
-        assertThat(keeperHistory.get(0).recipientName()).isEqualTo("Aminata K.");
-        assertNoSensitiveData(keeperHistory);
+        TrackingSearchResponse search = service.searchByTrackingNumber("DON-ABC123", "uid-keeper-dep");
+        assertThat(search.paymentStatus()).isNull();
+        assertNoSensitiveData(search);
+        List<TripScanHistoryEntryDto> history = service.getTripScanHistory(annId, "uid-keeper-dep");
+        assertThat(history.get(0).recipientName()).isNull();
+        assertThat(json.writeValueAsString(history)).doesNotContain("Aminata");
+        assertNoSensitiveData(history);
+        assertNoSensitiveData(service.getEvents(bidId, "uid-keeper-dep"));
+    }
+
+    @Test
+    void arrival_storekeeper_read_has_recipient_initials_only() throws Exception {
+        stubKeeper("uid-keeper-arr", arrivalStoreId, "Abidjan Cocody");
+
+        TrackingSearchResponse search = service.searchByTrackingNumber("DON-ABC123", "uid-keeper-arr");
+        assertThat(search.paymentStatus()).isNull();
+        assertNoSensitiveData(search);
+        List<TripScanHistoryEntryDto> history = service.getTripScanHistory(annId, "uid-keeper-arr");
+        assertThat(history.get(0).recipientName()).isEqualTo("Aminata K.");
+        assertNoSensitiveData(history);
+        assertNoSensitiveData(service.getEvents(bidId, "uid-keeper-arr"));
     }
 
     @Test

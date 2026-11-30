@@ -19,7 +19,6 @@ import org.springframework.stereotype.Component;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -46,8 +45,28 @@ public class TrackingActorPolicy {
 
     public enum ActorKind { CREATOR, CARRIER, STOREKEEPER }
 
-    /** {@code FULL} : créateur ; {@code MASKED} : porteur, magasinier d'un des deux magasins ; {@code NONE} : les autres. */
-    public enum ReadAccess { FULL, MASKED, NONE }
+    /**
+     * Lecture du suivi (spec §8, décision de relecture tour 1). {@code FULL} : créateur, inchangé. Lectures masquées,
+     * jamais de montant ni de téléphone : {@code MASKED_CARRIER} le porteur, aucun nom de personne (écran 32) ;
+     * {@code MASKED_DEPARTURE_STORE} le magasinier de départ, l'expéditeur en prénom + initiale, jamais le
+     * destinataire ; {@code MASKED_ARRIVAL_STORE} le magasinier d'arrivée, expéditeur et destinataire en prénom +
+     * initiale. {@code NONE} : aucun accès.
+     */
+    public enum ReadAccess {
+        FULL, MASKED_CARRIER, MASKED_DEPARTURE_STORE, MASKED_ARRIVAL_STORE, NONE;
+
+        public boolean masked() {
+            return this == MASKED_CARRIER || this == MASKED_DEPARTURE_STORE || this == MASKED_ARRIVAL_STORE;
+        }
+
+        public boolean showsSenderInitials() {
+            return this == MASKED_DEPARTURE_STORE || this == MASKED_ARRIVAL_STORE;
+        }
+
+        public boolean showsRecipientInitials() {
+            return this == MASKED_ARRIVAL_STORE;
+        }
+    }
 
     /** Auteur d'un geste et magasin où il a lieu : celui du magasinier, sinon celui du côté s'il existe, sinon null. */
     public record ScanActor(UUID actorId, UUID storeIdOrNull, ActorKind kind) {}
@@ -77,7 +96,7 @@ public class TrackingActorPolicy {
             return true;
         }
         UUID expected = sideStore(announcement, side);
-        return expected != null && keeperStores(user).contains(expected);
+        return expected != null && actingStores(coherentKeeperLinks(user), announcement).contains(expected);
     }
 
     /**
@@ -97,9 +116,9 @@ public class TrackingActorPolicy {
             }
             return new ScanActor(user.getId(), sideStore, ActorKind.CARRIER);
         }
-        Set<UUID> keeperStores = keeperStores(user);
-        if (!keeperStores.isEmpty() && sideStore != null) {
-            if (!keeperStores.contains(sideStore)) {
+        List<KeeperLink> keeperLinks = coherentKeeperLinks(user);
+        if (!keeperLinks.isEmpty() && sideStore != null) {
+            if (!actingStores(keeperLinks, announcement).contains(sideStore)) {
                 throw wrongStore(sideStore);
             }
             if (user.getKycStatus() != KycStatus.VERIFIED) {
@@ -116,17 +135,19 @@ public class TrackingActorPolicy {
         if (isCreator(announcement, user)) {
             return ReadAccess.FULL;
         }
-        if (isCarrier(announcement, user)) {
-            return ReadAccess.MASKED;
-        }
         UUID departure = announcement.getDepartureStoreId();
         UUID arrival = announcement.getArrivalStoreId();
-        if (departure == null && arrival == null) {
-            return ReadAccess.NONE;
+        if (departure != null || arrival != null) {
+            // Magasinier : la lecture de son côté ; des deux magasins du trajet, la plus large (l'arrivée).
+            Set<UUID> acting = actingStores(coherentKeeperLinks(user), announcement);
+            if (arrival != null && acting.contains(arrival)) {
+                return ReadAccess.MASKED_ARRIVAL_STORE;
+            }
+            if (departure != null && acting.contains(departure)) {
+                return ReadAccess.MASKED_DEPARTURE_STORE;
+            }
         }
-        Set<UUID> keeperStores = keeperStores(user);
-        return (departure != null && keeperStores.contains(departure))
-                || (arrival != null && keeperStores.contains(arrival)) ? ReadAccess.MASKED : ReadAccess.NONE;
+        return isCarrier(announcement, user) ? ReadAccess.MASKED_CARRIER : ReadAccess.NONE;
     }
 
     /** 403 {@code wrong-store} : le nom du magasin attendu (écran 29), jamais son identifiant interne ni son téléphone. */
@@ -140,20 +161,44 @@ public class TrackingActorPolicy {
                 Map.copyOf(props), name != null ? name : "");
     }
 
-    /** Magasins ACTIVE où cette personne est magasinier ACCEPTED ; vide drapeau éteint ou sans dépôts. */
-    private Set<UUID> keeperStores(UserEntity user) {
+    /** Lien de magasinier cohérent : le magasin du lien appartient à la société du lien. */
+    private record KeeperLink(UUID companyId, UUID storeId) {}
+
+    /**
+     * Liens ACCEPTED de rôle STOREKEEPER de cette personne dont le magasin est ACTIVE et appartient à la société du
+     * lien ({@code store.company_id == link.company_id}) ; un lien incohérent n'ouvre rien. Vide drapeau éteint ou
+     * sans dépôts. Sert aussi à reconnaître un magasinier d'une autre société (403 {@code wrong-store}).
+     */
+    private List<KeeperLink> coherentKeeperLinks(UserEntity user) {
         if (members == null || stores == null || properties == null || !properties.storesEnabled()
                 || user.getId() == null) {
+            return List.of();
+        }
+        List<CompanyMemberEntity> links = members.findByMemberIdAndRoleAndStatus(user.getId(),
+                CompanyMemberRole.STOREKEEPER, CompanyMemberStatus.ACCEPTED).stream()
+                .filter(l -> l.getStoreId() != null && l.getCompanyId() != null).toList();
+        if (links.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, StoreEntity> active = stores.findAllById(links.stream().map(CompanyMemberEntity::getStoreId)
+                        .distinct().toList()).stream()
+                .filter(s -> s.getStatus() == StoreStatus.ACTIVE)
+                .collect(Collectors.toMap(StoreEntity::getId, s -> s, (a, b) -> a));
+        return links.stream()
+                .filter(l -> active.containsKey(l.getStoreId())
+                        && l.getCompanyId().equals(active.get(l.getStoreId()).getCompanyId()))
+                .map(l -> new KeeperLink(l.getCompanyId(), l.getStoreId()))
+                .toList();
+    }
+
+    /** Magasins où ces liens donnent droit sur ce trajet : lien avec la société créatrice du trajet seulement. */
+    private static Set<UUID> actingStores(List<KeeperLink> links, AnnouncementEntity announcement) {
+        UUID creator = announcement.getTravelerId();
+        if (creator == null) {
             return Set.of();
         }
-        List<UUID> ids = members.findByMemberIdAndRoleAndStatus(user.getId(), CompanyMemberRole.STOREKEEPER,
-                        CompanyMemberStatus.ACCEPTED).stream()
-                .map(CompanyMemberEntity::getStoreId).filter(Objects::nonNull).distinct().toList();
-        if (ids.isEmpty()) {
-            return Set.of();
-        }
-        return stores.findAllById(ids).stream().filter(s -> s.getStatus() == StoreStatus.ACTIVE)
-                .map(StoreEntity::getId).collect(Collectors.toSet());
+        return links.stream().filter(l -> creator.equals(l.companyId())).map(KeeperLink::storeId)
+                .collect(Collectors.toSet());
     }
 
     private static UUID sideStore(AnnouncementEntity a, TrackingSide side) {
