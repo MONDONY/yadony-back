@@ -145,7 +145,7 @@ class CompanyMemberServiceTest {
                 allStores.stream().filter(st -> st.getId().equals(inv.getArgument(0))).findFirst());
         service = new CompanyMemberService(repository, users, policy,
                 new UsernameLookupService(users, blocks, limiter), notifications, audit, events, clock,
-                CompanyProperties.defaults(true), blocks, stores, storeRepository);
+                CompanyProperties.defaults(true, true), blocks, stores, storeRepository);
     }
 
     private UUID invited() {
@@ -600,7 +600,12 @@ class CompanyMemberServiceTest {
                 .extracting(CompanyMemberEntity::getStatus).containsOnly(CompanyMemberStatus.ACCEPTED);
         verify(audit).log(eq("COMPANY_MEMBER"), eq(inArchived.getId()), eq("COMPANY_MEMBER_REMOVED"),
                 eq(company.getId()), anyMap());
-        verify(notifications).notifyUser(eq(traveler.getId()), any(), any(), anyMap());
+        ArgumentCaptor<String> title = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(notifications).notifyUser(eq(traveler.getId()), title.capture(), body.capture(), anyMap());
+        // Le texte nomme le magasin et le rôle perdu, sans dire qu'on quitte la société (il reste voyageur ici).
+        assertThat(title.getValue()).isEqualTo("Magasin archivé");
+        assertThat(body.getValue()).contains("Paris 18e").contains("magasinier").doesNotContain("Acme");
         // Pas d'événement « membre retiré » : il détache les porteurs, et un magasinier n'en est pas un.
         Mockito.verifyNoInteractions(events);
         assertThat(service.isAcceptedMember(company.getId(), traveler.getId(), CompanyMemberRole.STOREKEEPER)).isFalse();
@@ -615,11 +620,14 @@ class CompanyMemberServiceTest {
         pending.moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, OffsetDateTime.now(clock));
         ReflectionTestUtils.setField(pending, "id", UUID.randomUUID());
         store.add(pending);
+        Mockito.clearInvocations(notifications);
 
         service.removeStorekeepersOfArchivedStore(company.getId(), st.getId());
 
         assertThat(invited.getStatus()).isEqualTo(CompanyMemberStatus.REMOVED);
         assertThat(pending.getStatus()).isEqualTo(CompanyMemberStatus.REMOVED);
+        // Ils n'avaient encore aucun rôle : pas de « vous n'êtes plus magasinier ».
+        Mockito.verify(notifications, Mockito.never()).notifyUser(any(), any(), any(), anyMap());
     }
 
     @Test
@@ -756,5 +764,36 @@ class CompanyMemberServiceTest {
                     .as(lang + " invitation storekeeper body")
                     .isLessThanOrEqualTo(com.yadony.api.notifications.NotificationCaps.BODY_MAX);
         }
+    }
+
+    @Test
+    void stores_flag_off_reads_exclude_storekeeper_links_and_carry_no_store_field() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        UUID travelerLink = invited();
+        CompanyMemberEntity keeper = inviteStorekeeper(st);
+        service.respond(traveler.getId(), travelerLink, true);
+        service.respond(traveler.getId(), keeper.getId(), true);
+        CompanyMemberEntity invitedKeeper = new CompanyMemberEntity(company.getId(), UUID.randomUUID(),
+                OffsetDateTime.now(clock), CompanyMemberRole.STOREKEEPER, st.getId());
+        ReflectionTestUtils.setField(invitedKeeper, "id", UUID.randomUUID());
+        store.add(invitedKeeper);
+        CompanyMemberService off = new CompanyMemberService(repository, users, policy,
+                new UsernameLookupService(users, blocks, limiter), notifications, audit, events, clock,
+                CompanyProperties.defaults(true, false), blocks, stores, storeRepository);
+
+        assertThat(off.listForCompany(company.getId())).extracting(r -> r.role()).containsExactly("TRAVELER");
+        assertThat(off.listForCompany(company.getId())).allSatisfy(r -> {
+            assertThat(r.storeId()).isNull();
+            assertThat(r.storeName()).isNull();
+        });
+        assertThat(off.membershipsOf(traveler.getId())).extracting(m -> m.role()).containsExactly("TRAVELER");
+        assertThat(off.membershipsOf(traveler.getId())).allSatisfy(m -> {
+            assertThat(m.storeId()).isNull();
+            assertThat(m.storeName()).isNull();
+        });
+        UUID invitedMember = invitedKeeper.getMemberId();
+        assertThat(off.invitationsFor(invitedMember)).isEmpty();
+        // Allumé, les mêmes lectures montrent le magasinier.
+        assertThat(service.listForCompany(company.getId())).hasSize(3);
     }
 }

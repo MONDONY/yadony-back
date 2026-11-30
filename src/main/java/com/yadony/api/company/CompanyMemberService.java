@@ -285,7 +285,7 @@ public class CompanyMemberService {
     public List<MembershipResponse> membershipsOf(UUID memberId) {
         List<CompanyMemberEntity> links = repository
                 .findByMemberIdAndStatusOrderByInvitedAtDesc(memberId, CompanyMemberStatus.ACCEPTED).stream()
-                .filter(l -> !blockedEitherWay(memberId, l.getCompanyId())).toList();
+                .filter(this::visibleWithFlag).filter(l -> !blockedEitherWay(memberId, l.getCompanyId())).toList();
         Map<UUID, StoreEntity> stores = storesOf(links);
         return links.stream()
                 .filter(l -> l.getRole() == CompanyMemberRole.TRAVELER
@@ -303,20 +303,25 @@ public class CompanyMemberService {
      */
     @Transactional
     public void removeStorekeepersOfArchivedStore(UUID companyId, UUID storeId) {
+        String storeName = storeRepository.findById(storeId).map(StoreEntity::getName).orElse("?");
         for (CompanyMemberEntity link : repository.findByStoreIdAndRoleAndStatusIn(storeId,
                 CompanyMemberRole.STOREKEEPER, LIVE)) {
             if (!link.getCompanyId().equals(companyId)) {
                 continue;
             }
+            boolean wasAccepted = link.getStatus() == CompanyMemberStatus.ACCEPTED;
             link.moveTo(CompanyMemberStatus.REMOVED, OffsetDateTime.now(clock));
             repository.save(link);
             audit.log("COMPANY_MEMBER", link.getId(), "COMPANY_MEMBER_REMOVED", companyId,
                     Map.of("companyId", companyId.toString(), "memberId", link.getMemberId().toString(),
                             "role", link.getRole().name(), "cause", "STORE_ARCHIVED"));
-            String who = users.findById(companyId).map(CompanyMemberService::companyName).orElse("?");
+            // Seul un magasinier accepté perd un rôle : une invitation ou une demande en attente disparaît sans message.
+            if (!wasAccepted) {
+                continue;
+            }
             Messages m = notifications.messagesFor(link.getMemberId());
             notifications.notifyUser(link.getMemberId(), m.get("notification.store-archived.title"),
-                    m.get("notification.store-archived.body", who),
+                    m.get("notification.store-archived.body", NotificationCaps.truncateAtWord(storeName, 20)),
                     Map.of("type", "COMPANY_STORE_ARCHIVED", "linkId", link.getId().toString()));
         }
     }
@@ -324,7 +329,7 @@ public class CompanyMemberService {
     @Transactional(readOnly = true)
     public List<CompanyMemberResponse> listForCompany(UUID companyId) {
         List<CompanyMemberEntity> links = repository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId, LIVE)
-                .stream().filter(l -> !blockedEitherWay(companyId, l.getMemberId())).toList();
+                .stream().filter(this::visibleWithFlag).filter(l -> !blockedEitherWay(companyId, l.getMemberId())).toList();
         Map<UUID, StoreEntity> stores = storesOf(links);
         return links.stream()
                 .map(l -> toMemberResponse(l, users.findById(l.getMemberId()).orElse(null),
@@ -336,6 +341,7 @@ public class CompanyMemberService {
     @Transactional(readOnly = true)
     public List<InvitationResponse> invitationsFor(UUID memberId) {
         return repository.findByMemberIdAndStatusOrderByInvitedAtDesc(memberId, CompanyMemberStatus.INVITED).stream()
+                .filter(this::visibleWithFlag)
                 .filter(l -> !blockedEitherWay(memberId, l.getCompanyId()))
                 .map(l -> new InvitationResponse(l.getId(), l.getCompanyId(),
                         users.findById(l.getCompanyId()).map(CompanyMemberService::companyName).orElse(null),
@@ -357,6 +363,14 @@ public class CompanyMemberService {
         if (link.getRole() == CompanyMemberRole.TRAVELER) {
             events.publishEvent(new CompanyMemberRemovedEvent(link.getCompanyId(), link.getMemberId()));
         }
+    }
+
+    /**
+     * Drapeau des magasins éteint (cas réel : allumé puis éteint) : les liens magasinier disparaissent des lectures,
+     * plutôt que de montrer un rôle sans magasin.
+     */
+    private boolean visibleWithFlag(CompanyMemberEntity link) {
+        return link.getRole() == CompanyMemberRole.TRAVELER || properties.storesEnabled();
     }
 
     private CompanyMemberEntity ownedByCompany(UUID companyId, UUID linkId) {

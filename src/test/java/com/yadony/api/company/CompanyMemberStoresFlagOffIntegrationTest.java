@@ -23,10 +23,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Drapeau {@code yadony.company.stores.enabled} éteint : inviter un magasinier ou changer de magasin répond 404. */
@@ -40,6 +43,8 @@ class CompanyMemberStoresFlagOffIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired UserRepository userRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired CompanyMemberRepository memberRepository;
+    @Autowired StoreRepository storeRepository;
 
     @BeforeEach
     void setUp() {
@@ -89,5 +94,52 @@ class CompanyMemberStoresFlagOffIntegrationTest {
         mockMvc.perform(post("/company/members").with(company()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"kfokeeper\"}"))
                 .andExpect(status().isCreated());
+    }
+
+    @Test
+    void drapeau_eteint_apres_allumage_les_lectures_masquent_les_liens_magasinier() throws Exception {
+        UserEntity co = userRepository.findByFirebaseUid(COMPANY_UID).orElseThrow();
+        UserEntity keeperA = userRepository.findByFirebaseUid("uid-keeper-flagoff-kp").orElseThrow();
+        UserEntity keeperB = userRepository.save(user("uid-keeper-flagoff-kb", "kfokeeperb", false));
+        StoreEntity store = storeRepository.saveAndFlush(new StoreEntity(co.getId(), "Paris 18e", "12 rue Marcadet",
+                "Paris", "FR", new java.math.BigDecimal("48.891200"), new java.math.BigDecimal("2.345600"), null,
+                "Europe/Paris", "{}"));
+        // Un lien magasinier accepté et un voyageur accepté pour A, un magasinier invité pour B : écrits drapeau allumé.
+        link(co, keeperA, CompanyMemberRole.STOREKEEPER, store.getId(), CompanyMemberStatus.ACCEPTED);
+        link(co, keeperA, CompanyMemberRole.TRAVELER, null, CompanyMemberStatus.ACCEPTED);
+        link(co, keeperB, CompanyMemberRole.STOREKEEPER, store.getId(), CompanyMemberStatus.INVITED);
+
+        String members = mockMvc.perform(get("/company/members").with(company()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].role").value("TRAVELER"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(members).doesNotContain("STOREKEEPER").doesNotContain(store.getId().toString())
+                .doesNotContain("Paris 18e");
+
+        mockMvc.perform(get("/company/invitations").with(as("uid-keeper-flagoff-kb")))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        String memberships = mockMvc.perform(get("/me/memberships").with(as("uid-keeper-flagoff-kp")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].role").value("TRAVELER"))
+                .andExpect(jsonPath("$[0].storeId").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(memberships).doesNotContain("STOREKEEPER").doesNotContain("Paris 18e");
+    }
+
+    private void link(UserEntity company, UserEntity member, CompanyMemberRole role, UUID storeId,
+                      CompanyMemberStatus status) {
+        CompanyMemberEntity l = new CompanyMemberEntity(company.getId(), member.getId(),
+                java.time.OffsetDateTime.now(), role, storeId);
+        l.moveTo(status, java.time.OffsetDateTime.now());
+        memberRepository.saveAndFlush(l);
+    }
+
+    private static RequestPostProcessor as(String uid) {
+        return authentication(new UsernamePasswordAuthenticationToken(uid, null,
+                List.of(new SimpleGrantedAuthority("ROLE_SENDER"), new SimpleGrantedAuthority("ROLE_TRAVELER"))));
     }
 }
