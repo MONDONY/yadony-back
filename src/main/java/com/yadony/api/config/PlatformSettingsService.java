@@ -191,6 +191,11 @@ public class PlatformSettingsService {
         return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.FLIGHTS_ENABLED.key()));
     }
 
+    /** Partage de numéro dans le chat — voir {@link PlatformSettingKey#CHAT_PHONE_SHARING_ENABLED}. */
+    public boolean chatPhoneSharingEnabled() {
+        return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED.key()));
+    }
+
     /** Interrupteur du mode route — voir {@link PlatformSettingKey#TRANSPORT_ROAD_ENABLED}. */
     public boolean transportRoadEnabled() {
         return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.TRANSPORT_ROAD_ENABLED.key()));
@@ -430,6 +435,7 @@ public class PlatformSettingsService {
             case TRACKING_PHOTOS_MAX_PER_BID -> String.valueOf(trackingPhotosMaxPerBid());
             case PHOTO_PURGE_ENABLED -> String.valueOf(photoPurgeEnabled());
             case FLIGHTS_ENABLED -> String.valueOf(flightsEnabled());
+            case CHAT_PHONE_SHARING_ENABLED -> String.valueOf(chatPhoneSharingEnabled());
             case TRANSPORT_ROAD_ENABLED -> String.valueOf(transportRoadEnabled());
             case TRANSPORT_BOAT_ENABLED -> String.valueOf(transportBoatEnabled());
             case ASSISTANT_DAILY_QUOTA -> String.valueOf(assistantDailyQuota());
@@ -572,6 +578,12 @@ public class PlatformSettingsService {
             case FLIGHTS_ENABLED -> {
                 if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {
                     throw invalid("L'activation des billets d'avion attend true ou false");
+                }
+                yield String.valueOf(Boolean.parseBoolean(value));
+            }
+            case CHAT_PHONE_SHARING_ENABLED -> {
+                if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {
+                    throw invalid("Le partage de numéro dans le chat attend true ou false");
                 }
                 yield String.valueOf(Boolean.parseBoolean(value));
             }
