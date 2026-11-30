@@ -212,6 +212,8 @@ public class NotificationPrefsService {
             "CARRIER_CHANGED", "COMPANY_CARRIER_DETACHED",
             // Société qui perd son statut : elle et ses porteurs (trajets en cours conservés)
             "COMPANY_STATUS_LOST", "CARRIER_COMPANY_STATUS_LOST",
+            // Magasinier dont le magasin est archivé : il perd ses droits sur ce magasin
+            "COMPANY_STORE_ARCHIVED",
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",

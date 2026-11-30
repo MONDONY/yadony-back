@@ -635,11 +635,7 @@ public class TrackingService {
         if (reader.kind() == TrackingActorPolicy.ActorKind.CARRIER || event.getActorId() == null) {
             return null;
         }
-        return userRepository.findById(event.getActorId())
-                .map(u -> com.yadony.api.common.PublicNameFormatter.shortName(
-                        ((u.getFirstName() != null ? u.getFirstName() : "") + " "
-                                + (u.getLastName() != null ? u.getLastName() : "")).trim()))
-                .orElse(null);
+        return userRepository.findById(event.getActorId()).map(UserEntity::publicDisplayName).orElse(null);
     }
 
     /** Issue de l'arrivée d'un colis au magasin dans « Je suis arrivé » ({@link #receiveAtArrivalStore}). */
