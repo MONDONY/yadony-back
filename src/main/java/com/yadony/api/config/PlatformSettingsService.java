@@ -43,6 +43,7 @@ public class PlatformSettingsService {
     private static final int MIN_ASSISTANT_QUOTA = 1;
     private static final int MAX_ASSISTANT_QUOTA = 1000;
 
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final PlatformSettingRepository repository;
     private final PlatformSettingsCache cache;
     private final AuditService auditService;
@@ -51,6 +52,15 @@ public class PlatformSettingsService {
     private final boolean proEnabledProperty;
     private final boolean kycDiditEnabledProperty;
     private final boolean criticalSmsFallbackEnabledProperty;
+
+    /**
+     * Injection par setter : le constructeur est partagé par de nombreux tests, et l'absence de
+     * publisher (tests unitaires) ne doit jamais empêcher l'enregistrement d'un réglage.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
+    }
 
     public PlatformSettingsService(PlatformSettingRepository repository,
                                    PlatformSettingsCache cache,
@@ -464,6 +474,7 @@ public class PlatformSettingsService {
     public PlatformSettingsSnapshot update(Map<PlatformSettingKey, String> changes, UUID adminId) {
         requireCollectionForReminders(changes);
         boolean touched = false;
+        Boolean chatPhoneSharingChange = null;
         for (Map.Entry<PlatformSettingKey, String> entry : changes.entrySet()) {
             PlatformSettingKey key = entry.getKey();
             String newValue = normalize(key, entry.getValue());
@@ -485,6 +496,9 @@ public class PlatformSettingsService {
             row.setUpdatedBy(adminId);
             repository.save(row);
             touched = true;
+            if (key == PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED) {
+                chatPhoneSharingChange = Boolean.parseBoolean(newValue);
+            }
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("key", key.key());
@@ -495,6 +509,10 @@ public class PlatformSettingsService {
         }
         if (touched) {
             cache.evict();
+        }
+        if (chatPhoneSharingChange != null && eventPublisher != null) {
+            eventPublisher.publishEvent(
+                    new com.yadony.api.config.events.ChatPhoneSharingChangedEvent(chatPhoneSharingChange));
         }
         return snapshot();
     }
