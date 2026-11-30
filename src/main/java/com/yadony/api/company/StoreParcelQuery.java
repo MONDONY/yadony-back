@@ -115,7 +115,7 @@ public class StoreParcelQuery {
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
         Page<UUID> ids = stores.findStoreParcelIds(store.getId(), store.getCompanyId(), tab.name(), search.folded(),
                 search.numberPattern(), search.namePrefix(), ACCENTED_BOTH_CASES, UNACCENTED_BOTH_CASES, pageable);
-        List<StoreParcelResponse> rows = rows(ids.getContent(), store, tab);
+        List<StoreParcelResponse> rows = rows(ids.getContent(), store);
         return new PageResponse<>(rows, ids.getNumber(), ids.getSize(), ids.getTotalElements(), ids.getTotalPages(),
                 ids.isLast());
     }
@@ -130,17 +130,15 @@ public class StoreParcelQuery {
     public NotifyLink notifyLink(UUID callerId, UUID storeId, UUID bidId) {
         StoreEntity store = readableStore(callerId, storeId);
         BidEntity bid = bids.findById(bidId).orElseThrow(StoreParcelQuery::wrongStore);
-        announcements.findById(bid.getAnnouncementId())
-                .filter(t -> store.getCompanyId().equals(t.getTravelerId())
-                        && store.getId().equals(t.getArrivalStoreId()))
+        AnnouncementEntity trip = announcements.findById(bid.getAnnouncementId())
+                .filter(t -> arrivalTripOf(t, store))
                 .orElseThrow(StoreParcelQuery::wrongStore);
         BidRecipientLinkEntity link = receptionLinks.findByBidId(bid.getId()).orElse(null);
-        String digits = bid.getStatus() == BidStatus.ARRIVED && notifiable(link) ? phoneDigits(bid) : null;
-        if (digits == null) {
+        if (!canNotify(bid, trip, store, link)) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "recipient-not-notifiable",
                     "problem.recipient-not-notifiable");
         }
-        String url = notice(store, messages.forRequest()).url(bid, digits);
+        String url = notice(store, messages.forRequest()).url(bid, phoneDigits(bid));
         audit.log("BID", bid.getId(), "STORE_RECIPIENT_NOTIFY_LINK", callerId,
                 Map.of("storeId", store.getId().toString()));
         return new NotifyLink(url);
@@ -156,6 +154,22 @@ public class StoreParcelQuery {
      */
     private static boolean notifiable(BidRecipientLinkEntity link) {
         return link == null || link.getStatus() == ReceptionLinkStatus.PENDING;
+    }
+
+    /**
+     * Seule règle « peut-on prévenir ce destinataire depuis ce magasin ? », lue par la liste
+     * ({@code canNotifyRecipient}) ET par {@link #notifyLink} : trajet de la société dont c'est le magasin
+     * d'arrivée, colis ARRIVED, destinataire notifiable ({@link #notifiable}), numéro exploitable.
+     */
+    static boolean canNotify(BidEntity bid, AnnouncementEntity trip, StoreEntity store,
+                             BidRecipientLinkEntity link) {
+        return trip != null && arrivalTripOf(trip, store) && bid.getStatus() == BidStatus.ARRIVED
+                && notifiable(link) && phoneDigits(bid) != null;
+    }
+
+    /** Trajet créé par la société du magasin, dont ce magasin est le magasin d'arrivée. */
+    private static boolean arrivalTripOf(AnnouncementEntity trip, StoreEntity store) {
+        return store.getCompanyId().equals(trip.getTravelerId()) && store.getId().equals(trip.getArrivalStoreId());
     }
 
     /** Magasin ACTIVE lisible par l'appelant ; 404 drapeau éteint ou magasin inconnu/archivé, 403 sinon. */
@@ -191,7 +205,7 @@ public class StoreParcelQuery {
         }
     }
 
-    private List<StoreParcelResponse> rows(List<UUID> ids, StoreEntity store, StoreParcelTab tab) {
+    private List<StoreParcelResponse> rows(List<UUID> ids, StoreEntity store) {
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -214,8 +228,7 @@ public class StoreParcelQuery {
             boolean declined = link != null && link.getStatus().hidesRecipientFromTraveler();
             String recipient = arrivalSide && !declined && bid.getRecipientName() != null
                     ? PublicNameFormatter.shortName(bid.getRecipientName()) : null;
-            boolean canNotify = tab == StoreParcelTab.TO_DELIVER && arrivalSide
-                    && bid.getStatus() == BidStatus.ARRIVED && notifiable(link) && phoneDigits(bid) != null;
+            boolean canNotify = canNotify(bid, trip, store, link);
             return new StoreParcelResponse(bid.getId(), bid.getTrackingNumber(), content(bid), bid.getWeightKg(),
                     senderShortName(senders.get(bid.getSenderId())), recipient, bid.getStatus().name(),
                     trip == null ? null : trip.getDepartureDate(),

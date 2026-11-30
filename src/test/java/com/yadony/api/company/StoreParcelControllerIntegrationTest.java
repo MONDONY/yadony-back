@@ -319,6 +319,30 @@ class StoreParcelControllerIntegrationTest {
     }
 
     @Test
+    void declined_recipient_first_name_is_not_searchable_but_number_is() throws Exception {
+        UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
+        BidEntity declined = persistBid(trip, aissata, "Zénabou Ouattara", PHONE, BidStatus.ARRIVED);
+        link(declined, ReceptionLinkStatus.DECLINED, false);
+
+        // Recherche par préfixe du prénom : aucun oracle, à aucune longueur.
+        for (String prefix : List.of("z", "ze", "zen", "zenabou", "ZÉNABOU")) {
+            assertThat(rows(parcels(abidjanKeeper, abidjan, "TO_DELIVER", prefix))).isEmpty();
+        }
+        // Un lien seulement soft-deleted (ancien destinataire) ne masque plus rien.
+        BidEntity replaced = persistBid(trip, aissata, "Zoé Kanté", PHONE, BidStatus.ARRIVED);
+        link(replaced, ReceptionLinkStatus.DECLINED, false);
+        jdbc.update("UPDATE bid_recipient_links SET deleted_at = now() WHERE bid_id = ?", replaced.getId());
+        assertThat(numbers(rows(parcels(abidjanKeeper, abidjan, "TO_DELIVER", "zoe"))))
+                .containsExactly(replaced.getTrackingNumber());
+        // Le même colis refusé remonte par son numéro, et le comptage suit la même règle.
+        String byNumber = parcels(abidjanKeeper, abidjan, "TO_DELIVER", declined.getTrackingNumber());
+        assertThat(numbers(rows(byNumber))).containsExactly(declined.getTrackingNumber());
+        assertThat(mapper.readTree(byNumber).get("totalElements").asLong()).isEqualTo(1);
+        assertThat(mapper.readTree(parcels(abidjanKeeper, abidjan, "TO_DELIVER", "zenabou"))
+                .get("totalElements").asLong()).isZero();
+    }
+
+    @Test
     void other_store_storekeeper_403() throws Exception {
         UserEntity dakarKeeper = keeperOf(dakar, "Ousmane", "Ba");
 

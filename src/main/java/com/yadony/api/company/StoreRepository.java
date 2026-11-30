@@ -33,6 +33,32 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
     boolean isUsedByUnfinishedTrip(@Param("storeId") UUID storeId);
 
     /**
+     * Clause commune à la liste et à son comptage ({@link #findStoreParcelIds}) : une seule règle, jamais deux copies
+     * qui divergent. Le prénom du destinataire n'est cherchable que côté arrivée et jamais pour un destinataire qui a
+     * refusé le colis (lien de réception actif DECLINED, {@code ReceptionLinkStatus#hidesRecipientFromTraveler}) : la
+     * recherche par préfixe servirait sinon d'oracle sur un nom masqué.
+     */
+    String STORE_PARCELS_FROM_WHERE = """
+            FROM bids b
+            JOIN announcements a ON a.id = b.announcement_id
+            LEFT JOIN users u ON u.id = b.sender_id
+            WHERE b.deleted_at IS NULL AND a.deleted_at IS NULL AND a.traveler_id = :companyId
+              AND ((:tab = 'TO_RECEIVE'
+                    AND ((a.departure_store_id = :storeId AND b.status = 'ACCEPTED')
+                         OR (a.arrival_store_id = :storeId AND b.status IN ('HANDED_OVER', 'IN_TRANSIT')
+                             AND NOT EXISTS (SELECT 1 FROM tracking_events e
+                                             WHERE e.bid_id = b.id AND e.event_type = 'STORE_ARRIVAL'))))
+                   OR (:tab = 'TO_DELIVER' AND a.arrival_store_id = :storeId AND b.status = 'ARRIVED'))
+              AND (:q = ''
+                   OR UPPER(b.tracking_number) LIKE :numberPattern
+                   OR lower(translate(u.first_name, :accented, :unaccented)) LIKE :namePrefix
+                   OR (a.arrival_store_id = :storeId AND b.status IN ('HANDED_OVER', 'IN_TRANSIT', 'ARRIVED')
+                       AND NOT EXISTS (SELECT 1 FROM bid_recipient_links l
+                                       WHERE l.bid_id = b.id AND l.deleted_at IS NULL AND l.status = 'DECLINED')
+                       AND lower(translate(trim(b.recipient_name), :accented, :unaccented)) LIKE :namePrefix))
+            """;
+
+    /**
      * Colis d'un magasin pour « Colis du magasin » (spec §8), triés par date de départ puis numéro. Seulement les
      * trajets créés par la société du magasin ({@code companyId}).
      * <ul>
@@ -47,41 +73,8 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
      * (sous une base en locale C, {@code lower('É')} garde la majuscule accentuée). Le destinataire n'est jamais
      * cherchable côté départ : on n'y voit pas son nom.
      */
-    @Query(value = """
-            SELECT b.id FROM bids b
-            JOIN announcements a ON a.id = b.announcement_id
-            LEFT JOIN users u ON u.id = b.sender_id
-            WHERE b.deleted_at IS NULL AND a.deleted_at IS NULL AND a.traveler_id = :companyId
-              AND ((:tab = 'TO_RECEIVE'
-                    AND ((a.departure_store_id = :storeId AND b.status = 'ACCEPTED')
-                         OR (a.arrival_store_id = :storeId AND b.status IN ('HANDED_OVER', 'IN_TRANSIT')
-                             AND NOT EXISTS (SELECT 1 FROM tracking_events e
-                                             WHERE e.bid_id = b.id AND e.event_type = 'STORE_ARRIVAL'))))
-                   OR (:tab = 'TO_DELIVER' AND a.arrival_store_id = :storeId AND b.status = 'ARRIVED'))
-              AND (:q = ''
-                   OR UPPER(b.tracking_number) LIKE :numberPattern
-                   OR lower(translate(u.first_name, :accented, :unaccented)) LIKE :namePrefix
-                   OR (a.arrival_store_id = :storeId AND b.status IN ('HANDED_OVER', 'IN_TRANSIT', 'ARRIVED')
-                       AND lower(translate(trim(b.recipient_name), :accented, :unaccented)) LIKE :namePrefix))
-            ORDER BY a.departure_date ASC, b.tracking_number ASC
-            """,
-            countQuery = """
-            SELECT COUNT(*) FROM bids b
-            JOIN announcements a ON a.id = b.announcement_id
-            LEFT JOIN users u ON u.id = b.sender_id
-            WHERE b.deleted_at IS NULL AND a.deleted_at IS NULL AND a.traveler_id = :companyId
-              AND ((:tab = 'TO_RECEIVE'
-                    AND ((a.departure_store_id = :storeId AND b.status = 'ACCEPTED')
-                         OR (a.arrival_store_id = :storeId AND b.status IN ('HANDED_OVER', 'IN_TRANSIT')
-                             AND NOT EXISTS (SELECT 1 FROM tracking_events e
-                                             WHERE e.bid_id = b.id AND e.event_type = 'STORE_ARRIVAL'))))
-                   OR (:tab = 'TO_DELIVER' AND a.arrival_store_id = :storeId AND b.status = 'ARRIVED'))
-              AND (:q = ''
-                   OR UPPER(b.tracking_number) LIKE :numberPattern
-                   OR lower(translate(u.first_name, :accented, :unaccented)) LIKE :namePrefix
-                   OR (a.arrival_store_id = :storeId AND b.status IN ('HANDED_OVER', 'IN_TRANSIT', 'ARRIVED')
-                       AND lower(translate(trim(b.recipient_name), :accented, :unaccented)) LIKE :namePrefix))
-            """,
+    @Query(value = "SELECT b.id " + STORE_PARCELS_FROM_WHERE + " ORDER BY a.departure_date ASC, b.tracking_number ASC",
+            countQuery = "SELECT COUNT(*) " + STORE_PARCELS_FROM_WHERE,
             nativeQuery = true)
     Page<UUID> findStoreParcelIds(@Param("storeId") UUID storeId, @Param("companyId") UUID companyId,
                                   @Param("tab") String tab, @Param("q") String q,
