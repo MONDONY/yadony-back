@@ -8,5 +8,7 @@ public enum ScanMethod {
     /** Scan du QR code du colis. */
     QR,
     /** Saisie manuelle du numéro de suivi. */
-    MANUAL
+    MANUAL,
+    /** Remise ou livraison déclarée par les deux parties, sans scan (déclaration confirmée). */
+    DECLARATION
 }
