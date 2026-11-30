@@ -132,6 +132,15 @@ class AnnouncementStoresIntegrationTest {
         return UUID.fromString(mapper.readTree(json).get("id").asText());
     }
 
+    /** PUT d'une ancienne app : aucun champ magasin. */
+    private static String tripBodyWithoutStoreFields() {
+        return tripBody(null, null).replace(",\n  \"departureStoreId\": null,\n  \"arrivalStoreId\": null", "");
+    }
+
+    private static String tripBodyRemoving(String flag) {
+        return tripBody(null, null).replace("\"arrivalStoreId\": null", "\"arrivalStoreId\": null,\n  \"" + flag + "\": true");
+    }
+
     private static String tripBody(UUID departureStoreId, UUID arrivalStoreId) {
         String date = LocalDate.now().plusDays(10).toString();
         return """
@@ -363,7 +372,7 @@ class AnnouncementStoresIntegrationTest {
         bid(tripId, BidStatus.COMPLETED);
 
         mockMvc.perform(put("/announcements/" + tripId).with(as(COMPANY_UID))
-                        .contentType(MediaType.APPLICATION_JSON).content(tripBody(null, null)))
+                        .contentType(MediaType.APPLICATION_JSON).content(tripBodyRemoving("removeArrivalStore")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("arrival-store-locked"));
     }
@@ -381,12 +390,81 @@ class AnnouncementStoresIntegrationTest {
                 .andExpect(jsonPath("$.pickupAddress.label").value("1 place Bellecour"));
         assertThat(storesAudits(tripId)).isEqualTo(2);
 
-        // Retirer le magasin : l'adresse libre envoyée reprend sa place.
+        // Retirer le magasin (explicitement) : l'adresse libre envoyée reprend sa place.
         mockMvc.perform(put("/announcements/" + tripId).with(as(COMPANY_UID))
-                        .contentType(MediaType.APPLICATION_JSON).content(tripBody(null, null)))
+                        .contentType(MediaType.APPLICATION_JSON).content(tripBodyRemoving("removeDepartureStore")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.departureStore").doesNotExist())
                 .andExpect(jsonPath("$.pickupAddress.label").value("Gare de Lyon"));
+    }
+
+    @Test
+    void update_without_store_fields_keeps_stores() throws Exception {
+        UUID paris = createStore(COMPANY_UID, "Paris 18e", "12 rue Marcadet", "48.8912", "2.3456");
+        UUID abidjan = createStore(COMPANY_UID, "Abidjan Plateau", "Avenue Chardy", "5.32", "-4.02");
+        UUID tripId = createTrip(COMPANY_UID, paris, abidjan);
+        String body = tripBodyWithoutStoreFields();
+        assertThat(body).doesNotContain("StoreId").doesNotContain("remove");
+
+        mockMvc.perform(put("/announcements/" + tripId).with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.departureStore.id").value(paris.toString()))
+                .andExpect(jsonPath("$.arrivalStore.id").value(abidjan.toString()));
+        AnnouncementEntity trip = announcementRepository.findById(tripId).orElseThrow();
+        assertThat(trip.getDepartureStoreId()).isEqualTo(paris);
+        assertThat(trip.getArrivalStoreId()).isEqualTo(abidjan);
+        assertThat(trip.getPickupAddressLabel()).isEqualTo("12 rue Marcadet");
+        assertThat(storesAudits(tripId)).isEqualTo(1);
+    }
+
+    @Test
+    void update_without_store_fields_after_depart_is_not_409() throws Exception {
+        UUID paris = createStore(COMPANY_UID, "Paris 18e", "12 rue Marcadet", "48.8912", "2.3456");
+        UUID tripId = createTrip(COMPANY_UID, paris, null);
+        BidEntity parcel = bid(tripId, BidStatus.HANDED_OVER);
+        TrackingEventEntity depart = new TrackingEventEntity();
+        depart.setBidId(parcel.getId());
+        depart.setEventType(TrackingEventType.DEPART);
+        depart.setScannedAt(LocalDateTime.now().minusHours(1));
+        trackingEventRepository.saveAndFlush(depart);
+
+        // Le refus reste celui d'avant les magasins (colis en cours), pas departure-store-locked.
+        mockMvc.perform(put("/announcements/" + tripId).with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content(tripBodyWithoutStoreFields()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("modification-impossible"));
+        assertThat(announcementRepository.findById(tripId).orElseThrow().getDepartureStoreId()).isEqualTo(paris);
+    }
+
+    @Test
+    void remove_departure_store_explicitly() throws Exception {
+        UUID paris = createStore(COMPANY_UID, "Paris 18e", "12 rue Marcadet", "48.8912", "2.3456");
+        UUID tripId = createTrip(COMPANY_UID, paris, null);
+
+        mockMvc.perform(put("/announcements/" + tripId).with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content(tripBodyRemoving("removeDepartureStore")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.departureStore").doesNotExist())
+                .andExpect(jsonPath("$.pickupAddress.label").value("Gare de Lyon"));
+        assertThat(announcementRepository.findById(tripId).orElseThrow().getDepartureStoreId()).isNull();
+        assertThat(storesAudits(tripId)).isEqualTo(2);
+    }
+
+    @Test
+    void remove_and_id_together_is_422() throws Exception {
+        UUID paris = createStore(COMPANY_UID, "Paris 18e", "12 rue Marcadet", "48.8912", "2.3456");
+        UUID lyon = createStore(COMPANY_UID, "Lyon", "1 place Bellecour", "45.7578", "4.8320");
+        UUID tripId = createTrip(COMPANY_UID, paris, null);
+
+        mockMvc.perform(put("/announcements/" + tripId).with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tripBody(lyon, null).replace("\"arrivalStoreId\": null",
+                                "\"arrivalStoreId\": null,\n  \"removeDepartureStore\": true")))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("store-selection-conflict"));
+        assertThat(announcementRepository.findById(tripId).orElseThrow().getDepartureStoreId()).isEqualTo(paris);
     }
 
     @Test

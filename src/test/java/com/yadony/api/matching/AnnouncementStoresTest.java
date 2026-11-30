@@ -179,7 +179,8 @@ class AnnouncementStoresTest {
                 new BigDecimal("2.350000"), null, "Europe/Paris", "{}");
 
         // Même magasin à la modification : l'adresse copiée reste figée, le magasin n'est pas réclamé à nouveau.
-        TripStoreSelection.Plan plan = TripStoreSelection.forUpdate(views, a, paris.getId(), null, () -> 0, () -> 0);
+        TripStoreSelection.Plan plan = TripStoreSelection.forUpdate(views, a, paris.getId(), false, null, false,
+                () -> 0, () -> 0);
         a.setPickupAddressLabel("adresse envoyée par le client");
         plan.applyTo(a);
 
@@ -193,12 +194,14 @@ class AnnouncementStoresTest {
         AnnouncementEntity a = tripWithFreeAddresses();
         TripStoreSelection.forCreate(views, companyId, paris.getId(), null).applyTo(a);
 
-        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, null, null, () -> 1, () -> 0),
+        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, null, true, null, false, () -> 1, () -> 0),
                 HttpStatus.CONFLICT, "departure-store-locked");
-        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, abidjan.getId(), null, () -> 1, () -> 0),
+        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, abidjan.getId(), false, null, false,
+                () -> 1, () -> 0),
                 HttpStatus.CONFLICT, "departure-store-locked");
         // Rien ne change d'un côté verrouillé : accepté.
-        assertThat(TripStoreSelection.forUpdate(views, a, paris.getId(), null, () -> 1, () -> 0).changed()).isFalse();
+        assertThat(TripStoreSelection.forUpdate(views, a, paris.getId(), false, null, false,
+                () -> 1, () -> 0).changed()).isFalse();
     }
 
     @Test
@@ -206,12 +209,68 @@ class AnnouncementStoresTest {
         AnnouncementEntity a = tripWithFreeAddresses();
         TripStoreSelection.forCreate(views, companyId, null, abidjan.getId()).applyTo(a);
 
-        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, null, paris.getId(), () -> 0, () -> 1),
+        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, null, false, paris.getId(), false,
+                () -> 0, () -> 1),
                 HttpStatus.CONFLICT, "arrival-store-locked");
         // Le départ reste modifiable tant qu'aucun colis n'est remis.
-        TripStoreSelection.Plan plan = TripStoreSelection.forUpdate(views, a, paris.getId(), abidjan.getId(),
+        TripStoreSelection.Plan plan = TripStoreSelection.forUpdate(views, a, paris.getId(), false, abidjan.getId(), false,
                 () -> 0, () -> 1);
         assertThat(plan.changed()).isTrue();
+    }
+
+    @Test
+    void update_without_store_fields_keeps_stores() {
+        AnnouncementEntity a = tripWithFreeAddresses();
+        TripStoreSelection.forCreate(views, companyId, paris.getId(), abidjan.getId()).applyTo(a);
+        org.mockito.Mockito.clearInvocations(users, stores);
+
+        // Ancienne app : PUT complet sans champ magasin. Absent = inchangé, aucun verrou de modification consulté.
+        java.util.concurrent.atomic.AtomicInteger lockReads = new java.util.concurrent.atomic.AtomicInteger();
+        TripStoreSelection.Plan plan = TripStoreSelection.forUpdate(views, a, null, false, null, false,
+                () -> { lockReads.incrementAndGet(); return 1; }, () -> { lockReads.incrementAndGet(); return 1; });
+        a.setPickupAddressLabel("adresse renvoyée par l'ancienne app");
+        plan.applyTo(a);
+
+        assertThat(plan.changed()).isFalse();
+        assertThat(lockReads).hasValue(0);
+        assertThat(a.getDepartureStoreId()).isEqualTo(paris.getId());
+        assertThat(a.getArrivalStoreId()).isEqualTo(abidjan.getId());
+        assertThat(a.getPickupAddressLabel()).isEqualTo("12 rue Marcadet, 75018 Paris");
+        verify(users, never()).lockForUpdate(any());
+    }
+
+    @Test
+    void update_without_store_fields_after_depart_is_not_409() {
+        AnnouncementEntity a = tripWithFreeAddresses();
+        TripStoreSelection.forCreate(views, companyId, paris.getId(), abidjan.getId()).applyTo(a);
+        assertThat(TripStoreSelection.forUpdate(views, a, null, false, null, false, () -> 1, () -> 1).changed())
+                .isFalse();
+    }
+
+    @Test
+    void remove_departure_store_explicitly() {
+        AnnouncementEntity a = tripWithFreeAddresses();
+        TripStoreSelection.forCreate(views, companyId, paris.getId(), abidjan.getId()).applyTo(a);
+
+        TripStoreSelection.Plan plan = TripStoreSelection.forUpdate(views, a, null, true, null, false,
+                () -> 0, () -> 0);
+        a.setPickupAddressLabel("Gare de Lyon");
+        plan.applyTo(a);
+
+        assertThat(plan.changed()).isTrue();
+        assertThat(a.getDepartureStoreId()).isNull();
+        assertThat(a.getPickupAddressLabel()).isEqualTo("Gare de Lyon");
+        assertThat(a.getArrivalStoreId()).isEqualTo(abidjan.getId());
+    }
+
+    @Test
+    void remove_and_id_together_is_422() {
+        AnnouncementEntity a = tripWithFreeAddresses();
+        TripStoreSelection.forCreate(views, companyId, paris.getId(), null).applyTo(a);
+        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, abidjan.getId(), true, null, false,
+                () -> 0, () -> 0), HttpStatus.UNPROCESSABLE_ENTITY, "store-selection-conflict");
+        assertBusiness(() -> TripStoreSelection.forUpdate(views, a, null, false, paris.getId(), true,
+                () -> 0, () -> 0), HttpStatus.UNPROCESSABLE_ENTITY, "store-selection-conflict");
     }
 
     @Test

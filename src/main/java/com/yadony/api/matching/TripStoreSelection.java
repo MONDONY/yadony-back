@@ -60,16 +60,22 @@ final class TripStoreSelection {
     }
 
     /**
-     * Modification : un côté inchangé garde son magasin ET l'adresse copiée à l'époque (figée), un côté changé est
-     * refusé une fois verrouillé — départ après la remise d'un premier colis ({@code remittedBids} &gt; 0, 409
+     * Modification. Pour chaque côté : identifiant absent (null) et pas de retrait demandé = côté INCHANGÉ (une
+     * ancienne app renvoie un PUT complet sans champ magasin, elle ne doit rien retirer) ; identifiant égal à
+     * l'actuel = inchangé ; identifiant différent = changement ; {@code remove} = retrait explicite ; {@code remove}
+     * avec un identifiant = 422 {@code store-selection-conflict}. Un côté inchangé garde son magasin ET l'adresse
+     * copiée à l'époque (figée), sans consulter les verrous. Un côté changé ou retiré est refusé une fois verrouillé — départ après la remise d'un premier colis ({@code remittedBids} &gt; 0, 409
      * {@code departure-store-locked}), arrivée après l'arrivée ou la livraison d'un colis ({@code arrivedBids} &gt; 0,
      * 409 {@code arrival-store-locked}). À appeler avant toute écriture sur le trajet.
      */
-    static Plan forUpdate(TripStorePort port, AnnouncementEntity trip, UUID departureStoreId, UUID arrivalStoreId,
+    static Plan forUpdate(TripStorePort port, AnnouncementEntity trip, UUID requestedDepartureStoreId,
+                          boolean removeDepartureStore, UUID requestedArrivalStoreId, boolean removeArrivalStore,
                           LongSupplier remittedBids, LongSupplier arrivedBids) {
         if (!port.enabled()) {
             return Plan.DISABLED;
         }
+        UUID departureStoreId = target(trip.getDepartureStoreId(), requestedDepartureStoreId, removeDepartureStore);
+        UUID arrivalStoreId = target(trip.getArrivalStoreId(), requestedArrivalStoreId, removeArrivalStore);
         boolean departureChanged = !Objects.equals(trip.getDepartureStoreId(), departureStoreId);
         boolean arrivalChanged = !Objects.equals(trip.getArrivalStoreId(), arrivalStoreId);
         if (departureChanged && remittedBids.getAsLong() > 0) {
@@ -87,6 +93,18 @@ final class TripStoreSelection {
                 : arrivalChanged ? claim(port, trip.getTravelerId(), arrivalStoreId)
                 : new Side(arrivalStoreId, trip.getDeliveryAddressLabel(), trip.getDeliveryLat(), trip.getDeliveryLng());
         return new Plan(true, departure, arrival, departureChanged || arrivalChanged);
+    }
+
+    /** Magasin voulu pour un côté : retiré, inchangé (identifiant absent) ou celui demandé. */
+    private static UUID target(UUID current, UUID requested, boolean remove) {
+        if (remove && requested != null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "store-selection-conflict",
+                    "problem.store-selection-conflict");
+        }
+        if (remove) {
+            return null;
+        }
+        return requested == null ? current : requested;
     }
 
     private static Side claim(TripStorePort port, UUID companyId, UUID storeId) {

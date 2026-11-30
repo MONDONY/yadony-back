@@ -1914,7 +1914,8 @@ public class AnnouncementService {
         // Magasins : AVANT le refus général « colis en cours », pour qu'un changement de magasin d'un côté figé
         // reçoive son propre code (departure-store-locked, arrival-store-locked). Avant toute écriture.
         TripStoreSelection.Plan stores = TripStoreSelection.forUpdate(tripStorePort, announcement,
-                request.departureStoreId(), request.arrivalStoreId(),
+                request.departureStoreId(), request.isRemoveDepartureStore(),
+                request.arrivalStoreId(), request.isRemoveArrivalStore(),
                 () -> announcementRepository.countRemittedBids(id),
                 () -> announcementRepository.countArrivedOrDeliveredBids(id));
 
