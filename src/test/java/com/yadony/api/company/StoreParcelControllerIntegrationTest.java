@@ -16,6 +16,9 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.matching.reception.BidRecipientLinkEntity;
+import com.yadony.api.matching.reception.BidRecipientLinkRepository;
+import com.yadony.api.matching.reception.ReceptionLinkStatus;
 import com.yadony.api.tracking.TrackingEventEntity;
 import com.yadony.api.tracking.TrackingEventRepository;
 import com.yadony.api.tracking.TrackingEventType;
@@ -113,6 +116,7 @@ class StoreParcelControllerIntegrationTest {
     @Autowired CompanyMemberRepository memberRepository;
     @Autowired TrackingEventRepository trackingEventRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired BidRecipientLinkRepository receptionLinkRepository;
     // Import de dizaines de milliers de villes au démarrage, inutile ici.
     @MockitoBean GeoNamesDataLoader geoNamesDataLoader;
 
@@ -138,6 +142,7 @@ class StoreParcelControllerIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        jdbc.update("DELETE FROM bid_recipient_links");
         com.yadony.api.common.CompanyTestData.wipe(jdbc);
         company = persistUser(Set.of(Role.SENDER, Role.TRAVELER), "Kone", "Transports");
         paris = storeRepository.saveAndFlush(new StoreEntity(company.getId(), "Paris 18e", "12 rue Marcadet",
@@ -176,6 +181,7 @@ class StoreParcelControllerIntegrationTest {
 
     @AfterEach
     void wipe() {
+        jdbc.update("DELETE FROM bid_recipient_links");
         com.yadony.api.common.CompanyTestData.wipe(jdbc);
     }
 
@@ -191,7 +197,7 @@ class StoreParcelControllerIntegrationTest {
                 accepted.getTrackingNumber());
         assertThat(departureRows.get(1).get("senderShortName").asText()).isEqualTo("Aïssata K.");
         assertThat(departureRows.get(1).path("recipientShortName").isMissingNode()).isTrue();
-        assertThat(departureRows.get(1).path("notifyRecipientUrl").isMissingNode()).isTrue();
+        assertThat(departureRows.get(1).get("canNotifyRecipient").asBoolean()).isFalse();
         assertThat(departureRows.get(1).get("routeLabel").asText()).isEqualTo("Paris → Abidjan");
         assertThat(departureRows.get(1).get("status").asText()).isEqualTo("ACCEPTED");
 
@@ -199,7 +205,7 @@ class StoreParcelControllerIntegrationTest {
         assertThat(numbers(arrivalRows)).containsExactly(handedOver.getTrackingNumber(),
                 inTransit.getTrackingNumber());
         assertThat(arrivalRows.get(1).get("recipientShortName").asText()).isEqualTo("Éloïse T.");
-        assertThat(arrivalRows.get(1).path("notifyRecipientUrl").isMissingNode()).isTrue();
+        assertThat(arrivalRows.get(1).get("canNotifyRecipient").asBoolean()).isFalse();
     }
 
     @Test
@@ -219,24 +225,74 @@ class StoreParcelControllerIntegrationTest {
     }
 
     @Test
-    void notify_url_only_on_to_deliver_and_null_without_phone() throws Exception {
+    void list_says_who_can_be_notified_without_any_number_or_link() throws Exception {
+        UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
+        BidEntity declined = persistBid(trip, aissata, "Awa Touré", PHONE, BidStatus.ARRIVED);
+        link(declined, ReceptionLinkStatus.DECLINED, false);
+        BidEntity confirmed = persistBid(trip, aissata, "Mariam Sy", PHONE, BidStatus.ARRIVED);
+        link(confirmed, ReceptionLinkStatus.CONFIRMED, true);
+
+        String body = parcels(abidjanKeeper, abidjan, "TO_DELIVER", null);
+        JsonNode rows = rows(body);
+        assertThat(numbers(rows)).containsExactly(arrivedWithPhone.getTrackingNumber(),
+                arrivedWithoutPhone.getTrackingNumber(), declined.getTrackingNumber(), confirmed.getTrackingNumber());
+        assertThat(rows.get(0).get("canNotifyRecipient").asBoolean()).isTrue();
+        assertThat(rows.get(1).get("canNotifyRecipient").asBoolean()).isFalse();
+        assertThat(rows.get(2).get("canNotifyRecipient").asBoolean()).isFalse();
+        assertThat(rows.get(2).path("recipientShortName").isMissingNode()).isTrue();
+        assertThat(rows.get(3).get("canNotifyRecipient").asBoolean()).isFalse();
+        assertThat(rows.get(3).get("recipientShortName").asText()).isEqualTo("Mariam S.");
+        assertThat(body).doesNotContain("wa.me").doesNotContain("2250707070707").doesNotContain("Awa T");
+    }
+
+    @Test
+    void notify_link_gives_the_whatsapp_url_and_is_audited_without_number() throws Exception {
         UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
 
-        JsonNode rows = rows(parcels(abidjanKeeper, abidjan, "TO_DELIVER", null));
-        String url = rows.get(0).get("notifyRecipientUrl").asText();
+        String url = notifyLink(abidjanKeeper, abidjan, arrivedWithPhone, "fr")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        url = mapper.readTree(url).get("url").asText();
         assertThat(url).startsWith("https://wa.me/2250707070707?text=");
         String text = URLDecoder.decode(url.substring(url.indexOf("?text=") + 6), StandardCharsets.UTF_8);
         assertThat(text).contains("Abidjan Cocody").contains(arrivedWithPhone.getTrackingNumber())
                 .contains("8h-18h").contains("Apportez votre code");
-        assertThat(rows.get(1).path("notifyRecipientUrl").isMissingNode()).isTrue();
 
-        String en = mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/parcels")
-                        .param("tab", "TO_DELIVER").with(senderOnly(abidjanKeeper))
-                        .header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        String enUrl = rows(en).get(0).get("notifyRecipientUrl").asText();
-        assertThat(URLDecoder.decode(enUrl.substring(enUrl.indexOf("?text=") + 6), StandardCharsets.UTF_8))
+        String en = mapper.readTree(notifyLink(abidjanKeeper, abidjan, arrivedWithPhone, "en")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .get("url").asText();
+        assertThat(URLDecoder.decode(en.substring(en.indexOf("?text=") + 6), StandardCharsets.UTF_8))
                 .contains("8 AM-6 PM").contains("Bring your code");
+
+        List<String> payloads = jdbc.queryForList("SELECT CAST(payload AS TEXT) FROM audit_log"
+                + " WHERE action = 'STORE_RECIPIENT_NOTIFY_LINK' AND entity_type = 'BID' AND entity_id = ?"
+                + " AND actor_id = ?", String.class, arrivedWithPhone.getId(), abidjanKeeper.getId());
+        assertThat(payloads).hasSize(2).allSatisfy(p -> assertThat(p).contains(abidjan.getId().toString())
+                .doesNotContain("0707070707").doesNotContain("wa.me"));
+    }
+
+    @Test
+    void notify_link_refused_declined_confirmed_other_store_departure_side_and_without_phone() throws Exception {
+        UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
+        UserEntity dakarKeeper = keeperOf(dakar, "Ousmane", "Ba");
+        UserEntity parisKeeper = keeperOf(paris, "Awa", "Diallo");
+        BidEntity declined = persistBid(trip, aissata, "Awa Touré", PHONE, BidStatus.ARRIVED);
+        link(declined, ReceptionLinkStatus.DECLINED, false);
+        BidEntity confirmed = persistBid(trip, aissata, "Mariam Sy", PHONE, BidStatus.ARRIVED);
+        link(confirmed, ReceptionLinkStatus.CONFIRMED, false);
+
+        for (BidEntity b : List.of(declined, confirmed, arrivedWithoutPhone, inTransit)) {
+            notifyLink(abidjanKeeper, abidjan, b, "fr").andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("recipient-not-notifiable"));
+        }
+        notifyLink(dakarKeeper, abidjan, arrivedWithPhone, "fr").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("wrong-store"));
+        notifyLink(parisKeeper, paris, arrivedWithPhone, "fr").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("wrong-store"));
+        // audit_log est immuable (trigger) : on compte les seules lignes des magasiniers de ce test.
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE action = 'STORE_RECIPIENT_NOTIFY_LINK'"
+                + " AND actor_id IN (?, ?, ?)", Long.class, abidjanKeeper.getId(), dakarKeeper.getId(),
+                parisKeeper.getId())).isZero();
     }
 
     @Test
@@ -297,7 +353,8 @@ class StoreParcelControllerIntegrationTest {
                             .doesNotContain("eur").doesNotContain("negotiated");
                 }
             }
-            assertThat(body).doesNotContain(PHONE).doesNotContain("42.0").doesNotContain("Traoré")
+            assertThat(body).doesNotContain(PHONE).doesNotContain("2250707070707").doesNotContain("wa.me")
+                    .doesNotContain("42.0").doesNotContain("Traoré")
                     .doesNotContain("Koné").doesNotContain("+2250101010101");
         }
     }
@@ -346,6 +403,23 @@ class StoreParcelControllerIntegrationTest {
         }
         return mockMvc.perform(request).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions notifyLink(UserEntity caller, StoreEntity store,
+                                                                         BidEntity bid, String language)
+            throws Exception {
+        return mockMvc.perform(get("/company/stores/" + store.getId() + "/parcels/" + bid.getId() + "/notify-link")
+                .with(senderOnly(caller)).header(HttpHeaders.ACCEPT_LANGUAGE, language));
+    }
+
+    /** Destinataire rattaché par son compte, qui a répondu {@code answer}. */
+    private void link(BidEntity bid, ReceptionLinkStatus answer, boolean hidePhone) {
+        UserEntity recipient = persistUser(Set.of(Role.SENDER), "Dest", "Inataire");
+        recipient.setHidePhoneNumber(hidePhone);
+        userRepository.saveAndFlush(recipient);
+        BidRecipientLinkEntity link = new BidRecipientLinkEntity(bid.getId(), recipient.getId());
+        link.respond(answer, OffsetDateTime.now(ZoneOffset.UTC));
+        receptionLinkRepository.saveAndFlush(link);
     }
 
     private JsonNode rows(String body) throws Exception {

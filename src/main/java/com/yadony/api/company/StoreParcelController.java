@@ -38,8 +38,21 @@ public class StoreParcelController {
                                                      @RequestParam(required = false) String q,
                                                      @RequestParam(defaultValue = "0") int page,
                                                      @RequestParam(defaultValue = "50") int size) {
-        UUID callerId = users.findByFirebaseUid(firebaseUid)
+        return query.list(currentId(firebaseUid), storeId, tab, q, page, size);
+    }
+
+    /**
+     * Lien {@code wa.me} « Prévenir par WhatsApp » d'un colis arrivé (spec §6, écran 18), tracé dans {@code audit_log}.
+     * 403 {@code wrong-store}, 422 {@code recipient-not-notifiable}, 404 drapeau éteint.
+     */
+    @GetMapping("/company/stores/{storeId}/parcels/{bidId}/notify-link")
+    public StoreParcelQuery.NotifyLink notifyLink(@AuthenticationPrincipal String firebaseUid,
+                                                  @PathVariable UUID storeId, @PathVariable UUID bidId) {
+        return query.notifyLink(currentId(firebaseUid), storeId, bidId);
+    }
+
+    private UUID currentId(String firebaseUid) {
+        return users.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyNotFoundException.localized("problem.kyc.user-not-found")).getId();
-        return query.list(callerId, storeId, tab, q, page, size);
     }
 }

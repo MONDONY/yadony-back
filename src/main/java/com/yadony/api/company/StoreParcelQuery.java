@@ -4,6 +4,7 @@ import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AccentFolding;
+import com.yadony.api.common.AuditService;
 import com.yadony.api.common.Msisdn;
 import com.yadony.api.common.PageResponse;
 import com.yadony.api.common.PublicNameFormatter;
@@ -18,6 +19,9 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.reception.BidRecipientLinkEntity;
+import com.yadony.api.matching.reception.BidRecipientLinkRepository;
+import com.yadony.api.matching.reception.ReceptionLinkStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -49,7 +53,9 @@ import java.util.stream.Collectors;
  *
  * <p>Ce que montre une ligne (décision de relecture tour 1, T4) : jamais de montant ni de téléphone en clair ;
  * l'expéditeur en prénom + initiale partout ; le destinataire en prénom + initiale seulement sur les lignes du côté
- * arrivée ; le lien WhatsApp vers le destinataire seulement sur « À livrer ».
+ * arrivée, jamais s'il a refusé le colis (lien de réception DECLINED, même règle que le voyageur) ; la liste dit
+ * seulement si on peut le prévenir ({@code canNotifyRecipient}), le lien WhatsApp s'obtient colis par colis
+ * ({@link #notifyLink}), tracé.
  */
 @Service
 public class StoreParcelQuery {
@@ -75,34 +81,35 @@ public class StoreParcelQuery {
     private final BidRepository bids;
     private final AnnouncementRepository announcements;
     private final UserRepository users;
+    private final BidRecipientLinkRepository receptionLinks;
     private final StoreService storeService;
     private final CompanyProperties properties;
     private final MessagesResolver messages;
+    private final AuditService audit;
     private final Clock clock;
 
     public StoreParcelQuery(StoreRepository stores, CompanyMemberRepository members, BidRepository bids,
-                            AnnouncementRepository announcements, UserRepository users, StoreService storeService,
-                            CompanyProperties properties, MessagesResolver messages, Clock clock) {
+                            AnnouncementRepository announcements, UserRepository users,
+                            BidRecipientLinkRepository receptionLinks, StoreService storeService,
+                            CompanyProperties properties, MessagesResolver messages, AuditService audit,
+                            Clock clock) {
         this.stores = stores;
         this.members = members;
         this.bids = bids;
         this.announcements = announcements;
         this.users = users;
+        this.receptionLinks = receptionLinks;
         this.storeService = storeService;
         this.properties = properties;
         this.messages = messages;
+        this.audit = audit;
         this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public PageResponse<StoreParcelResponse> list(UUID callerId, UUID storeId, StoreParcelTab tab, String q,
                                                   int page, int size) {
-        if (!properties.storesEnabled()) {
-            throw StoreService.disabled();
-        }
-        StoreEntity store = stores.findById(storeId).filter(s -> s.getStatus() == StoreStatus.ACTIVE)
-                .orElseThrow(StoreService::disabled);
-        requireReader(callerId, store);
+        StoreEntity store = readableStore(callerId, storeId);
 
         Search search = Search.of(q);
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
@@ -111,6 +118,59 @@ public class StoreParcelQuery {
         List<StoreParcelResponse> rows = rows(ids.getContent(), store, tab);
         return new PageResponse<>(rows, ids.getNumber(), ids.getSize(), ids.getTotalElements(), ids.getTotalPages(),
                 ids.isLast());
+    }
+
+    /**
+     * Lien « Prévenir par WhatsApp » d'un colis (spec §6, écran 18), demandé au moment de l'ouvrir : mêmes droits que
+     * la liste ; le colis doit être un colis du côté arrivée de ce magasin (sinon 403 {@code wrong-store}, sans rien
+     * dire de son existence), ARRIVED et notifiable ({@link #notifiable}, sinon 422 {@code recipient-not-notifiable}).
+     * Chaque lien remis est tracé ({@code STORE_RECIPIENT_NOTIFY_LINK}), jamais avec le numéro ni l'URL.
+     */
+    @Transactional
+    public NotifyLink notifyLink(UUID callerId, UUID storeId, UUID bidId) {
+        StoreEntity store = readableStore(callerId, storeId);
+        BidEntity bid = bids.findById(bidId).orElseThrow(StoreParcelQuery::wrongStore);
+        announcements.findById(bid.getAnnouncementId())
+                .filter(t -> store.getCompanyId().equals(t.getTravelerId())
+                        && store.getId().equals(t.getArrivalStoreId()))
+                .orElseThrow(StoreParcelQuery::wrongStore);
+        BidRecipientLinkEntity link = receptionLinks.findByBidId(bid.getId()).orElse(null);
+        String digits = bid.getStatus() == BidStatus.ARRIVED && notifiable(link) ? phoneDigits(bid) : null;
+        if (digits == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "recipient-not-notifiable",
+                    "problem.recipient-not-notifiable");
+        }
+        String url = notice(store, messages.forRequest()).url(bid, digits);
+        audit.log("BID", bid.getId(), "STORE_RECIPIENT_NOTIFY_LINK", callerId,
+                Map.of("storeId", store.getId().toString()));
+        return new NotifyLink(url);
+    }
+
+    /** Réponse de {@link #notifyLink}. */
+    public record NotifyLink(String url) {}
+
+    /**
+     * Le destinataire se prévient par WhatsApp seulement s'il n'a pas de compte rattaché qui a répondu (spec §6) :
+     * pas de lien ou lien PENDING. CONFIRMED : il reçoit le push {@code PICKUP_UPDATED} dans l'app (et son numéro
+     * peut être masqué). DECLINED : ce colis n'est pas pour lui ({@code hidesRecipientFromTraveler}).
+     */
+    private static boolean notifiable(BidRecipientLinkEntity link) {
+        return link == null || link.getStatus() == ReceptionLinkStatus.PENDING;
+    }
+
+    /** Magasin ACTIVE lisible par l'appelant ; 404 drapeau éteint ou magasin inconnu/archivé, 403 sinon. */
+    private StoreEntity readableStore(UUID callerId, UUID storeId) {
+        if (!properties.storesEnabled()) {
+            throw StoreService.disabled();
+        }
+        StoreEntity store = stores.findById(storeId).filter(s -> s.getStatus() == StoreStatus.ACTIVE)
+                .orElseThrow(StoreService::disabled);
+        requireReader(callerId, store);
+        return store;
+    }
+
+    private static YadonyBusinessException wrongStore() {
+        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, WRONG_STORE, "problem.wrong-store.parcels");
     }
 
     /** La société du magasin, ou un de ses magasiniers (lien cohérent, KYC vérifié) ; 403 {@code wrong-store} sinon. */
@@ -122,8 +182,7 @@ public class StoreParcelQuery {
                         CompanyMemberStatus.ACCEPTED).stream()
                 .anyMatch(l -> store.getId().equals(l.getStoreId()) && store.getCompanyId().equals(l.getCompanyId()));
         if (!keeper) {
-            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, WRONG_STORE,
-                    "problem.wrong-store.parcels");
+            throw wrongStore();
         }
         UserEntity caller = users.findById(callerId).orElse(null);
         if (caller == null || caller.getKycStatus() != KycStatus.VERIFIED) {
@@ -144,22 +203,24 @@ public class StoreParcelQuery {
         Map<UUID, UserEntity> senders = users.findAllById(byId.values().stream().map(BidEntity::getSenderId)
                         .distinct().toList()).stream()
                 .collect(Collectors.toMap(UserEntity::getId, Function.identity(), (a, b) -> a));
-        Messages m = messages.forRequest();
-        Notice notice = tab == StoreParcelTab.TO_DELIVER ? notice(store, m) : null;
+        Map<UUID, BidRecipientLinkEntity> links = receptionLinks.findByBidIdIn(byId.keySet()).stream()
+                .collect(Collectors.toMap(BidRecipientLinkEntity::getBidId, Function.identity(), (a, b) -> a));
 
         return ids.stream().map(byId::get).filter(java.util.Objects::nonNull).map(bid -> {
             AnnouncementEntity trip = trips.get(bid.getAnnouncementId());
             boolean arrivalSide = trip != null && store.getId().equals(trip.getArrivalStoreId())
                     && ARRIVAL_SIDE.contains(bid.getStatus());
-            String recipient = arrivalSide && bid.getRecipientName() != null
+            BidRecipientLinkEntity link = links.get(bid.getId());
+            boolean declined = link != null && link.getStatus().hidesRecipientFromTraveler();
+            String recipient = arrivalSide && !declined && bid.getRecipientName() != null
                     ? PublicNameFormatter.shortName(bid.getRecipientName()) : null;
-            String notifyUrl = notice != null && arrivalSide && bid.getStatus() == BidStatus.ARRIVED
-                    ? notice.url(bid) : null;
+            boolean canNotify = tab == StoreParcelTab.TO_DELIVER && arrivalSide
+                    && bid.getStatus() == BidStatus.ARRIVED && notifiable(link) && phoneDigits(bid) != null;
             return new StoreParcelResponse(bid.getId(), bid.getTrackingNumber(), content(bid), bid.getWeightKg(),
                     senderShortName(senders.get(bid.getSenderId())), recipient, bid.getStatus().name(),
                     trip == null ? null : trip.getDepartureDate(),
                     trip == null ? null : trip.getDepartureCity() + " → " + trip.getArrivalCity(),
-                    notifyUrl);
+                    canNotify);
         }).toList();
     }
 
@@ -201,20 +262,23 @@ public class StoreParcelQuery {
 
     private record Notice(String storeName, String hoursSentence, Messages m) {
 
-        /** {@code https://wa.me/<chiffres>?text=<message>} ; {@code null} sans numéro exploitable. */
-        String url(BidEntity bid) {
-            String phone = bid.getRecipientPhone();
-            if (phone == null || phone.isBlank()) {
-                return null;
-            }
-            String digits;
-            try {
-                digits = Msisdn.normalize(phone);
-            } catch (IllegalArgumentException e) {
-                return null;
-            }
+        /** {@code https://wa.me/<chiffres>?text=<message>}. */
+        String url(BidEntity bid, String digits) {
             String text = m.get("store.parcels.notify.message", bid.getTrackingNumber(), storeName, hoursSentence);
             return WA_ME + digits + "?text=" + URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
+        }
+    }
+
+    /** Numéro du destinataire en chiffres pour {@code wa.me} ; {@code null} absent ou inexploitable. */
+    private static String phoneDigits(BidEntity bid) {
+        String phone = bid.getRecipientPhone();
+        if (phone == null || phone.isBlank()) {
+            return null;
+        }
+        try {
+            return Msisdn.normalize(phone);
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 

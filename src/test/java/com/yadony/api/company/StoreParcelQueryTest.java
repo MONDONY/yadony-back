@@ -17,6 +17,9 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.reception.BidRecipientLinkEntity;
+import com.yadony.api.matching.reception.BidRecipientLinkRepository;
+import com.yadony.api.matching.reception.ReceptionLinkStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
@@ -68,6 +71,8 @@ class StoreParcelQueryTest {
     private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final MessagesResolver resolver = mock(MessagesResolver.class);
+    private final BidRecipientLinkRepository receptionLinks = mock(BidRecipientLinkRepository.class);
+    private final AuditService audit = mock(AuditService.class);
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private StoreParcelQuery query;
@@ -78,6 +83,7 @@ class StoreParcelQueryTest {
     private StoreEntity arrival;
     private AnnouncementEntity trip;
     private final List<BidEntity> page = new ArrayList<>();
+    private final List<BidRecipientLinkEntity> links = new ArrayList<>();
 
     private static UserEntity user(String first, String last) {
         UserEntity u = new UserEntity();
@@ -109,6 +115,7 @@ class StoreParcelQueryTest {
         b.setStatus(status);
         b.setTrackingNumber("DNY" + String.format("%09d", page.size() + 1));
         page.add(b);
+        when(bids.findById(b.getId())).thenReturn(Optional.of(b));
         return b;
     }
 
@@ -149,6 +156,10 @@ class StoreParcelQueryTest {
                         inv.getArgument(8), page.size()));
         when(bids.findAllById(any())).thenAnswer(inv -> new ArrayList<>(page));
         when(announcements.findAllById(any())).thenReturn(List.of(trip));
+        when(announcements.findById(trip.getId())).thenReturn(Optional.of(trip));
+        when(receptionLinks.findByBidIdIn(any())).thenAnswer(inv -> new ArrayList<>(links));
+        when(receptionLinks.findByBidId(any())).thenAnswer(inv -> links.stream()
+                .filter(l -> l.getBidId().equals(inv.getArgument(0))).findFirst());
         messages(AppLanguage.FR);
         query = queryWith(CompanyProperties.defaults(false, true));
     }
@@ -158,8 +169,8 @@ class StoreParcelQueryTest {
                 new CompanyPolicy(users, mock(com.yadony.api.gppro.CompanyProofRepository.class)),
                 mock(AuditService.class), mock(ApplicationEventPublisher.class), clock, properties, resolver,
                 new ObjectMapper());
-        return new StoreParcelQuery(stores, members, bids, announcements, users, storeService, properties,
-                resolver, clock);
+        return new StoreParcelQuery(stores, members, bids, announcements, users, receptionLinks, storeService,
+                properties, resolver, audit, clock);
     }
 
     private void messages(AppLanguage language) {
@@ -177,6 +188,23 @@ class StoreParcelQueryTest {
     private List<StoreParcelResponse> list(UUID caller, StoreEntity store, StoreParcelTab tab) {
         PageResponse<StoreParcelResponse> result = query.list(caller, store.getId(), tab, null, 0, 50);
         return result.content();
+    }
+
+    /** Destinataire rattaché au colis par son compte, avec sa réponse ({@code null} : PENDING). */
+    private UserEntity linkRecipient(BidEntity bid, ReceptionLinkStatus answer, boolean hidePhone) {
+        UserEntity recipient = user("Éloïse", "Traoré");
+        recipient.setHidePhoneNumber(hidePhone);
+        when(users.findById(recipient.getId())).thenReturn(Optional.of(recipient));
+        BidRecipientLinkEntity link = new BidRecipientLinkEntity(bid.getId(), recipient.getId());
+        if (answer != null) {
+            link.respond(answer, OffsetDateTime.now(ZoneOffset.UTC));
+        }
+        links.add(link);
+        return recipient;
+    }
+
+    private String notifyLink(UUID caller, StoreEntity store, BidEntity bid) {
+        return query.notifyLink(caller, store.getId(), bid.getId()).url();
     }
 
     private static String decodedText(String url) {
@@ -275,8 +303,9 @@ class StoreParcelQueryTest {
         keeperOf(arrival);
         bid(BidStatus.ARRIVED, "+2250707070707");
         StoreParcelResponse row = list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER).get(0);
-        assertThat(row.toString()).doesNotContain("+2250707070707").doesNotContain("42.00")
-                .doesNotContain("Traoré").doesNotContain("Koné");
+        assertThat(row.toString()).doesNotContain("+2250707070707").doesNotContain("2250707070707")
+                .doesNotContain("wa.me").doesNotContain("42.00").doesNotContain("Traoré").doesNotContain("Koné");
+        assertThat(names).doesNotContain("notifyrecipienturl").contains("cannotifyrecipient");
     }
 
     @Test
@@ -288,7 +317,7 @@ class StoreParcelQueryTest {
 
         assertThat(row.senderShortName()).isEqualTo("Aïssata K.");
         assertThat(row.recipientShortName()).isNull();
-        assertThat(row.notifyRecipientUrl()).isNull();
+        assertThat(row.canNotifyRecipient()).isFalse();
         assertThat(row.content()).isEqualTo("Vêtements");
         assertThat(row.weightKg()).isEqualByComparingTo("3.50");
         assertThat(row.routeLabel()).isEqualTo("Paris → Abidjan");
@@ -297,42 +326,165 @@ class StoreParcelQueryTest {
     }
 
     @Test
-    void notify_url_only_on_to_deliver_and_null_without_phone() {
+    void can_notify_only_on_to_deliver_and_false_without_phone() {
         keeperOf(arrival);
         BidEntity withPhone = bid(BidStatus.ARRIVED, "+225 07 07 07 07 07");
         bid(BidStatus.ARRIVED, null);
+        bid(BidStatus.ARRIVED, "12");
 
         List<StoreParcelResponse> rows = list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER);
 
-        StoreParcelResponse first = rows.get(0);
-        assertThat(first.trackingNumber()).isEqualTo(withPhone.getTrackingNumber());
-        assertThat(first.notifyRecipientUrl()).startsWith("https://wa.me/2250707070707?text=");
-        assertThat(first.notifyRecipientUrl()).doesNotContain(" ").doesNotContain("+");
-        String text = decodedText(first.notifyRecipientUrl());
-        assertThat(text).contains("Abidjan Cocody").contains(withPhone.getTrackingNumber())
-                .contains("Apportez votre code");
-        assertThat(rows.get(1).notifyRecipientUrl()).isNull();
+        assertThat(rows.get(0).trackingNumber()).isEqualTo(withPhone.getTrackingNumber());
+        assertThat(rows.get(0).canNotifyRecipient()).isTrue();
+        assertThat(rows.get(1).canNotifyRecipient()).isFalse();
         assertThat(rows.get(1).recipientShortName()).isEqualTo("Éloïse T.");
+        assertThat(rows.get(2).canNotifyRecipient()).isFalse();
 
-        // À recevoir, côté arrivée : le destinataire en initiales, mais pas encore de lien WhatsApp.
+        // À recevoir, côté arrivée : le destinataire en initiales, pas encore de notification.
         page.clear();
         bid(BidStatus.IN_TRANSIT, "+2250707070707");
         StoreParcelResponse toReceive = list(keeper.getId(), arrival, StoreParcelTab.TO_RECEIVE).get(0);
         assertThat(toReceive.recipientShortName()).isEqualTo("Éloïse T.");
-        assertThat(toReceive.notifyRecipientUrl()).isNull();
+        assertThat(toReceive.canNotifyRecipient()).isFalse();
+    }
+
+    @Test
+    void declined_recipient_has_no_name_and_cannot_be_notified() {
+        keeperOf(arrival);
+        BidEntity declined = bid(BidStatus.ARRIVED, "+2250707070707");
+        linkRecipient(declined, ReceptionLinkStatus.DECLINED, false);
+
+        StoreParcelResponse row = list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER).get(0);
+
+        assertThat(row.recipientShortName()).isNull();
+        assertThat(row.canNotifyRecipient()).isFalse();
+        assertThatThrownBy(() -> notifyLink(keeper.getId(), arrival, declined))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("recipient-not-notifiable");
+                });
+        verify(audit, never()).log(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void confirmed_recipient_gets_the_push_not_whatsapp_with_or_without_hidden_phone() {
+        keeperOf(arrival);
+        BidEntity visible = bid(BidStatus.ARRIVED, "+2250707070707");
+        linkRecipient(visible, ReceptionLinkStatus.CONFIRMED, false);
+        BidEntity hidden = bid(BidStatus.ARRIVED, "+2250707070708");
+        linkRecipient(hidden, ReceptionLinkStatus.CONFIRMED, true);
+
+        List<StoreParcelResponse> rows = list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER);
+
+        assertThat(rows).allSatisfy(r -> {
+            assertThat(r.recipientShortName()).isEqualTo("Éloïse T.");
+            assertThat(r.canNotifyRecipient()).isFalse();
+        });
+        for (BidEntity b : List.of(visible, hidden)) {
+            assertThatThrownBy(() -> notifyLink(keeper.getId(), arrival, b))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("recipient-not-notifiable"));
+        }
+    }
+
+    @Test
+    void pending_link_or_no_link_can_be_notified() {
+        keeperOf(arrival);
+        BidEntity pending = bid(BidStatus.ARRIVED, "+2250707070707");
+        linkRecipient(pending, null, true);
+        BidEntity noLink = bid(BidStatus.ARRIVED, "+2250707070708");
+
+        List<StoreParcelResponse> rows = list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER);
+
+        assertThat(rows).allSatisfy(r -> assertThat(r.canNotifyRecipient()).isTrue());
+        assertThat(notifyLink(keeper.getId(), arrival, pending)).startsWith("https://wa.me/2250707070707?text=");
+        assertThat(notifyLink(keeper.getId(), arrival, noLink)).startsWith("https://wa.me/2250707070708?text=");
+    }
+
+    @Test
+    void notify_link_returns_the_url_and_audits_without_phone_or_url() {
+        keeperOf(arrival);
+        BidEntity b = bid(BidStatus.ARRIVED, "+225 07 07 07 07 07");
+
+        String url = notifyLink(keeper.getId(), arrival, b);
+
+        assertThat(url).startsWith("https://wa.me/2250707070707?text=").doesNotContain(" ").doesNotContain("+");
+        assertThat(decodedText(url)).contains("Abidjan Cocody").contains(b.getTrackingNumber())
+                .contains("Apportez votre code");
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> payload =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(audit).log(eq("BID"), eq(b.getId()), eq("STORE_RECIPIENT_NOTIFY_LINK"), eq(keeper.getId()),
+                payload.capture());
+        assertThat(payload.getValue()).containsEntry("storeId", arrival.getId().toString());
+        assertThat(payload.getValue().toString()).doesNotContain("0707070707").doesNotContain("wa.me");
+    }
+
+    @Test
+    void notify_link_refused_to_another_store_keeper_and_on_departure_side() {
+        BidEntity arrived = bid(BidStatus.ARRIVED, "+2250707070707");
+        keeperOf(departure);
+        assertThatThrownBy(() -> notifyLink(keeper.getId(), arrival, arrived))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("wrong-store"));
+        // Le magasinier de départ, sur son propre magasin : ce colis n'est pas de son côté.
+        assertThatThrownBy(() -> notifyLink(keeper.getId(), departure, arrived))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(e.getErrorCode()).isEqualTo("wrong-store");
+                });
+        // Colis inconnu : même refus, rien n'est dit de son existence.
+        assertThatThrownBy(() -> query.notifyLink(company.getId(), arrival.getId(), UUID.randomUUID()))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("wrong-store"));
+        verify(audit, never()).log(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void notify_link_refused_before_arrival_and_without_phone() {
+        keeperOf(arrival);
+        BidEntity inTransit = bid(BidStatus.IN_TRANSIT, "+2250707070707");
+        BidEntity noPhone = bid(BidStatus.ARRIVED, null);
+
+        for (BidEntity b : List.of(inTransit, noPhone)) {
+            assertThatThrownBy(() -> notifyLink(keeper.getId(), arrival, b))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("recipient-not-notifiable"));
+        }
+    }
+
+    @Test
+    void notify_link_404_when_flag_off() {
+        BidEntity b = bid(BidStatus.ARRIVED, "+2250707070707");
+        query = queryWith(CompanyProperties.defaults(false, false));
+
+        assertThatThrownBy(() -> notifyLink(company.getId(), arrival, b))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void notify_link_requires_verified_kyc() {
+        keeperOf(arrival);
+        keeper.setKycStatus(KycStatus.PENDING);
+        BidEntity b = bid(BidStatus.ARRIVED, "+2250707070707");
+
+        assertThatThrownBy(() -> notifyLink(keeper.getId(), arrival, b))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("storekeeper-kyc-required"));
     }
 
     @Test
     void notify_message_uses_today_hours_in_store_time_zone_and_request_language() {
         keeperOf(arrival);
-        bid(BidStatus.ARRIVED, "+2250707070707");
+        BidEntity b = bid(BidStatus.ARRIVED, "+2250707070707");
 
         // 23:30 UTC lundi = mardi 00:30 à Paris : les horaires de mardi, pas ceux de lundi.
-        String fr = decodedText(list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER).get(0).notifyRecipientUrl());
+        String fr = decodedText(notifyLink(keeper.getId(), arrival, b));
         assertThat(fr).contains("10h-12h30, 14h-18h").doesNotContain("9h");
 
         messages(AppLanguage.EN);
-        String en = decodedText(list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER).get(0).notifyRecipientUrl());
+        String en = decodedText(notifyLink(keeper.getId(), arrival, b));
         assertThat(en).contains("10 AM-12:30 PM, 2 PM-6 PM").contains("Bring your code");
     }
 
@@ -342,18 +494,9 @@ class StoreParcelQueryTest {
                 "{\"monday\":[{\"open\":\"09:00\",\"close\":\"19:00\"}]}");
         ReflectionTestUtils.setField(closedTuesday, "id", arrival.getId());
         when(stores.findById(arrival.getId())).thenReturn(Optional.of(closedTuesday));
-        bid(BidStatus.ARRIVED, "+2250707070707");
+        BidEntity b = bid(BidStatus.ARRIVED, "+2250707070707");
 
-        String text = decodedText(list(company.getId(), arrival, StoreParcelTab.TO_DELIVER).get(0)
-                .notifyRecipientUrl());
-        assertThat(text).contains("fermé aujourd'hui");
-    }
-
-    @Test
-    void unusable_phone_gives_no_link() {
-        bid(BidStatus.ARRIVED, "12");
-
-        assertThat(list(company.getId(), arrival, StoreParcelTab.TO_DELIVER).get(0).notifyRecipientUrl()).isNull();
+        assertThat(decodedText(notifyLink(company.getId(), closedTuesday, b))).contains("fermé aujourd'hui");
     }
 
     @Test
