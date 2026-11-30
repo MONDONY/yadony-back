@@ -94,6 +94,14 @@ public class AdminUserController {
         this.declaredPhoneResolver = declaredPhoneResolver;
     }
 
+    /** Magasins, équipe et liens d'une société sur la fiche ; injecté par setter (constructeur inchangé). */
+    private AdminCompanyViewService companyViewService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCompanyViewService(AdminCompanyViewService companyViewService) {
+        this.companyViewService = companyViewService;
+    }
+
     public AdminUserController(UserService userService,
                                UserRepository userRepository,
                                FirebaseContactService firebaseContact,
@@ -380,7 +388,8 @@ public class AdminUserController {
                 publishingEligibilityService == null ? 0 : publishingEligibilityService.usedThisMonth(user),
                 individualFrequencyAdminService == null ? null
                         : individualFrequencyAdminService.openAlertFor(user.getId()),
-                declaredPhoneResolver == null ? null : declaredPhoneResolver.resolve(user, contact));
+                declaredPhoneResolver == null ? null : declaredPhoneResolver.resolve(user, contact),
+                companyViewService == null ? null : companyViewService.viewOf(user.getId()));
     }
 
     /** Résout l'utilisateur ou lève le 404 métier standard — réutilisé partout où

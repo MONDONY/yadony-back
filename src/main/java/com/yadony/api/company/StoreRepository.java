@@ -14,6 +14,9 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
 
     List<StoreEntity> findByCompanyIdAndStatusOrderByNameAsc(UUID companyId, StoreStatus status);
 
+    /** Tous les magasins non supprimés de la société, actifs et archivés (lecture admin). */
+    List<StoreEntity> findByCompanyIdOrderByNameAsc(UUID companyId);
+
     long countByCompanyIdAndStatus(UUID companyId, StoreStatus status);
 
     Optional<StoreEntity> findByIdAndCompanyIdAndStatus(UUID id, UUID companyId, StoreStatus status);

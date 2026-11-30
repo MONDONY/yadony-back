@@ -25,6 +25,7 @@ import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRepository;
 import com.yadony.api.ratings.RatingEntity;
 import com.yadony.api.ratings.RatingRepository;
+import com.yadony.api.company.StoreRepository;
 import com.yadony.api.tracking.TrackingEventEntity;
 import com.yadony.api.tracking.TrackingEventRepository;
 import org.slf4j.Logger;
@@ -86,6 +87,7 @@ public class AdminBidDetailAssembler {
     private final BidPhotoService photoService;
     private final StorageService storageService;
     private final FirebaseContactService contactService;
+    private final StoreRepository storeRepo;
 
     public AdminBidDetailAssembler(BidRepository bidRepo, TrackingEventRepository trackingRepo,
                                    UserRepository userRepo, PaymentRepository paymentRepo,
@@ -93,7 +95,7 @@ public class AdminBidDetailAssembler {
                                    RatingRepository ratingRepo, ConversationRepository conversationRepo,
                                    AuditLogRepository auditRepo, AdminPaymentTimeline paymentTimeline,
                                    BidPhotoService photoService, StorageService storageService,
-                                   FirebaseContactService contactService) {
+                                   FirebaseContactService contactService, StoreRepository storeRepo) {
         this.bidRepo = bidRepo;
         this.trackingRepo = trackingRepo;
         this.userRepo = userRepo;
@@ -107,6 +109,7 @@ public class AdminBidDetailAssembler {
         this.photoService = photoService;
         this.storageService = storageService;
         this.contactService = contactService;
+        this.storeRepo = storeRepo;
     }
 
     /**
@@ -268,6 +271,10 @@ public class AdminBidDetailAssembler {
             entries.add(entry(bid.getCreatedAt(), "EVENT", "BID_CREATED", null, "BID"));
         }
 
+        // Auteur et magasin de chaque scan : un seul chargement pour tout le colis, jamais un par étape.
+        Map<UUID, String> scanStores = storeNamesOf(scans);
+        Map<UUID, String> scanActors = namesOf(scans.stream().map(TrackingEventEntity::getActorId)
+                .filter(Objects::nonNull).distinct().toList());
         for (TrackingEventEntity e : scans) {
             entries.add(new AdminBidTimelineResponse.Entry(
                     e.getScannedAt(), "SCAN",
@@ -275,7 +282,12 @@ public class AdminBidDetailAssembler {
                     e.getGpsLabel(),
                     // Photo purgée (rétention) : la clé n'existe plus, aucune URL à signer.
                     e.getPhotoPurgedAt() != null ? null : signed(e.getPhotoUrl()), e.getGpsLat(), e.getGpsLon(),
-                    "TRACKING", null, null));
+                    "TRACKING", null, null,
+                    // Le vrai type de l'étape : STORE_ARRIVAL n'est pas traduit en TRANSIT côté admin.
+                    e.getEventType() != null ? e.getEventType().name() : null,
+                    e.getStoreId() != null ? scanStores.get(e.getStoreId()) : null,
+                    e.getActorId(),
+                    e.getActorId() != null ? scanActors.get(e.getActorId()) : null));
         }
 
         // Auteurs : admins par leur e-mail, utilisateurs par leur nom.
@@ -450,6 +462,16 @@ public class AdminBidDetailAssembler {
         Map<UUID, UserEntity> users = new HashMap<>();
         userRepo.findAllById(wanted).forEach(u -> { if (u.getId() != null) users.put(u.getId(), u); });
         return users;
+    }
+
+    /** Noms des magasins des scans, en une requête ; un magasin supprimé n'a plus de nom. */
+    private Map<UUID, String> storeNamesOf(List<TrackingEventEntity> scans) {
+        Set<UUID> ids = scans.stream().map(TrackingEventEntity::getStoreId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (ids.isEmpty()) return Map.of();
+        Map<UUID, String> names = new HashMap<>();
+        storeRepo.findAllById(ids).forEach(s -> names.put(s.getId(), s.getName()));
+        return names;
     }
 
     private Map<UUID, String> namesOf(List<UUID> ids) {
