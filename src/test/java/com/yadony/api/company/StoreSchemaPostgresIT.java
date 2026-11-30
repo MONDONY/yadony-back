@@ -118,6 +118,49 @@ class StoreSchemaPostgresIT {
         assertThat(stores.countByCompanyIdAndStatus(companyId, StoreStatus.ACTIVE)).isZero();
     }
 
+    @Autowired com.yadony.api.matching.AnnouncementRepository announcements;
+
+    @Test
+    void store_in_use_query_reads_the_v410_trip_columns() {
+        UUID companyId = company();
+        StoreEntity store = stores.saveAndFlush(store(companyId));
+        assertThat(stores.isUsedByUnfinishedTrip(store.getId())).isFalse();
+
+        com.yadony.api.matching.AnnouncementEntity a = new com.yadony.api.matching.AnnouncementEntity();
+        a.setTravelerId(companyId);
+        a.setDepartureCity("Paris");
+        a.setArrivalCity("Abidjan");
+        a.setDepartureDate(java.time.LocalDate.now().plusDays(10));
+        a.setTransportMode(com.yadony.api.matching.TransportMode.PLANE);
+        a.setPickupAddressLabel(store.getAddressLabel());
+        a.setPickupLat(store.getLat());
+        a.setPickupLng(store.getLng());
+        a.setDeliveryAddressLabel("Plateau");
+        a.setDeliveryLat(new BigDecimal("5.320000"));
+        a.setDeliveryLng(new BigDecimal("-4.020000"));
+        a.setAvailableKg(new BigDecimal("20.00"));
+        a.setTotalKg(new BigDecimal("20.00"));
+        a.setPricePerKg(new BigDecimal("8.00"));
+        a.setCurrency("EUR");
+        a.setTimezone("Europe/Paris");
+        a.setStatus(com.yadony.api.matching.AnnouncementStatus.DRAFT);
+        a.setArrivalStoreId(store.getId());
+        UUID tripId = announcements.saveAndFlush(a).getId();
+
+        // Un brouillon compte comme un trajet non terminé.
+        assertThat(stores.isUsedByUnfinishedTrip(store.getId())).isTrue();
+        for (String finished : java.util.List.of("COMPLETED", "CANCELLED", "REMOVED_BY_ADMIN")) {
+            jdbc.update("UPDATE announcements SET status = ? WHERE id = ?", finished, tripId);
+            assertThat(stores.isUsedByUnfinishedTrip(store.getId())).as(finished).isFalse();
+        }
+        jdbc.update("UPDATE announcements SET status = 'ACTIVE', arrival_store_id = NULL, departure_store_id = ? "
+                + "WHERE id = ?", store.getId(), tripId);
+        assertThat(stores.isUsedByUnfinishedTrip(store.getId())).isTrue();
+        // La clé étrangère refuse un magasin inconnu.
+        assertThatThrownBy(() -> jdbc.update("UPDATE announcements SET departure_store_id = ? WHERE id = ?",
+                UUID.randomUUID(), tripId)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     @Test
     void constraints_reject_unknown_status_and_out_of_range_latitude() {
         UUID companyId = company();

@@ -145,6 +145,17 @@ public class BidService {
         this.supplementSummary = supplementSummary;
     }
 
+    /**
+     * Magasins des trajets de société (company/) : fiche colis, rubrique Lieux. Aucun tant que Spring ne l'a pas
+     * injecté (tests construits à la main).
+     */
+    private TripStorePort tripStorePort = TripStorePort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTripStorePort(TripStorePort tripStorePort) {
+        this.tripStorePort = tripStorePort;
+    }
+
     /** Modifications d'un colis accepté (payments/amendment) ; aucune tant que Spring ne l'a pas injecté. */
     private BidAmendmentSummaryPort amendmentSummary = BidAmendmentSummaryPort.NONE;
 
@@ -1998,7 +2009,14 @@ public class BidService {
                 depositedAt(bid, prefetch),
                 callerIsSender && bid.getRecipientUserId() != null,
                 designatedUsername(bid, recipientLink, callerIsSender),
-                recipientIsSender(bid, sender, callerIsSender, prefetch)
+                recipientIsSender(bid, sender, callerIsSender, prefetch),
+                prefetch == null && announcement != null
+                        ? tripStorePort.view(announcement.getDepartureStoreId(), callerIsSender)
+                        : null,
+                prefetch == null && announcement != null
+                        && ARRIVAL_INSTRUCTIONS_VISIBLE_STATUSES.contains(bid.getStatus())
+                        ? tripStorePort.view(announcement.getArrivalStoreId(), callerIsSender)
+                        : null
         );
     }
 

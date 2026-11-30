@@ -319,6 +319,16 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     long countRemittedBids(@Param("announcementId") UUID announcementId);
 
     /**
+     * Colis du trajet arrivés ou livrés : statut ARRIVED ou COMPLETED, ou scan ARRIVEE (livraison confirmée). Au-delà
+     * de 0, le magasin d'arrivée du trajet est figé. L'arrivée au magasin (STORE_ARRIVAL) passe le colis en ARRIVED.
+     */
+    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
+           + "AND (b.status IN (com.yadony.api.matching.BidStatus.ARRIVED, com.yadony.api.matching.BidStatus.COMPLETED) "
+           + "OR EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
+           + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.ARRIVEE))")
+    long countArrivedOrDeliveredBids(@Param("announcementId") UUID announcementId);
+
+    /**
      * Trajets à venir sans porteur dont le jour de départ tombe dans la fenêtre, pas encore au dernier stade de
      * rappel ({@code carrier_reminder_stage < 2}). Fenêtre grossière en dates : l'instant exact (fuseau du trajet)
      * est tranché par {@code CarrierStates}. Créateur société seulement (même définition que {@code CompanyPolicy#isCompany}).

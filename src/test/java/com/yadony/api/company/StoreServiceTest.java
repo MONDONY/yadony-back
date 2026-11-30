@@ -247,6 +247,21 @@ class StoreServiceTest {
     }
 
     @Test
+    void archive_locks_the_company_row_before_checking_trips() {
+        // Même verrou que la sélection d'un magasin sur un trajet (StoreViews#claim) : archivage et création de
+        // trajet se sérialisent, l'un voit toujours ce que l'autre a validé.
+        StoreResponse created = service.create(company.getId(), request(null));
+        org.mockito.Mockito.clearInvocations(users, repository);
+
+        service.archive(company.getId(), created.id());
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(users, repository);
+        order.verify(users).lockForUpdate(company.getId());
+        order.verify(repository).findByIdAndCompanyIdAndStatus(created.id(), company.getId(), StoreStatus.ACTIVE);
+        order.verify(repository).isUsedByUnfinishedTrip(created.id());
+    }
+
+    @Test
     void archive_free_store_publishes_StoreArchivedEvent() {
         StoreResponse created = service.create(company.getId(), request(null));
         when(repository.isUsedByUnfinishedTrip(created.id())).thenReturn(false);

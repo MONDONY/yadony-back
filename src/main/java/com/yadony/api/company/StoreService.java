@@ -107,6 +107,9 @@ public class StoreService {
     @Transactional
     public void archive(UUID companyId, UUID storeId) {
         requireCompany(companyId);
+        // Même verrou que le choix d'un magasin sur un trajet (StoreViews#claim) : un trajet en cours de création
+        // avec ce magasin est validé avant que l'on regarde s'il l'utilise, ou il ne trouvera plus le magasin.
+        users.lockForUpdate(companyId);
         StoreEntity store = findActiveOwned(companyId, storeId);
         if (repository.isUsedByUnfinishedTrip(storeId)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "store-in-use", "problem.store-in-use");

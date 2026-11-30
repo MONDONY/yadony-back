@@ -17,9 +17,9 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
     Optional<StoreEntity> findByIdAndCompanyIdAndStatus(UUID id, UUID companyId, StoreStatus status);
 
     /**
-     * Le magasin est-il le magasin de départ ou d'arrivée d'un trajet non terminé ? SQL natif : les colonnes
-     * {@code departure_store_id} et {@code arrival_store_id} de {@code announcements} arrivent avec les magasins
-     * sur le trajet ; tant qu'elles manquent, cette requête n'est pas appelable sur une vraie base.
+     * Le magasin est-il le magasin de départ ou d'arrivée d'un trajet non terminé ? SQL natif sur les colonnes
+     * {@code departure_store_id} et {@code arrival_store_id} de {@code announcements} (V410). « Terminé » :
+     * {@code AnnouncementStatus.OUT_OF_MARKET} (COMPLETED, CANCELLED, REMOVED_BY_ADMIN) ; un brouillon compte.
      */
     @Query(value = """
             SELECT EXISTS (

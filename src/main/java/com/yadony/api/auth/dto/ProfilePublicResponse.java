@@ -40,8 +40,41 @@ public record ProfilePublicResponse(
         /** Pays d'immatriculation, seulement pour un professionnel. */
         String businessCountry,
         /** Numéro déclaré sans SMS puis vérifié par l'équipe (jamais le numéro) ; faux si un SMS vérifie déjà le compte. */
-        boolean phoneYadonyVerified
+        boolean phoneYadonyVerified,
+        /** Section « Magasins » d'une société : ses magasins ACTIVE (horaires, ouvert ou fermé), jamais de
+         * téléphone. Vide pour un compte qui n'est pas une société ou drapeau des magasins éteint. */
+        List<com.yadony.api.company.dto.PublicStoreView> stores
 ) {
+    public ProfilePublicResponse {
+        stores = stores == null ? List.of() : List.copyOf(stores);
+    }
+
+    /** Arité d'avant les magasins : aucun magasin. */
+    public ProfilePublicResponse(String userId, String displayName, String avatarUrl,
+                                 boolean kycVerified, boolean isProAccount, boolean isKiloPro, boolean gpPro,
+                                 int completedBidsCount, BigDecimal averageRating, int ratingCount,
+                                 String memberSince, List<String> badges, String contactMode,
+                                 Integer responseDelayHours, String bio, List<String> languages,
+                                 boolean phoneVerified, boolean emailVerified, String residenceCountry,
+                                 Integer measuredResponseMinutes, Integer lastSeenDaysAgo, String travelerStatus,
+                                 String businessName, String businessRegistrationNumber, String businessCountry,
+                                 boolean phoneYadonyVerified) {
+        this(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro, gpPro,
+                completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
+                responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
+                measuredResponseMinutes, lastSeenDaysAgo, travelerStatus, businessName,
+                businessRegistrationNumber, businessCountry, phoneYadonyVerified, List.of());
+    }
+
+    /** Copie portant les magasins de la société. */
+    public ProfilePublicResponse withStores(List<com.yadony.api.company.dto.PublicStoreView> stores) {
+        return new ProfilePublicResponse(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro,
+                gpPro, completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
+                responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
+                measuredResponseMinutes, lastSeenDaysAgo, travelerStatus, businessName,
+                businessRegistrationNumber, businessCountry, phoneYadonyVerified, stores);
+    }
+
     /** Forme d'avant le statut légal du voyageur (lot 2) : aucun statut. */
     public ProfilePublicResponse(String userId, String displayName, String avatarUrl,
                                  boolean kycVerified, boolean isProAccount, boolean isKiloPro, boolean gpPro,
@@ -53,7 +86,7 @@ public record ProfilePublicResponse(
         this(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro, gpPro,
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
-                measuredResponseMinutes, lastSeenDaysAgo, null, null, null, null, false);
+                measuredResponseMinutes, lastSeenDaysAgo, null, null, null, null, false, List.of());
     }
 
     public ProfilePublicResponse(String userId, String displayName, String avatarUrl,
@@ -64,6 +97,6 @@ public record ProfilePublicResponse(
         this(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro, gpPro,
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, false, false, null, null, null,
-                null, null, null, null, false);
+                null, null, null, null, false, List.of());
     }
 }

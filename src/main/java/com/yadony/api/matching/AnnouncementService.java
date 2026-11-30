@@ -1329,6 +1329,11 @@ public class AnnouncementService {
             assertStripeCapability(user, paymentMethods);
         }
 
+        // Magasins d'un trajet de société : contrôlés (société, magasin ACTIVE) sous le verrou de la ligne société
+        // avant toute écriture ; posés après l'adresse libre, qu'ils remplacent de leur côté.
+        TripStoreSelection.Plan stores = TripStoreSelection.forCreate(tripStorePort, user.getId(),
+                request.departureStoreId(), request.arrivalStoreId());
+
         AnnouncementEntity announcement = new AnnouncementEntity();
         announcement.setTravelerId(user.getId());
         announcement.setSourceRecurrenceId(recurrenceId);
@@ -1362,6 +1367,7 @@ public class AnnouncementService {
         announcement.setDeliveryAddressLabel(request.deliveryAddress().label());
         announcement.setDeliveryLat(java.math.BigDecimal.valueOf(request.deliveryAddress().lat()));
         announcement.setDeliveryLng(java.math.BigDecimal.valueOf(request.deliveryAddress().lng()));
+        stores.applyTo(announcement);
         boolean pricedPerM3 = isPricedPerM3(request);
         if (pricedPerM3) {
             // Trajet bateau au m³ : aucun kilo (ni capacité, ni prix au kilo, ni pivot), jamais de
@@ -1454,6 +1460,9 @@ public class AnnouncementService {
                 saved.getId(),
                 createdAudit
         );
+        if (stores.changed()) {
+            auditTripStores(saved, user.getId());
+        }
 
         // Trajet de société : porteur demandé dès la création. Un refus annule toute la création.
         tripCarrierPort.assignOnCreate(saved, request.carrierId());
@@ -1780,6 +1789,7 @@ public class AnnouncementService {
                         pricePerM3Display(announcement))
                 .withHidden(announcement.isHidden());
         detail = withCarrier(detail, announcement, traveler);
+        detail = withStores(detail, announcement);
         if (viewerId != null && viewerId.equals(announcement.getTravelerId())) {
             detail = detail.withCurrencyEditable(!isCurrencyLocked(id));
             detail = detail.withParcelsSummary(parcelsSummary(announcement));
@@ -1901,6 +1911,13 @@ public class AnnouncementService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.modifier-cette-annonce");
         }
 
+        // Magasins : AVANT le refus général « colis en cours », pour qu'un changement de magasin d'un côté figé
+        // reçoive son propre code (departure-store-locked, arrival-store-locked). Avant toute écriture.
+        TripStoreSelection.Plan stores = TripStoreSelection.forUpdate(tripStorePort, announcement,
+                request.departureStoreId(), request.arrivalStoreId(),
+                () -> announcementRepository.countRemittedBids(id),
+                () -> announcementRepository.countArrivedOrDeliveredBids(id));
+
         // ARRIVED inclus : un colis arrivé mais pas encore retiré est toujours un
         // engagement en cours, modifier le trajet sous ses pieds n'a pas de sens.
         boolean hasAcceptedBids = bidRepository.existsByAnnouncementIdAndStatusIn(
@@ -2012,6 +2029,10 @@ public class AnnouncementService {
         announcement.setDeliveryAddressLabel(request.deliveryAddress().label());
         announcement.setDeliveryLat(java.math.BigDecimal.valueOf(request.deliveryAddress().lat()));
         announcement.setDeliveryLng(java.math.BigDecimal.valueOf(request.deliveryAddress().lng()));
+        stores.applyTo(announcement);
+        if (stores.changed()) {
+            auditTripStores(announcement, user.getId());
+        }
         announcement.setCurrency(newCurrency);
         if (pricedPerM3) {
             clearKgCapacityAndPrice(announcement);
@@ -2195,7 +2216,7 @@ public class AnnouncementService {
                         saved.getAvailableVolumeM3(), saved.getPricePerM3(),
                         pricePerM3Display(saved))
                 .withHidden(saved.isHidden());
-        return withCarrier(updatedDetail, saved, user);
+        return withStores(withCarrier(updatedDetail, saved, user), saved);
     }
 
     /**
@@ -2569,6 +2590,40 @@ public class AnnouncementService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTripCarrierPort(TripCarrierPort tripCarrierPort) {
         this.tripCarrierPort = tripCarrierPort;
+    }
+
+    /**
+     * Magasins des trajets de société, injectés par setter comme le porteur ; sans port (tests construits à la
+     * main), les identifiants de magasin sont ignorés et les réponses n'en montrent aucun.
+     */
+    private TripStorePort tripStorePort = TripStorePort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTripStorePort(TripStorePort tripStorePort) {
+        this.tripStorePort = tripStorePort;
+    }
+
+    /**
+     * Fiche d'un trajet : ses magasins (nom, adresse, horaires, ouvert ou fermé), jamais le téléphone, qui ne sort
+     * que dans la fiche colis de l'expéditeur. Inchangée sans magasin ou drapeau éteint.
+     */
+    private AnnouncementDetailResponse withStores(AnnouncementDetailResponse detail, AnnouncementEntity announcement) {
+        // Invité (session anonyme) : pas d'adresse précise, donc pas de magasin non plus (même règle que
+        // pickupAddress / deliveryAddress, GuestSession.exactAddressOrNull).
+        if ((announcement.getDepartureStoreId() == null && announcement.getArrivalStoreId() == null)
+                || com.yadony.api.common.GuestSession.isGuest()) {
+            return detail;
+        }
+        return detail.withStores(tripStorePort.view(announcement.getDepartureStoreId(), false),
+                tripStorePort.view(announcement.getArrivalStoreId(), false));
+    }
+
+    /** Audit du choix des magasins : leurs identifiants seulement (jamais de téléphone ni d'adresse). */
+    private void auditTripStores(AnnouncementEntity trip, UUID actorId) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("departureStoreId", trip.getDepartureStoreId() == null ? null : trip.getDepartureStoreId().toString());
+        payload.put("arrivalStoreId", trip.getArrivalStoreId() == null ? null : trip.getArrivalStoreId().toString());
+        auditService.log("ANNOUNCEMENT", trip.getId(), "TRIP_STORES_CHANGED", actorId, payload);
     }
 
     /** Fiche d'un trajet de société : son porteur et son état ; inchangée pour un trajet ordinaire. */

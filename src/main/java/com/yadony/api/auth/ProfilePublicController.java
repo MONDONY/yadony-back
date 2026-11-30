@@ -28,7 +28,17 @@ public class ProfilePublicController {
     @GetMapping("/{userId}/profile-public")
     @PreAuthorize("hasAnyRole('SENDER', 'TRAVELER')")
     public ResponseEntity<ProfilePublicResponse> getProfilePublic(@PathVariable UUID userId) {
-        return ResponseEntity.ok(profilePublicService.getProfilePublic(userId, viewerUserIdOrNull()));
+        ProfilePublicResponse profile = profilePublicService.getProfilePublic(userId, viewerUserIdOrNull());
+        // Section « Magasins » (société seulement, drapeau allumé), après le contrôle de blocage du service.
+        return ResponseEntity.ok(profile == null ? null : profile.withStores(publicStores.forProfile(userId)));
+    }
+
+    /** Magasins d'une société (company/), injectés par setter ; sans port, aucune section « Magasins ». */
+    private PublicStoresPort publicStores = PublicStoresPort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPublicStoresPort(PublicStoresPort publicStores) {
+        this.publicStores = publicStores;
     }
 
     /**
