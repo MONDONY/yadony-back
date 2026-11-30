@@ -120,6 +120,14 @@ class InviteLinkServiceTest {
                 .filter(e -> inv.getArgument(0).equals(e.getStoreId()) && e.getUsedAt() == null
                         && e.getRevokedAt() == null).toList());
 
+        when(repository.revokeIfOpen(any(), any(), any(), any())).thenAnswer(inv -> {
+            Optional<InviteLinkEntity> open = saved.stream().filter(e -> e.getId().equals(inv.getArgument(0))
+                    && e.getCompanyId().equals(inv.getArgument(1)) && e.getUsedAt() == null
+                    && e.getRevokedAt() == null).findFirst();
+            open.ifPresent(e -> e.revoke(inv.getArgument(2)));
+            return open.isPresent() ? 1 : 0;
+        });
+
         service = new InviteLinkService(repository, users, policy, members, stores, storeRepository, audit,
                 CompanyProperties.defaults(true, true), blocks, clock, BASE, "");
     }
@@ -366,6 +374,21 @@ class InviteLinkServiceTest {
         assertThat(entityOf(r).getRevokedAt()).isEqualTo(first);
         verify(audit, Mockito.times(1)).log(eq("COMPANY_INVITE_LINK"), eq(r.linkId()), eq("INVITE_LINK_REVOKED"),
                 any(), anyMap());
+    }
+
+    @Test
+    void revoke_used_link_is_harmless_and_keeps_the_acceptance() {
+        InviteLinkResponse r = service.create(company.getId(), null, null);
+        service.accept(awa.getId(), tokenOf(r));
+        OffsetDateTime usedAt = entityOf(r).getUsedAt();
+
+        service.revoke(company.getId(), r.linkId());
+
+        assertThat(entityOf(r).getRevokedAt()).isNull();
+        assertThat(entityOf(r).getUsedAt()).isEqualTo(usedAt);
+        assertThat(entityOf(r).getUsedBy()).isEqualTo(awa.getId());
+        verify(audit, never()).log(eq("COMPANY_INVITE_LINK"), eq(r.linkId()), eq("INVITE_LINK_REVOKED"), any(),
+                anyMap());
     }
 
     @Test

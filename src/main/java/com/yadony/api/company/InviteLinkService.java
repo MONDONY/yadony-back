@@ -177,12 +177,10 @@ public class InviteLinkService {
         InviteLinkEntity link = repository.findByIdAndCompanyId(linkId, companyId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "invite-link-not-found",
                         "problem.invite-link-not-found"));
-        if (link.getUsedAt() != null || link.getRevokedAt() != null) {
-            return;
+        // Déjà utilisé ou révoqué (y compris par une acceptation concurrente) : 204 sans effet, sans audit.
+        if (revokeIfOpen(link, companyId)) {
+            audit.log(ENTITY, link.getId(), "INVITE_LINK_REVOKED", companyId, Map.of("role", link.getRole().name()));
         }
-        link.revoke(now());
-        repository.save(link);
-        audit.log(ENTITY, link.getId(), "INVITE_LINK_REVOKED", companyId, Map.of("role", link.getRole().name()));
     }
 
     /** Liens actifs de la société, du plus récent au plus ancien : rôle, magasin, dates. Jamais le jeton. */
@@ -204,16 +202,19 @@ public class InviteLinkService {
     /** Le magasin est archivé : ses liens encore ouverts sont révoqués (audités, cause STORE_ARCHIVED). */
     @Transactional
     public void revokeLinksOfArchivedStore(UUID companyId, UUID storeId) {
-        OffsetDateTime now = now();
         for (InviteLinkEntity link : repository.findByStoreIdAndUsedAtIsNullAndRevokedAtIsNull(storeId)) {
-            if (!link.getCompanyId().equals(companyId)) {
+            if (!link.getCompanyId().equals(companyId) || !revokeIfOpen(link, companyId)) {
                 continue;
             }
-            link.revoke(now);
-            repository.save(link);
             audit.log(ENTITY, link.getId(), "INVITE_LINK_REVOKED", companyId,
                     Map.of("role", link.getRole().name(), "storeId", storeId.toString(), "cause", "STORE_ARCHIVED"));
         }
+    }
+
+    /** Révocation atomique (voir {@link InviteLinkRepository#revokeIfOpen}) ; vrai si elle a eu lieu. */
+    private boolean revokeIfOpen(InviteLinkEntity link, UUID companyId) {
+        OffsetDateTime now = now();
+        return repository.revokeIfOpen(link.getId(), companyId, now, now.toLocalDateTime()) == 1;
     }
 
     // ── Validité ────────────────────────────────────────────────────────────────

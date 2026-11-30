@@ -36,6 +36,20 @@ public interface InviteLinkRepository extends JpaRepository<InviteLinkEntity, UU
 
     Optional<InviteLinkEntity> findByIdAndCompanyId(UUID id, UUID companyId);
 
+    /**
+     * Révocation conditionnelle et atomique : seulement un lien de cette société encore ouvert (ni utilisé ni
+     * révoqué). Jamais lire-puis-écrire l'entité : sans {@code @Version}, Hibernate réécrirait toutes les colonnes et
+     * remettrait à NULL {@code used_at}/{@code used_by} d'une acceptation validée entre-temps. Sous Postgres, l'UPDATE
+     * attend le verrou de ligne d'une acceptation en cours puis réévalue la condition.
+     *
+     * @return 1 si le lien vient d'être révoqué, 0 s'il ne l'était plus à révoquer
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE InviteLinkEntity l SET l.revokedAt = :now, l.updatedAt = :updatedAt "
+            + "WHERE l.id = :id AND l.companyId = :companyId AND l.usedAt IS NULL AND l.revokedAt IS NULL")
+    int revokeIfOpen(@Param("id") UUID id, @Param("companyId") UUID companyId, @Param("now") OffsetDateTime now,
+                     @Param("updatedAt") java.time.LocalDateTime updatedAt);
+
     long countByCompanyIdAndUsedAtIsNullAndRevokedAtIsNullAndExpiresAtAfter(UUID companyId, OffsetDateTime now);
 
     List<InviteLinkEntity> findByCompanyIdAndUsedAtIsNullAndRevokedAtIsNullAndExpiresAtAfterOrderByCreatedAtDesc(
