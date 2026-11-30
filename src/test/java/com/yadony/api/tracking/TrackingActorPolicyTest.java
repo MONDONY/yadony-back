@@ -287,6 +287,22 @@ class TrackingActorPolicyTest {
     }
 
     @Test
+    void pending_member_has_no_scan_rights() {
+        // Lien accepté par un lien d'invitation, pas encore confirmé par la société (spec §3) : aucun droit.
+        TrackingActorPolicy p = policy(true);
+        AnnouncementEntity a = tripWithStores();
+        UserEntity keeper = keeperOf(departureStore);
+        links.get(links.size() - 1).moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, OffsetDateTime.now());
+
+        for (TrackingSide side : TrackingSide.values()) {
+            assertThat(p.canScan(a, keeper, side)).isFalse();
+            assertThat(denied(() -> p.assertCanScan(a, keeper, side, "forbidden", "problem.not-bid-traveler"))
+                    .getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+        assertThat(p.readAccess(a, keeper)).isEqualTo(ReadAccess.NONE);
+    }
+
+    @Test
     void storekeeper_without_verified_kyc_is_403() {
         TrackingActorPolicy p = policy(true);
         AnnouncementEntity a = tripWithStores();

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="fr" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <!-- L'URL donne accès au lien d'invitation : ni les stores ni les polices ne la reçoivent. -->
+  <meta name="referrer" content="no-referrer">
+  <title>Invitation Yadony</title>
+  <!-- Polices, couleurs et composants communs : fragments/public-page.html. -->
+  <th:block th:replace="~{fragments/public-page :: head}"></th:block>
+  <style>
+    .empty { text-align: center; padding: 24px 8px; }
+    .empty h1 { margin: 0; font-family: var(--f-display); font-size: 22px; font-weight: 800; }
+    .steps { margin: 0; padding-left: 20px; color: var(--muted); display: grid; gap: 6px; }
+  </style>
+</head>
+<body>
+<main class="page">
+  <div th:replace="~{fragments/public-page :: brand}"></div>
+
+  <th:block th:unless="${valid}">
+    <section class="card empty">
+      <h1>Ce lien n'est plus valable</h1>
+      <p class="muted">Il a expiré, a déjà servi ou a été annulé. Demandez un nouveau lien à la personne qui vous l'a envoyé.</p>
+    </section>
+  </th:block>
+
+  <th:block th:if="${valid}">
+    <section class="hero">
+      <h1 th:text="${companyName}">ETS KONE</h1>
+      <p>vous invite à rejoindre son équipe sur Yadony.</p>
+    </section>
+
+    <section class="card">
+      <dl class="rows">
+        <div class="row"><dt>Rôle</dt><dd th:text="${roleLabel}">Magasinier</dd></div>
+        <div class="row" th:if="${storeName != null}"><dt>Magasin</dt><dd th:text="${storeName}">Paris 18e</dd></div>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>Comment rejoindre l'équipe</h2>
+      <ol class="steps">
+        <li>Installez Yadony et créez votre compte.</li>
+        <li>Vérifiez votre identité.</li>
+        <li>Rouvrez ce lien sur ce téléphone et acceptez.</li>
+      </ol>
+      <p class="muted">La société confirme ensuite votre arrivée dans son équipe.</p>
+    </section>
+
+    <div class="actions" th:if="${storeIos != null or storeAndroid != null}">
+      <a class="btn btn-primary" th:if="${storeIos != null}" th:href="${storeIos}" rel="noopener noreferrer">Télécharger sur l'App Store</a>
+      <a class="btn btn-primary" th:if="${storeAndroid != null}" th:href="${storeAndroid}" rel="noopener noreferrer">Télécharger sur Google Play</a>
+    </div>
+  </th:block>
+
+  <p class="foot">Les numéros de téléphone ne sont jamais affichés sur cette page.</p>
+</main>
+</body>
+</html>

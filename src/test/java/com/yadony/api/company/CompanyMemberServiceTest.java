@@ -796,4 +796,69 @@ class CompanyMemberServiceTest {
         // Allumé, les mêmes lectures montrent le magasinier.
         assertThat(service.listForCompany(company.getId())).hasSize(3);
     }
+
+    // ── Lien d'invitation accepté (tâche 8) ────────────────────────────────────
+
+    @Test
+    void pending_from_invite_link_creates_pending_link_and_notifies_company() {
+        traveler.setFirstName("Awa");
+        traveler.setLastName("Sow");
+        StoreEntity st = storeOf(company, "Paris 18e");
+        UUID inviteLinkId = UUID.randomUUID();
+
+        CompanyMemberEntity link = service.createPendingFromInviteLink(company.getId(), traveler.getId(),
+                CompanyMemberRole.STOREKEEPER, st.getId(), inviteLinkId);
+
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.PENDING_CONFIRMATION);
+        assertThat(link.getRole()).isEqualTo(CompanyMemberRole.STOREKEEPER);
+        assertThat(link.getStoreId()).isEqualTo(st.getId());
+        assertThat(service.isAcceptedMember(company.getId(), traveler.getId(), CompanyMemberRole.STOREKEEPER))
+                .isFalse();
+        ArgumentCaptor<String> title = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Map<String, String>> data = ArgumentCaptor.forClass(java.util.Map.class);
+        verify(notifications).notifyUser(eq(company.getId()), title.capture(), body.capture(), data.capture());
+        assertThat(title.getValue()).isEqualTo("Demande à confirmer");
+        // Prénom et initiale (écran 4 : « Awa S. — A accepté votre lien »), jamais le nom complet.
+        assertThat(body.getValue()).contains("Awa S.").doesNotContain("Sow");
+        assertThat(data.getValue()).containsEntry("type", "COMPANY_INVITE_LINK_ACCEPTED")
+                .containsEntry("linkId", link.getId().toString());
+        verify(audit).log(eq("COMPANY_MEMBER"), eq(link.getId()), eq("COMPANY_MEMBER_JOIN_REQUESTED"),
+                eq(traveler.getId()), anyMap());
+    }
+
+    @Test
+    void pending_from_invite_link_with_a_live_link_of_same_role_is_409() {
+        UUID invitedLink = invited();
+        assertRefused(() -> service.createPendingFromInviteLink(company.getId(), traveler.getId(),
+                CompanyMemberRole.TRAVELER, null, UUID.randomUUID()), HttpStatus.CONFLICT, "company-member-exists");
+        // Une course perdue contre l'index unique donne la même réponse.
+        service.remove(company.getId(), invitedLink);
+        Mockito.doThrow(new DataIntegrityViolationException("uq_company_members_live")).when(repository)
+                .saveAndFlush(any());
+        assertRefused(() -> service.createPendingFromInviteLink(company.getId(), traveler.getId(),
+                CompanyMemberRole.TRAVELER, null, UUID.randomUUID()), HttpStatus.CONFLICT, "company-member-exists");
+    }
+
+    @Test
+    void pending_confirmation_shows_first_name_to_company() {
+        // Gap de la tâche 2 : la société doit voir qui a accepté son lien pour confirmer ou refuser.
+        traveler.setFirstName("Awa");
+        pendingLink();
+        assertThat(service.listForCompany(company.getId()).get(0).firstName()).isEqualTo("Awa");
+    }
+
+    @Test
+    void invite_link_accepted_notification_fits_the_caps_in_both_languages() {
+        String twenty = "x".repeat(20);
+        for (AppLanguage lang : AppLanguage.values()) {
+            Messages m = new Messages(MessageSourceFactory.create(), lang);
+            assertThat(m.get("notification.company-invite-link-accepted.title").length()).as(lang + " title")
+                    .isLessThanOrEqualTo(com.yadony.api.notifications.NotificationCaps.TITLE_MAX);
+            assertThat(m.get("notification.company-invite-link-accepted.body", twenty).length()).as(lang + " body")
+                    .isLessThanOrEqualTo(com.yadony.api.notifications.NotificationCaps.BODY_MAX);
+            assertThat(m.get("notification.company-invite-link-accepted.body", twenty)).doesNotContain("—");
+        }
+    }
 }

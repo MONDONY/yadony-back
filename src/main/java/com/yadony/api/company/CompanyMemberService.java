@@ -45,6 +45,13 @@ public class CompanyMemberService {
     static final Set<CompanyMemberStatus> LIVE = Set.of(CompanyMemberStatus.INVITED,
             CompanyMemberStatus.PENDING_CONFIRMATION, CompanyMemberStatus.ACCEPTED);
 
+    /**
+     * Statuts où la société voit le prénom du membre : il a lui-même choisi de la rejoindre (accepté, ou lien
+     * d'invitation accepté en attente de confirmation, écran 4). Une simple invitation ne le montre pas.
+     */
+    private static final Set<CompanyMemberStatus> NAMED =
+            Set.of(CompanyMemberStatus.PENDING_CONFIRMATION, CompanyMemberStatus.ACCEPTED);
+
     static final Set<CompanyMemberStatus> ENDED =
             Set.of(CompanyMemberStatus.REFUSED, CompanyMemberStatus.LEFT, CompanyMemberStatus.REMOVED);
 
@@ -148,6 +155,12 @@ public class CompanyMemberService {
      * celui d'un magasinier est un magasin ACTIVE de la même société (404 sinon, comme un magasin inconnu).
      */
     private StoreEntity requireStoreMatchingRole(UUID companyId, CompanyMemberRole role, UUID storeId) {
+        return storeMatchingRole(storeService, companyId, role, storeId);
+    }
+
+    /** Règle unique du magasin selon le rôle, partagée avec les liens d'invitation ({@code InviteLinkService}). */
+    static StoreEntity storeMatchingRole(StoreService storeService, UUID companyId, CompanyMemberRole role,
+                                         UUID storeId) {
         if (role == CompanyMemberRole.TRAVELER) {
             if (storeId != null) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
@@ -160,6 +173,54 @@ public class CompanyMemberService {
                     "store-required-for-storekeeper", "problem.store-required-for-storekeeper");
         }
         return storeService.findActiveOwned(companyId, storeId);
+    }
+
+    /**
+     * Une personne a accepté un lien d'invitation de la société : crée son lien d'équipe en
+     * {@code PENDING_CONFIRMATION} (aucun droit tant que la société n'a pas confirmé), audite et prévient la société
+     * avec le prénom et l'initiale (écran 4). Un lien vivant du même rôle existe déjà : 409
+     * {@code company-member-exists} (aussi quand l'index unique tranche une course). Les contrôles du lien
+     * (validité, KYC, soi-même, blocage) sont faits par {@code InviteLinkService} avant l'appel.
+     */
+    @Transactional
+    public CompanyMemberEntity createPendingFromInviteLink(UUID companyId, UUID memberId, CompanyMemberRole role,
+                                                           UUID storeIdOrNull, UUID inviteLinkId) {
+        if (repository.existsByCompanyIdAndMemberIdAndRoleAndStatusIn(companyId, memberId, role, LIVE)) {
+            throw memberExists();
+        }
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        CompanyMemberEntity link = new CompanyMemberEntity(companyId, memberId, now, role, storeIdOrNull);
+        link.moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, now);
+        try {
+            link = repository.saveAndFlush(link);
+        } catch (DataIntegrityViolationException race) {
+            throw memberExists();
+        }
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("companyId", companyId.toString());
+        payload.put("role", role.name());
+        payload.put("inviteLinkId", inviteLinkId.toString());
+        if (storeIdOrNull != null) {
+            payload.put("storeId", storeIdOrNull.toString());
+        }
+        audit.log("COMPANY_MEMBER", link.getId(), "COMPANY_MEMBER_JOIN_REQUESTED", memberId, payload);
+        String who = users.findById(memberId).map(CompanyMemberService::shortPersonName).orElse("?");
+        Messages m = notifications.messagesFor(companyId);
+        notifications.notifyUser(companyId, m.get("notification.company-invite-link-accepted.title"),
+                m.get("notification.company-invite-link-accepted.body", who),
+                Map.of("type", "COMPANY_INVITE_LINK_ACCEPTED", "linkId", link.getId().toString()));
+        return link;
+    }
+
+    /** Prénom et initiale (« Awa S. »), sinon l'identifiant ; 20 caractères au plus pour tenir dans le push. */
+    private static String shortPersonName(UserEntity user) {
+        String name = user.publicDisplayName();
+        return NotificationCaps.truncateAtWord(name == null || name.isBlank() ? user.getUsername() : name, 20);
+    }
+
+    private static YadonyBusinessException memberExists() {
+        return YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-member-exists",
+                "problem.company-member-exists");
     }
 
     /** Change le magasin d'un magasinier de la société (audité). Un voyageur n'a pas de magasin : 422. */
@@ -436,7 +497,7 @@ public class CompanyMemberService {
 
     private CompanyMemberResponse toMemberResponse(CompanyMemberEntity l, UserEntity member, String storeName) {
         return new CompanyMemberResponse(l.getId(), l.getMemberId(),
-                member == null ? null : member.getUsername(), member == null || l.getStatus() != CompanyMemberStatus.ACCEPTED ? null : member.getFirstName(),
+                member == null ? null : member.getUsername(), member == null || !NAMED.contains(l.getStatus()) ? null : member.getFirstName(),
                 l.getStatus().name(), l.getInvitedAt(), l.getRespondedAt(), l.getRole().name(), l.getStoreId(),
                 storeName);
     }
