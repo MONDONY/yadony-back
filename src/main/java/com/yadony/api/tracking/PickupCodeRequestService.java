@@ -86,6 +86,14 @@ public class PickupCodeRequestService {
         this.clock = clock;
     }
 
+    /** Droits par côté ; sans magasins tant que Spring ne l'a pas injecté (tests construits à la main). */
+    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
+
+    @Autowired
+    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
+        this.actorPolicy = actorPolicy;
+    }
+
     /**
      * Le verrou pessimiste sur le colis sérialise deux demandes simultanées : la seconde
      * lit la trace d'audit laissée par la première et tombe sous le délai.
@@ -100,7 +108,9 @@ public class PickupCodeRequestService {
         if (announcement == null) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.seul-le-voyageur-du-colis-peut-demander-un");
         }
-        TrackingActors.assertCanScan(announcement, caller, "forbidden", "problem.forbidden.seul-le-voyageur-du-colis-peut-demander-un");
+        // Le nouveau code sert à la livraison : côté arrivée (créateur, porteur, magasinier du magasin d'arrivée).
+        actorPolicy.assertCanScan(announcement, caller, TrackingSide.ARRIVAL, "forbidden",
+                "problem.forbidden.seul-le-voyageur-du-colis-peut-demander-un");
         var m = messagesResolver.forRequest();
         if (!PickupCodes.IN_TRAVELER_HANDS.contains(bid.getStatus())) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "code-request-not-allowed",

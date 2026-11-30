@@ -162,17 +162,34 @@ public class TrackingService {
         this.recetteMode = recetteMode;
     }
 
-    private void assertCanScan(AnnouncementEntity announcement, UserEntity user, String forbiddenKey) {
-        TrackingActors.assertCanScan(announcement, user, "forbidden", forbiddenKey);
+    /** Droits par côté (créateur, porteur, magasinier) ; sans magasins tant que Spring ne l'a pas injecté. */
+    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
+        this.actorPolicy = actorPolicy;
     }
 
-    /** Un scan fait par le porteur laisse une trace au nom du porteur (tracking_events n'a pas de colonne d'auteur). */
-    private void auditCarrierScan(AnnouncementEntity announcement, UserEntity scanner, BidEntity bid,
-                                  TrackingEventType eventType) {
-        if (TrackingActors.scansAsCarrierOnly(announcement, scanner)) {
-            auditService.log("BID", bid.getId(), "TRACKING_SCAN_BY_CARRIER", scanner.getId(), Map.of(
+    private TrackingActorPolicy.ScanActor assertCanScan(AnnouncementEntity announcement, UserEntity user,
+                                                        TrackingSide side, String forbiddenKey) {
+        return actorPolicy.assertCanScan(announcement, user, side, "forbidden", forbiddenKey);
+    }
+
+    /**
+     * Un scan fait par le porteur ou par un magasinier, et non par le créateur, laisse en plus une trace à son nom
+     * ({@code tracking_events.actor_id} et {@code store_id} portent aussi l'auteur et le magasin depuis V411).
+     */
+    private void auditDelegatedScan(AnnouncementEntity announcement, TrackingActorPolicy.ScanActor actor,
+                                    BidEntity bid, TrackingEventType eventType) {
+        if (actor.kind() == TrackingActorPolicy.ActorKind.CARRIER) {
+            auditService.log("BID", bid.getId(), "TRACKING_SCAN_BY_CARRIER", actor.actorId(), Map.of(
                     "eventType", eventType.name(),
                     "announcementId", announcement.getId().toString()));
+        } else if (actor.kind() == TrackingActorPolicy.ActorKind.STOREKEEPER) {
+            auditService.log("BID", bid.getId(), "TRACKING_SCAN_BY_STOREKEEPER", actor.actorId(), Map.of(
+                    "eventType", eventType.name(),
+                    "announcementId", announcement.getId().toString(),
+                    "storeId", String.valueOf(actor.storeIdOrNull())));
         }
     }
 
@@ -224,10 +241,12 @@ public class TrackingService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
 
         boolean isSender = bid.getSenderId().equals(currentUser.getId());
-        boolean isTraveler = TrackingActors.canRead(announcement, currentUser);
-        if (!isSender && !isTraveler) {
+        TrackingActorPolicy.ReadAccess access = actorPolicy.readAccess(announcement, currentUser);
+        if (!isSender && access == TrackingActorPolicy.ReadAccess.NONE) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "tracking/forbidden", "problem.tracking-forbidden");
         }
+        // Porteur et magasinier (point tranché 6) : l'étape et les lieux, jamais le paiement.
+        boolean masked = !isSender && access == TrackingActorPolicy.ReadAccess.MASKED;
 
         java.util.Optional<PaymentEntity> paymentOpt = paymentRepository.findByBidId(bid.getId());
         Messages m = messagesResolver.forRequest();
@@ -287,7 +306,7 @@ public class TrackingService {
             }
         }
 
-        String paymentStatus = paymentOpt.map(p -> p.getStatus().name()).orElse("NONE");
+        String paymentStatus = masked ? null : paymentOpt.map(p -> p.getStatus().name()).orElse("NONE");
 
         return new TrackingSearchResponse(
                 bid.getTrackingNumber(),
@@ -336,7 +355,8 @@ public class TrackingService {
         UserEntity traveler = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found", "problem.user-not-found"));
 
-        assertCanScan(announcement, traveler, "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
+        TrackingActorPolicy.ScanActor actor = assertCanScan(announcement, traveler, TrackingSide.of(request.eventType()),
+                "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
 
         // Un DEPART ne s'enregistre qu'une fois par colis (index unique V48). Le rejeu du
         // même scan par le même voyageur, même après la suite du parcours, renvoie l'étape
@@ -407,6 +427,8 @@ public class TrackingService {
         event.setGpsLabel(cleanGpsLabel(request.gpsLabel()));
         event.setPhotoUrl(photoKey);
         event.setScanMethod(request.scanMethod());
+        event.setActorId(actor.actorId());
+        event.setStoreId(actor.storeIdOrNull());
         if (request.offlineTimestamp() != null) {
             event.setOfflineTimestamp(request.offlineTimestamp());
             event.setSyncedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -422,7 +444,7 @@ public class TrackingService {
                         "eventType", request.eventType().name(),
                         "offline", String.valueOf(request.offlineTimestamp() != null)));
 
-        auditCarrierScan(announcement, traveler, bid, request.eventType());
+        auditDelegatedScan(announcement, actor, bid, request.eventType());
 
         if (request.eventType() == TrackingEventType.DEPART && bid.getStatus() == BidStatus.ACCEPTED) {
             bid.setStatus(BidStatus.HANDED_OVER);
@@ -548,7 +570,8 @@ public class TrackingService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
         UserEntity traveler = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found", "problem.user-not-found"));
-        assertCanScan(announcement, traveler, "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
+        assertCanScan(announcement, traveler, TrackingSide.DEPARTURE,
+                "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
         return trackingEventRepository
                 .findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART)
                 .map(e -> toEventResponse(e, null))
@@ -567,7 +590,8 @@ public class TrackingService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
 
         boolean isSender = currentUser.getId().equals(bid.getSenderId());
-        boolean isTraveler = TrackingActors.canRead(announcement, currentUser);
+        // Porteur et magasinier lisent les étapes telles quelles : elles ne portent ni nom, ni téléphone, ni montant.
+        boolean isTraveler = actorPolicy.readAccess(announcement, currentUser) != TrackingActorPolicy.ReadAccess.NONE;
         // Le destinataire qui a confirmé le colis dans l'app suit aussi ses étapes (lecture seule).
         boolean isConfirmedRecipient = !isSender && !isTraveler
                 && recipientLinkRepository.existsByBidIdAndRecipientUserIdAndStatus(
@@ -589,9 +613,12 @@ public class TrackingService {
         UserEntity currentUser = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found", "problem.user-not-found"));
 
-        if (!TrackingActors.canRead(announcement, currentUser)) {
+        TrackingActorPolicy.ReadAccess access = actorPolicy.readAccess(announcement, currentUser);
+        if (access == TrackingActorPolicy.ReadAccess.NONE) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.acces-interdit-a-l-historique-de-ce-trajet");
         }
+        // Porteur et magasinier : prénom et initiale du destinataire seulement (point tranché 6).
+        boolean masked = access == TrackingActorPolicy.ReadAccess.MASKED;
 
         List<BidEntity> bids = bidRepository.findByAnnouncementId(announcementId);
         if (bids.isEmpty()) {
@@ -610,9 +637,14 @@ public class TrackingService {
         return trackingEventRepository.findByBidIdInOrderByScannedAtDesc(bidIds).stream()
                 .map(event -> {
                     BidEntity bid = bidsById.get(event.getBidId());
+                    String recipientName = bid != null && !recipientHidden.contains(bid.getId())
+                            ? bid.getRecipientName() : null;
+                    if (masked && recipientName != null) {
+                        recipientName = com.yadony.api.common.PublicNameFormatter.shortName(recipientName);
+                    }
                     return new TripScanHistoryEntryDto(
                             bid != null ? bid.getTrackingNumber() : null,
-                            bid != null && !recipientHidden.contains(bid.getId()) ? bid.getRecipientName() : null,
+                            recipientName,
                             event.getEventType().name(),
                             event.getScannedAt(),
                             scanMethodName(event));
@@ -875,7 +907,8 @@ public class TrackingService {
         UserEntity traveler = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found", "problem.user-not-found"));
 
-        assertCanScan(announcement, traveler, "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-confirmer");
+        TrackingActorPolicy.ScanActor actor = assertCanScan(announcement, traveler, TrackingSide.ARRIVAL,
+                "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-confirmer");
 
         if (bid.getStatus() != BidStatus.ACCEPTED
                 && bid.getStatus() != BidStatus.HANDED_OVER
@@ -949,13 +982,15 @@ public class TrackingService {
         event.setGpsLat(request.gpsLat());
         event.setGpsLon(request.gpsLon());
         event.setGpsLabel(cleanGpsLabel(request.gpsLabel()));
+        event.setActorId(actor.actorId());
+        event.setStoreId(actor.storeIdOrNull());
         trackingEventRepository.save(event);
 
         eventPublisher.publishEvent(new DeliveryConfirmedEvent(bid.getId(), bid.getSenderId(), announcement.getTravelerId()));
 
         auditService.log("TRACKING_DELIVERY_CONFIRMED", event.getId(), "DELIVERY_CONFIRMED",
                 traveler.getId(), Map.of("bidId", bid.getId().toString()));
-        auditCarrierScan(announcement, traveler, bid, TrackingEventType.ARRIVEE);
+        auditDelegatedScan(announcement, actor, bid, TrackingEventType.ARRIVEE);
 
         return toEventResponse(event, null);
     }

@@ -17,6 +17,8 @@ public final class CompanyTestData {
             "UPDATE gp_pro_documents SET company_proof_id = NULL",
             "DELETE FROM company_proofs",
             "DELETE FROM company_members",
+            // étapes du suivi détachées de leur magasin (clé étrangère de V411)
+            "UPDATE tracking_events SET store_id = NULL",
             // trajets d'abord détachés de leurs magasins (clés étrangères de V410)
             "UPDATE announcements SET departure_store_id = NULL, arrival_store_id = NULL",
             "DELETE FROM company_stores",

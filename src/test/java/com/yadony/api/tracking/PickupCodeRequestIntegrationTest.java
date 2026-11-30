@@ -221,11 +221,15 @@ class PickupCodeRequestIntegrationTest {
 
     @Test
     void withoutTravelerRole_isRejected() throws Exception {
+        // Spec magasins §5 et point tranché 4 : l'endpoint passe à hasAnyRole('SENDER','TRAVELER') (un magasinier
+        // n'a pas TRAVELER), le contrôle réel est TrackingActorPolicy. Un compte SENDER seul qui n'est ni créateur,
+        // ni porteur, ni magasinier reste refusé, sans aucune trace.
         BidEntity bid = persistBid(BidStatus.IN_TRANSIT, null, null);
         mockMvc.perform(post("/tracking/{id}/request-code", bid.getId())
-                        .with(authentication(new UsernamePasswordAuthenticationToken(traveler.getFirebaseUid(),
+                        .with(authentication(new UsernamePasswordAuthenticationToken(stranger.getFirebaseUid(),
                                 null, List.of(new SimpleGrantedAuthority("ROLE_SENDER"))))))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("forbidden"));
         assertThat(auditCount(bid)).isZero();
     }
 

@@ -55,7 +55,7 @@ public class TrackingController {
     }
 
     @PostMapping("/events")
-    @PreAuthorize("hasRole('TRAVELER')")
+    @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")
     public ResponseEntity<TrackingEventResponse> scan(
             @Valid @RequestBody QrScanRequest request,
             @AuthenticationPrincipal String firebaseUid) {
@@ -86,6 +86,7 @@ public class TrackingController {
     }
 
     @GetMapping("/{bidId}/events")
+    @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")
     public ResponseEntity<List<TrackingEventResponse>> getEvents(
             @PathVariable UUID bidId,
             @AuthenticationPrincipal String firebaseUid) {
@@ -93,6 +94,7 @@ public class TrackingController {
     }
 
     @GetMapping("/announcements/{announcementId}/events")
+    @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")
     public ResponseEntity<List<TripScanHistoryEntryDto>> getTripScanHistory(
             @PathVariable UUID announcementId,
             @AuthenticationPrincipal String firebaseUid) {
@@ -121,7 +123,7 @@ public class TrackingController {
      * {@code code-request-too-soon}, avec {@code nextRequestAllowedAt}).
      */
     @PostMapping("/{bidId}/request-code")
-    @PreAuthorize("hasRole('TRAVELER')")
+    @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")
     public ResponseEntity<PickupCodeRequestResponse> requestNewCode(
             @PathVariable UUID bidId,
             @AuthenticationPrincipal String firebaseUid) {
@@ -139,7 +141,7 @@ public class TrackingController {
     }
 
     @PostMapping("/{bidId}/confirm-delivery")
-    @PreAuthorize("hasRole('TRAVELER')")
+    @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")
     public ResponseEntity<TrackingEventResponse> confirmDelivery(
             @PathVariable UUID bidId,
             @Valid @RequestBody ConfirmDeliveryRequest request,
