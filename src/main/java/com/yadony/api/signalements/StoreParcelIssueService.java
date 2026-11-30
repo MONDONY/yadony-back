@@ -33,7 +33,9 @@ import java.util.UUID;
  * magasinier du bon magasin, société créatrice du trajet ou porteur ; un magasinier du mauvais côté reçoit 403
  * {@code wrong-store}. Le signalement lui-même est créé par {@link ReportService#createReport} (cible BID, motif,
  * photo, audit {@code REPORT_CREATED}) : la file « Signalements » de l'admin le lit comme les autres. Le statut du
- * colis ne change pas. Drapeau {@code yadony.company.stores.enabled} éteint : 404, comme les autres endpoints magasins.
+ * colis ne change pas. Un appel répété (même signalant, même colis, même motif, signalement encore ouvert) répond
+ * avec le signalement existant, sans audit ni événement ; un second signalant crée son signalement mais ne re-notifie
+ * pas la société et l'expéditeur dans l'heure (ces notifications ne se désactivent pas). Drapeau {@code yadony.company.stores.enabled} éteint : 404, comme les autres endpoints magasins.
  */
 @Service
 public class StoreParcelIssueService {
@@ -42,7 +44,14 @@ public class StoreParcelIssueService {
     static final Set<BidStatus> IN_CUSTODY = EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER,
             BidStatus.IN_TRANSIT, BidStatus.ARRIVED);
 
+    /** Au plus une notification par colis et par motif sur cette durée, tous signalants confondus. */
+    static final java.time.Duration NOTIFICATION_WINDOW = java.time.Duration.ofHours(1);
+
+    /** @param created faux : un signalement ouvert identique existait déjà, rien n'a été créé ni notifié */
+    public record Outcome(ReportEntity report, boolean created) {}
+
     private final CompanyProperties properties;
+    private final ReportRepository reportRepository;
     private final UserRepository users;
     private final BidRepository bids;
     private final AnnouncementRepository announcements;
@@ -51,10 +60,12 @@ public class StoreParcelIssueService {
     private final AuditService audit;
     private final ApplicationEventPublisher events;
 
-    public StoreParcelIssueService(CompanyProperties properties, UserRepository users, BidRepository bids,
+    public StoreParcelIssueService(CompanyProperties properties, ReportRepository reportRepository,
+                                   UserRepository users, BidRepository bids,
                                    AnnouncementRepository announcements, TrackingActorPolicy actors,
                                    ReportService reports, AuditService audit, ApplicationEventPublisher events) {
         this.properties = properties;
+        this.reportRepository = reportRepository;
         this.users = users;
         this.bids = bids;
         this.announcements = announcements;
@@ -69,7 +80,7 @@ public class StoreParcelIssueService {
      *             (un magasinier d'arrivée qui signale avant la réception au magasin précise {@code ARRIVAL})
      */
     @Transactional
-    public ReportEntity report(String firebaseUid, UUID bidId, ReportReason reason, String photoKey,
+    public Outcome report(String firebaseUid, UUID bidId, ReportReason reason, String photoKey,
                                TrackingSide side) {
         if (!properties.storesEnabled()) {
             throw notFound();
@@ -94,6 +105,18 @@ public class StoreParcelIssueService {
                     "problem.parcel-issue-not-available");
         }
 
+        // Même signalant, même colis, même motif, signalement encore ouvert : on répond avec lui, sans rien créer.
+        java.util.Optional<ReportEntity> existing = reportRepository
+                .findFirstByReporterIdAndTargetTypeAndTargetIdAndReasonAndStatus(user.getId(),
+                        ReportTargetType.BID, bidId, reason, ReportStatus.OPEN);
+        if (existing.isPresent()) {
+            return new Outcome(existing.get(), false);
+        }
+        // Lu avant la création : le nouveau signalement ne compte pas pour lui-même.
+        boolean alreadyNotified = reportRepository.existsByTargetTypeAndTargetIdAndReasonAndCreatedAtAfter(
+                ReportTargetType.BID, bidId, reason,
+                java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minus(NOTIFICATION_WINDOW));
+
         List<String> photoKeys = photoKey == null || photoKey.isBlank() ? List.of() : List.of(photoKey);
         ReportEntity report = reports.createReport(firebaseUid, ReportTargetType.BID, bidId, reason, null, photoKeys);
 
@@ -108,9 +131,11 @@ public class StoreParcelIssueService {
         }
         audit.log("BID", bidId, "STORE_PARCEL_ISSUE_REPORTED", user.getId(), Map.copyOf(details));
 
-        events.publishEvent(new StoreParcelIssueReportedEvent(report.getId(), bidId, trip.getTravelerId(),
-                bid.getSenderId(), user.getId(), reason));
-        return report;
+        if (!alreadyNotified) {
+            events.publishEvent(new StoreParcelIssueReportedEvent(report.getId(), bidId, trip.getTravelerId(),
+                    bid.getSenderId(), user.getId(), reason));
+        }
+        return new Outcome(report, true);
     }
 
     private static YadonyBusinessException notFound() {

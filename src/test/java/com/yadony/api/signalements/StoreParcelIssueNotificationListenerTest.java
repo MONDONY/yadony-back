@@ -48,7 +48,7 @@ class StoreParcelIssueNotificationListenerTest {
         bid.setRecipientName("Kouadio Brou");
         when(bids.findById(bidId)).thenReturn(Optional.of(bid));
         when(dispatcher.messagesFor(any())).thenReturn(new Messages(MessageSourceFactory.create(), AppLanguage.FR));
-        listener = new StoreParcelIssueNotificationListener(dispatcher, bids);
+        listener = new StoreParcelIssueNotificationListener(new StoreParcelIssueNotifier(dispatcher), bids);
     }
 
     private StoreParcelIssueReportedEvent event(ReportReason reason, UUID reporterId) {

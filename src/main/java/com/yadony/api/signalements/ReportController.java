@@ -49,9 +49,11 @@ public class ReportController {
      */
     @PostMapping("/parcel-issue")
     public ResponseEntity<Map<String, String>> parcelIssue(@Valid @RequestBody ParcelIssueRequest request) {
-        ReportEntity report = parcelIssueService.report(requireFirebaseUid(), request.bidId(), request.reason(),
-                request.photoKey(), request.side());
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", report.getId().toString()));
+        StoreParcelIssueService.Outcome outcome = parcelIssueService.report(requireFirebaseUid(), request.bidId(),
+                request.reason(), request.photoKey(), request.side());
+        // 200 : un signalement ouvert identique existait déjà, c'est le sien.
+        return ResponseEntity.status(outcome.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(Map.of("id", outcome.report().getId().toString()));
     }
 
     @PostMapping

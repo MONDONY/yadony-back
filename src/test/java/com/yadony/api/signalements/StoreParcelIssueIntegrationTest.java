@@ -56,6 +56,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -371,6 +372,126 @@ class StoreParcelIssueIntegrationTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("reason-not-applicable"));
         assertThat(count("SELECT COUNT(*) FROM reports WHERE target_id = ?", bid.getId())).isZero();
+    }
+
+    // ── Correction tour 1 : pas de spam, une transaction par destinataire ────
+
+    @Test
+    void same_reporter_same_parcel_same_reason_is_idempotent() throws Exception {
+        UserEntity keeper = keeperOf(paris);
+        BidEntity bid = persistBid(trip(paris, abidjan), BidStatus.HANDED_OVER);
+
+        String first = mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(keeper))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(bid.getId(), "PARCEL_DAMAGED", null, null)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String second = mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(keeper))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(bid.getId(), "PARCEL_DAMAGED", null, null)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(second).isEqualTo(first);
+        assertThat(count("SELECT COUNT(*) FROM reports WHERE target_id = ?", bid.getId())).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM audit_log WHERE action = 'STORE_PARCEL_ISSUE_REPORTED'"
+                + " AND entity_id = ?", bid.getId())).isEqualTo(1);
+        verify(notificationDispatcher, times(1)).notifyUser(eq(company.getId()), any(), any(), any());
+        verify(notificationDispatcher, times(1)).notifyUser(eq(bid.getSenderId()), any(), any(), any());
+    }
+
+    @Test
+    void a_closed_report_does_not_make_the_next_one_a_duplicate() throws Exception {
+        UserEntity keeper = keeperOf(paris);
+        BidEntity bid = persistBid(trip(paris, abidjan), BidStatus.HANDED_OVER);
+        mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(keeper)).contentType(MediaType.APPLICATION_JSON)
+                .content(body(bid.getId(), "PARCEL_DAMAGED", null, null))).andExpect(status().isCreated());
+        jdbc.update("UPDATE reports SET status = 'RESOLVED' WHERE target_id = ?", bid.getId());
+
+        mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(keeper)).contentType(MediaType.APPLICATION_JSON)
+                .content(body(bid.getId(), "PARCEL_DAMAGED", null, null))).andExpect(status().isCreated());
+
+        assertThat(count("SELECT COUNT(*) FROM reports WHERE target_id = ?", bid.getId())).isEqualTo(2);
+    }
+
+    @Test
+    void second_reporter_within_hour_creates_report_without_new_notification() throws Exception {
+        UserEntity first = keeperOf(paris);
+        UserEntity second = keeperOf(paris);
+        BidEntity bid = persistBid(trip(paris, abidjan), BidStatus.HANDED_OVER);
+
+        for (UserEntity keeper : List.of(first, second)) {
+            mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(keeper))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body(bid.getId(), "PARCEL_DAMAGED", null, null)))
+                    .andExpect(status().isCreated());
+        }
+
+        assertThat(count("SELECT COUNT(*) FROM reports WHERE target_id = ?", bid.getId())).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM audit_log WHERE action = 'STORE_PARCEL_ISSUE_REPORTED'"
+                + " AND entity_id = ?", bid.getId())).isEqualTo(2);
+        verify(notificationDispatcher, times(1)).notifyUser(eq(company.getId()), any(), any(), any());
+        verify(notificationDispatcher, times(1)).notifyUser(eq(bid.getSenderId()), any(), any(), any());
+    }
+
+    @Test
+    void notification_resumes_after_an_hour() throws Exception {
+        UserEntity first = keeperOf(paris);
+        UserEntity second = keeperOf(paris);
+        BidEntity bid = persistBid(trip(paris, abidjan), BidStatus.HANDED_OVER);
+        mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(first)).contentType(MediaType.APPLICATION_JSON)
+                .content(body(bid.getId(), "PARCEL_DAMAGED", null, null))).andExpect(status().isCreated());
+        jdbc.update("UPDATE reports SET created_at = created_at - interval '2 hours' WHERE target_id = ?",
+                bid.getId());
+
+        mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(second)).contentType(MediaType.APPLICATION_JSON)
+                .content(body(bid.getId(), "PARCEL_DAMAGED", null, null))).andExpect(status().isCreated());
+
+        verify(notificationDispatcher, times(2)).notifyUser(eq(company.getId()), any(), any(), any());
+    }
+
+    @Test
+    void other_reason_notifies() throws Exception {
+        UserEntity keeper = keeperOf(paris);
+        BidEntity bid = persistBid(trip(paris, abidjan), BidStatus.HANDED_OVER);
+
+        for (String reason : List.of("PARCEL_DAMAGED", "PARCEL_OPENED")) {
+            mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(keeper))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body(bid.getId(), reason, null, null)))
+                    .andExpect(status().isCreated());
+        }
+
+        assertThat(count("SELECT COUNT(*) FROM reports WHERE target_id = ?", bid.getId())).isEqualTo(2);
+        verify(notificationDispatcher, times(2)).notifyUser(eq(company.getId()), any(), any(), any());
+        verify(notificationDispatcher, times(2)).notifyUser(eq(bid.getSenderId()), any(), any(), any());
+    }
+
+    @Test
+    void each_recipient_gets_its_own_transaction_so_a_failed_first_does_not_lose_the_second() throws Exception {
+        UserEntity keeper = keeperOf(paris);
+        BidEntity bid = persistBid(trip(paris, abidjan), BidStatus.HANDED_OVER);
+        java.util.Map<UUID, org.springframework.transaction.TransactionStatus> seen =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.Map<UUID, Boolean> rollbackOnlyAtStart = new java.util.concurrent.ConcurrentHashMap<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            UUID to = inv.getArgument(0);
+            var tx = org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus();
+            seen.put(to, tx);
+            rollbackOnlyAtStart.put(to, tx.isRollbackOnly());
+            if (to.equals(company.getId())) {
+                // Une persistance en échec : la transaction du premier destinataire est condamnée.
+                tx.setRollbackOnly();
+                throw new IllegalStateException("persist KO");
+            }
+            return null;
+        }).when(notificationDispatcher).notifyUser(any(), any(), any(), any());
+
+        mockMvc.perform(post("/reports/parcel-issue").with(senderOnly(keeper)).contentType(MediaType.APPLICATION_JSON)
+                .content(body(bid.getId(), "PARCEL_DAMAGED", null, null))).andExpect(status().isCreated());
+
+        assertThat(seen).containsKeys(company.getId(), bid.getSenderId());
+        assertThat(seen.get(bid.getSenderId())).isNotSameAs(seen.get(company.getId()));
+        assertThat(rollbackOnlyAtStart.get(bid.getSenderId())).isFalse();
+        assertThat(seen.get(bid.getSenderId()).isNewTransaction()).isTrue();
     }
 
     // ── Aides ────────────────────────────────────────────────────────────────

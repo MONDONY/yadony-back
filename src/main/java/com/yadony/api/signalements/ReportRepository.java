@@ -111,6 +111,14 @@ public interface ReportRepository extends JpaRepository<ReportEntity, UUID> {
     boolean existsByStatusAndTargetTypeAndTargetIdIn(ReportStatus status, ReportTargetType targetType,
                                                      java.util.Collection<UUID> targetIds);
 
+    /** Signalement ouvert du même signalant, sur la même cible, pour le même motif (idempotence du guichet). */
+    java.util.Optional<ReportEntity> findFirstByReporterIdAndTargetTypeAndTargetIdAndReasonAndStatus(
+            UUID reporterId, ReportTargetType targetType, UUID targetId, ReportReason reason, ReportStatus status);
+
+    /** Un signalement de ce motif a-t-il été créé sur cette cible depuis {@code since} ? (limite des notifications) */
+    boolean existsByTargetTypeAndTargetIdAndReasonAndCreatedAtAfter(
+            ReportTargetType targetType, UUID targetId, ReportReason reason, java.time.LocalDateTime since);
+
     boolean existsByTargetTypeAndTargetIdAndStatus(ReportTargetType targetType, UUID targetId, ReportStatus status);
 
     /** Un signalement de cette origine est-il déjà ouvert sur cette cible ? (détection automatique, V365) */
