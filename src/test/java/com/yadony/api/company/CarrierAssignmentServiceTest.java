@@ -67,6 +67,7 @@ class CarrierAssignmentServiceTest {
     private final CompanyMemberService members = mock(CompanyMemberService.class);
     private final CarrierNotifications carrierNotifications = mock(CarrierNotifications.class);
     private final AuditService audit = mock(AuditService.class);
+    private final StoreViews storeViews = mock(StoreViews.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final CompanyPolicy policy = new CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class));
 
@@ -124,13 +125,13 @@ class CarrierAssignmentServiceTest {
         weeklyCap = new WeeklyTripCapService(announcements, users, policy,
                 new WeeklyCapProperties(true, 3, LocalDate.of(2000, 1, 1)), Clock.fixed(NOW, ZoneOffset.UTC));
         service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true), blocks, weeklyCap);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true), blocks, weeklyCap, storeViews);
     }
 
     /** Magasins allumés ({@code yadony.company.stores.enabled}). */
     private void storesOn() {
         service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true, true), blocks, weeklyCap);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true, true), blocks, weeklyCap, storeViews);
     }
 
     /** Semaine du départ de {@code trip} (jeudi 10 décembre 2026) : lundi 7 au dimanche 13. */
@@ -672,9 +673,142 @@ class CarrierAssignmentServiceTest {
     void describe_is_null_while_the_carrier_screens_are_not_in_the_app() {
         carriedBy(trip, carrier.getId());
         CarrierAssignmentService off = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(false), blocks, weeklyCap);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(false), blocks, weeklyCap, storeViews);
 
         assertThat(off.describe(trip, company, carrier)).isNull();
         assertThat(off.describe(trip, company, null)).isNull();
+    }
+
+    // ── Détail d'un trajet confié (écran 32) ───────────────────────────────
+
+    private com.yadony.api.matching.BidEntity parcel(String number, String weight, BidStatus status) {
+        com.yadony.api.matching.BidEntity b = new com.yadony.api.matching.BidEntity();
+        ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+        b.setAnnouncementId(trip.getId());
+        b.setSenderId(other.getId());
+        b.setTrackingNumber(number);
+        b.setWeightKg(weight == null ? null : new java.math.BigDecimal(weight));
+        b.setDescription("Tissus wax");
+        b.setRecipientName("Éloïse Traoré");
+        b.setRecipientPhone("+2250707070707");
+        b.setNegotiatedNetEur(new java.math.BigDecimal("42.00"));
+        b.setNegotiatedGrossEur(new java.math.BigDecimal("47.00"));
+        b.setStatus(status);
+        return b;
+    }
+
+    private static com.yadony.api.company.dto.StoreView storeView(String name) {
+        return new com.yadony.api.company.dto.StoreView(UUID.randomUUID(), name, "Rue des Jardins, Cocody", "Abidjan",
+                "CI", new java.math.BigDecimal("5.359900"), new java.math.BigDecimal("-3.987100"), "Africa/Abidjan",
+                null, true, "jusqu'à 18h", "+2250101010101");
+    }
+
+    @Test
+    void carrier_trip_detail_lists_parcels_without_names_phones_amounts() throws Exception {
+        storesOn();
+        carriedBy(trip, carrier.getId());
+        trip.setDepartureStoreId(UUID.randomUUID());
+        trip.setArrivalStoreId(UUID.randomUUID());
+        trip.setDeliveryAddressLabel("Rue des Jardins, Cocody");
+        when(storeViews.view(trip.getDepartureStoreId(), false)).thenReturn(storeView("Paris 18e"));
+        when(storeViews.view(trip.getArrivalStoreId(), false)).thenReturn(storeView("Abidjan Cocody"));
+        when(bids.findByAnnouncementIdAndStatusIn(eq(trip.getId()), any())).thenReturn(List.of(
+                parcel("DNY000000002", "2.50", BidStatus.IN_TRANSIT),
+                parcel("DNY000000001", "3.00", BidStatus.ACCEPTED),
+                parcel("DNY000000003", null, BidStatus.ARRIVED)));
+
+        com.yadony.api.company.dto.AssignedTripDetailResponse detail =
+                service.assignedTrip(carrier.getId(), trip.getId());
+
+        assertThat(detail.trip().announcementId()).isEqualTo(trip.getId());
+        assertThat(detail.trip().companyName()).isEqualTo("Acme Transit");
+        assertThat(detail.parcelCount()).isEqualTo(3);
+        assertThat(detail.totalWeightKg()).isEqualByComparingTo("5.50");
+        assertThat(detail.parcels()).extracting(p -> p.trackingNumber())
+                .containsExactly("DNY000000001", "DNY000000002", "DNY000000003");
+        assertThat(detail.parcels().get(0).content()).isEqualTo("Tissus wax");
+        assertThat(detail.parcels().get(0).deliveryArea()).isEqualTo("Cocody");
+        assertThat(detail.parcels().get(0).status()).isEqualTo("ACCEPTED");
+        assertThat(detail.departureStore().name()).isEqualTo("Paris 18e");
+        assertThat(detail.arrivalStore().name()).isEqualTo("Abidjan Cocody");
+        verify(bids).findByAnnouncementIdAndStatusIn(trip.getId(), List.of(BidStatus.ACCEPTED,
+                BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED));
+
+        String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(detail);
+        assertThat(json.toLowerCase()).doesNotContain("phone").doesNotContain("negotiated").doesNotContain("amount").doesNotContain("price").doesNotContain("42.0").doesNotContain("47.0")
+                .doesNotContain("traor").doesNotContain("eloïse").doesNotContain("éloïse").doesNotContain(other.getId().toString())
+                .doesNotContain("recipient").doesNotContain("sender").doesNotContain("+225");
+    }
+
+    @Test
+    void carrier_trip_detail_of_other_trip_404() {
+        storesOn();
+        UserEntity someoneElse = user("autre", false);
+        carriedBy(trip, someoneElse.getId());
+
+        assertThatThrownBy(() -> service.assignedTrip(carrier.getId(), trip.getId()))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
+                    assertThat(e.getErrorCode()).isEqualTo("announcement-not-found");
+                });
+        assertThatThrownBy(() -> service.assignedTrip(carrier.getId(), UUID.randomUUID()))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(bids, never()).findByAnnouncementIdAndStatusIn(any(), any());
+    }
+
+    @Test
+    void carrier_trip_detail_of_finished_trip_404_like_the_list() {
+        storesOn();
+        carriedBy(trip, carrier.getId());
+        trip.setStatus(AnnouncementStatus.COMPLETED);
+
+        assertThatThrownBy(() -> service.assignedTrip(carrier.getId(), trip.getId()))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void carrier_trip_detail_404_when_stores_flag_off() {
+        carriedBy(trip, carrier.getId());
+
+        assertThatThrownBy(() -> service.assignedTrip(carrier.getId(), trip.getId()))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void carrier_trip_detail_without_stores_and_without_parcels() {
+        storesOn();
+        carriedBy(trip, carrier.getId());
+        when(bids.findByAnnouncementIdAndStatusIn(eq(trip.getId()), any())).thenReturn(List.of());
+
+        com.yadony.api.company.dto.AssignedTripDetailResponse detail =
+                service.assignedTrip(carrier.getId(), trip.getId());
+
+        assertThat(detail.parcels()).isEmpty();
+        assertThat(detail.parcelCount()).isZero();
+        assertThat(detail.totalWeightKg()).isEqualByComparingTo("0");
+        assertThat(detail.departureStore()).isNull();
+        assertThat(detail.arrivalStore()).isNull();
+    }
+
+    @Test
+    void delivery_area_is_the_district_of_the_label_else_the_trip_city() {
+        assertThat(CarrierAssignmentService.deliveryArea("Rue des Jardins, Cocody", "Abidjan")).isEqualTo("Cocody");
+        assertThat(CarrierAssignmentService.deliveryArea("Cocody, Abidjan, Côte d'Ivoire", "Abidjan"))
+                .isEqualTo("Cocody");
+        assertThat(CarrierAssignmentService.deliveryArea("Riviera 2, Cocody, Abidjan", "abidjan"))
+                .isEqualTo("Cocody");
+        assertThat(CarrierAssignmentService.deliveryArea("Plateau", "Abidjan")).isEqualTo("Plateau");
+        // Rue avec numéro, code postal : rien d'exploitable, la ville du trajet.
+        assertThat(CarrierAssignmentService.deliveryArea("12 rue Marcadet, 75018 Paris", "Paris")).isEqualTo("Paris");
+        assertThat(CarrierAssignmentService.deliveryArea("Thiès", "Thiès")).isEqualTo("Thiès");
+        assertThat(CarrierAssignmentService.deliveryArea(null, "Dakar")).isEqualTo("Dakar");
+        assertThat(CarrierAssignmentService.deliveryArea("  ", "Dakar")).isEqualTo("Dakar");
+        assertThat(CarrierAssignmentService.deliveryArea("Lot 4 bis, Zone 3, Marcory, Abidjan", "Abidjan"))
+                .isEqualTo("Marcory");
+        assertThat(CarrierAssignmentService.deliveryArea("Avenue de la République du Sénégal prolongée", "Dakar"))
+                .isEqualTo("Dakar");
     }
 }

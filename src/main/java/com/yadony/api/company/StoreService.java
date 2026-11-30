@@ -148,6 +148,28 @@ public class StoreService {
                 hours.openAt(local), label, withPhone ? store.getPhoneE164() : null);
     }
 
+    /**
+     * Plages du jour d'un magasin, lues sur sa vue ({@link #view}) : le jour est celui de {@code now} dans le fuseau
+     * du magasin ({@link StoreView#timezone()}), jamais en UTC. « 10h-12h30, 14h-18h » en français, « 10 AM-12:30 PM,
+     * 2 PM-6 PM » en anglais ; {@code null} si le magasin est fermé ce jour-là.
+     */
+    static String todayHours(StoreView view, Instant now, Messages m) {
+        DayOfWeek today = now.atZone(ZoneId.of(view.timezone())).getDayOfWeek();
+        JsonNode ranges = view.openingHours() == null ? null : view.openingHours().get(dayKey(today));
+        if (ranges == null || !ranges.isArray() || ranges.isEmpty()) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder();
+        for (JsonNode range : ranges) {
+            if (!out.isEmpty()) {
+                out.append(", ");
+            }
+            out.append(timeText(LocalTime.parse(range.get("open").asText()), m)).append('-')
+                    .append(timeText(LocalTime.parse(range.get("close").asText()), m));
+        }
+        return out.toString();
+    }
+
     private StoreResponse response(StoreEntity store) {
         StoreView v = view(store, clock.instant(), true);
         return new StoreResponse(v.id(), v.name(), v.addressLabel(), v.city(), v.country(), v.lat(), v.lng(),

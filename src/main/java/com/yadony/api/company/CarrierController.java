@@ -2,6 +2,7 @@ package com.yadony.api.company;
 
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.company.dto.AssignedTripDetailResponse;
 import com.yadony.api.company.dto.AssignedTripResponse;
 import com.yadony.api.company.dto.CarrierAssignmentRequest;
 import org.springframework.http.HttpStatus;
@@ -41,6 +42,13 @@ public class CarrierController {
     @GetMapping("/me/carrier-assignments")
     public List<AssignedTripResponse> mine(@AuthenticationPrincipal String firebaseUid) {
         return service.assignedTrips(currentId(firebaseUid));
+    }
+
+    /** Détail d'un trajet confié (écran 32) : colis sans nom, téléphone ni montant ; 404 si ce n'est pas le sien. */
+    @GetMapping("/me/carrier-assignments/{announcementId}")
+    public AssignedTripDetailResponse detail(@AuthenticationPrincipal String firebaseUid,
+                                             @PathVariable UUID announcementId) {
+        return service.assignedTrip(currentId(firebaseUid), announcementId);
     }
 
     private UUID currentId(String firebaseUid) {

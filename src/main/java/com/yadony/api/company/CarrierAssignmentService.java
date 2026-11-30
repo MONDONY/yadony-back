@@ -7,13 +7,17 @@ import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.company.dto.AssignedTripDetailResponse;
 import com.yadony.api.company.dto.AssignedTripResponse;
+import com.yadony.api.company.dto.PublicStoreView;
+import com.yadony.api.company.dto.StoreView;
 import com.yadony.api.company.dto.CarrierView;
 import com.yadony.api.company.events.CarrierAssignedEvent;
 import com.yadony.api.company.events.CarrierRemovedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.DepartureRules;
@@ -27,8 +31,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -85,12 +92,13 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private final CompanyProperties properties;
     private final BlockVisibility blocks;
     private final WeeklyTripCapService weeklyCap;
+    private final StoreViews storeViews;
 
     public CarrierAssignmentService(AnnouncementRepository announcements, BidRepository bids, UserRepository users,
                                     CompanyPolicy policy, CompanyMemberService members,
                                     AuditService audit,
                                     ApplicationEventPublisher events, Clock clock, CompanyProperties properties,
-                                    BlockVisibility blocks, WeeklyTripCapService weeklyCap) {
+                                    BlockVisibility blocks, WeeklyTripCapService weeklyCap, StoreViews storeViews) {
         this.announcements = announcements;
         this.bids = bids;
         this.users = users;
@@ -102,6 +110,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
         this.properties = properties;
         this.blocks = blocks;
         this.weeklyCap = weeklyCap;
+        this.storeViews = storeViews;
     }
 
     /**
@@ -212,15 +221,89 @@ public class CarrierAssignmentService implements TripCarrierPort {
         Map<UUID, UserEntity> companies = users.findAllById(
                         trips.stream().map(AnnouncementEntity::getTravelerId).distinct().toList()).stream()
                 .collect(Collectors.toMap(UserEntity::getId, Function.identity(), (a, b) -> a));
-        return trips.stream().map(trip -> {
-            UserEntity company = companies.get(trip.getTravelerId());
-            return new AssignedTripResponse(trip.getId(), trip.getTravelerId(),
-                    company == null ? null : companyName(company),
-                    trip.getDepartureCity(), trip.getArrivalCity(), trip.getDepartureDate(), trip.getDepartureTime(),
-                    trip.getTimezone(), trip.getStatus().name(),
-                    trip.getTransportMode() == null ? null : trip.getTransportMode().name(),
-                    trip.getPickupAddressLabel(), trip.getDeliveryAddressLabel());
-        }).toList();
+        return trips.stream().map(trip -> AssignedTripResponse.of(trip, companyNameOrNull(companies.get(trip.getTravelerId()))))
+                .toList();
+    }
+
+    /**
+     * Détail d'un trajet confié (spec §8, écran 32) : le trajet, ses colis vivants (acceptés, remis, en route,
+     * arrivés) triés par numéro, leur nombre et leur poids total, le magasin où prendre et celui où déposer (sans
+     * téléphone). Aucun nom de personne, aucun téléphone, aucun montant. 404 {@code announcement-not-found} pour un
+     * trajet inconnu, dont l'appelant n'est pas le porteur, ou que « Mes trajets assignés » ne montre plus ; 404
+     * aussi drapeau des magasins éteint.
+     */
+    @Transactional(readOnly = true)
+    public AssignedTripDetailResponse assignedTrip(UUID carrierId, UUID announcementId) {
+        if (!properties.storesEnabled()) {
+            throw tripNotFound();
+        }
+        AnnouncementEntity trip = announcements.findById(announcementId)
+                .filter(a -> carrierId.equals(a.getCarrierId()) && VISIBLE_TO_CARRIER.contains(a.getStatus()))
+                .orElseThrow(CarrierAssignmentService::tripNotFound);
+        String company = users.findById(trip.getTravelerId()).map(CarrierAssignmentService::companyName).orElse(null);
+        String area = deliveryArea(trip.getDeliveryAddressLabel(), trip.getArrivalCity());
+        List<AssignedTripDetailResponse.Parcel> parcels = bids.findByAnnouncementIdAndStatusIn(trip.getId(), CARRIED)
+                .stream()
+                .sorted(Comparator.comparing(BidEntity::getTrackingNumber,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(b -> new AssignedTripDetailResponse.Parcel(b.getTrackingNumber(), StoreParcelQuery.content(b),
+                        b.getWeightKg(), area, b.getStatus().name()))
+                .toList();
+        BigDecimal total = parcels.stream().map(AssignedTripDetailResponse.Parcel::weightKg).filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new AssignedTripDetailResponse(AssignedTripResponse.of(trip, company),
+                publicStore(trip.getDepartureStoreId()), publicStore(trip.getArrivalStoreId()), parcels.size(), total,
+                parcels);
+    }
+
+    /** Colis montrés au porteur : ceux qu'il a à prendre, qu'il porte ou qu'il a déposés, pas encore livrés. */
+    private static final List<BidStatus> CARRIED = List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER,
+            BidStatus.IN_TRANSIT, BidStatus.ARRIVED);
+
+    private PublicStoreView publicStore(UUID storeId) {
+        StoreView view = storeId == null ? null : storeViews.view(storeId, false);
+        return view == null ? null : PublicStoreView.of(view);
+    }
+
+    /**
+     * Quartier d'arrivée lisible par le porteur, tiré du libellé de livraison : le morceau qui précède la ville
+     * (« Riviera 2, Cocody, Abidjan » → « Cocody »), sinon le dernier morceau court sans chiffre qui n'est pas la
+     * ville (« Rue des Jardins, Cocody » → « Cocody »). Un morceau avec un chiffre (numéro de rue, code postal) ou de
+     * plus de trois mots n'est jamais repris. Rien d'exploitable : la ville du trajet.
+     */
+    static String deliveryArea(String label, String city) {
+        if (label == null || label.isBlank()) {
+            return city;
+        }
+        List<String> parts = Arrays.stream(label.split(",")).map(String::trim).filter(p -> !p.isEmpty()).toList();
+        String foldedCity = city == null ? null : foldedWord(city);
+        for (int i = 1; i < parts.size(); i++) {
+            if (foldedCity != null && foldedCity.equals(foldedWord(parts.get(i).replaceAll("\\d", "")))
+                    && usableArea(parts.get(i - 1))) {
+                return parts.get(i - 1);
+            }
+        }
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            String part = parts.get(i);
+            if (usableArea(part) && (foldedCity == null || !foldedCity.equals(foldedWord(part)))) {
+                return part;
+            }
+        }
+        return city;
+    }
+
+    private static boolean usableArea(String part) {
+        return !part.matches(".*\\d.*") && part.split("\\s+").length <= 3;
+    }
+
+    private static String foldedWord(String s) {
+        return java.text.Normalizer.normalize(s.trim(), java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static YadonyBusinessException tripNotFound() {
+        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found",
+                "problem.announcement-not-found");
     }
 
     @Override
@@ -337,6 +420,10 @@ public class CarrierAssignmentService implements TripCarrierPort {
             });
         }
         return seen.add(kind + "/" + trip.getTripGroupId() + "/" + carrierId);
+    }
+
+    private static String companyNameOrNull(UserEntity company) {
+        return company == null ? null : companyName(company);
     }
 
     static String companyName(UserEntity company) {

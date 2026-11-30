@@ -18,7 +18,7 @@ public final class AccentFolding {
     public static final String ACCENTED = "àâäáãåèéêëìíîïòóôöõùúûüçñýÿ";
 
     /** Forme sans accent, dans le même ordre que {@link #ACCENTED}. */
-    public static final String UNACCENTED = "aaaaaaeeeeiiiioooooouuuucnyy";
+    public static final String UNACCENTED = "aaaaaaeeeeiiiiooooouuuucnyy";
 
     private AccentFolding() {}
 }
