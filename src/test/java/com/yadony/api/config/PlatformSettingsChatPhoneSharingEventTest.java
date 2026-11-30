@@ -68,11 +68,17 @@ class PlatformSettingsChatPhoneSharingEventTest {
         assertThat(event.getValue()).isEqualTo(new ChatPhoneSharingChangedEvent(false));
     }
 
+    /** Réenregistrer la même valeur republie : c'est la reprise quand la recopie Firestore a échoué. */
     @Test
-    void valeurIdentique_neSePublieRien() {
+    void valeurIdentique_republieQuandMeme_pourResynchroniser() {
         ligne(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED, "false");
         service.update(Map.of(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED, "false"), UUID.randomUUID());
-        verify(publisher, never()).publishEvent(any(Object.class));
+
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(publisher).publishEvent(event.capture());
+        assertThat(event.getValue()).isEqualTo(new ChatPhoneSharingChangedEvent(false));
+        // Aucune écriture ni audit : la valeur n'a pas changé.
+        verify(repository, never()).save(any(PlatformSettingEntity.class));
     }
 
     @Test

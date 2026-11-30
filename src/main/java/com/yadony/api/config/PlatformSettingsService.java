@@ -488,6 +488,12 @@ public class PlatformSettingsService {
                     .orElseGet(() -> repository.save(
                             new PlatformSettingEntity(key.key(), effectiveValue(key), key.type())));
             String oldValue = row.getSettingValue();
+            if (key == PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED) {
+                // Publié même sans changement : réenregistrer la valeur relance la recopie
+                // Firestore quand une écriture précédente a échoué (sans cela, il faudrait
+                // redémarrer le back pour resynchroniser).
+                chatPhoneSharingChange = Boolean.parseBoolean(newValue);
+            }
             if (oldValue.equals(newValue)) {
                 continue;
             }
@@ -496,9 +502,6 @@ public class PlatformSettingsService {
             row.setUpdatedBy(adminId);
             repository.save(row);
             touched = true;
-            if (key == PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED) {
-                chatPhoneSharingChange = Boolean.parseBoolean(newValue);
-            }
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("key", key.key());

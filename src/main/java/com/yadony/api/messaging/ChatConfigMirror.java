@@ -41,7 +41,11 @@ class ChatConfigMirror {
 
     @EventListener(ApplicationReadyEvent.class)
     public void syncOnStartup() {
-        mirror(settings.chatPhoneSharingEnabled());
+        try {
+            mirror(settings.chatPhoneSharingEnabled());
+        } catch (RuntimeException e) {
+            log.error("Resynchronisation du partage de numéro impossible au démarrage: {}", e.getMessage());
+        }
     }
 
     private void mirror(boolean enabled) {

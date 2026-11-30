@@ -46,6 +46,13 @@ class ChatConfigMirrorTest {
     }
 
     @Test
+    void demarrage_lectureDuReglageEnEchec_neBloquePasLeDemarrage() {
+        when(settings.chatPhoneSharingEnabled()).thenThrow(new RuntimeException("base indisponible"));
+        ChatConfigMirror mirror = new ChatConfigMirror(firestore, settings);
+        assertThatCode(mirror::syncOnStartup).doesNotThrowAnyException();
+    }
+
+    @Test
     void demarrage_echecFirestore_neBloquePasLeDemarrage() {
         when(settings.chatPhoneSharingEnabled()).thenReturn(false);
         doThrow(new RuntimeException("firestore down")).when(firestore).setChatPhoneSharing(false);
