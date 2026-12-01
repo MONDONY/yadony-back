@@ -504,6 +504,44 @@ class HandoverDeclarationServiceHandoverTest {
     }
 
     @Test
+    void supersedeIfOpen_onDenied_publishesWithdrawnEvent() {
+        HandoverDeclarationEntity denied = declaration(DeclarationStatus.DENIED);
+        when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.HANDOVER)).thenReturn(Optional.of(denied));
+
+        service.supersedeIfOpen(bidId, DeclarationStage.HANDOVER);
+
+        assertThat(denied.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
+                DisputeTypes.HANDOVER_DENIED, travelerId));
+        verify(eventPublisher).publishEvent(new DeclarationChangedEvent(declId, bidId, DeclarationStage.HANDOVER,
+                DeclarationStatus.SUPERSEDED, null));
+        verifyNoInteractions(parcelTransitions);
+    }
+
+    @Test
+    void supersedeIfOpen_onDeniedDelivery_withdrawsDeliveryDispute() {
+        HandoverDeclarationEntity denied = declaration(DeclarationStatus.DENIED);
+        denied.setStage(DeclarationStage.DELIVERY);
+        denied.setDeclaredBy(DeclarationParty.TRAVELER);
+        when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY)).thenReturn(Optional.of(denied));
+
+        service.supersedeIfOpen(bidId, DeclarationStage.DELIVERY);
+
+        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
+                DisputeTypes.DELIVERY_DENIED_CONTESTED, travelerId));
+    }
+
+    @Test
+    void supersedeIfOpen_onPending_publishesNoWithdrawnEvent() {
+        when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.HANDOVER))
+                .thenReturn(Optional.of(declaration(DeclarationStatus.PENDING)));
+
+        service.supersedeIfOpen(bidId, DeclarationStage.HANDOVER);
+
+        verify(eventPublisher, never()).publishEvent(any(DeclarationDisputeWithdrawnEvent.class));
+    }
+
+    @Test
     void supersedeIfOpen_withoutOpenDeclaration_doesNothing() {
         when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY)).thenReturn(Optional.empty());
         service.supersedeIfOpen(bidId, DeclarationStage.DELIVERY);

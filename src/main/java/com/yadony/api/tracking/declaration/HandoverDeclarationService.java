@@ -285,7 +285,8 @@ public class HandoverDeclarationService {
 
     /**
      * Un scan DEPART ou un code de retrait vient d'enregistrer l'étape : la déclaration ouverte de cette étape
-     * n'a plus d'objet ({@code SUPERSEDED}, sans autre effet). Appelé sous le verrou du colis tenu par
+     * n'a plus d'objet ({@code SUPERSEDED}) ; démentie, son litige est retiré
+     * ({@link DeclarationDisputeWithdrawnEvent}). Appelé sous le verrou du colis tenu par
      * l'appelant ; actif même drapeau éteint (une déclaration faite avant l'extinction se clôt quand même).
      */
     public void supersedeIfOpen(UUID bidId, DeclarationStage stage) {
@@ -299,7 +300,22 @@ public class HandoverDeclarationService {
         d.setNextReminderAt(null);
         declarations.save(d);
         audit(d, "DECLARATION_SUPERSEDED", null, Map.of("previousStatus", previous.name()));
+        if (previous == DeclarationStatus.DENIED) {
+            // Le démenti avait ouvert un litige : le scan, le code ou la décision qui vient d'enregistrer
+            // l'étape le prive d'objet. Le voyageur est l'auteur de cette preuve.
+            UUID travelerId = bidRepository.findPartiesById(bidId)
+                    .map(BidRepository.BidParties::getTravelerId).orElse(null);
+            eventPublisher.publishEvent(new DeclarationDisputeWithdrawnEvent(bidId, deniedDisputeType(stage),
+                    travelerId));
+        }
         changed(d, null);
+    }
+
+    /** Type du litige ouvert par le démenti d'une déclaration de cette étape. */
+    private static String deniedDisputeType(DeclarationStage stage) {
+        return stage == DeclarationStage.HANDOVER
+                ? DisputeTypes.HANDOVER_DENIED
+                : DisputeTypes.DELIVERY_DENIED_CONTESTED;
     }
 
     // ── Interne ──────────────────────────────────────────────────────────────

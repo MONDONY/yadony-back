@@ -118,6 +118,47 @@ class AdminBidStatusServiceTest {
     }
 
     @Test
+    void remiseForcee_clotLaDeclarationDeRemiseOuverte() {
+        bid.setStatus(BidStatus.ACCEPTED);
+        withAnnouncement();
+        com.yadony.api.tracking.declaration.HandoverDeclarationService declarations =
+                mock(com.yadony.api.tracking.declaration.HandoverDeclarationService.class);
+        service.setHandoverDeclarations(declarations);
+
+        service.changeStatus(bidId, adminId, request(AdminForcedBidStatus.HANDED_OVER));
+
+        verify(declarations).supersedeIfOpen(bidId, com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
+        verifyNoMoreInteractions(declarations);
+    }
+
+    @Test
+    void livraisonForcee_clotLaDeclarationDeLivraisonOuverte() {
+        withAnnouncement();
+        com.yadony.api.tracking.declaration.HandoverDeclarationService declarations =
+                mock(com.yadony.api.tracking.declaration.HandoverDeclarationService.class);
+        service.setHandoverDeclarations(declarations);
+
+        service.changeStatus(bidId, adminId, request(AdminForcedBidStatus.COMPLETED));
+
+        verify(declarations).supersedeIfOpen(bidId, com.yadony.api.tracking.declaration.DeclarationStage.DELIVERY);
+        verifyNoMoreInteractions(declarations);
+    }
+
+    @Test
+    void livraisonForceeDepuisAccepted_clotRemiseEtLivraison() {
+        bid.setStatus(BidStatus.ACCEPTED);
+        withAnnouncement();
+        com.yadony.api.tracking.declaration.HandoverDeclarationService declarations =
+                mock(com.yadony.api.tracking.declaration.HandoverDeclarationService.class);
+        service.setHandoverDeclarations(declarations);
+
+        service.changeStatus(bidId, adminId, request(AdminForcedBidStatus.COMPLETED));
+
+        verify(declarations).supersedeIfOpen(bidId, com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
+        verify(declarations).supersedeIfOpen(bidId, com.yadony.api.tracking.declaration.DeclarationStage.DELIVERY);
+    }
+
+    @Test
     void dejaDansLeStatut_idempotent_rienNEstRefait() {
         bid.setStatus(BidStatus.COMPLETED);
 
