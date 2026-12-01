@@ -13,11 +13,12 @@ class NotificationEmailPolicyTest {
     /**
      * Plan validé : 22 types doublés par un e-mail, 4 où l'e-mail remplace le push, plus la
      * suggestion selon les recherches (V362) et la relance de vérification d'identité, doublées
-     * d'un e-mail avec désinscription, les deux types DAC7 (demande du numéro fiscal, récapitulatif annuel) et le retard annoncé d'un trajet (BA6).
+     * d'un e-mail avec désinscription, les deux types DAC7 (demande du numéro fiscal, récapitulatif annuel), le retard annoncé d'un trajet (BA6)
+     * et la remise ou livraison à confirmer.
      */
     @Test
     void planCounts() {
-        assertThat(NotificationEmailPolicy.WITH_PUSH).hasSize(27);
+        assertThat(NotificationEmailPolicy.WITH_PUSH).hasSize(28);
         assertThat(NotificationEmailPolicy.kindOf("SEARCH_SUGGESTION", Map.of())).contains(Kind.SUGGESTION);
         assertThat(NotificationEmailPolicy.replacesPush("SEARCH_SUGGESTION", Map.of())).isFalse();
         assertThat(Kind.SUGGESTION.pref()).contains("emailAlertsTips");
@@ -54,6 +55,18 @@ class NotificationEmailPolicyTest {
         assertThat(Kind.RECAP.pref()).isEqualTo(Optional.of("emailRecaps"));
         assertThat(Kind.ALERT.pref()).isEqualTo(Optional.of("emailAlertsTips"));
         assertThat(Kind.TIP.pref()).isEqualTo(Optional.of("emailAlertsTips"));
+    }
+
+    /**
+     * Revue finale, Important 5 : remise ou livraison à confirmer. L'expéditeur dont l'app n'a jamais lu sa liste doit
+     * aussi être joint par e-mail (§ 5.2), selon ses préférences (famille des étapes d'un colis), en plus du push.
+     */
+    @Test
+    void handoverConfirmationPending_isARecapEmailInAdditionToThePush() {
+        Map<String, String> data = Map.of("type", "HANDOVER_CONFIRMATION_PENDING", "bidId", "x");
+
+        assertThat(NotificationEmailPolicy.kindOf("HANDOVER_CONFIRMATION_PENDING", data)).contains(Kind.RECAP);
+        assertThat(NotificationEmailPolicy.replacesPush("HANDOVER_CONFIRMATION_PENDING", data)).isFalse();
     }
 
     /** Un type critique (repli SMS) garde toujours son push : l'e-mail ne peut que s'y ajouter. */
