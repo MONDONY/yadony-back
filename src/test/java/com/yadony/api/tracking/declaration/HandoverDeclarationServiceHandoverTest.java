@@ -68,6 +68,7 @@ class HandoverDeclarationServiceHandoverTest {
     @Mock AnnouncementRepository announcementRepository;
     @Mock UserRepository userRepository;
     @Mock ParcelTransitions parcelTransitions;
+    @Mock com.yadony.api.tracking.TrackingEventRepository trackingEvents;
     @Mock AuditService auditService;
     @Mock ApplicationEventPublisher eventPublisher;
     @Mock NotificationDispatcher notificationDispatcher;
@@ -554,7 +555,7 @@ class HandoverDeclarationServiceHandoverTest {
                 Duration.ofHours(1), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new HandoverDeclarationService(declarations, bidRepository, announcementRepository, userRepository,
-                parcelTransitions, auditService, eventPublisher, notificationDispatcher, props,
+                parcelTransitions, trackingEvents, auditService, eventPublisher, notificationDispatcher, props,
                 List.of(absenceReportLookup), Clock.fixed(now, ZoneOffset.UTC));
     }
 

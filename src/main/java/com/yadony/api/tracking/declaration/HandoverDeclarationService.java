@@ -18,6 +18,9 @@ import com.yadony.api.notifications.NotificationTexts;
 import com.yadony.api.tracking.AbsenceReportLookup;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
+import com.yadony.api.tracking.TrackingEventEntity;
+import com.yadony.api.tracking.TrackingEventRepository;
+import com.yadony.api.tracking.TrackingEventType;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
 import com.yadony.api.tracking.declaration.events.DeclarationDisputeWithdrawnEvent;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,10 +32,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -55,6 +61,7 @@ public class HandoverDeclarationService {
     private final AnnouncementRepository announcementRepository;
     private final UserRepository userRepository;
     private final ParcelTransitions parcelTransitions;
+    private final TrackingEventRepository trackingEvents;
     private final AuditService auditService;
     private final ApplicationEventPublisher eventPublisher;
     private final NotificationDispatcher notificationDispatcher;
@@ -68,13 +75,14 @@ public class HandoverDeclarationService {
                                       AnnouncementRepository announcementRepository,
                                       UserRepository userRepository,
                                       ParcelTransitions parcelTransitions,
+                                      TrackingEventRepository trackingEvents,
                                       AuditService auditService,
                                       ApplicationEventPublisher eventPublisher,
                                       NotificationDispatcher notificationDispatcher,
                                       DeclarationProperties properties,
                                       List<AbsenceReportLookup> absenceReportLookups) {
-        this(declarations, bidRepository, announcementRepository, userRepository, parcelTransitions, auditService,
-                eventPublisher, notificationDispatcher, properties, absenceReportLookups, Clock.systemUTC());
+        this(declarations, bidRepository, announcementRepository, userRepository, parcelTransitions, trackingEvents,
+                auditService, eventPublisher, notificationDispatcher, properties, absenceReportLookups, Clock.systemUTC());
     }
 
     HandoverDeclarationService(HandoverDeclarationRepository declarations,
@@ -82,6 +90,7 @@ public class HandoverDeclarationService {
                                AnnouncementRepository announcementRepository,
                                UserRepository userRepository,
                                ParcelTransitions parcelTransitions,
+                               TrackingEventRepository trackingEvents,
                                AuditService auditService,
                                ApplicationEventPublisher eventPublisher,
                                NotificationDispatcher notificationDispatcher,
@@ -93,6 +102,7 @@ public class HandoverDeclarationService {
         this.announcementRepository = announcementRepository;
         this.userRepository = userRepository;
         this.parcelTransitions = parcelTransitions;
+        this.trackingEvents = trackingEvents;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
         this.notificationDispatcher = notificationDispatcher;
@@ -221,6 +231,102 @@ public class HandoverDeclarationService {
         return d;
     }
 
+    /**
+     * « J'ai tout reçu » : confirme d'un coup les déclarations de remise en attente d'un trajet, tout ou rien.
+     * Une seule transaction, verrous des colis pris dans l'ordre croissant des identifiants (deux appels
+     * concurrents ne s'interbloquent pas), et tout est contrôlé avant la première remise : propriété (avant
+     * tout verrou), même trajet, déclarations encore en attente, colis encore {@code ACCEPTED}, sans signalement
+     * d'absence ni blocage de remise. Une liste périmée refuse l'ensemble ({@code declaration-list-stale}) et le
+     * voyageur recharge sa liste. Sans photo : elle s'ajoute après coup ({@link #attachPhoto}).
+     */
+    public List<HandoverDeclarationEntity> confirmAll(UUID announcementId, List<UUID> declarationIds,
+                                                      String travelerFirebaseUid) {
+        requireEnabled();
+        if (declarationIds == null || declarationIds.isEmpty()) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "declaration-list-empty",
+                    "problem.declaration-list-empty");
+        }
+        UserEntity traveler = currentUser(travelerFirebaseUid);
+        List<UUID> ids = declarationIds.stream().distinct().toList();
+
+        // Propriété par projections scalaires, avant le moindre verrou.
+        TreeSet<UUID> bidIds = new TreeSet<>();
+        for (UUID id : ids) {
+            UUID bidId = bidIdOf(id);
+            requireTraveler(partiesOf(bidId), traveler);
+            bidIds.add(bidId);
+        }
+        bidIds.forEach(bidRepository::lockForUpdate);
+
+        // Relues après les verrous : l'état vu est celui d'après toute réponse concurrente.
+        Map<UUID, HandoverDeclarationEntity> byId = new HashMap<>();
+        declarations.findByIdIn(ids).forEach(d -> byId.put(d.getId(), d));
+        List<HandoverDeclarationEntity> ordered = new ArrayList<>();
+        for (UUID id : ids) {
+            HandoverDeclarationEntity d = byId.get(id);
+            if (d == null) {
+                throw listStale();
+            }
+            if (!announcementId.equals(d.getAnnouncementId())) {
+                throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                        "problem.forbidden.declaration-traveler");
+            }
+            ordered.add(d);
+        }
+        ordered.sort(Comparator.comparing(HandoverDeclarationEntity::getBidId));
+
+        Map<UUID, BidEntity> bids = new HashMap<>();
+        for (HandoverDeclarationEntity d : ordered) {
+            if (d.getStage() != DeclarationStage.HANDOVER || d.getStatus() != DeclarationStatus.PENDING) {
+                throw listStale();
+            }
+            BidEntity bid = loadBid(d.getBidId());
+            if (bid.getStatus() != BidStatus.ACCEPTED) {
+                throw listStale();
+            }
+            requireReceivable(bid);
+            bids.put(bid.getId(), bid);
+        }
+
+        // Tout est valide : les remises s'enchaînent, une exception annule l'ensemble de la transaction.
+        for (HandoverDeclarationEntity d : ordered) {
+            BidEntity bid = bids.get(d.getBidId());
+            applyReceived(d, bid, loadAnnouncement(bid), traveler, null, "HANDOVER_CONFIRMED");
+        }
+        // Rendu dans l'ordre de la demande.
+        return ids.stream().map(byId::get).toList();
+    }
+
+    /**
+     * Photo ajoutée après coup sur une remise déjà confirmée : clé enregistrée sur la déclaration et posée sur
+     * l'étape {@code DEPART} si celle-ci n'a pas de photo (une photo de scan n'est jamais écrasée).
+     */
+    public void attachPhoto(UUID declarationId, String photoKey, String firebaseUid) {
+        requireEnabled();
+        UserEntity traveler = currentUser(firebaseUid);
+        UUID bidId = bidIdOf(declarationId);
+        requireTraveler(partiesOf(bidId), traveler);
+
+        bidRepository.lockForUpdate(bidId);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStatus.CONFIRMED);
+        BidEntity bid = loadBid(bidId);
+        String key = ParcelTransitions.validatedPhotoKey(bid, photoKey);
+        if (key == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-url",
+                    "problem.invalid-photo-url.l-url-de-la-photo-doit-etre-une");
+        }
+
+        d.setResponsePhotoKey(key);
+        declarations.save(d);
+        trackingEvents.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART)
+                .filter(e -> e.getPhotoUrl() == null || e.getPhotoUrl().isBlank())
+                .ifPresent(e -> {
+                    e.setPhotoUrl(key);
+                    trackingEvents.save(e);
+                });
+        audit(d, "HANDOVER_PHOTO_ATTACHED", traveler.getId(), Map.of());
+    }
+
     /** « Pas reçu » : déclaration {@code DENIED}, litige {@code HANDOVER_DENIED} ouvert, expéditeur prévenu. */
     public HandoverDeclarationEntity denyHandover(UUID declarationId, String travelerFirebaseUid) {
         requireEnabled();
@@ -308,11 +414,20 @@ public class HandoverDeclarationService {
     private void markReceived(HandoverDeclarationEntity d, UserEntity traveler, String photoKey, String auditAction) {
         BidEntity bid = loadBid(d.getBidId());
         requireAccepted(bid);
+        requireReceivable(bid);
+        String key = ParcelTransitions.validatedPhotoKey(bid, photoKey);
+        applyReceived(d, bid, loadAnnouncement(bid), traveler, key, auditAction);
+    }
+
+    /** Gardes partagés de la remise : pas de signalement d'absence ouvert, pas de blocage (§ 5.1). */
+    private void requireReceivable(BidEntity bid) {
         requireNoAbsenceReport(bid.getId());
         parcelTransitions.assertHandoverNotBlocked(bid);
-        String key = ParcelTransitions.validatedPhotoKey(bid, photoKey);
-        AnnouncementEntity announcement = loadAnnouncement(bid);
+    }
 
+    /** Effets d'un « Reçu » une fois les contrôles passés : remise du colis puis déclaration {@code CONFIRMED}. */
+    private void applyReceived(HandoverDeclarationEntity d, BidEntity bid, AnnouncementEntity announcement,
+                               UserEntity traveler, String key, String auditAction) {
         parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(bid, announcement, traveler.getId(),
                 ScanMethod.DECLARATION, key, null, null, null, null, "DECLARATION"));
 
@@ -323,6 +438,11 @@ public class HandoverDeclarationService {
         declarations.save(d);
         audit(d, auditAction, traveler.getId(), Map.of("withPhoto", String.valueOf(key != null)));
         changed(d, traveler.getId());
+    }
+
+    private static YadonyBusinessException listStale() {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "declaration-list-stale",
+                "problem.declaration-list-stale");
     }
 
     private HandoverDeclarationEntity newDeclaration(BidEntity bid) {
