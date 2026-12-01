@@ -28,6 +28,7 @@ public class DisputeService {
 
     private static final String TYPE_NO_SHOW = "SENDER_NO_SHOW_CONTESTED";
     private static final String STATUS_OPEN  = "OPEN";
+    private static final String STATUS_RESOLVED = "RESOLVED";
 
     private final DisputeRepository disputeRepository;
     private final AuditService auditService;
@@ -92,12 +93,18 @@ public class DisputeService {
 
     /**
      * Litige d'un type issu d'une déclaration de remise ou de livraison, gelant le remboursement.
-     * Idempotent par type : un second appel renvoie le litige existant, quel que soit son statut.
+     * Idempotent par type (UNIQUE bid_id + type) : un second appel renvoie le litige existant, sauf s'il
+     * a été retiré par une partie ({@code WITHDRAWN_BY_PARTY}) : une nouvelle contestation le rouvre.
+     * Un litige tranché par l'administration n'est jamais rouvert.
      */
     public DisputeEntity openTypedDispute(UUID bidId, UUID senderId, UUID travelerId, String type) {
         Optional<DisputeEntity> existing = disputeRepository.findByBidIdAndType(bidId, type);
         if (existing.isPresent()) {
-            return existing.get();
+            DisputeEntity dispute = existing.get();
+            if (!isWithdrawn(dispute)) {
+                return dispute;
+            }
+            return reopenWithdrawn(dispute, senderId, travelerId, type);
         }
 
         DisputeEntity dispute = new DisputeEntity();
@@ -113,6 +120,24 @@ public class DisputeService {
         auditService.log("DISPUTE", saved.getId(), "DECLARATION_DISPUTE_OPENED", senderId,
                 Map.of("bidId", bidId.toString(), "travelerId", travelerId.toString(), "type", type));
 
+        return saved;
+    }
+
+    private static boolean isWithdrawn(DisputeEntity dispute) {
+        return STATUS_RESOLVED.equals(dispute.getStatus())
+                && DeclarationDisputeWithdrawnListener.RESOLUTION_WITHDRAWN.equals(dispute.getResolutionType());
+    }
+
+    private DisputeEntity reopenWithdrawn(DisputeEntity dispute, UUID senderId, UUID travelerId, String type) {
+        dispute.setStatus(STATUS_OPEN);
+        dispute.setRefundFrozen(true);
+        dispute.setResolutionType(null);
+        dispute.setResolvedAt(null);
+        dispute.setResolutionNote(null);
+        DisputeEntity saved = disputeRepository.save(dispute);
+
+        auditService.log("DISPUTE", saved.getId(), "DECLARATION_DISPUTE_REOPENED", senderId,
+                Map.of("bidId", saved.getBidId().toString(), "travelerId", travelerId.toString(), "type", type));
         return saved;
     }
 

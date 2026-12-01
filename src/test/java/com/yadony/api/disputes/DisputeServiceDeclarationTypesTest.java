@@ -86,6 +86,51 @@ class DisputeServiceDeclarationTypesTest {
     }
 
     @Test
+    void openTypedDispute_afterWithdrawal_reopensDispute() {
+        DisputeEntity withdrawn = dispute("HANDOVER_DENIED", "RESOLVED");
+        withdrawn.setResolutionType("WITHDRAWN_BY_PARTY");
+        withdrawn.setResolvedAt(java.time.OffsetDateTime.now());
+        withdrawn.setResolutionNote("note");
+        withdrawn.setRefundFrozen(false);
+        when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
+                .thenReturn(Optional.of(withdrawn));
+        when(disputeRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        DisputeEntity result = service.openTypedDispute(
+                BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.HANDOVER_DENIED);
+
+        assertThat(result).isSameAs(withdrawn);
+        assertThat(result.getStatus()).isEqualTo("OPEN");
+        assertThat(result.isRefundFrozen()).isTrue();
+        assertThat(result.getResolutionType()).isNull();
+        assertThat(result.getResolvedAt()).isNull();
+        assertThat(result.getResolutionNote()).isNull();
+        verify(disputeRepository).save(withdrawn);
+        verify(auditService).log(eq("DISPUTE"), eq(withdrawn.getId()), eq("DECLARATION_DISPUTE_REOPENED"),
+                eq(SENDER_ID), eq(Map.of("bidId", BID_ID.toString(),
+                        "travelerId", TRAVELER_ID.toString(), "type", "HANDOVER_DENIED")));
+    }
+
+    @Test
+    void openTypedDispute_afterAdminResolution_doesNotReopen() {
+        DisputeEntity resolved = dispute("HANDOVER_DENIED", "RESOLVED");
+        resolved.setResolutionType("SPLIT");
+        resolved.setRefundFrozen(false);
+        when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
+                .thenReturn(Optional.of(resolved));
+
+        DisputeEntity result = service.openTypedDispute(
+                BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.HANDOVER_DENIED);
+
+        assertThat(result).isSameAs(resolved);
+        assertThat(result.getStatus()).isEqualTo("RESOLVED");
+        assertThat(result.getResolutionType()).isEqualTo("SPLIT");
+        assertThat(result.isRefundFrozen()).isFalse();
+        verify(disputeRepository, never()).save(any());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
     void openTypedDispute_otherTypeOnSameBid_isNotBlockedByExistingOne() {
         when(disputeRepository.findByBidIdAndType(BID_ID, DisputeTypes.DELIVERY_UNCONFIRMED))
                 .thenReturn(Optional.empty());
