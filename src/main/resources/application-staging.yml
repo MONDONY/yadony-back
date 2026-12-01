@@ -61,6 +61,9 @@ yadony:
   # Jamais en prod : RecetteMode ignore la propriété sous le profil prod.
   recette:
     enabled: ${YADONY_RECETTE_ENABLED:true}
+  # Déclarations de remise et de livraison : allumées en staging (éteintes par défaut, application.yml).
+  handover-declarations:
+    enabled: ${YADONY_HANDOVER_DECLARATIONS_ENABLED:true}
   activation:
     first-action-reminders:
       enabled: ${YADONY_ACTIVATION_FIRST_ACTION_REMINDERS_ENABLED:true}

@@ -19,7 +19,10 @@ public class DisputeOpenedEventListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleDisputeOpened(DisputeOpenedEvent event) {
-        if (DisputeTypes.isHandover(event.getType())) {
+        if (DisputeTypes.isDeclarationType(event.getType())) {
+            disputeService.openTypedDispute(
+                    event.getBidId(), event.getSenderId(), event.getTravelerId(), event.getType());
+        } else if (DisputeTypes.isHandover(event.getType())) {
             disputeService.openSenderNoShowDispute(
                     event.getBidId(), event.getSenderId(), event.getTravelerId());
         } else {

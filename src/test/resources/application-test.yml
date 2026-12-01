@@ -57,6 +57,11 @@ yadony:
     enabled: false
   declared-phone:
     hash-key: test-only-declared-phone-hash-key
+  # Déclarations de remise et de livraison allumées : leurs tests d'intégration tournent dans le contexte partagé.
+  handover-declarations:
+    enabled: true
+    # Aucune tâche de relances dans les tests : ils appellent le runner à l'instant voulu.
+    cron: "-"
   # Frais d'annulation : ÉTEINTS ici comme en production (défaut d'application.yml), toute la suite tourne donc
   # comme sans la fonction. Seuls les tests de la fonction les allument, par le profil cancellation-fee
   # (application-cancellation-fee.yml) : @ActiveProfiles({"test", "cancellation-fee"}).

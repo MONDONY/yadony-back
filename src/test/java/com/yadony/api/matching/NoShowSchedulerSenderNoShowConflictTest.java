@@ -23,6 +23,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
@@ -46,6 +47,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DataJpaTest
 @ActiveProfiles("test")
+// Comportement historique (drapeau des déclarations de remise éteint, comme en production) : allumé, le
+// NoShowScheduler ne fait plus rien, voir NoShowSchedulerTest.
+@TestPropertySource(properties = "yadony.handover-declarations.enabled=false")
 @Import({NoShowScheduler.class, NoShowService.class})
 @RecordApplicationEvents
 @DisplayName("NoShowScheduler — absence de l'expéditeur déjà déclarée")

@@ -24,5 +24,13 @@ public record AdminDisputeDetailResponse(
     /** Exécution du partage chez Stripe, null sans partage. */
     AdminDisputeSplitResponse split,
     /** Montant du colis (paiement, à défaut prix négocié), dans la devise du colis ; null sans colis. */
-    java.math.BigDecimal amount
+    java.math.BigDecimal amount,
+    /** Statut actuel du colis lié au litige ; null sans colis. */
+    String bidStatus,
+    /** Vrai si l'admin peut décider du colis ({@code POST /parcel-decision}) : type éligible, colis lié, litige ouvert. */
+    boolean parcelDecisionAllowed,
+    /** Décisions acceptées pour le statut actuel du colis (HANDED_OVER, DELIVERED, NOT_HANDED_OVER) ; vide sinon. */
+    java.util.List<String> allowedParcelDecisions,
+    /** Déclarations de remise et de livraison du colis, les plus récentes d'abord ; vide sans colis. */
+    java.util.List<AdminDisputeDeclarationResponse> declarations
 ) {}

@@ -340,7 +340,7 @@ class NotificationDispatcherTest {
     void onDisputeResolved_notifiesBothParties() {
         UUID disputeId = UUID.randomUUID();
         dispatcher.onDisputeResolved(new DisputeResolvedEvent(
-                disputeId, bidId, senderId, travelerId, "REFUND_SENDER"));
+                disputeId, bidId, senderId, travelerId, "REFUND_SENDER", "SENDER_NO_SHOW_CONTESTED"));
 
         verify(fcmService).sendToUser(eq(senderId), eq("Litige résolu"), any(),
                 argThat(data -> "DISPUTE_RESOLVED".equals(data.get("type"))));

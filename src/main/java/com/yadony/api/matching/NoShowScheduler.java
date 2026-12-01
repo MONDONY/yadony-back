@@ -3,6 +3,7 @@ package com.yadony.api.matching;
 import com.yadony.api.payments.cash.PaymentMethod;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -42,6 +43,15 @@ public class NoShowScheduler {
     private final AnnouncementRepository announcementRepository;
     private final NoShowService noShowService;
 
+    /**
+     * Drapeau {@code yadony.handover-declarations.enabled} (lu ici, sans injecter
+     * {@code DeclarationProperties} d'un autre package). Allumé : plus aucune annulation
+     * automatique d'un colis accepté, l'escalade en litige est faite par
+     * {@code DeclarationReminderRunner.escalateUnconfirmedHandovers}.
+     */
+    @Value("${yadony.handover-declarations.enabled:false}")
+    private boolean handoverDeclarationsEnabled;
+
     public NoShowScheduler(BidRepository bidRepository,
                            AnnouncementRepository announcementRepository,
                            NoShowService noShowService) {
@@ -72,6 +82,13 @@ public class NoShowScheduler {
      * ({@link HandoverDeadlineRules#deadlineInstant}).
      */
     void detectNoShowsAt(Instant now) {
+        if (handoverDeclarationsEnabled) {
+            // Plus aucune annulation automatique d'un colis accepté (ni absence du voyageur, ni
+            // expiration espèces) : une remise jamais confirmée devient un litige HANDOVER_UNCONFIRMED
+            // admin, ouvert par DeclarationReminderRunner.escalateUnconfirmedHandovers.
+            log.debug("No-show scheduler: déclarations de remise actives, aucune annulation automatique");
+            return;
+        }
         LocalDateTime cutoff = LocalDateTime.ofInstant(now.minus(NO_SHOW_GRACE), ZoneOffset.UTC);
         LocalDateTime resolvedSince = LocalDateTime.ofInstant(now.minus(RESOLVED_SENDER_NO_SHOW_GRACE), ZoneOffset.UTC);
         List<BidEntity> candidates = bidRepository.findNoShowBids(cutoff, resolvedSince);
