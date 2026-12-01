@@ -16,9 +16,15 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.matching.reception.BidRecipientLinkEntity;
+import com.yadony.api.matching.reception.BidRecipientLinkRepository;
+import com.yadony.api.matching.reception.ReceptionLinkStatus;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,8 +53,10 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -103,6 +111,8 @@ class HandoverDeclarationControllerIT {
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
     @Autowired HandoverDeclarationRepository declarations;
+    @Autowired BidRecipientLinkRepository recipientLinks;
+    @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired ApplicationEvents events;
 
     private UserEntity sender;
@@ -405,6 +415,103 @@ class HandoverDeclarationControllerIT {
         pending(traveler).andExpect(jsonPath("$[0].snoozedUntil").doesNotExist());
     }
 
+    // ── Liste « à confirmer » : ce que chaque écran affiche, chargé par lots ──
+
+    @Test
+    void travelerList_ofSeveralParcels_carriesEachScreenFields_inAConstantNumberOfQueries() throws Exception {
+        sender.setAvatarUrl("https://cdn.example/awa.jpg");
+        userRepository.save(sender);
+        // Une remise à confirmer (écran 2) et une livraison à déclarer (écran 6), dont le destinataire s'est retiré.
+        BidEntity handover = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        seedDeclaration(handover, DeclarationStage.HANDOVER, DeclarationStatus.PENDING, DeclarationParty.SENDER);
+        LocalDate arrivedOn = LocalDate.now().minusDays(3);
+        BidEntity delivery = withRecipient(bid(announcement(arrivedOn), BidStatus.IN_TRANSIT), "Kadi Traoré",
+                ReceptionLinkStatus.DECLINED);
+        seedDeclaration(delivery, DeclarationStage.DELIVERY, DeclarationStatus.ASKED, DeclarationParty.TRAVELER);
+        long withTwo = queriesToList(traveler, 2);
+
+        // Trois fois plus de lignes : deux autres expéditeurs (l'un sans photo de profil), quatre autres trajets.
+        UserEntity ibrahim = user("Ibrahim", "Koné", Role.SENDER);
+        ibrahim.setAvatarUrl("https://cdn.example/ibrahim.jpg");
+        userRepository.save(ibrahim);
+        List<BidEntity> denied = new ArrayList<>();
+        for (UserEntity other : List.of(ibrahim, user("Fatou", "Sow", Role.SENDER))) {
+            BidEntity h = bid(announcement(LocalDate.now().plusDays(12)), BidStatus.ACCEPTED, other);
+            seedDeclaration(h, DeclarationStage.HANDOVER, DeclarationStatus.PENDING, DeclarationParty.SENDER);
+            BidEntity d = withRecipient(bid(announcement(LocalDate.now().minusDays(2)), BidStatus.ARRIVED, other),
+                    "Mariam Diop", ReceptionLinkStatus.CONFIRMED);
+            seedDeclaration(d, DeclarationStage.DELIVERY, DeclarationStatus.DENIED, DeclarationParty.TRAVELER);
+            denied.add(d);
+        }
+        long withSix = queriesToList(traveler, 6);
+
+        // Aucune requête par ligne : une lecture par type d'entité pour toute la liste.
+        assertThat(withSix).as("requêtes de GET /me/pending-confirmations, 2 lignes → 6 lignes").isEqualTo(withTwo);
+
+        Map<String, JsonNode> byBid = byBidId(body(pending(traveler).andExpect(status().isOk())));
+        // Écran 2 : avatar, contenu et poids de l'expéditeur ; rien de la livraison.
+        JsonNode screen2 = byBid.get(handover.getId().toString());
+        assertThat(screen2.get("kind").asText()).isEqualTo("CONFIRM_HANDOVER");
+        assertThat(screen2.get("counterpartAvatarUrl").asText()).isEqualTo("https://cdn.example/awa.jpg");
+        assertThat(screen2.get("weightKg").decimalValue()).isEqualByComparingTo("5");
+        assertThat(screen2.get("contentCategory").asText()).isEqualTo("Vêtements & tissus");
+        assertThat(screenFields(screen2)).containsExactlyInAnyOrder("counterpartAvatarUrl", "weightKg",
+                "contentCategory");
+        // Écran 6 : arrivée et lieu ; le destinataire retiré n'est plus nommé au voyageur.
+        JsonNode screen6 = byBid.get(delivery.getId().toString());
+        assertThat(screen6.get("kind").asText()).isEqualTo("ASK_TRAVELER_DELIVERY");
+        assertThat(screen6.get("arrivalCity").asText()).isEqualTo("Dakar");
+        assertThat(screen6.get("arrivalDate").asText()).isEqualTo(arrivedOn.toString());
+        assertThat(screen6.get("deliveryPlace").asText()).isEqualTo("Dakar Plateau");
+        assertThat(screenFields(screen6)).containsExactlyInAnyOrder("arrivalCity", "arrivalDate", "deliveryPlace");
+        // Écran 8 : le destinataire en « Prénom N. », seul.
+        for (BidEntity d : denied) {
+            JsonNode screen8 = byBid.get(d.getId().toString());
+            assertThat(screen8.get("kind").asText()).isEqualTo("DELIVERY_DENIED");
+            assertThat(screen8.get("recipientName").asText()).isEqualTo("Mariam D.");
+            assertThat(screenFields(screen8)).containsExactly("recipientName");
+        }
+        // Expéditeur sans photo de profil : la clé est absente, jamais vide.
+        assertThat(byBid.values().stream()
+                .filter(n -> n.get("kind").asText().equals("CONFIRM_HANDOVER"))
+                .map(n -> n.has("counterpartAvatarUrl")).toList())
+                .containsExactlyInAnyOrder(true, true, false);
+    }
+
+    @Test
+    void senderList_carriesTheDropOffDeadline_andTheRecipientThatTheTravelerNoLongerSees() throws Exception {
+        LocalDateTime deadline = LocalDateTime.now(ZoneOffset.UTC).plusDays(1).withNano(0);
+        BidEntity handover = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        handover.setHandoverDeadline(deadline);
+        bidRepository.save(handover);
+        seedDeclaration(handover, DeclarationStage.HANDOVER, DeclarationStatus.ASKED, DeclarationParty.SENDER);
+        BidEntity delivery = withRecipient(bid(announcement(LocalDate.now().minusDays(3)), BidStatus.IN_TRANSIT),
+                "Kadi Traoré", ReceptionLinkStatus.DECLINED);
+        seedDeclaration(delivery, DeclarationStage.DELIVERY, DeclarationStatus.PENDING, DeclarationParty.TRAVELER);
+
+        Map<String, JsonNode> byBid = byBidId(body(pending(sender).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))));
+
+        // Écran 1 : la date limite de dépôt, seule.
+        JsonNode screen1 = byBid.get(handover.getId().toString());
+        assertThat(screen1.get("kind").asText()).isEqualTo("ASK_SENDER_HANDOVER");
+        assertThat(OffsetDateTime.parse(screen1.get("handoverDeadline").asText()))
+                .isEqualTo(deadline.atOffset(ZoneOffset.UTC));
+        assertThat(screenFields(screen1)).containsExactly("handoverDeadline");
+        // Écran 7 : l'expéditeur a saisi ce destinataire, il le voit toujours (règle de la fiche du colis).
+        JsonNode screen7 = byBid.get(delivery.getId().toString());
+        assertThat(screen7.get("kind").asText()).isEqualTo("CONFIRM_DELIVERY");
+        assertThat(screen7.get("recipientName").asText()).isEqualTo("Kadi T.");
+        assertThat(screen7.get("deliveryPlace").asText()).isEqualTo("Dakar Plateau");
+        assertThat(screenFields(screen7)).containsExactlyInAnyOrder("recipientName", "deliveryPlace");
+        // Jamais de téléphone ni d'e-mail, de personne ni de colis.
+        for (JsonNode item : byBid.values()) {
+            List<String> keys = new ArrayList<>();
+            item.fieldNames().forEachRemaining(keys::add);
+            assertThat(keys).noneMatch(k -> k.toLowerCase().contains("phone") || k.toLowerCase().contains("mail"));
+        }
+    }
+
     // ── Fiche du colis : déclarations (GET /bids/{id}) ───────────────────────
 
     @Test
@@ -639,10 +746,67 @@ class HandoverDeclarationControllerIT {
         return announcementRepository.save(a);
     }
 
+    /** Champs d'écran de {@code PendingConfirmationDto} : ceux qu'un seul écran affiche. */
+    private static final Set<String> SCREEN_FIELDS = Set.of("handoverDeadline", "arrivalCity", "arrivalDate",
+            "recipientName", "deliveryPlace", "weightKg", "contentCategory", "counterpartAvatarUrl");
+
+    private static List<String> screenFields(JsonNode item) {
+        List<String> keys = new ArrayList<>();
+        item.fieldNames().forEachRemaining(k -> {
+            if (SCREEN_FIELDS.contains(k)) {
+                keys.add(k);
+            }
+        });
+        return keys;
+    }
+
+    private static Map<String, JsonNode> byBidId(JsonNode list) {
+        Map<String, JsonNode> byBid = new HashMap<>();
+        list.forEach(item -> byBid.put(item.get("bidId").asText(), item));
+        return byBid;
+    }
+
+    /**
+     * Requêtes SQL d'un {@code GET /me/pending-confirmations}, après un appel à blanc. Les statistiques Hibernate
+     * comptent aussi les tâches planifiées du contexte : le minimum de trois lectures écarte leur bruit.
+     */
+    private long queriesToList(UserEntity who, int expectedItems) throws Exception {
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        boolean enabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        try {
+            pending(who).andExpect(status().isOk());
+            long fewest = Long.MAX_VALUE;
+            for (int i = 0; i < 3; i++) {
+                statistics.clear();
+                pending(who).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(expectedItems));
+                fewest = Math.min(fewest, statistics.getPrepareStatementCount());
+            }
+            return fewest;
+        } finally {
+            statistics.setStatisticsEnabled(enabled);
+        }
+    }
+
+    /** Destinataire saisi, rattaché à un compte qui a répondu {@code status}. */
+    private BidEntity withRecipient(BidEntity bid, String name, ReceptionLinkStatus status) {
+        bid.setRecipientName(name);
+        bidRepository.save(bid);
+        UserEntity account = user(name.split(" ")[0], name.split(" ")[1], Role.SENDER);
+        BidRecipientLinkEntity link = new BidRecipientLinkEntity(bid.getId(), account.getId());
+        link.respond(status, OffsetDateTime.now(ZoneOffset.UTC));
+        recipientLinks.save(link);
+        return bid;
+    }
+
     private BidEntity bid(AnnouncementEntity announcement, BidStatus status) {
+        return bid(announcement, status, sender);
+    }
+
+    private BidEntity bid(AnnouncementEntity announcement, BidStatus status, UserEntity owner) {
         BidEntity bid = new BidEntity();
         bid.setAnnouncementId(announcement.getId());
-        bid.setSenderId(sender.getId());
+        bid.setSenderId(owner.getId());
         bid.setWeightKg(new BigDecimal("5.00"));
         bid.setContentCategory("Vêtements & tissus");
         bid.setStatus(status);

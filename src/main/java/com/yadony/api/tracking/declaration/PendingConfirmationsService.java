@@ -3,6 +3,7 @@ package com.yadony.api.tracking.declaration;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.MatchingTextUtil;
+import com.yadony.api.common.PublicNameFormatter;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.disputes.DisputeTypes;
@@ -21,11 +22,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +66,11 @@ import java.util.stream.Collectors;
  * {@code snoozedUntil} dit seulement à l'app de ne pas rouvrir la fenêtre avant la relance suivante.
  *
  * <p>Tri par date de déclaration croissante (date de création pour une question pas encore répondue).
+ *
+ * <p>Chaque ligne porte aussi ce que son écran affiche ({@link ScreenField}) : l'app ne lit pas la fiche de chaque
+ * colis. Tout est chargé par lots, une lecture par type d'entité pour toute la liste (déclarations, colis, trajets,
+ * contreparties, puis liens destinataire seulement s'il y a un destinataire à montrer au voyageur), jamais une par
+ * ligne : le nombre de requêtes ne dépend pas de la longueur de la liste.
  */
 @Service
 public class PendingConfirmationsService {
@@ -79,12 +87,42 @@ public class PendingConfirmationsService {
     /** Durée de l'URL présignée de la photo : le temps d'afficher l'écran, pas davantage. */
     static final Duration PHOTO_URL_EXPIRY = Duration.ofMinutes(15);
 
+    /** Champs d'écran servis en plus du tronc commun ; voir {@link PendingConfirmationDto}. */
+    enum ScreenField {
+        /** {@code handoverDeadline}. */
+        HANDOVER_DEADLINE,
+        /** {@code arrivalCity}, {@code arrivalDate}. */
+        ARRIVAL,
+        /** {@code recipientName}. */
+        RECIPIENT,
+        /** {@code deliveryPlace}. */
+        DELIVERY_PLACE,
+        /** {@code weightKg}, {@code contentCategory}. */
+        PARCEL_DETAIL,
+        /** {@code counterpartAvatarUrl}. */
+        COUNTERPART_AVATAR
+    }
+
+    /**
+     * Ce que l'écran de chaque {@code kind} affiche, et rien d'autre (maquettes du 30/11) : 1 la date limite de dépôt ;
+     * 2, 2a, 3 et 3b l'avatar de l'expéditeur, le contenu et le poids ; 5 rien de plus ; 6 l'arrivée, le destinataire
+     * et le lieu ; 7 le destinataire et le lieu ; 8 le destinataire.
+     */
+    static final Map<String, Set<ScreenField>> SCREEN_FIELDS = Map.of(
+            ASK_SENDER_HANDOVER, EnumSet.of(ScreenField.HANDOVER_DEADLINE),
+            CONFIRM_HANDOVER, EnumSet.of(ScreenField.PARCEL_DETAIL, ScreenField.COUNTERPART_AVATAR),
+            HANDOVER_DENIED_NOTICE, EnumSet.noneOf(ScreenField.class),
+            ASK_TRAVELER_DELIVERY, EnumSet.of(ScreenField.ARRIVAL, ScreenField.RECIPIENT, ScreenField.DELIVERY_PLACE),
+            CONFIRM_DELIVERY, EnumSet.of(ScreenField.RECIPIENT, ScreenField.DELIVERY_PLACE),
+            DELIVERY_DENIED, EnumSet.of(ScreenField.RECIPIENT));
+
     private final HandoverDeclarationRepository declarations;
     private final BidRepository bidRepository;
     private final AnnouncementRepository announcementRepository;
     private final UserRepository userRepository;
     private final StorageService storageService;
     private final DeclarationProperties properties;
+    private final RecipientVisibilityPort recipientVisibility;
     private final Clock clock;
 
     @Autowired
@@ -93,9 +131,10 @@ public class PendingConfirmationsService {
                                        AnnouncementRepository announcementRepository,
                                        UserRepository userRepository,
                                        StorageService storageService,
-                                       DeclarationProperties properties) {
+                                       DeclarationProperties properties,
+                                       RecipientVisibilityPort recipientVisibility) {
         this(declarations, bidRepository, announcementRepository, userRepository, storageService, properties,
-                Clock.systemUTC());
+                recipientVisibility, Clock.systemUTC());
     }
 
     PendingConfirmationsService(HandoverDeclarationRepository declarations,
@@ -104,6 +143,7 @@ public class PendingConfirmationsService {
                                 UserRepository userRepository,
                                 StorageService storageService,
                                 DeclarationProperties properties,
+                                RecipientVisibilityPort recipientVisibility,
                                 Clock clock) {
         this.declarations = declarations;
         this.bidRepository = bidRepository;
@@ -111,6 +151,7 @@ public class PendingConfirmationsService {
         this.userRepository = userRepository;
         this.storageService = storageService;
         this.properties = properties;
+        this.recipientVisibility = recipientVisibility;
         this.clock = clock;
     }
 
@@ -150,7 +191,22 @@ public class PendingConfirmationsService {
         Set<UUID> counterpartIds = listed.stream().map(r -> r.counterpartId()).collect(Collectors.toSet());
         Map<UUID, UserEntity> counterparts = counterpartIds.isEmpty() ? Map.of()
                 : byId(userRepository.findAllByIdIncludingDeleted(counterpartIds), UserEntity::getId);
-        return listed.stream().map(r -> toDto(r, counterparts.get(r.counterpartId()), now)).toList();
+        Set<UUID> recipientHidden = recipientsHiddenFromTraveler(listed);
+        return listed.stream()
+                .map(r -> toDto(r, counterparts.get(r.counterpartId()), recipientHidden, now))
+                .toList();
+    }
+
+    /**
+     * Colis dont le voyageur ne voit plus le destinataire, lus en une fois pour toute la liste, et seulement s'il y a
+     * un destinataire à montrer au voyageur (écrans 6 et 8) : l'expéditeur le voit toujours, comme sur la fiche.
+     */
+    private Set<UUID> recipientsHiddenFromTraveler(List<Row> listed) {
+        Set<UUID> travelerRecipients = listed.stream()
+                .filter(r -> !r.isSender() && shows(r, ScreenField.RECIPIENT))
+                .map(r -> r.bid().getId())
+                .collect(Collectors.toSet());
+        return travelerRecipients.isEmpty() ? Set.of() : recipientVisibility.hiddenFromTraveler(travelerRecipients);
     }
 
     /**
@@ -214,14 +270,66 @@ public class PendingConfirmationsService {
                 : r.declaration().getCreatedAt();
     }
 
-    private PendingConfirmationDto toDto(Row r, UserEntity counterpart, LocalDateTime now) {
+    private PendingConfirmationDto toDto(Row r, UserEntity counterpart, Set<UUID> recipientHidden,
+                                         LocalDateTime now) {
         HandoverDeclarationEntity d = r.declaration();
+        BidEntity bid = r.bid();
         AnnouncementEntity a = r.announcement();
+        boolean parcelDetail = shows(r, ScreenField.PARCEL_DETAIL);
+        boolean arrival = shows(r, ScreenField.ARRIVAL);
+        boolean recipient = shows(r, ScreenField.RECIPIENT)
+                && (r.isSender() || !recipientHidden.contains(bid.getId()));
         return new PendingConfirmationDto(d.getId(), r.kind(), d.getBidId(), d.getAnnouncementId(),
                 MatchingTextUtil.corridorLabel(a.getDepartureCity(), a.getArrivalCity()),
                 nameOf(counterpart), counterpart == null ? "?" : initialsOf(counterpart),
-                parcelSummary(r.bid()), r.bid().getTrackingNumber(), d.getDeclaredAt(), d.getAutoConfirmAt(),
-                photoUrl(d), snoozedUntil(d, now));
+                parcelSummary(bid), bid.getTrackingNumber(), d.getDeclaredAt(), d.getAutoConfirmAt(),
+                photoUrl(d), snoozedUntil(d, now),
+                shows(r, ScreenField.HANDOVER_DEADLINE) ? bid.getHandoverDeadline() : null,
+                arrival ? blankToNull(a.getArrivalCity()) : null,
+                arrival ? arrivalDay(a) : null,
+                recipient ? recipientName(bid) : null,
+                shows(r, ScreenField.DELIVERY_PLACE) ? blankToNull(a.getDeliveryAddressLabel()) : null,
+                parcelDetail ? bid.getWeightKg() : null,
+                parcelDetail ? blankToNull(bid.getContentCategory()) : null,
+                shows(r, ScreenField.COUNTERPART_AVATAR) ? avatarUrl(counterpart) : null);
+    }
+
+    private static boolean shows(Row r, ScreenField field) {
+        return SCREEN_FIELDS.getOrDefault(r.kind(), Set.of()).contains(field);
+    }
+
+    /** Jour d'arrivée du trajet, même règle que la question « Avez-vous livré ? » (fin de fourchette d'abord). */
+    static LocalDate arrivalDay(AnnouncementEntity a) {
+        if (a.getArrivalDateMax() != null) {
+            return a.getArrivalDateMax();
+        }
+        return a.getArrivalDate() != null ? a.getArrivalDate() : a.getDepartureDate();
+    }
+
+    /**
+     * Destinataire en « Prénom N. » ({@link PublicNameFormatter}) : saisi librement par l'expéditeur, un numéro ou un
+     * e-mail tapé dans le champ n'en sort jamais. Vide sans nom lisible.
+     */
+    static String recipientName(BidEntity bid) {
+        String name = PublicNameFormatter.shortName(bid.getRecipientName());
+        return PublicNameFormatter.UNKNOWN.equals(name) ? null : name;
+    }
+
+    /** Photo de profil comme sur la fiche du colis ; rien pour un compte supprimé, et jamais d'échec de la liste. */
+    private String avatarUrl(UserEntity counterpart) {
+        if (counterpart == null || counterpart.getDeletedAt() != null) {
+            return null;
+        }
+        try {
+            return storageService.avatarUrl(counterpart.getAvatarUrl());
+        } catch (RuntimeException e) {
+            log.warn("Avatar du compte {} sans URL : {}", counterpart.getId(), e.toString());
+            return null;
+        }
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     /** « Vêtements &amp; tissus · 5 kg » : contenu déclaré et poids, ce que le voyageur a devant lui. */

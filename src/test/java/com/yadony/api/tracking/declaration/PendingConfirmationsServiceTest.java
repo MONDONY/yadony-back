@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
@@ -53,6 +54,7 @@ class PendingConfirmationsServiceTest {
     @Mock AnnouncementRepository announcementRepository;
     @Mock UserRepository userRepository;
     @Mock StorageService storageService;
+    @Mock RecipientVisibilityPort recipientVisibility;
 
     private final UUID meId = UUID.randomUUID();
     private final UUID otherId = UUID.randomUUID();
@@ -387,7 +389,7 @@ class PendingConfirmationsServiceTest {
         assertThat(service.listAndMarkSeen("uid-me")).isEmpty();
 
         verify(userRepository).markPendingConfirmationsSeen(meId, NOW_UTC);
-        verifyNoInteractions(bidRepository, announcementRepository);
+        verifyNoInteractions(bidRepository, announcementRepository, recipientVisibility);
     }
 
     @Test
@@ -479,14 +481,314 @@ class PendingConfirmationsServiceTest {
         assertThat(PendingConfirmationsService.parcelSummary(bid)).isEmpty();
     }
 
+    // ── Champs d'écran : ce que chaque écran affiche, et rien d'autre ────────
+
+    @Test
+    void askSenderHandover_carriesOnlyTheDropOffDeadline_screen1() {
+        fillScreenSources();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.handoverDeadline()).isEqualTo(NOW_UTC.plusHours(8));
+            assertNoScreenFieldBut(dto, "handoverDeadline");
+        });
+        verifyNoInteractions(recipientVisibility);
+        verify(storageService, never()).avatarUrl(any());
+    }
+
+    @Test
+    void confirmHandover_carriesWeightContentAndSenderAvatar_screens2_2a_3b() {
+        meIsSender(false);
+        fillScreenSources();
+        when(storageService.avatarUrl("avatars/" + otherId + ".jpg")).thenReturn("https://r2.example/avatar");
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.PENDING)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("CONFIRM_HANDOVER");
+            assertThat(dto.weightKg()).isEqualByComparingTo("5");
+            assertThat(dto.contentCategory()).isEqualTo("Vêtements & tissus");
+            assertThat(dto.counterpartAvatarUrl()).isEqualTo("https://r2.example/avatar");
+            assertNoScreenFieldBut(dto, "weightKg", "contentCategory", "counterpartAvatarUrl");
+        });
+        verifyNoInteractions(recipientVisibility);
+    }
+
+    @Test
+    void handoverDeniedNotice_carriesNoScreenField_screen5() {
+        fillScreenSources();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.DENIED)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("HANDOVER_DENIED_NOTICE");
+            assertNoScreenFieldBut(dto);
+        });
+    }
+
+    @Test
+    void askTravelerDelivery_carriesArrivalRecipientAndPlace_screen6() {
+        meIsSender(false);
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        fillScreenSources();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.DELIVERY, DeclarationStatus.ASKED)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("ASK_TRAVELER_DELIVERY");
+            assertThat(dto.arrivalCity()).isEqualTo("Dakar");
+            assertThat(dto.arrivalDate()).isEqualTo(LocalDate.of(2026, 11, 30));
+            assertThat(dto.recipientName()).isEqualTo("Kadi T.");
+            assertThat(dto.deliveryPlace()).isEqualTo("Cocody, Abidjan");
+            assertNoScreenFieldBut(dto, "arrivalCity", "arrivalDate", "recipientName", "deliveryPlace");
+        });
+        verify(recipientVisibility).hiddenFromTraveler(Set.of(bidId));
+        verify(storageService, never()).avatarUrl(any());
+    }
+
+    @Test
+    void confirmDelivery_carriesRecipientAndPlace_screen7() {
+        bid.setStatus(BidStatus.ARRIVED);
+        fillScreenSources();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.DELIVERY, DeclarationStatus.PENDING)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("CONFIRM_DELIVERY");
+            assertThat(dto.recipientName()).isEqualTo("Kadi T.");
+            assertThat(dto.deliveryPlace()).isEqualTo("Cocody, Abidjan");
+            assertNoScreenFieldBut(dto, "recipientName", "deliveryPlace");
+        });
+        // L'expéditeur voit toujours son destinataire : la règle du voyageur n'est pas lue.
+        verifyNoInteractions(recipientVisibility);
+    }
+
+    @Test
+    void deliveryDenied_carriesOnlyTheRecipient_screen8() {
+        meIsSender(false);
+        bid.setStatus(BidStatus.ARRIVED);
+        fillScreenSources();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.DELIVERY, DeclarationStatus.DENIED)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("DELIVERY_DENIED");
+            assertThat(dto.recipientName()).isEqualTo("Kadi T.");
+            assertNoScreenFieldBut(dto, "recipientName");
+        });
+    }
+
+    @Test
+    void recipientWhoDeclined_isHiddenFromTheTraveler_neverFromTheSender() {
+        fillScreenSources();
+        HandoverDeclarationEntity delivery = declaration(DeclarationStage.DELIVERY, DeclarationStatus.ASKED);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(delivery));
+        when(recipientVisibility.hiddenFromTraveler(Set.of(bidId))).thenReturn(Set.of(bidId));
+
+        // Voyageur, écran 6 : le destinataire s'est retiré, son nom ne sort plus ; le reste de l'écran demeure.
+        meIsSender(false);
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.recipientName()).isNull();
+            assertThat(dto.deliveryPlace()).isEqualTo("Cocody, Abidjan");
+        });
+        // Écran 8 : même règle.
+        delivery.setStatus(DeclarationStatus.DENIED);
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement()
+                .extracting(PendingConfirmationDto::recipientName).isNull();
+
+        // Expéditeur, écran 7 : il a saisi ce nom, il le voit toujours (fiche du colis identique).
+        meIsSender(true);
+        delivery.setStatus(DeclarationStatus.PENDING);
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement()
+                .extracting(PendingConfirmationDto::recipientName).isEqualTo("Kadi T.");
+        verify(recipientVisibility, org.mockito.Mockito.times(2)).hiddenFromTraveler(Set.of(bidId));
+    }
+
+    @Test
+    void missingValues_areLeftOut_neverBlank() {
+        meIsSender(false);
+        bid.setHandoverDeadline(null);
+        bid.setWeightKg(null);
+        bid.setContentCategory(" ");
+        bid.setRecipientName("06 12 34 56 78");
+        announcement.setDeliveryAddressLabel(" ");
+        announcement.setArrivalCity("Dakar");
+        announcement.setDepartureDate(LocalDate.of(2026, 11, 28));
+        other.setAvatarUrl(null);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.PENDING)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.weightKg()).isNull();
+            assertThat(dto.contentCategory()).isNull();
+            assertThat(dto.counterpartAvatarUrl()).isNull();
+        });
+
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.DELIVERY, DeclarationStatus.ASKED)));
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            // Un numéro tapé dans le champ du nom ne sort jamais, même en partie.
+            assertThat(dto.recipientName()).isNull();
+            assertThat(dto.deliveryPlace()).isNull();
+            // Sans date d'arrivée : le jour du départ, comme la question « Avez-vous livré ? ».
+            assertThat(dto.arrivalDate()).isEqualTo(LocalDate.of(2026, 11, 28));
+        });
+
+        meIsSender(true);
+        bid.setStatus(BidStatus.ACCEPTED);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED)));
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement()
+                .extracting(PendingConfirmationDto::handoverDeadline).isNull();
+    }
+
+    @Test
+    void avatar_ofADeletedAccountOrUnsignable_isLeftOut_andTheListStillAnswers() {
+        meIsSender(false);
+        fillScreenSources();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.PENDING)));
+        when(storageService.avatarUrl(anyString())).thenThrow(new IllegalStateException("R2 indisponible"));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.counterpartAvatarUrl()).isNull();
+            assertThat(dto.weightKg()).isEqualByComparingTo("5");
+        });
+
+        ReflectionTestUtils.setField(other, "deletedAt", NOW_UTC.minusDays(1));
+        org.mockito.Mockito.clearInvocations(storageService);
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement()
+                .extracting(PendingConfirmationDto::counterpartAvatarUrl).isNull();
+        verify(storageService, never()).avatarUrl(any());
+    }
+
+    @Test
+    void severalParcels_oneBatchReadPerEntityType_neverOnePerLine() {
+        // Voyageur de trois colis de trois expéditeurs : deux remises à confirmer (écran 2), une livraison
+        // à déclarer (écran 6), une livraison démentie (écran 8).
+        meIsSender(false);
+        fillScreenSources();
+        UUID sender2 = UUID.randomUUID();
+        UUID sender3 = UUID.randomUUID();
+        BidEntity bid2 = otherBid(sender2, BidStatus.ACCEPTED, "Ibrahim Koné", "1.00");
+        BidEntity bid3 = otherBid(sender3, BidStatus.ARRIVED, "Mariam Diop", "3.00");
+        BidEntity bid4 = otherBid(sender2, BidStatus.IN_TRANSIT, "Aïssata Ba", "2.00");
+        UserEntity ibrahim = user(sender2, "Ibrahim", "Koné");
+        UserEntity fatou = user(sender3, "Fatou", "Sow");
+        when(bidRepository.findAllById(any())).thenAnswer(inv -> List.of(bid, bid2, bid3, bid4));
+        when(userRepository.findAllByIdIncludingDeleted(any())).thenAnswer(inv -> List.of(other, ibrahim, fatou));
+        when(recipientVisibility.hiddenFromTraveler(any())).thenReturn(Set.of(bid4.getId()));
+        HandoverDeclarationEntity d1 = declaration(DeclarationStage.HANDOVER, DeclarationStatus.PENDING);
+        HandoverDeclarationEntity d2 = declarationOf(bid2, DeclarationStage.HANDOVER, DeclarationStatus.PENDING, 3);
+        HandoverDeclarationEntity d3 = declarationOf(bid3, DeclarationStage.DELIVERY, DeclarationStatus.DENIED, 1);
+        HandoverDeclarationEntity d4 = declarationOf(bid4, DeclarationStage.DELIVERY, DeclarationStatus.ASKED, 4);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(d1, d2, d3, d4));
+
+        List<PendingConfirmationDto> list = service.listAndMarkSeen("uid-me");
+
+        assertThat(list).extracting(PendingConfirmationDto::kind).containsExactly(
+                "ASK_TRAVELER_DELIVERY", "CONFIRM_HANDOVER", "CONFIRM_HANDOVER", "DELIVERY_DENIED");
+        assertThat(list).extracting(PendingConfirmationDto::counterpartName)
+                .containsExactly("Ibrahim K.", "Ibrahim K.", "Moussa T.", "Fatou S.");
+        assertThat(list).extracting(dto -> dto.weightKg() == null ? null
+                        : dto.weightKg().stripTrailingZeros().toPlainString())
+                .containsExactly(null, "1", "5", null);
+        // Destinataire retiré sur bid4 : masqué ; celui de bid3 reste.
+        assertThat(list).extracting(PendingConfirmationDto::recipientName)
+                .containsExactly(null, null, null, "Mariam D.");
+        // Une lecture par type d'entité pour toute la liste, et les liens destinataire des seules livraisons.
+        verify(bidRepository).findAllById(Set.of(bidId, bid2.getId(), bid3.getId(), bid4.getId()));
+        verify(announcementRepository).findAllById(Set.of(annId));
+        verify(userRepository).findAllByIdIncludingDeleted(Set.of(otherId, sender2, sender3));
+        verify(recipientVisibility).hiddenFromTraveler(Set.of(bid3.getId(), bid4.getId()));
+        org.mockito.Mockito.verifyNoMoreInteractions(bidRepository, announcementRepository, recipientVisibility);
+    }
+
+    @Test
+    void arrivalDay_endOfTheRangeFirst_thenArrival_thenDeparture() {
+        AnnouncementEntity a = new AnnouncementEntity();
+        a.setDepartureDate(LocalDate.of(2026, 11, 20));
+        assertThat(PendingConfirmationsService.arrivalDay(a)).isEqualTo(LocalDate.of(2026, 11, 20));
+        a.setArrivalDate(LocalDate.of(2026, 11, 21));
+        assertThat(PendingConfirmationsService.arrivalDay(a)).isEqualTo(LocalDate.of(2026, 11, 21));
+        a.setArrivalDateMax(LocalDate.of(2026, 12, 3));
+        assertThat(PendingConfirmationsService.arrivalDay(a)).isEqualTo(LocalDate.of(2026, 12, 3));
+    }
+
+    @Test
+    void recipientName_isFirstNameAndInitial_andNeverAContactDetail() {
+        bid.setRecipientName("Kadi Traoré");
+        assertThat(PendingConfirmationsService.recipientName(bid)).isEqualTo("Kadi T.");
+        bid.setRecipientName("Kadi");
+        assertThat(PendingConfirmationsService.recipientName(bid)).isEqualTo("Kadi");
+        bid.setRecipientName("kadi@exemple.com +221771234567");
+        assertThat(PendingConfirmationsService.recipientName(bid)).isNull();
+        bid.setRecipientName(null);
+        assertThat(PendingConfirmationsService.recipientName(bid)).isNull();
+    }
+
+    @Test
+    void everyKind_hasItsScreenFields() {
+        assertThat(PendingConfirmationsService.SCREEN_FIELDS).containsOnlyKeys(
+                "ASK_SENDER_HANDOVER", "CONFIRM_HANDOVER", "HANDOVER_DENIED_NOTICE",
+                "ASK_TRAVELER_DELIVERY", "CONFIRM_DELIVERY", "DELIVERY_DENIED");
+    }
+
     // ── Aides ────────────────────────────────────────────────────────────────
+
+    /** Tout ce que les écrans peuvent afficher est renseigné : chaque test dit ce qui en sort. */
+    private void fillScreenSources() {
+        bid.setHandoverDeadline(NOW_UTC.plusHours(8));
+        bid.setRecipientName("Kadi Traoré");
+        announcement.setDepartureDate(LocalDate.of(2026, 11, 29));
+        announcement.setArrivalDate(LocalDate.of(2026, 11, 30));
+        announcement.setDeliveryAddressLabel("Cocody, Abidjan");
+        other.setAvatarUrl("avatars/" + otherId + ".jpg");
+    }
+
+    /** Aucun champ d'écran hors {@code expected} : ce qu'un écran n'affiche pas ne sort pas. */
+    private static void assertNoScreenFieldBut(PendingConfirmationDto dto, String... expected) {
+        java.util.Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("handoverDeadline", dto.handoverDeadline());
+        fields.put("arrivalCity", dto.arrivalCity());
+        fields.put("arrivalDate", dto.arrivalDate());
+        fields.put("recipientName", dto.recipientName());
+        fields.put("deliveryPlace", dto.deliveryPlace());
+        fields.put("weightKg", dto.weightKg());
+        fields.put("contentCategory", dto.contentCategory());
+        fields.put("counterpartAvatarUrl", dto.counterpartAvatarUrl());
+        fields.values().removeIf(java.util.Objects::isNull);
+        assertThat(fields.keySet()).containsExactlyInAnyOrder(expected);
+    }
+
+    private BidEntity otherBid(UUID senderId, BidStatus status, String recipient, String weight) {
+        BidEntity b = new BidEntity();
+        ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+        b.setAnnouncementId(annId);
+        b.setSenderId(senderId);
+        b.setStatus(status);
+        b.setRecipientName(recipient);
+        b.setWeightKg(new BigDecimal(weight));
+        return b;
+    }
+
+    private HandoverDeclarationEntity declarationOf(BidEntity b, DeclarationStage stage, DeclarationStatus status,
+                                                    int hoursAgo) {
+        HandoverDeclarationEntity d = declaration(stage, status);
+        d.setBidId(b.getId());
+        d.setDeclaredAt(NOW_UTC.minusHours(hoursAgo));
+        return d;
+    }
 
     private PendingConfirmationsService newService(boolean enabled) {
         DeclarationProperties props = new DeclarationProperties(enabled, Duration.ofHours(2), Duration.ofHours(2), 5,
                 Duration.ofHours(1), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new PendingConfirmationsService(declarations, bidRepository, announcementRepository, userRepository,
-                storageService, props, Clock.fixed(NOW, ZoneOffset.UTC));
+                storageService, props, recipientVisibility, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private HandoverDeclarationEntity declaration(DeclarationStage stage, DeclarationStatus status) {
