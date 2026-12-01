@@ -1,11 +1,13 @@
 package com.yadony.api.company;
 
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.PageResponse;
 import com.yadony.api.common.YadonyNotFoundException;
 import com.yadony.api.company.dto.ChangeStoreRequest;
 import com.yadony.api.company.dto.CompanyMemberResponse;
 import com.yadony.api.company.dto.InvitationResponse;
 import com.yadony.api.company.dto.InviteRequest;
+import com.yadony.api.company.dto.MemberActivityResponse;
 import com.yadony.api.company.dto.MembershipResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -37,12 +40,14 @@ public class CompanyMemberController {
     private final CompanyMemberService service;
     private final UserRepository users;
     private final CompanyProperties properties;
+    private final MemberActivityQuery activity;
 
     public CompanyMemberController(CompanyMemberService service, UserRepository users,
-                                   CompanyProperties properties) {
+                                   CompanyProperties properties, MemberActivityQuery activity) {
         this.service = service;
         this.users = users;
         this.properties = properties;
+        this.activity = activity;
     }
 
     @GetMapping("/company/members")
@@ -65,6 +70,19 @@ public class CompanyMemberController {
                                              @RequestBody ChangeStoreRequest request) {
         requireStoresEnabled();
         return service.changeStore(currentId(firebaseUid), linkId, request.storeId());
+    }
+
+    /**
+     * Activités d'un membre (écran 11) : ses étapes du suivi sur les trajets de la société, les plus récentes
+     * d'abord, 100 par page au plus. Lien d'une autre société ou inconnu : 404 ; lien de magasinier drapeau éteint :
+     * 404.
+     */
+    @GetMapping("/company/members/{linkId}/activity")
+    public PageResponse<MemberActivityResponse> activity(@AuthenticationPrincipal String firebaseUid,
+                                                         @PathVariable UUID linkId,
+                                                         @RequestParam(defaultValue = "0") int page,
+                                                         @RequestParam(defaultValue = "50") int size) {
+        return activity.activity(currentId(firebaseUid), linkId, page, size);
     }
 
     @PostMapping("/company/members/{linkId}/confirm")
