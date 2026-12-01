@@ -43,8 +43,10 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
 
     /**
      * Déclarations qui attendent peut-être une action de l'utilisateur, expéditeur ou voyageur du colis : en cours
-     * (question posée, déclarée, démentie), et les remises contestées dont l'expéditeur n'a pas encore acquitté
-     * l'avis. Le statut exact attendu de chaque partie est tranché par {@code PendingConfirmationsService}.
+     * (question posée, déclarée, démentie), et les remises contestées sur démenti du voyageur ({@code HANDOVER_DENIED})
+     * dont l'expéditeur n'a pas encore acquitté l'avis. Une remise escaladée faute de confirmation
+     * ({@code HANDOVER_UNCONFIRMED}) n'est jamais listée : personne ne l'a démentie. Le statut exact attendu de chaque
+     * partie est tranché par {@code PendingConfirmationsService}.
      */
     @Query("""
             SELECT d FROM HandoverDeclarationEntity d
@@ -56,6 +58,7 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
                                 com.yadony.api.tracking.declaration.DeclarationStatus.DENIED)
                    OR (d.status = com.yadony.api.tracking.declaration.DeclarationStatus.CONTESTED
                        AND d.stage = com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER
+                       AND d.disputeType = 'HANDOVER_DENIED'
                        AND d.noticeAcknowledgedAt IS NULL))
             """)
     List<HandoverDeclarationEntity> findPendingFor(@Param("userId") UUID userId);

@@ -5,6 +5,7 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.MatchingTextUtil;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -45,7 +46,8 @@ import java.util.stream.Collectors;
  *   <tr><th>kind</th><th>étape</th><th>statut</th><th>appelant</th><th>écran</th></tr>
  *   <tr><td>{@code ASK_SENDER_HANDOVER}</td><td>HANDOVER</td><td>ASKED</td><td>expéditeur</td><td>1</td></tr>
  *   <tr><td>{@code CONFIRM_HANDOVER}</td><td>HANDOVER</td><td>PENDING</td><td>voyageur</td><td>2</td></tr>
- *   <tr><td>{@code HANDOVER_DENIED_NOTICE}</td><td>HANDOVER</td><td>DENIED ou CONTESTED, avis non acquitté
+ *   <tr><td>{@code HANDOVER_DENIED_NOTICE}</td><td>HANDOVER</td><td>DENIED, ou CONTESTED sur démenti
+ *       ({@code disputeType} {@code HANDOVER_DENIED}, jamais {@code HANDOVER_UNCONFIRMED}), avis non acquitté
  *       ({@code noticeAcknowledgedAt} vide)</td><td>expéditeur</td><td>5</td></tr>
  *   <tr><td>{@code ASK_TRAVELER_DELIVERY}</td><td>DELIVERY</td><td>ASKED</td><td>voyageur</td><td>6</td></tr>
  *   <tr><td>{@code CONFIRM_DELIVERY}</td><td>DELIVERY</td><td>PENDING</td><td>expéditeur</td><td>7</td></tr>
@@ -155,8 +157,7 @@ public class PendingConfirmationsService {
                 if (status == DeclarationStatus.ASKED) {
                     return Optional.of(ASK_SENDER_HANDOVER);
                 }
-                boolean denied = status == DeclarationStatus.DENIED || status == DeclarationStatus.CONTESTED;
-                return denied && d.getNoticeAcknowledgedAt() == null
+                return deniedByTraveler(d) && d.getNoticeAcknowledgedAt() == null
                         ? Optional.of(HANDOVER_DENIED_NOTICE) : Optional.empty();
             }
             return status == DeclarationStatus.PENDING ? Optional.of(CONFIRM_HANDOVER) : Optional.empty();
@@ -169,6 +170,18 @@ public class PendingConfirmationsService {
             case DENIED -> Optional.of(DELIVERY_DENIED);
             default -> Optional.empty();
         };
+    }
+
+    /**
+     * La remise a été démentie par le voyageur : déclaration {@code DENIED}, ou {@code CONTESTED} dont le litige est un
+     * démenti ({@code HANDOVER_DENIED}). Une remise escaladée faute de confirmation ({@code HANDOVER_UNCONFIRMED}) n'a
+     * été démentie par personne : l'écran 5 (« X dit ne pas avoir reçu ») y serait faux, et « Je me suis trompé »
+     * renverrait 409.
+     */
+    private static boolean deniedByTraveler(HandoverDeclarationEntity d) {
+        return d.getStatus() == DeclarationStatus.DENIED
+                || (d.getStatus() == DeclarationStatus.CONTESTED
+                        && DisputeTypes.HANDOVER_DENIED.equals(d.getDisputeType()));
     }
 
     private static boolean actionable(HandoverDeclarationEntity d, BidEntity bid) {

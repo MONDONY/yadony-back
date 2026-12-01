@@ -156,6 +156,36 @@ class HandoverDeclarationPostgresIT {
                 DeclarationStatus.CONTESTED)).isEmpty();
     }
 
+    /**
+     * Revue finale, Important 1 : une remise CONTESTED n'est un avis de démenti pour l'expéditeur que si le voyageur a
+     * démenti ({@code HANDOVER_DENIED}) ; une escalade faute de confirmation ({@code HANDOVER_UNCONFIRMED}) n'est jamais
+     * listée.
+     */
+    @Test
+    @DisplayName("liste en attente : une remise contestée n'est un avis que sur démenti du voyageur")
+    void findPendingFor_contestedHandover_listedOnlyOnDenial() {
+        HandoverDeclarationEntity escalated = saved(DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED,
+                "HANDOVER_UNCONFIRMED");
+        HandoverDeclarationEntity denied = saved(DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED,
+                "HANDOVER_DENIED");
+
+        assertThat(repository.findPendingFor(sender)).extracting(HandoverDeclarationEntity::getId)
+                .contains(denied.getId())
+                .doesNotContain(escalated.getId());
+    }
+
+    private HandoverDeclarationEntity saved(DeclarationStage stage, DeclarationStatus status, String disputeType) {
+        HandoverDeclarationEntity e = new HandoverDeclarationEntity();
+        e.setBidId(bid);
+        e.setAnnouncementId(announcement);
+        e.setStage(stage);
+        e.setDeclaredBy(stage == DeclarationStage.HANDOVER ? DeclarationParty.SENDER : DeclarationParty.TRAVELER);
+        e.setDeclarerId(stage == DeclarationStage.HANDOVER ? sender : traveler);
+        e.setStatus(status);
+        e.setDisputeType(disputeType);
+        return repository.saveAndFlush(e);
+    }
+
     @Test
     @DisplayName("une seconde déclaration ouverte pour le même colis et la même étape est refusée")
     void secondOpenDeclarationForSameBidAndStage_isRejected() {

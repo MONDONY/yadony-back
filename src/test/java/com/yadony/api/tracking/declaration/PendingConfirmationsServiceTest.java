@@ -4,6 +4,7 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -135,6 +136,7 @@ class PendingConfirmationsServiceTest {
         meIsSender(true);
         HandoverDeclarationEntity denied = declaration(DeclarationStage.HANDOVER, DeclarationStatus.DENIED);
         HandoverDeclarationEntity contested = declaration(DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED);
+        contested.setDisputeType(DisputeTypes.HANDOVER_DENIED);
         HandoverDeclarationEntity acknowledged = declaration(DeclarationStage.HANDOVER, DeclarationStatus.DENIED);
         acknowledged.setNoticeAcknowledgedAt(NOW_UTC.minusHours(1));
         when(declarations.findPendingFor(meId)).thenReturn(List.of(denied, contested, acknowledged));
@@ -145,6 +147,25 @@ class PendingConfirmationsServiceTest {
                 .containsExactly("HANDOVER_DENIED_NOTICE", "HANDOVER_DENIED_NOTICE");
         assertThat(list).extracting(PendingConfirmationDto::declarationId)
                 .containsExactlyInAnyOrder(denied.getId(), contested.getId());
+    }
+
+    /**
+     * Revue finale, Important 1 : une remise escaladée faute de confirmation (litige {@code HANDOVER_UNCONFIRMED})
+     * n'a été démentie par personne. L'expéditeur ne doit pas voir l'écran 5 « X dit ne pas avoir reçu », dont le
+     * lien « Je me suis trompé » renverrait 409 (le retrait attend une déclaration DENIED).
+     */
+    @Test
+    void handoverUnconfirmedEscalation_isNeverADeniedNotice() {
+        meIsSender(true);
+        HandoverDeclarationEntity escalated = declaration(DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED);
+        escalated.setDisputeType(DisputeTypes.HANDOVER_UNCONFIRMED);
+        HandoverDeclarationEntity deniedContested = declaration(DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED);
+        deniedContested.setDisputeType(DisputeTypes.HANDOVER_DENIED);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(escalated, deniedContested));
+
+        assertThat(service.listAndMarkSeen("uid-me")).extracting(PendingConfirmationDto::declarationId)
+                .containsExactly(deniedContested.getId());
+        assertThat(PendingConfirmationsService.kindOf(escalated, true)).isEmpty();
     }
 
     @Test
@@ -201,9 +222,10 @@ class PendingConfirmationsServiceTest {
             for (boolean sender : new boolean[]{true, false}) {
                 HandoverDeclarationEntity handover = declaration(DeclarationStage.HANDOVER, status);
                 HandoverDeclarationEntity delivery = declaration(DeclarationStage.DELIVERY, status);
+                // Sans type de litige, une remise CONTESTED n'est pas un démenti : jamais listée (voir
+                // handoverUnconfirmedEscalation_isNeverADeniedNotice).
                 boolean handoverListed = sender
                         ? status == DeclarationStatus.ASKED || status == DeclarationStatus.DENIED
-                                || status == DeclarationStatus.CONTESTED
                         : status == DeclarationStatus.PENDING;
                 boolean deliveryListed = sender ? status == DeclarationStatus.PENDING
                         : status == DeclarationStatus.ASKED || status == DeclarationStatus.DENIED;
