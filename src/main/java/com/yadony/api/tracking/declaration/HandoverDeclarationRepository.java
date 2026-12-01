@@ -37,6 +37,29 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
     @Query("SELECT d.bidId FROM HandoverDeclarationEntity d WHERE d.id = :id")
     Optional<UUID> findBidIdById(@Param("id") UUID id);
 
+    /** Étape d'une déclaration en projection scalaire (même motif que {@link #findBidIdById}). */
+    @Query("SELECT d.stage FROM HandoverDeclarationEntity d WHERE d.id = :id")
+    Optional<DeclarationStage> findStageById(@Param("id") UUID id);
+
+    /**
+     * Déclarations qui attendent peut-être une action de l'utilisateur, expéditeur ou voyageur du colis : en cours
+     * (question posée, déclarée, démentie), et les remises contestées dont l'expéditeur n'a pas encore acquitté
+     * l'avis. Le statut exact attendu de chaque partie est tranché par {@code PendingConfirmationsService}.
+     */
+    @Query("""
+            SELECT d FROM HandoverDeclarationEntity d
+            JOIN BidEntity b ON b.id = d.bidId
+            JOIN AnnouncementEntity a ON a.id = b.announcementId
+            WHERE (b.senderId = :userId OR a.travelerId = :userId)
+              AND (d.status IN (com.yadony.api.tracking.declaration.DeclarationStatus.ASKED,
+                                com.yadony.api.tracking.declaration.DeclarationStatus.PENDING,
+                                com.yadony.api.tracking.declaration.DeclarationStatus.DENIED)
+                   OR (d.status = com.yadony.api.tracking.declaration.DeclarationStatus.CONTESTED
+                       AND d.stage = com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER
+                       AND d.noticeAcknowledgedAt IS NULL))
+            """)
+    List<HandoverDeclarationEntity> findPendingFor(@Param("userId") UUID userId);
+
     /** Déclarations en cours dont la prochaine relance est échue. */
     @Query("""
             SELECT d FROM HandoverDeclarationEntity d

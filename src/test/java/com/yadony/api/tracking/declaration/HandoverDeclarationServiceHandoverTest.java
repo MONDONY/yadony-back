@@ -558,6 +558,99 @@ class HandoverDeclarationServiceHandoverTest {
         verifyNoInteractions(eventPublisher, auditService);
     }
 
+    // ── Avis de démenti acquitté (écran 5) ───────────────────────────────────
+
+    @Test
+    void acknowledgeNotice_bySender_setsNoticeAcknowledgedAt_underTheBidLock_andAudits() {
+        HandoverDeclarationEntity d = declaration(DeclarationStatus.DENIED);
+        when(declarations.findById(declId)).thenReturn(Optional.of(d));
+
+        service.acknowledgeNotice(declId, "uid-sender");
+
+        InOrder order = inOrder(bidRepository, declarations);
+        order.verify(bidRepository).lockForUpdate(bidId);
+        order.verify(declarations).save(d);
+        assertThat(d.getNoticeAcknowledgedAt()).isEqualTo(NOW_UTC);
+        assertThat(d.getStatus()).isEqualTo(DeclarationStatus.DENIED);
+        verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("HANDOVER_NOTICE_ACKNOWLEDGED"),
+                eq(senderId), anyMap());
+        // Le statut ne change pas : ni message dans la conversation, ni nouvel événement.
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void acknowledgeNotice_onContestedHandover_isAccepted() {
+        HandoverDeclarationEntity d = declaration(DeclarationStatus.CONTESTED);
+        when(declarations.findById(declId)).thenReturn(Optional.of(d));
+
+        service.acknowledgeNotice(declId, "uid-sender");
+
+        assertThat(d.getNoticeAcknowledgedAt()).isEqualTo(NOW_UTC);
+    }
+
+    @Test
+    void acknowledgeNotice_alreadyAcknowledged_isANoop() {
+        HandoverDeclarationEntity d = declaration(DeclarationStatus.DENIED);
+        LocalDateTime first = NOW_UTC.minusHours(3);
+        d.setNoticeAcknowledgedAt(first);
+        when(declarations.findById(declId)).thenReturn(Optional.of(d));
+
+        service.acknowledgeNotice(declId, "uid-sender");
+
+        assertThat(d.getNoticeAcknowledgedAt()).isEqualTo(first);
+        verify(declarations, never()).save(any());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void acknowledgeNotice_byTraveler_isForbidden_beforeAnyLock() {
+        YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                () -> service.acknowledgeNotice(declId, "uid-traveler"));
+
+        assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(bidRepository, never()).lockForUpdate(any());
+        verify(declarations, never()).save(any());
+    }
+
+    @Test
+    void acknowledgeNotice_onAnotherStatusOrStage_is409() {
+        for (DeclarationStatus status : new DeclarationStatus[]{DeclarationStatus.ASKED, DeclarationStatus.PENDING,
+                DeclarationStatus.CONFIRMED, DeclarationStatus.WITHDRAWN}) {
+            when(declarations.findById(declId)).thenReturn(Optional.of(declaration(status)));
+            YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                    () -> service.acknowledgeNotice(declId, "uid-sender"));
+            assertThat(ex.getStatus()).as("statut %s", status).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(ex.getErrorCode()).isEqualTo("declaration-not-open");
+        }
+        HandoverDeclarationEntity delivery = declaration(DeclarationStatus.DENIED);
+        delivery.setStage(DeclarationStage.DELIVERY);
+        when(declarations.findById(declId)).thenReturn(Optional.of(delivery));
+        YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                () -> service.acknowledgeNotice(declId, "uid-sender"));
+        assertThat(ex.getErrorCode()).isEqualTo("declaration-not-open");
+        verify(declarations, never()).save(any());
+    }
+
+    @Test
+    void acknowledgeNotice_declarationGoneUnderTheLock_is404() {
+        when(declarations.findById(declId)).thenReturn(Optional.empty());
+
+        YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                () -> service.acknowledgeNotice(declId, "uid-sender"));
+
+        assertThat(ex.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(ex.getErrorCode()).isEqualTo("declaration-not-found");
+    }
+
+    @Test
+    void acknowledgeNotice_whenFlagOff_is404FeatureDisabled() {
+        YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                () -> newService(false).acknowledgeNotice(declId, "uid-sender"));
+
+        assertThat(ex.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(ex.getErrorCode()).isEqualTo("feature-disabled");
+    }
+
     // ── Aides ────────────────────────────────────────────────────────────────
 
     private HandoverDeclarationService newService(boolean enabled) {

@@ -371,6 +371,34 @@ public class HandoverDeclarationService {
     }
 
     /**
+     * « J'ai compris » sur l'avis d'un démenti de remise : l'expéditeur retire l'avis de sa liste
+     * ({@code noticeAcknowledgedAt}), la déclaration et le litige ne changent pas. Réservé à l'expéditeur d'une
+     * déclaration de remise {@code DENIED} ou {@code CONTESTED}. Idempotent : un avis déjà acquitté reste tel quel.
+     */
+    public void acknowledgeNotice(UUID declarationId, String senderFirebaseUid) {
+        requireEnabled();
+        UserEntity sender = currentUser(senderFirebaseUid);
+        UUID bidId = bidIdOf(declarationId);
+        requireSender(partiesOf(bidId), sender);
+
+        bidRepository.lockForUpdate(bidId);
+        HandoverDeclarationEntity d = declarations.findById(declarationId)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "declaration-not-found",
+                        "problem.declaration-not-found"));
+        boolean noticeStatus = d.getStatus() == DeclarationStatus.DENIED || d.getStatus() == DeclarationStatus.CONTESTED;
+        if (d.getStage() != DeclarationStage.HANDOVER || !noticeStatus) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "declaration-not-open",
+                    "problem.declaration-not-open");
+        }
+        if (d.getNoticeAcknowledgedAt() != null) {
+            return;
+        }
+        d.setNoticeAcknowledgedAt(now());
+        declarations.save(d);
+        audit(d, "HANDOVER_NOTICE_ACKNOWLEDGED", sender.getId(), Map.of());
+    }
+
+    /**
      * Le voyageur corrige « Pas reçu » en « Reçu » tant que le litige n'est pas tranché : mêmes effets qu'une
      * confirmation, et le litige {@code HANDOVER_DENIED} est fermé.
      */
@@ -847,10 +875,7 @@ public class HandoverDeclarationService {
     }
 
     private void requireEnabled() {
-        if (!properties.enabled()) {
-            throw YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "feature-disabled",
-                    "problem.feature-disabled.declarations");
-        }
+        properties.requireEnabled();
     }
 
     private UserEntity currentUser(String firebaseUid) {

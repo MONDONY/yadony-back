@@ -1,0 +1,595 @@
+package com.yadony.api.tracking.declaration;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yadony.api.auth.KycStatus;
+import com.yadony.api.auth.Role;
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.auth.UserStatus;
+import com.yadony.api.disputes.DisputeTypes;
+import com.yadony.api.disputes.events.DisputeOpenedEvent;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.BidEntity;
+import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.TransportMode;
+import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
+import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Points d'accès des déclarations, services et base réels (PostgreSQL embarqué, toutes migrations : la remise
+ * prend des verrous {@code FOR NO KEY UPDATE} que H2 ne comprend pas) : remise, livraison, liste « à confirmer »,
+ * « tout reçu », litige, propriété et interrupteur.
+ */
+@SpringBootTest
+@ActiveProfiles("e2e")
+@AutoConfigureMockMvc
+@RecordApplicationEvents
+@TestPropertySource(properties = "yadony.handover-declarations.enabled=true")
+class HandoverDeclarationControllerIT {
+
+    private static EmbeddedPostgres postgres;
+
+    @BeforeAll
+    static void startPostgres() throws Exception {
+        postgres = EmbeddedPostgres.builder().start();
+    }
+
+    @AfterAll
+    static void stopPostgres() throws Exception {
+        if (postgres != null) {
+            postgres.close();
+        }
+    }
+
+    @DynamicPropertySource
+    static void configurePostgres(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> postgres.getJdbcUrl("postgres", "postgres"));
+        registry.add("spring.datasource.username", () -> "postgres");
+        registry.add("spring.datasource.password", () -> "postgres");
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.flyway.enabled", () -> true);
+    }
+
+    @Autowired MockMvc mockMvc;
+    @Autowired ObjectMapper json;
+    @Autowired UserRepository userRepository;
+    @Autowired AnnouncementRepository announcementRepository;
+    @Autowired BidRepository bidRepository;
+    @Autowired HandoverDeclarationRepository declarations;
+    @Autowired ApplicationEvents events;
+
+    private UserEntity sender;
+    private UserEntity traveler;
+    private UserEntity stranger;
+
+    @BeforeEach
+    void seedUsers() {
+        sender = user("Awa", "Diallo", Role.SENDER);
+        traveler = user("Moussa", "Traoré", Role.TRAVELER);
+        stranger = user("Passant", "Inconnu", Role.SENDER);
+    }
+
+    // ── Remise ───────────────────────────────────────────────────────────────
+
+    @Test
+    void fullHandoverFlow_senderDeclares_travelerSeesPending_confirms_bidHandedOver() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+
+        // L'expéditeur dit avoir remis le colis.
+        JsonNode declared = body(declare(sender, bid, "HANDED_OVER")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bidId").value(bid.getId().toString()))
+                .andExpect(jsonPath("$.stage").value("HANDOVER"))
+                .andExpect(jsonPath("$.status").value("PENDING")));
+        UUID declarationId = UUID.fromString(declared.get("id").asText());
+
+        // Le voyageur le voit, avec de quoi reconnaître le colis.
+        pending(traveler)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].declarationId").value(declarationId.toString()))
+                .andExpect(jsonPath("$[0].kind").value("CONFIRM_HANDOVER"))
+                .andExpect(jsonPath("$[0].bidId").value(bid.getId().toString()))
+                .andExpect(jsonPath("$[0].announcementId").value(bid.getAnnouncementId().toString()))
+                .andExpect(jsonPath("$[0].tripLabel").value("Paris → Dakar"))
+                .andExpect(jsonPath("$[0].counterpartName").value("Awa D."))
+                .andExpect(jsonPath("$[0].counterpartInitials").value("AD"))
+                .andExpect(jsonPath("$[0].parcelSummary").value("Vêtements & tissus · 5 kg"))
+                .andExpect(jsonPath("$[0].trackingNumber").value(bid.getTrackingNumber()))
+                .andExpect(jsonPath("$[0].declaredAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].declarationPhotoUrl").doesNotExist());
+        // L'expéditeur, lui, attend : rien à afficher.
+        pending(sender).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        // Le voyageur confirme : le colis est remis.
+        respond(traveler, declarationId, "CONFIRM")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(declarationId.toString()))
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.HANDED_OVER);
+        pending(traveler).andExpect(jsonPath("$.length()").value(0));
+        assertThat(events.stream(DeclarationChangedEvent.class)
+                .filter(e -> e.bidId().equals(bid.getId())).map(DeclarationChangedEvent::status).toList())
+                .containsExactly(DeclarationStatus.PENDING, DeclarationStatus.CONFIRMED);
+    }
+
+    @Test
+    void declareHandedOver_twice_isIdempotent_oneOpenDeclaration() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+
+        String first = body(declare(sender, bid, "HANDED_OVER").andExpect(status().isOk())).get("id").asText();
+        String second = body(declare(sender, bid, "HANDED_OVER").andExpect(status().isOk())).get("id").asText();
+
+        assertThat(second).isEqualTo(first);
+        assertThat(declarations.findByBidIdAndStageAndStatus(bid.getId(), DeclarationStage.HANDOVER,
+                DeclarationStatus.PENDING)).hasSize(1);
+    }
+
+    @Test
+    void pendingConfirmations_setsSeenAt() throws Exception {
+        assertThat(userRepository.findById(sender.getId()).orElseThrow().getPendingConfirmationsSeenAt()).isNull();
+
+        pending(sender).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        assertThat(userRepository.findById(sender.getId()).orElseThrow().getPendingConfirmationsSeenAt())
+                .isNotNull();
+        // Les autres comptes ne sont pas touchés.
+        assertThat(userRepository.findById(traveler.getId()).orElseThrow().getPendingConfirmationsSeenAt()).isNull();
+    }
+
+    @Test
+    void confirmAll_happyPath_returnsAllConfirmed() throws Exception {
+        AnnouncementEntity trip = announcement(LocalDate.now().plusDays(10));
+        BidEntity first = bid(trip, BidStatus.ACCEPTED);
+        BidEntity second = bid(trip, BidStatus.ACCEPTED);
+        String id1 = body(declare(sender, first, "HANDED_OVER")).get("id").asText();
+        String id2 = body(declare(sender, second, "HANDED_OVER")).get("id").asText();
+
+        mockMvc.perform(post("/tracking/announcements/{id}/declarations/confirm-all", trip.getId())
+                        .with(authentication(auth(traveler)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"declarationIds\":[\"" + id1 + "\",\"" + id2 + "\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(id1))
+                .andExpect(jsonPath("$[0].status").value("CONFIRMED"))
+                .andExpect(jsonPath("$[1].id").value(id2))
+                .andExpect(jsonPath("$[1].status").value("CONFIRMED"));
+
+        assertThat(bidRepository.findById(first.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.HANDED_OVER);
+        assertThat(bidRepository.findById(second.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.HANDED_OVER);
+    }
+
+    @Test
+    void confirmAll_invalidBodies_areProblemJson_never500() throws Exception {
+        UUID announcementId = UUID.randomUUID();
+        for (String bad : new String[]{"{}", "{\"declarationIds\":[]}", "{\"declarationIds\":[null]}",
+                "{\"declarationIds\":[\"pas-un-uuid\"]}"}) {
+            mockMvc.perform(post("/tracking/announcements/{id}/declarations/confirm-all", announcementId)
+                            .with(authentication(auth(traveler)))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(bad))
+                    .andExpect(status().is4xxClientError())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        }
+    }
+
+    @Test
+    void travelerDenies_disputeOpened_senderSeesNoticeOnce_thenAcknowledges() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID declarationId = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+
+        respond(traveler, declarationId, "DENY")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DENIED"));
+
+        assertThat(events.stream(DisputeOpenedEvent.class)
+                .filter(e -> e.getBidId().equals(bid.getId())).map(DisputeOpenedEvent::getType).toList())
+                .containsExactly(DisputeTypes.HANDOVER_DENIED);
+        // L'avis reste affiché tant qu'il n'est pas acquitté, côté expéditeur seulement.
+        for (int i = 0; i < 2; i++) {
+            pending(sender)
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].kind").value("HANDOVER_DENIED_NOTICE"))
+                    .andExpect(jsonPath("$[0].declarationId").value(declarationId.toString()))
+                    .andExpect(jsonPath("$[0].counterpartName").value("Moussa T."));
+        }
+        pending(traveler).andExpect(jsonPath("$.length()").value(0));
+
+        respond(sender, declarationId, "ACKNOWLEDGE")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DENIED"));
+
+        pending(sender).andExpect(jsonPath("$.length()").value(0));
+        HandoverDeclarationEntity d = declarations.findById(declarationId).orElseThrow();
+        assertThat(d.getNoticeAcknowledgedAt()).isNotNull();
+        assertThat(d.getStatus()).isEqualTo(DeclarationStatus.DENIED);
+    }
+
+    @Test
+    void senderWithdrawsAfterDenial_andTheTravelerCorrectsToReceived() throws Exception {
+        BidEntity withdrawn = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID withdrawnId = UUID.fromString(body(declare(sender, withdrawn, "HANDED_OVER")).get("id").asText());
+        respond(traveler, withdrawnId, "DENY").andExpect(status().isOk());
+        respond(sender, withdrawnId, "WITHDRAW").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WITHDRAWN"));
+
+        BidEntity corrected = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID correctedId = UUID.fromString(body(declare(sender, corrected, "HANDED_OVER")).get("id").asText());
+        respond(traveler, correctedId, "DENY").andExpect(status().isOk());
+        respond(traveler, correctedId, "CORRECT_TO_RECEIVED").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+        assertThat(bidRepository.findById(withdrawn.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.ACCEPTED);
+        assertThat(bidRepository.findById(corrected.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.HANDED_OVER);
+    }
+
+    @Test
+    void attachPhoto_afterConfirmation_is204_andAForeignKeyIs422() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID id = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+        respond(traveler, id, "CONFIRM").andExpect(status().isOk());
+
+        mockMvc.perform(post("/tracking/declarations/{id}/photo", id)
+                        .with(authentication(auth(traveler)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"photoKey\":\"tracking/" + UUID.randomUUID() + "/autre.jpg\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        mockMvc.perform(post("/tracking/declarations/{id}/photo", id)
+                        .with(authentication(auth(traveler)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"photoKey\":\"tracking/" + bid.getId() + "/recu.jpg\"}"))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/tracking/declarations/{id}/photo", id)
+                        .with(authentication(auth(traveler)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"photoKey\":\" \"}"))
+                .andExpect(status().is4xxClientError())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    // ── Livraison ────────────────────────────────────────────────────────────
+
+    @Test
+    void deliveryFlow_travelerDeclares_senderConfirms_completed_deliveryConfirmedEventPublished() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().minusDays(3)), BidStatus.IN_TRANSIT);
+        String photoKey = "tracking/" + bid.getId() + "/livraison.jpg";
+
+        JsonNode declared = body(mockMvc.perform(post("/tracking/{bid}/declarations", bid.getId())
+                        .with(authentication(auth(traveler)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"DELIVERED\",\"photoKey\":\"" + photoKey + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stage").value("DELIVERY"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.autoConfirmAt").isNotEmpty()));
+        UUID declarationId = UUID.fromString(declared.get("id").asText());
+
+        // L'expéditeur voit l'écran de validation, avec la photo en URL présignée (jamais la clé) et l'échéance.
+        assertThat(userRepository.findById(sender.getId()).orElseThrow().getPendingConfirmationsSeenAt()).isNull();
+        pending(sender)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].kind").value("CONFIRM_DELIVERY"))
+                .andExpect(jsonPath("$[0].counterpartName").value("Moussa T."))
+                .andExpect(jsonPath("$[0].autoConfirmAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].declarationPhotoUrl").value(org.hamcrest.Matchers.startsWith("http")))
+                .andExpect(jsonPath("$[0].declarationPhotoUrl").value(org.hamcrest.Matchers.not(photoKey)));
+        assertThat(userRepository.findById(sender.getId()).orElseThrow().getPendingConfirmationsSeenAt()).isNotNull();
+        pending(traveler).andExpect(jsonPath("$.length()").value(0));
+
+        respond(sender, declarationId, "CONFIRM")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.COMPLETED);
+        assertThat(events.stream(DeliveryConfirmedEvent.class)).singleElement()
+                .extracting(DeliveryConfirmedEvent::getBidId).isEqualTo(bid.getId());
+        pending(sender).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void deliveryDenied_travelerSeesScreen8_thenContests_disputeOpened() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().minusDays(3)), BidStatus.IN_TRANSIT);
+        UUID id = UUID.fromString(body(declare(traveler, bid, "DELIVERED")).get("id").asText());
+
+        respond(sender, id, "DENY").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DENIED"));
+        pending(traveler)
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].kind").value("DELIVERY_DENIED"))
+                .andExpect(jsonPath("$[0].counterpartName").value("Awa D."));
+
+        respond(traveler, id, "CONTEST").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONTESTED"));
+        pending(traveler).andExpect(jsonPath("$.length()").value(0));
+        assertThat(events.stream(DisputeOpenedEvent.class).filter(e -> e.getBidId().equals(bid.getId()))
+                .map(DisputeOpenedEvent::getType).toList())
+                .containsExactly(DisputeTypes.DELIVERY_DENIED_CONTESTED);
+    }
+
+    @Test
+    void senderSaysReceived_withoutAnyDeclaration_completesTheParcel() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().minusDays(3)), BidStatus.IN_TRANSIT);
+
+        declare(sender, bid, "RECEIVED").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.COMPLETED);
+    }
+
+    // ── Questions posées (écrans 1 et 6) et liste réelle ─────────────────────
+
+    @Test
+    void askedQuestions_andNoticeFilters_comeOutOfTheRealQuery() throws Exception {
+        BidEntity handoverBid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        HandoverDeclarationEntity asked = seedDeclaration(handoverBid, DeclarationStage.HANDOVER,
+                DeclarationStatus.ASKED, DeclarationParty.SENDER);
+        seedDeclaration(handoverBid, DeclarationStage.HANDOVER, DeclarationStatus.SUPERSEDED, DeclarationParty.SENDER);
+        seedDeclaration(handoverBid, DeclarationStage.HANDOVER, DeclarationStatus.WITHDRAWN, DeclarationParty.SENDER);
+        HandoverDeclarationEntity acknowledged = seedDeclaration(handoverBid, DeclarationStage.HANDOVER,
+                DeclarationStatus.CONTESTED, DeclarationParty.SENDER);
+        acknowledged.setNoticeAcknowledgedAt(LocalDateTime.now());
+        declarations.save(acknowledged);
+
+        BidEntity deliveryBid = bid(announcement(LocalDate.now().minusDays(3)), BidStatus.IN_TRANSIT);
+        HandoverDeclarationEntity deliveryAsked = seedDeclaration(deliveryBid, DeclarationStage.DELIVERY,
+                DeclarationStatus.ASKED, DeclarationParty.TRAVELER);
+
+        pending(sender)
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].declarationId").value(asked.getId().toString()))
+                .andExpect(jsonPath("$[0].kind").value("ASK_SENDER_HANDOVER"));
+        pending(traveler)
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].declarationId").value(deliveryAsked.getId().toString()))
+                .andExpect(jsonPath("$[0].kind").value("ASK_TRAVELER_DELIVERY"));
+        pending(stranger).andExpect(jsonPath("$.length()").value(0));
+
+        // « Pas encore » garde la question posée.
+        respond(sender, asked.getId(), "NOT_YET").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ASKED"));
+        pending(sender).andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void parcelCancelledAfterTheQuestion_disappearsFromTheList() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        seedDeclaration(bid, DeclarationStage.HANDOVER, DeclarationStatus.ASKED, DeclarationParty.SENDER);
+        pending(sender).andExpect(jsonPath("$.length()").value(1));
+
+        bid.setStatus(BidStatus.CANCELLED);
+        bidRepository.save(bid);
+
+        pending(sender).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    // ── Propriété, validation, authentification ──────────────────────────────
+
+    @Test
+    void respond_onOtherUsersDeclaration_returns403ProblemJson() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID id = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+
+        for (String action : new String[]{"CONFIRM", "DENY", "ACKNOWLEDGE", "WITHDRAW", "NOT_YET"}) {
+            respond(stranger, id, action)
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("forbidden"));
+        }
+        // Une partie ne répond pas à la place de l'autre : le voyageur n'acquitte pas l'avis de l'expéditeur.
+        respond(traveler, id, "ACKNOWLEDGE").andExpect(status().isForbidden());
+        // Et l'expéditeur ne confirme pas sa propre remise.
+        respond(sender, id, "CONFIRM").andExpect(status().isForbidden());
+        assertThat(declarations.findById(id).orElseThrow().getStatus()).isEqualTo(DeclarationStatus.PENDING);
+
+        declare(stranger, bid, "HANDED_OVER").andExpect(status().isForbidden());
+        pending(stranger).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void invalidRequests_areProblemJson() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID id = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+
+        declare(sender, bid, "FLY").andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("invalid-declaration-action"));
+        respond(traveler, id, "FLY").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("invalid-declaration-action"));
+        // Action d'une autre étape : 409.
+        respond(traveler, id, "CONTEST").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("declaration-not-open"));
+        respond(traveler, UUID.randomUUID(), "CONFIRM").andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("declaration-not-found"));
+        mockMvc.perform(post("/tracking/{bid}/declarations", bid.getId())
+                        .with(authentication(auth(sender)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().is4xxClientError())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        mockMvc.perform(post("/tracking/declarations/{id}/respond", id)
+                        .with(authentication(auth(traveler)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"photoKey\":\"x\"}"))
+                .andExpect(status().is4xxClientError())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void withoutAuthentication_everyEndpointIsRefused() throws Exception {
+        UUID id = UUID.randomUUID();
+        String body = "{\"action\":\"CONFIRM\"}";
+        mockMvc.perform(get("/me/pending-confirmations")).andExpect(status().is4xxClientError());
+        mockMvc.perform(post("/tracking/{id}/declarations", id).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().is4xxClientError());
+        mockMvc.perform(post("/tracking/declarations/{id}/respond", id).contentType(MediaType.APPLICATION_JSON)
+                .content(body)).andExpect(status().is4xxClientError());
+        mockMvc.perform(post("/tracking/announcements/{id}/declarations/confirm-all", id)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"declarationIds\":[\"" + id + "\"]}"))
+                .andExpect(status().is4xxClientError());
+        mockMvc.perform(post("/tracking/declarations/{id}/photo", id).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"photoKey\":\"k\"}")).andExpect(status().is4xxClientError());
+    }
+
+    // ── Interrupteur éteint ──────────────────────────────────────────────────
+
+    /** Contexte à part : l'interrupteur est une propriété liée au démarrage. */
+    @Nested
+    @TestPropertySource(properties = "yadony.handover-declarations.enabled=false")
+    class FlagOff {
+
+        @Autowired MockMvc offMvc;
+
+        @Test
+        void flagOff_endpointsReturn404() throws Exception {
+            UUID id = UUID.randomUUID();
+            for (MockHttpServletRequestBuilder request : List.of(
+                    get("/me/pending-confirmations"),
+                    post("/tracking/{id}/declarations", id).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"action\":\"HANDED_OVER\"}"),
+                    post("/tracking/declarations/{id}/respond", id).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"action\":\"CONFIRM\"}"),
+                    post("/tracking/announcements/{id}/declarations/confirm-all", id)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"declarationIds\":[\"" + id + "\"]}"),
+                    post("/tracking/declarations/{id}/photo", id).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"photoKey\":\"k\"}"))) {
+                offMvc.perform(request.with(authentication(auth(sender))))
+                        .andExpect(status().isNotFound())
+                        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                        .andExpect(jsonPath("$.code").value("feature-disabled"));
+            }
+        }
+    }
+
+    // ── Aides ────────────────────────────────────────────────────────────────
+
+    private ResultActions pending(UserEntity who) throws Exception {
+        return mockMvc.perform(get("/me/pending-confirmations").with(authentication(auth(who))));
+    }
+
+    private ResultActions declare(UserEntity who, BidEntity bid, String action) throws Exception {
+        return mockMvc.perform(post("/tracking/{bidId}/declarations", bid.getId())
+                .with(authentication(auth(who)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"" + action + "\"}"));
+    }
+
+    private ResultActions respond(UserEntity who, UUID declarationId, String action) throws Exception {
+        return mockMvc.perform(post("/tracking/declarations/{id}/respond", declarationId)
+                .with(authentication(auth(who)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"" + action + "\"}"));
+    }
+
+    private JsonNode body(ResultActions result) throws Exception {
+        return json.readTree(result.andReturn().getResponse().getContentAsString());
+    }
+
+    private static UsernamePasswordAuthenticationToken auth(UserEntity user) {
+        return new UsernamePasswordAuthenticationToken(user.getFirebaseUid(), null, user.getRoles().stream()
+                .map(r -> new SimpleGrantedAuthority("ROLE_" + r.name())).toList());
+    }
+
+    private UserEntity user(String first, String last, Role role) {
+        UserEntity u = new UserEntity();
+        UUID unique = UUID.randomUUID();
+        u.setFirebaseUid("uid-decl-" + unique);
+        u.setUsername("u" + unique.toString().replace("-", "").substring(0, 15));
+        u.setFirstName(first);
+        u.setLastName(last);
+        u.setStatus(UserStatus.ACTIVE);
+        u.setKycStatus(KycStatus.VERIFIED);
+        u.setRoles(new HashSet<>(Set.of(role)));
+        u.setTotalTrips(0);
+        return userRepository.save(u);
+    }
+
+    private AnnouncementEntity announcement(LocalDate departure) {
+        AnnouncementEntity a = new AnnouncementEntity();
+        a.setTravelerId(traveler.getId());
+        a.setDepartureCity("Paris");
+        a.setArrivalCity("Dakar");
+        a.setDepartureDate(departure);
+        a.setDepartureTime(LocalTime.of(10, 0));
+        a.setTimezone("Europe/Paris");
+        a.setTransportMode(TransportMode.PLANE);
+        a.setPickupAddressLabel("Paris CDG");
+        a.setPickupLat(new BigDecimal("48.860000"));
+        a.setPickupLng(new BigDecimal("2.350000"));
+        a.setDeliveryAddressLabel("Dakar Plateau");
+        a.setDeliveryLat(new BigDecimal("14.690000"));
+        a.setDeliveryLng(new BigDecimal("-17.440000"));
+        a.setAvailableKg(new BigDecimal("10.00"));
+        a.setTotalKg(new BigDecimal("10.00"));
+        a.setPricePerKg(new BigDecimal("8.00"));
+        a.setStatus(AnnouncementStatus.ACTIVE);
+        return announcementRepository.save(a);
+    }
+
+    private BidEntity bid(AnnouncementEntity announcement, BidStatus status) {
+        BidEntity bid = new BidEntity();
+        bid.setAnnouncementId(announcement.getId());
+        bid.setSenderId(sender.getId());
+        bid.setWeightKg(new BigDecimal("5.00"));
+        bid.setContentCategory("Vêtements & tissus");
+        bid.setStatus(status);
+        bid.setTrackingToken(UUID.randomUUID().toString());
+        bid.setTrackingNumber("DNY" + String.format("%09d", Math.floorMod(System.nanoTime(), 1_000_000_000L)));
+        bid.setConfirmationCode("123456");
+        bid.setConfirmationCodeAttempts(0);
+        return bidRepository.save(bid);
+    }
+
+    private HandoverDeclarationEntity seedDeclaration(BidEntity bid, DeclarationStage stage,
+                                                      DeclarationStatus status, DeclarationParty party) {
+        HandoverDeclarationEntity d = new HandoverDeclarationEntity();
+        d.setBidId(bid.getId());
+        d.setAnnouncementId(bid.getAnnouncementId());
+        d.setStage(stage);
+        d.setStatus(status);
+        d.setDeclaredBy(party);
+        d.setReminderCount(0);
+        return declarations.save(d);
+    }
+}

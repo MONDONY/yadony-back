@@ -1,6 +1,8 @@
 package com.yadony.api.tracking.declaration;
 
+import com.yadony.api.common.YadonyBusinessException;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.http.HttpStatus;
 
 import java.time.Duration;
 import java.time.LocalTime;
@@ -48,5 +50,13 @@ public record DeclarationProperties(boolean enabled,
         unconfirmedHandoverAfterDeparture = unconfirmedHandoverAfterDeparture != null
                 ? unconfirmedHandoverAfterDeparture : Duration.ofHours(24);
         cron = cron != null && !cron.isBlank() ? cron : "0 0/15 * * * *";
+    }
+
+    /** Interrupteur éteint : 404 {@code feature-disabled} sur tous les points d'accès des déclarations. */
+    public void requireEnabled() {
+        if (!enabled) {
+            throw YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "feature-disabled",
+                    "problem.feature-disabled.declarations");
+        }
     }
 }
