@@ -122,6 +122,12 @@ public class ThreadAcceptedBidListener {
         bid.setRecipientPhone(e.recipientPhone());
         bid.setDisclaimerSignedAt(e.disclaimerSignedAt());
         bid.setDisclaimerSignedIp(e.disclaimerSignedIp());
+        // Valeur estimée du colis et signature douane de la demande : recopiées telles quelles. La devise
+        // est celle de la valeur (pas celle du trajet, posée plus bas) ; événement ancien : tout reste nul.
+        bid.setParcelValueAmount(e.parcelValueAmount());
+        bid.setParcelValueCurrency(e.parcelValueCurrency());
+        bid.setParcelValueEur(e.parcelValueEur());
+        bid.setCustomsRiskAcknowledgedAt(e.customsRiskAcknowledgedAt());
         // Tracking artefacts generated at acceptance, mirroring BidService.acceptBid
         // so the marketplace-issued bid exposes the same QR + tracking number as a
         // classic bid (sender's "Mes envois" screen relies on these to render the
