@@ -40,7 +40,15 @@ class CancellationAbsenceReportLookupTest {
     }
 
     @Test
-    void lookup_handover_falseWhenConfirmedContestedOrOtherReason() {
+    void lookup_handover_trueWhenSenderNoShowContested() {
+        when(cancellationRepository.findByBidIdAndScope(BID_ID, CancellationScope.HANDOVER))
+                .thenReturn(Optional.of(row("SENDER_NO_SHOW", CancellationScope.HANDOVER,
+                        CancellationStatus.CONTESTED)));
+        assertThat(lookup.hasOpenAbsenceReport(BID_ID, DeclarationStage.HANDOVER)).isTrue();
+    }
+
+    @Test
+    void lookup_handover_falseWhenConfirmedOrOtherReason() {
         when(cancellationRepository.findByBidIdAndScope(BID_ID, CancellationScope.HANDOVER))
                 .thenReturn(Optional.of(row("SENDER_NO_SHOW", CancellationScope.HANDOVER,
                         CancellationStatus.CONFIRMED)));
