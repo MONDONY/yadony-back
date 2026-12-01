@@ -222,6 +222,10 @@ class ThreadAcceptedBidListenerTest {
             assertThat(saved.getParcelValueCurrency()).isEqualTo("EUR");
             assertThat(saved.getParcelValueEur()).isEqualByComparingTo("750.00");
             assertThat(saved.getCustomsRiskAcknowledgedAt()).isEqualTo(ackAt);
+            // Audit : valeur (montant devise de la demande) et heure de signature tracées.
+            assertThat(createdFromThreadPayload())
+                    .containsEntry("parcelValue", "750.00 EUR")
+                    .containsEntry("customsRiskAcknowledgedAt", ackAt.toString());
         }
 
         @Test
@@ -240,6 +244,14 @@ class ThreadAcceptedBidListenerTest {
             assertThat(saved.getParcelValueCurrency()).isNull();
             assertThat(saved.getParcelValueEur()).isNull();
             assertThat(saved.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(createdFromThreadPayload()).doesNotContainKeys("parcelValue", "customsRiskAcknowledgedAt");
+        }
+
+        @SuppressWarnings("unchecked")
+        private java.util.Map<String, Object> createdFromThreadPayload() {
+            ArgumentCaptor<java.util.Map<String, Object>> payload = ArgumentCaptor.forClass(java.util.Map.class);
+            verify(auditService).log(eq("BID"), any(), eq("CREATED_FROM_THREAD"), eq(SENDER_ID), payload.capture());
+            return payload.getValue();
         }
 
         private PackageRequestAcceptedEvent eventWithVolume(String volumeM3) {

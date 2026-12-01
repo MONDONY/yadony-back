@@ -226,13 +226,20 @@ public class ThreadAcceptedBidListener {
         // Best-effort : un échec de copie ne doit pas casser la matérialisation du bid.
         attachCopiedPhotos(saved.getId(), e.senderId(), e.photoObjectKeys());
 
-        auditService.log("BID", saved.getId(), "CREATED_FROM_THREAD", e.senderId(),
-            Map.of(
-                "threadId", e.threadId().toString(),
-                "packageRequestId", e.packageRequestId().toString(),
-                "agreedPrice", e.agreedPriceEur().toString(),
-                "payoutTrigger", saved.getPayoutTrigger().name()
-            ));
+        // Valeur estimée et signature du risque douanier : ajoutées seulement si présentes (pas de null).
+        Map<String, Object> createdAudit = new java.util.HashMap<>();
+        createdAudit.put("threadId", e.threadId().toString());
+        createdAudit.put("packageRequestId", e.packageRequestId().toString());
+        createdAudit.put("agreedPrice", e.agreedPriceEur().toString());
+        createdAudit.put("payoutTrigger", saved.getPayoutTrigger().name());
+        if (saved.getParcelValueAmount() != null) {
+            createdAudit.put("parcelValue",
+                saved.getParcelValueAmount().toPlainString() + " " + saved.getParcelValueCurrency());
+        }
+        if (saved.getCustomsRiskAcknowledgedAt() != null) {
+            createdAudit.put("customsRiskAcknowledgedAt", saved.getCustomsRiskAcknowledgedAt().toString());
+        }
+        auditService.log("BID", saved.getId(), "CREATED_FROM_THREAD", e.senderId(), createdAudit);
         log.info("Bid {} created from thread {} (announcement {})",
             saved.getId(), e.threadId(), e.travelerAnnouncementId());
 

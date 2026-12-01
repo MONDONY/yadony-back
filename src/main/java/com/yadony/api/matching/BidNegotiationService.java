@@ -255,10 +255,19 @@ public class BidNegotiationService {
         BidNegotiationMessageEntity message = postMessage(saved, sender.getId(),
                 BidNegotiationMessageKind.PROPOSAL, request.proposedTotalEur(), null);
 
-        auditService.log("BID", saved.getId(), "BID_NEGOTIATION_PROPOSED", sender.getId(),
-                Map.of("announcementId", announcementId.toString(),
-                        "proposedGrossEur", request.proposedTotalEur().toPlainString(),
-                        "round", "1"));
+        // Valeur estimée et signature du risque douanier : ajoutées seulement si présentes (pas de null).
+        Map<String, Object> proposalAudit = new java.util.HashMap<>();
+        proposalAudit.put("announcementId", announcementId.toString());
+        proposalAudit.put("proposedGrossEur", request.proposedTotalEur().toPlainString());
+        proposalAudit.put("round", "1");
+        if (saved.getParcelValueAmount() != null) {
+            proposalAudit.put("parcelValue",
+                    saved.getParcelValueAmount().toPlainString() + " " + saved.getParcelValueCurrency());
+        }
+        if (saved.getCustomsRiskAcknowledgedAt() != null) {
+            proposalAudit.put("customsRiskAcknowledgedAt", saved.getCustomsRiskAcknowledgedAt().toString());
+        }
+        auditService.log("BID", saved.getId(), "BID_NEGOTIATION_PROPOSED", sender.getId(), proposalAudit);
 
         publishPosted(saved, announcement, sender.getId(), BidNegotiationMessageKind.PROPOSAL,
                 request.proposedTotalEur());

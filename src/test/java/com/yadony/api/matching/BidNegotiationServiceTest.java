@@ -330,6 +330,13 @@ class BidNegotiationServiceTest {
                     parcelValue == null ? null : new BigDecimal(parcelValue), acknowledged);
         }
 
+        @SuppressWarnings("unchecked")
+        private java.util.Map<String, Object> proposedAuditPayload() {
+            ArgumentCaptor<java.util.Map<String, Object>> payload = ArgumentCaptor.forClass(java.util.Map.class);
+            verify(auditService).log(eq("BID"), any(), eq("BID_NEGOTIATION_PROPOSED"), eq(SENDER_ID), payload.capture());
+            return payload.getValue();
+        }
+
         private BidEntity savedThreadBid() {
             ArgumentCaptor<BidEntity> captor = ArgumentCaptor.forClass(BidEntity.class);
             verify(bidRepository).save(captor.capture());
@@ -366,6 +373,10 @@ class BidNegotiationServiceTest {
             assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR").isEqualTo(announcement.getCurrency());
             assertThat(bid.getParcelValueEur()).isEqualByComparingTo("650.0000");
             assertThat(bid.getCustomsRiskAcknowledgedAt()).isBetween(before, LocalDateTime.now(ZoneOffset.UTC));
+            // Audit : valeur (montant devise) et heure de signature tracées.
+            assertThat(proposedAuditPayload())
+                    .containsEntry("parcelValue", "650 EUR")
+                    .containsEntry("customsRiskAcknowledgedAt", bid.getCustomsRiskAcknowledgedAt().toString());
         }
 
         @Test
@@ -408,6 +419,8 @@ class BidNegotiationServiceTest {
             assertThat(bid.getParcelValueEur()).isNull();
             assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
             verifyNoInteractions(exchangeRateLookup);
+            // Audit : sans valeur ni signature, aucune des deux clés n'est tracée.
+            assertThat(proposedAuditPayload()).doesNotContainKeys("parcelValue", "customsRiskAcknowledgedAt");
         }
 
         @Test

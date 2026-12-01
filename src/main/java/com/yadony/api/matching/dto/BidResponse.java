@@ -209,7 +209,7 @@ public record BidResponse(
          * compte jamais. Toujours sérialisé, champ ajouté : absent chez un ancien back, l'app le lit {@code false}. */
         boolean recipientIsSender,
         /** Valeur estimée du colis saisie par l'expéditeur, dans la devise {@code parcelValueCurrency} (celle du
-         * trajet) ; null pour une réservation d'avant ou d'une ancienne app. Servie aux deux parties : le voyageur
+         * trajet pour une réservation directe, celle de la demande d'envoi pour un colis issu d'une demande) ; null pour une réservation d'avant ou d'une ancienne app. Servie aux deux parties : le voyageur
          * sait ce qu'il accepte de porter. Toujours sérialisée (null explicite), champ ajouté. */
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
         java.math.BigDecimal parcelValue,
