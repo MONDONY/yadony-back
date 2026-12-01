@@ -6,6 +6,8 @@ import com.yadony.api.auth.Role;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.auth.UserStatus;
+import com.yadony.api.matching.reception.BidRecipientLinkEntity;
+import com.yadony.api.matching.reception.ReceptionLinkStatus;
 import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.tracking.TrackingEventEntity;
 import com.yadony.api.tracking.TrackingEventRepository;
@@ -27,6 +29,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -69,6 +73,7 @@ class AnnouncementStoresIntegrationTest {
     @Autowired BidRepository bidRepository;
     @Autowired TrackingEventRepository trackingEventRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.yadony.api.matching.reception.BidRecipientLinkRepository receptionLinkRepository;
     /** H2 ne connaît pas « FOR NO KEY UPDATE » (verrous du plafond hebdomadaire) : lecture simple à la place. */
     @org.springframework.boot.test.mock.mockito.SpyBean UserRepository spyUsers;
 
@@ -331,6 +336,55 @@ class AnnouncementStoresIntegrationTest {
                 .andExpect(jsonPath("$.departureStore.phoneE164").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
         assertThat(asCompany).doesNotContain(PHONE);
+    }
+
+    @Test
+    void sender_parcel_sheet_of_a_dead_parcel_has_no_departure_store_phone() throws Exception {
+        // Revue finale, point 10 : le téléphone du magasin de départ n'est servi qu'aux colis encore dans la course.
+        UUID paris = createStore(COMPANY_UID, "Paris 18e", "12 rue Marcadet", "48.8912", "2.3456");
+        UUID tripId = createTrip(COMPANY_UID, paris, null);
+        for (BidStatus dead : new BidStatus[] {BidStatus.CANCELLED, BidStatus.REJECTED, BidStatus.EXPIRED,
+                BidStatus.NO_SHOW, BidStatus.PARCEL_REFUSED, BidStatus.PENDING, BidStatus.COMPLETED}) {
+            BidEntity parcel = bid(tripId, dead);
+            String body = mockMvc.perform(get("/bids/" + parcel.getId()).with(as(SENDER_UID)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(body).as(dead.name()).doesNotContain(PHONE);
+        }
+        for (BidStatus live : new BidStatus[] {BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT,
+                BidStatus.ARRIVED}) {
+            BidEntity parcel = bid(tripId, live);
+            mockMvc.perform(get("/bids/" + parcel.getId()).with(as(SENDER_UID)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.departureStore.phoneE164").value(PHONE));
+        }
+    }
+
+    @Test
+    void carrier_and_linked_recipient_never_get_store_phone() throws Exception {
+        // Revue finale, point 11 : ni le porteur ni le destinataire rattaché ne lisent le téléphone du magasin.
+        UUID paris = createStore(COMPANY_UID, "Paris 18e", "12 rue Marcadet", "48.8912", "2.3456");
+        UUID abidjan = createStore(COMPANY_UID, "Abidjan Plateau", "Avenue Chardy", "5.32", "-4.02");
+        UUID tripId = createTrip(COMPANY_UID, paris, abidjan);
+        BidEntity parcel = bid(tripId, BidStatus.IN_TRANSIT);
+        UserEntity carrier = userRepository.save(base("uid-tripstores-carrier", "tscarrier"));
+        jdbc.update("UPDATE announcements SET carrier_id = ? WHERE id = ?", carrier.getId(), tripId);
+        UserEntity recipient = userRepository.save(base("uid-tripstores-recipient", "tsrecipient"));
+        BidRecipientLinkEntity link = new BidRecipientLinkEntity(parcel.getId(), recipient.getId());
+        link.respond(ReceptionLinkStatus.CONFIRMED, OffsetDateTime.now(ZoneOffset.UTC));
+        receptionLinkRepository.saveAndFlush(link);
+
+        for (String uid : List.of("uid-tripstores-carrier", "uid-tripstores-recipient")) {
+            var bidSheet = mockMvc.perform(get("/bids/" + parcel.getId()).with(as(uid))).andReturn().getResponse();
+            assertThat(bidSheet.getContentAsString()).as(uid).doesNotContain(PHONE);
+        }
+        String reception = mockMvc.perform(get("/receptions/" + parcel.getId()).with(as("uid-tripstores-recipient")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(reception).doesNotContain(PHONE);
+        String assigned = mockMvc.perform(get("/me/carrier-assignments/" + tripId).with(as("uid-tripstores-carrier")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(assigned).doesNotContain(PHONE);
     }
 
     @Test

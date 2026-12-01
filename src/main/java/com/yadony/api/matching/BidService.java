@@ -1517,6 +1517,13 @@ public class BidService {
         return toResponse(bid, sender, null);
     }
 
+    /**
+     * Statuts où l'expéditeur lit le téléphone du magasin de départ (revue finale, point 10) : colis encore dans la
+     * course, de l'acceptation à l'arrivée. Un colis annulé, refusé, expiré ou livré n'a plus à appeler le magasin.
+     */
+    private static final java.util.Set<BidStatus> DEPARTURE_STORE_PHONE_STATUSES = java.util.EnumSet.of(
+            BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED);
+
     /** Statuts de bid pour lesquels {@code arrivalInstructions} (adresse/point de
      *  retrait du voyageur) est servi à l'expéditeur. Exclut les issues mortes
      *  REJECTED / CANCELLED / PARCEL_REFUSED / EXPIRED / NO_SHOW. Reprend
@@ -2011,7 +2018,8 @@ public class BidService {
                 designatedUsername(bid, recipientLink, callerIsSender),
                 recipientIsSender(bid, sender, callerIsSender, prefetch),
                 prefetch == null && announcement != null
-                        ? tripStorePort.view(announcement.getDepartureStoreId(), callerIsSender)
+                        ? tripStorePort.view(announcement.getDepartureStoreId(),
+                                callerIsSender && DEPARTURE_STORE_PHONE_STATUSES.contains(bid.getStatus()))
                         : null,
                 prefetch == null && announcement != null
                         && ARRIVAL_INSTRUCTIONS_VISIBLE_STATUSES.contains(bid.getStatus())
