@@ -19,7 +19,6 @@ import com.yadony.api.notifications.NotificationTexts;
 import com.yadony.api.tracking.AbsenceReportLookup;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
-import com.yadony.api.tracking.TrackingEventEntity;
 import com.yadony.api.tracking.TrackingEventRepository;
 import com.yadony.api.tracking.TrackingEventType;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
