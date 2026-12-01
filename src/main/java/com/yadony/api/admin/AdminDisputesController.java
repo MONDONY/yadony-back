@@ -281,7 +281,7 @@ public class AdminDisputesController {
      *  scope (HANDOVER/DELIVERY) est déduit du type de litige. */
     private void resolveLinkedCancellation(DisputeEntity entity) {
         if (entity.getBidId() == null) return;
-        boolean isHandover = DisputeTypes.isHandover(entity.getType());
+        boolean isHandover = DisputeTypes.linksSenderNoShowCancellation(entity.getType());
         Optional<CancellationEntity> cancellation = isHandover
                 ? cancellationRepo.findByBidId(entity.getBidId())
                 : cancellationRepo.findByBidIdAndScope(entity.getBidId(), CancellationScope.DELIVERY);

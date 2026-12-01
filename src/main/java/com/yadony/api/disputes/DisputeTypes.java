@@ -44,6 +44,16 @@ public final class DisputeTypes {
         return SENDER_NO_SHOW_CONTESTED.equals(type);
     }
 
+    /**
+     * Le litige est lié à la déclaration d'absence de l'expéditeur (cancellation HANDOVER SENDER_NO_SHOW) :
+     * contestée par l'expéditeur, ou restée sans réponse à l'échéance (litige « non contesté »). À sa résolution,
+     * la déclaration restée {@code CONTESTED} est close. Distinct de {@link #isHandover}, qui n'aiguille que
+     * l'ouverture du litige historique.
+     */
+    public static boolean linksSenderNoShowCancellation(String type) {
+        return SENDER_NO_SHOW_CONTESTED.equals(type) || SENDER_NO_SHOW_UNCONTESTED.equals(type);
+    }
+
     /** Litige ouvert par une déclaration de remise ou de livraison (les cinq types ci-dessus). */
     public static boolean isDeclarationType(String type) {
         return type != null && DECLARATION_TYPES.contains(type);

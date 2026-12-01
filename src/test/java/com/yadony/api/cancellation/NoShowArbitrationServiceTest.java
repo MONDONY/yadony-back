@@ -202,7 +202,8 @@ class NoShowArbitrationServiceTest {
             assertThat(event.adminId()).isEqualTo(ADMIN_ID);
             assertThat(event.scope()).isEqualTo(CancellationScope.HANDOVER);
             // La décision tranche aussi le litige de contestation s'il existe.
-            assertThat(event.disputeTypesToClose()).containsExactly("SENDER_NO_SHOW_CONTESTED");
+            assertThat(event.disputeTypesToClose())
+                    .containsExactly("SENDER_NO_SHOW_CONTESTED", "SENDER_NO_SHOW_UNCONTESTED");
         }
 
         @Test
@@ -215,7 +216,8 @@ class NoShowArbitrationServiceTest {
 
             assertThat(c.getNoShowStatus()).isEqualTo(CancellationStatus.CONFIRMED);
             verify(eventPublisher).publishEvent(any(CancellationConfirmedEvent.class));
-            assertThat(decisionEvent().disputeTypesToClose()).containsExactly("SENDER_NO_SHOW_CONTESTED");
+            assertThat(decisionEvent().disputeTypesToClose())
+                    .containsExactly("SENDER_NO_SHOW_CONTESTED", "SENDER_NO_SHOW_UNCONTESTED");
         }
 
         @Test
@@ -350,7 +352,8 @@ class NoShowArbitrationServiceTest {
                             "decisionReason", MOTIF, "previousStatus", "PENDING_CONFIRMATION"));
             NoShowAdminDecisionEvent event = decisionEvent();
             assertThat(event.decision()).isEqualTo(NoShowAdminDecision.REJECTED);
-            assertThat(event.disputeTypesToClose()).containsExactly("SENDER_NO_SHOW_CONTESTED");
+            assertThat(event.disputeTypesToClose())
+                    .containsExactly("SENDER_NO_SHOW_CONTESTED", "SENDER_NO_SHOW_UNCONTESTED");
         }
 
         @Test
@@ -437,6 +440,8 @@ class NoShowArbitrationServiceTest {
                 .containsExactlyInAnyOrder("SENDER_NO_SHOW", "RECIPIENT_NO_SHOW", "TRAVELER_DELIVERY_NO_SHOW");
         assertThat(NoShowReasons.linkedDisputeTypes("TRAVELER_DELIVERY_NO_SHOW"))
                 .containsExactly("TRAVELER_DELIVERY_NO_SHOW_CONTESTED", "TRAVELER_DELIVERY_NO_SHOW");
+        assertThat(NoShowReasons.linkedDisputeTypes("SENDER_NO_SHOW"))
+                .containsExactly("SENDER_NO_SHOW_CONTESTED", "SENDER_NO_SHOW_UNCONTESTED");
         assertThat(NoShowReasons.linkedDisputeTypes("OTHER")).isEmpty();
         assertThat(NoShowReasons.isNoShow(null)).isFalse();
         assertThat(List.of(NoShowAdminDecision.values())).hasSize(2);

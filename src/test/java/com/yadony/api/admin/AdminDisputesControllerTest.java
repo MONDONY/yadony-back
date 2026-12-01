@@ -195,6 +195,29 @@ class AdminDisputesControllerTest {
     }
 
     @Test
+    void resolveDispute_senderNoShowUncontested_transitionsLinkedHandoverCancellationToResolved() {
+        UUID id = UUID.randomUUID();
+        UUID bidId = UUID.randomUUID();
+        DisputeEntity entity = new DisputeEntity();
+        entity.setStatus("OPEN");
+        entity.setBidId(bidId);
+        entity.setType("SENDER_NO_SHOW_UNCONTESTED");
+        when(disputeRepo.findById(id)).thenReturn(Optional.of(entity));
+        when(disputeRepo.save(entity)).thenReturn(entity);
+
+        CancellationEntity cancellation = new CancellationEntity();
+        cancellation.setNoShowStatus(CancellationStatus.CONTESTED);
+        when(cancellationRepo.findByBidId(bidId)).thenReturn(Optional.of(cancellation));
+
+        controller().resolveDispute(id, new AdminResolveDisputeRequest("REFUND_SENDER", "note"), adminAuth());
+
+        assertThat(entity.getStatus()).isEqualTo("RESOLVED");
+        assertThat(cancellation.getNoShowStatus()).isEqualTo(CancellationStatus.RESOLVED);
+        verify(cancellationRepo).save(cancellation);
+        verify(cancellationRepo, never()).findByBidIdAndScope(any(), any());
+    }
+
+    @Test
     void resolveDispute_recipientNoShowContested_transitionsLinkedDeliveryCancellationToResolved() {
         UUID id = UUID.randomUUID();
         UUID bidId = UUID.randomUUID();
