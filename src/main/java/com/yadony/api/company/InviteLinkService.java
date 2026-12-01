@@ -189,11 +189,13 @@ public class InviteLinkService {
         if (!policy.isCompany(companyId)) {
             throw companyRequired();
         }
-        return repository.findByCompanyIdAndUsedAtIsNullAndRevokedAtIsNullAndExpiresAtAfterOrderByCreatedAtDesc(
-                        companyId, now()).stream()
+        List<InviteLinkEntity> links = repository
+                .findByCompanyIdAndUsedAtIsNullAndRevokedAtIsNullAndExpiresAtAfterOrderByCreatedAtDesc(companyId, now());
+        Map<UUID, StoreEntity> stores = CompanyMemberService.storesById(storeRepository,
+                links.stream().map(InviteLinkEntity::getStoreId).toList());
+        return links.stream()
                 .map(l -> new ActiveInviteLinkResponse(l.getId(), l.getRole().name(), l.getStoreId(),
-                        l.getStoreId() == null ? null
-                                : storeRepository.findById(l.getStoreId()).map(StoreEntity::getName).orElse(null),
+                        CompanyMemberService.storeName(stores, l.getStoreId()),
                         l.getCreatedAt() == null ? null : l.getCreatedAt().atOffset(ZoneOffset.UTC),
                         l.getExpiresAt()))
                 .toList();
@@ -283,8 +285,7 @@ public class InviteLinkService {
     // ── Divers ──────────────────────────────────────────────────────────────────
 
     private static String companyName(UserEntity company) {
-        String name = company.getBusinessName();
-        return name == null || name.isBlank() ? company.getUsername() : name;
+        return CompanyPolicy.companyName(company, company.getUsername());
     }
 
     /**

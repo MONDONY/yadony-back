@@ -127,8 +127,8 @@ public class StoreParcelIssueService {
         audit.log("BID", bidId, "STORE_PARCEL_ISSUE_REPORTED", user.getId(), Map.copyOf(details));
 
         if (!alreadyNotified) {
-            events.publishEvent(new StoreParcelIssueReportedEvent(report.getId(), bidId, trip.getTravelerId(),
-                    bid.getSenderId(), user.getId(), reason));
+            events.publishEvent(new StoreParcelIssueReportedEvent(report.getId(), bidId, bid.getTrackingNumber(),
+                    trip.getTravelerId(), bid.getSenderId(), user.getId(), reason));
         }
         return new Outcome(report, true);
     }

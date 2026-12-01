@@ -48,11 +48,16 @@ class StoreParcelIssueNotificationListenerTest {
         bid.setRecipientName("Kouadio Brou");
         when(bids.findById(bidId)).thenReturn(Optional.of(bid));
         when(dispatcher.messagesFor(any())).thenReturn(new Messages(MessageSourceFactory.create(), AppLanguage.FR));
-        listener = new StoreParcelIssueNotificationListener(new StoreParcelIssueNotifier(dispatcher), bids);
+        listener = new StoreParcelIssueNotificationListener(new StoreParcelIssueNotifier(dispatcher));
     }
 
     private StoreParcelIssueReportedEvent event(ReportReason reason, UUID reporterId) {
-        return new StoreParcelIssueReportedEvent(UUID.randomUUID(), bidId, companyId, senderId, reporterId, reason);
+        return event(reason, reporterId, bids.findById(bidId).map(BidEntity::getTrackingNumber).orElse(null));
+    }
+
+    private StoreParcelIssueReportedEvent event(ReportReason reason, UUID reporterId, String trackingNumber) {
+        return new StoreParcelIssueReportedEvent(UUID.randomUUID(), bidId, trackingNumber, companyId, senderId,
+                reporterId, reason);
     }
 
     @Test

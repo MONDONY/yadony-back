@@ -264,8 +264,7 @@ class CarrierAssignmentServiceTest {
         trip.setDepartureStoreId(UUID.randomUUID());
         carriedBy(trip, carrier.getId());
         when(announcements.countRemittedBids(trip.getId())).thenReturn(3L);
-        when(announcements.countBidsHandedToCarrier(trip.getId())).thenReturn(0L);
-        when(announcements.countBidsDepartedBy(trip.getId(), carrier.getId())).thenReturn(0L);
+        when(announcements.existsHandedToCarrierOrDepartedBy(trip.getId(), carrier.getId())).thenReturn(false);
 
         service.assign(trip.getId(), company.getId(), null);
 
@@ -274,12 +273,12 @@ class CarrierAssignmentServiceTest {
         order.verify(users).findByIdForUpdate(company.getId());
         order.verify(bids).lockByAnnouncementIdAndStatusIn(trip.getId(),
                 EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT));
-        order.verify(announcements).countBidsHandedToCarrier(trip.getId());
+        order.verify(announcements).existsHandedToCarrierOrDepartedBy(trip.getId(), carrier.getId());
 
         // remise au voyageur (TRANSIT) : le porteur est figé
         org.mockito.Mockito.clearInvocations(announcements);
         carriedBy(trip, carrier.getId());
-        when(announcements.countBidsHandedToCarrier(trip.getId())).thenReturn(1L);
+        when(announcements.existsHandedToCarrierOrDepartedBy(trip.getId(), carrier.getId())).thenReturn(true);
         assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
                 HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
     }
@@ -291,7 +290,7 @@ class CarrierAssignmentServiceTest {
 
         assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
                 HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
-        verify(announcements, never()).countBidsHandedToCarrier(any());
+        verify(announcements, never()).existsHandedToCarrierOrDepartedBy(any(), any());
     }
 
     @Test
@@ -300,8 +299,7 @@ class CarrierAssignmentServiceTest {
         storesOn();
         trip.setDepartureStoreId(UUID.randomUUID());
         carriedBy(trip, carrier.getId());
-        when(announcements.countBidsHandedToCarrier(trip.getId())).thenReturn(0L);
-        when(announcements.countBidsDepartedBy(trip.getId(), carrier.getId())).thenReturn(1L);
+        when(announcements.existsHandedToCarrierOrDepartedBy(trip.getId(), carrier.getId())).thenReturn(true);
 
         assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
                 HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
@@ -316,7 +314,7 @@ class CarrierAssignmentServiceTest {
 
         assertRefused(() -> service.assign(trip.getId(), company.getId(), null),
                 HttpStatus.CONFLICT, "carrier-locked-parcel-remitted");
-        verify(announcements, never()).countBidsHandedToCarrier(any());
+        verify(announcements, never()).existsHandedToCarrierOrDepartedBy(any(), any());
     }
 
     @Test
@@ -330,8 +328,8 @@ class CarrierAssignmentServiceTest {
         carriedBy(handed, carrier.getId());
         when(announcements.findByTravelerIdAndCarrierId(company.getId(), carrier.getId()))
                 .thenReturn(List.of(atStore, handed));
-        when(announcements.countBidsHandedToCarrier(atStore.getId())).thenReturn(0L);
-        when(announcements.countBidsHandedToCarrier(handed.getId())).thenReturn(1L);
+        when(announcements.existsHandedToCarrierOrDepartedBy(atStore.getId(), carrier.getId())).thenReturn(false);
+        when(announcements.existsHandedToCarrierOrDepartedBy(handed.getId(), carrier.getId())).thenReturn(true);
 
         assertThat(service.detachFromUpcoming(company.getId(), carrier.getId())).isEqualTo(1);
         verify(announcements).assignCarrier(atStore.getId(), null);

@@ -268,6 +268,31 @@ class StorePassagesIT {
     }
 
     @Test
+    void carrier_remittance_query_sees_a_transit_or_his_own_depart_only() throws Exception {
+        // Porteur figé sur un trajet avec magasin de départ (point tranché 2, décision A) : une seule requête.
+        UserEntity keeper = keeperOf(paris);
+        UserEntity carrier = persistUser(Set.of(Role.SENDER, Role.TRAVELER));
+        AnnouncementEntity trip = trip(paris, abidjan);
+        jdbc.update("UPDATE announcements SET carrier_id = ? WHERE id = ?", carrier.getId(), trip.getId());
+        BidEntity atStore = persistBid(trip, BidStatus.ACCEPTED);
+        BidEntity byCarrier = persistBid(trip, BidStatus.ACCEPTED);
+
+        depart(keeper, atStore);
+        assertThat(announcementRepository.existsHandedToCarrierOrDepartedBy(trip.getId(), carrier.getId())).isFalse();
+        assertThat(announcementRepository.existsHandedToCarrierOrDepartedBy(trip.getId(), null)).isFalse();
+
+        depart(carrier, byCarrier);
+        assertThat(announcementRepository.existsHandedToCarrierOrDepartedBy(trip.getId(), carrier.getId())).isTrue();
+        assertThat(announcementRepository.existsHandedToCarrierOrDepartedBy(trip.getId(), keeper.getId())).isTrue();
+        assertThat(announcementRepository.existsHandedToCarrierOrDepartedBy(trip.getId(), null)).isFalse();
+
+        mockMvc.perform(post("/tracking/announcements/" + trip.getId() + "/handover-to-carrier")
+                        .with(both(carrier)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        assertThat(announcementRepository.existsHandedToCarrierOrDepartedBy(trip.getId(), null)).isTrue();
+    }
+
+    @Test
     void batch_by_storekeeper_of_another_store_is_403_before_any_write() throws Exception {
         UserEntity arrivalKeeper = keeperOf(abidjan);
         AnnouncementEntity trip = trip(paris, abidjan);

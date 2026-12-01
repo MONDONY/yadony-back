@@ -3,6 +3,7 @@ package com.yadony.api.matching;
 import com.yadony.api.company.dto.StoreView;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -21,6 +22,13 @@ public interface TripStorePort {
      * le verrou de la ligne société, le même que l'archivage d'un magasin : l'un des deux attend l'autre.
      */
     StoreAddress claim(UUID companyId, UUID storeId);
+
+    /**
+     * {@link #claim} pour les magasins d'un même trajet ({@code storeIds} non nuls), adresses dans le même ordre :
+     * une seule vérification de la société et un seul verrou de sa ligne ; les refus sont ceux de {@link #claim},
+     * magasin par magasin dans l'ordre.
+     */
+    List<StoreAddress> claimAll(UUID companyId, List<UUID> storeIds);
 
     /**
      * Le magasin tel qu'on le montre (horaires, ouvert ou fermé), téléphone seulement si {@code withPhone} ;

@@ -1,6 +1,5 @@
 package com.yadony.api.signalements;
 
-import com.yadony.api.matching.BidRepository;
 import com.yadony.api.signalements.events.StoreParcelIssueReportedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,16 +21,14 @@ public class StoreParcelIssueNotificationListener {
     private static final Logger log = LoggerFactory.getLogger(StoreParcelIssueNotificationListener.class);
 
     private final StoreParcelIssueNotifier notifier;
-    private final BidRepository bids;
 
-    public StoreParcelIssueNotificationListener(StoreParcelIssueNotifier notifier, BidRepository bids) {
+    public StoreParcelIssueNotificationListener(StoreParcelIssueNotifier notifier) {
         this.notifier = notifier;
-        this.bids = bids;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onReported(StoreParcelIssueReportedEvent event) {
-        String trackingNumber = bids.findById(event.bidId()).map(b -> b.getTrackingNumber()).orElse(null);
+        String trackingNumber = event.trackingNumber();
         if (trackingNumber == null) {
             return;
         }

@@ -319,24 +319,18 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     long countRemittedBids(@Param("announcementId") UUID announcementId);
 
     /**
-     * Colis du trajet déjà remis au voyageur depuis le magasin de départ : au moins un scan TRANSIT (passage 2). Sur
-     * un trajet avec magasin de départ, c'est ce comptage, et non {@link #countRemittedBids}, qui fige le porteur
-     * (point tranché 2) : un DEPART n'y est que la réception du colis au magasin.
+     * Sur un trajet avec magasin de départ, le porteur tient-il déjà un colis ? Un colis du trajet remis au voyageur
+     * depuis le magasin (au moins un scan TRANSIT, passage 2 ; point tranché 2 : un DEPART n'y est que la réception
+     * au magasin, ce n'est donc pas {@link #countRemittedBids}), ou dont le DEPART a été scanné par {@code carrierId}
+     * lui-même ({@code tracking_events.actor_id}, relecture tour 1, décision A). Une seule requête ; {@code carrierId}
+     * nul ne compte que les TRANSIT.
      */
-    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
-           + "AND EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
-           + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.TRANSIT)")
-    long countBidsHandedToCarrier(@Param("announcementId") UUID announcementId);
-
-    /**
-     * Colis du trajet dont le DEPART a été scanné par {@code actorId} ({@code tracking_events.actor_id}). Sur un trajet
-     * avec magasin de départ, un DEPART scanné par le porteur lui-même fige le porteur (relecture tour 1, décision A) :
-     * c'est lui qui tient le colis.
-     */
-    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
-           + "AND EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
-           + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART AND t.actorId = :actorId)")
-    long countBidsDepartedBy(@Param("announcementId") UUID announcementId, @Param("actorId") UUID actorId);
+    @Query("SELECT CASE WHEN COUNT(t) > 0 THEN true ELSE false END FROM TrackingEventEntity t, BidEntity b "
+           + "WHERE t.bidId = b.id AND b.announcementId = :announcementId "
+           + "AND (t.eventType = com.yadony.api.tracking.TrackingEventType.TRANSIT "
+           + "OR (t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART AND t.actorId = :carrierId))")
+    boolean existsHandedToCarrierOrDepartedBy(@Param("announcementId") UUID announcementId,
+                                              @Param("carrierId") UUID carrierId);
 
     /**
      * Colis du trajet arrivés ou livrés : statut ARRIVED ou COMPLETED, ou scan ARRIVEE (livraison confirmée) ou

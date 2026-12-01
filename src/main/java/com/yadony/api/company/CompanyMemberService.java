@@ -42,8 +42,6 @@ import java.util.stream.Collectors;
 @Service
 public class CompanyMemberService {
 
-    static final Set<CompanyMemberStatus> LIVE = Set.of(CompanyMemberStatus.INVITED,
-            CompanyMemberStatus.PENDING_CONFIRMATION, CompanyMemberStatus.ACCEPTED);
 
     /**
      * Statuts où la société voit le prénom du membre : il a lui-même choisi de la rejoindre (accepté, ou lien
@@ -109,7 +107,8 @@ public class CompanyMemberService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "company-member-self",
                     "problem.company-member-self");
         }
-        if (repository.existsByCompanyIdAndMemberIdAndRoleAndStatusIn(companyId, member.getId(), role, LIVE)) {
+        if (repository.existsByCompanyIdAndMemberIdAndRoleAndStatusIn(companyId, member.getId(), role,
+                CompanyMemberStatus.LIVE)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "company-member-exists",
                     "problem.company-member-exists");
         }
@@ -179,7 +178,8 @@ public class CompanyMemberService {
     @Transactional
     public CompanyMemberEntity createPendingFromInviteLink(UUID companyId, UUID memberId, CompanyMemberRole role,
                                                            UUID storeIdOrNull, UUID inviteLinkId) {
-        if (repository.existsByCompanyIdAndMemberIdAndRoleAndStatusIn(companyId, memberId, role, LIVE)) {
+        if (repository.existsByCompanyIdAndMemberIdAndRoleAndStatusIn(companyId, memberId, role,
+                CompanyMemberStatus.LIVE)) {
             throw memberExists();
         }
         OffsetDateTime now = OffsetDateTime.now(clock);
@@ -206,10 +206,12 @@ public class CompanyMemberService {
         return link;
     }
 
-    /** Prénom et initiale (« Awa S. »), sinon l'identifiant ; 20 caractères au plus pour tenir dans le push. */
+    /**
+     * Prénom et initiale (« Awa S. »), sinon l'identifiant ({@link UserEntity#publicDisplayName()}) ; 20 caractères
+     * au plus pour tenir dans le push.
+     */
     private static String shortPersonName(UserEntity user) {
-        String name = user.publicDisplayName();
-        return NotificationCaps.truncateAtWord(name == null || name.isBlank() ? user.getUsername() : name, 20);
+        return NotificationCaps.truncateAtWord(user.publicDisplayName(), 20);
     }
 
     private static YadonyBusinessException memberExists() {
@@ -221,7 +223,7 @@ public class CompanyMemberService {
     @Transactional
     public CompanyMemberResponse changeStore(UUID companyId, UUID linkId, UUID storeId) {
         CompanyMemberEntity link = ownedByCompany(companyId, linkId);
-        if (!LIVE.contains(link.getStatus())) {
+        if (!CompanyMemberStatus.LIVE.contains(link.getStatus())) {
             throw notFound();
         }
         if (link.getRole() != CompanyMemberRole.STOREKEEPER) {
@@ -370,7 +372,7 @@ public class CompanyMemberService {
     public void removeStorekeepersOfArchivedStore(UUID companyId, UUID storeId) {
         String storeName = storeRepository.findById(storeId).map(StoreEntity::getName).orElse("?");
         for (CompanyMemberEntity link : repository.findByStoreIdAndRoleAndStatusIn(storeId,
-                CompanyMemberRole.STOREKEEPER, LIVE)) {
+                CompanyMemberRole.STOREKEEPER, CompanyMemberStatus.LIVE)) {
             if (!link.getCompanyId().equals(companyId)) {
                 continue;
             }
@@ -393,31 +395,39 @@ public class CompanyMemberService {
 
     @Transactional(readOnly = true)
     public List<CompanyMemberResponse> listForCompany(UUID companyId) {
-        List<CompanyMemberEntity> links = repository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId, LIVE)
+        List<CompanyMemberEntity> links = repository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId,
+                        CompanyMemberStatus.LIVE)
                 .stream().filter(this::visibleWithFlag).filter(l -> !blockedEitherWay(companyId, l.getMemberId())).toList();
         Map<UUID, StoreEntity> stores = storesOf(links);
         return links.stream()
                 .map(l -> toMemberResponse(l, users.findById(l.getMemberId()).orElse(null),
-                        l.getStoreId() == null || stores.get(l.getStoreId()) == null ? null
-                                : stores.get(l.getStoreId()).getName()))
+                        storeName(stores, l.getStoreId())))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<InvitationResponse> invitationsFor(UUID memberId) {
-        return repository.findByMemberIdAndStatusOrderByInvitedAtDesc(memberId, CompanyMemberStatus.INVITED).stream()
+        List<CompanyMemberEntity> links = repository.findByMemberIdAndStatusOrderByInvitedAtDesc(memberId,
+                        CompanyMemberStatus.INVITED).stream()
                 .filter(this::visibleWithFlag)
                 .filter(l -> !blockedEitherWay(memberId, l.getCompanyId()))
+                .toList();
+        Map<UUID, StoreEntity> stores = storesOf(links);
+        return links.stream()
                 .map(l -> new InvitationResponse(l.getId(), l.getCompanyId(),
                         users.findById(l.getCompanyId()).map(CompanyMemberService::companyName).orElse(null),
-                        l.getStatus().name(), l.getInvitedAt(), l.getRole().name(),
-                        l.getStoreId() == null ? null
-                                : storeRepository.findById(l.getStoreId()).map(StoreEntity::getName).orElse(null)))
+                        l.getStatus().name(), l.getInvitedAt(), l.getRole().name(), storeName(stores, l.getStoreId())))
                 .toList();
     }
 
+    /** Nom d'un magasin lu par {@link #storesById} ; {@code null} sans magasin ou magasin introuvable. */
+    static String storeName(Map<UUID, StoreEntity> stores, UUID storeId) {
+        StoreEntity store = storeId == null ? null : stores.get(storeId);
+        return store == null ? null : store.getName();
+    }
+
     private void end(CompanyMemberEntity link, CompanyMemberStatus target, String action, UUID actorId) {
-        if (!LIVE.contains(link.getStatus())) {
+        if (!CompanyMemberStatus.LIVE.contains(link.getStatus())) {
             throw notFound();
         }
         link.moveTo(target, OffsetDateTime.now(clock));
@@ -445,10 +455,15 @@ public class CompanyMemberService {
 
     /** Magasins des liens donnés, par identifiant (une seule requête). */
     private Map<UUID, StoreEntity> storesOf(Collection<CompanyMemberEntity> links) {
+        return storesById(storeRepository, links.stream().map(CompanyMemberEntity::getStoreId).toList());
+    }
+
+    /** Magasins par identifiant, en une seule requête ; identifiants nuls ignorés, aucune requête sans identifiant. */
+    static Map<UUID, StoreEntity> storesById(StoreRepository storeRepository, Collection<UUID> storeIds) {
         Set<UUID> ids = new HashSet<>();
-        links.forEach(l -> {
-            if (l.getStoreId() != null) {
-                ids.add(l.getStoreId());
+        storeIds.forEach(id -> {
+            if (id != null) {
+                ids.add(id);
             }
         });
         if (ids.isEmpty()) {
@@ -507,9 +522,7 @@ public class CompanyMemberService {
     }
 
     private static String companyName(UserEntity company) {
-        String name = company.getBusinessName();
-        String shown = name == null || name.isBlank() ? company.getUsername() : name;
-        return NotificationCaps.truncateAtWord(shown, 20);
+        return NotificationCaps.truncateAtWord(CompanyPolicy.companyName(company, company.getUsername()), 20);
     }
 
     private static YadonyBusinessException notFound() {

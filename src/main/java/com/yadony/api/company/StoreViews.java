@@ -50,14 +50,21 @@ public class StoreViews implements TripStorePort, PublicStoresPort {
      */
     @Override
     public StoreAddress claim(UUID companyId, UUID storeId) {
+        return claimAll(companyId, List.of(storeId)).get(0);
+    }
+
+    @Override
+    public List<StoreAddress> claimAll(UUID companyId, List<UUID> storeIds) {
         if (!policy.isCompany(companyId)) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "stores-company-only",
                     "problem.stores-company-only");
         }
         users.lockForUpdate(companyId);
-        StoreEntity store = stores.findByIdAndCompanyIdAndStatus(storeId, companyId, StoreStatus.ACTIVE)
-                .orElseThrow(StoreRules::storeNotFound);
-        return new StoreAddress(store.getId(), store.getAddressLabel(), store.getLat(), store.getLng());
+        return storeIds.stream()
+                .map(storeId -> stores.findByIdAndCompanyIdAndStatus(storeId, companyId, StoreStatus.ACTIVE)
+                        .orElseThrow(StoreRules::storeNotFound))
+                .map(store -> new StoreAddress(store.getId(), store.getAddressLabel(), store.getLat(), store.getLng()))
+                .toList();
     }
 
     /** Un magasin archivé reste lisible : un trajet terminé garde son magasin dans l'historique. */

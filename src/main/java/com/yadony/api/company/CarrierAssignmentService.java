@@ -4,6 +4,7 @@ import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.auth.UserStatus;
+import com.yadony.api.common.AccentFolding;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
@@ -300,8 +301,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
     }
 
     private static String foldedWord(String s) {
-        return java.text.Normalizer.normalize(s.trim(), java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
+        return AccentFolding.fold(s.trim());
     }
 
     private static YadonyBusinessException tripNotFound() {
@@ -336,9 +336,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
         bids.lockByAnnouncementIdAndStatusIn(trip.getId(), SCANNABLE);
         if (rules.usesDepartureStore(trip)) {
             // Décision A (relecture tour 1) : un DEPART scanné par le porteur lui-même le fige aussi, il tient le colis.
-            return announcements.countBidsHandedToCarrier(trip.getId()) > 0
-                    || (trip.getCarrierId() != null
-                        && announcements.countBidsDepartedBy(trip.getId(), trip.getCarrierId()) > 0);
+            return announcements.existsHandedToCarrierOrDepartedBy(trip.getId(), trip.getCarrierId());
         }
         return announcements.countRemittedBids(trip.getId()) > 0;
     }
@@ -430,8 +428,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
     }
 
     static String companyName(UserEntity company) {
-        String name = company.getBusinessName();
-        return name == null || name.isBlank() ? company.publicDisplayName() : name;
+        return CompanyPolicy.companyName(company, company.publicDisplayName());
     }
 
     private static YadonyBusinessException userNotFound() {

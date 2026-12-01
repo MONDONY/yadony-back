@@ -4,9 +4,11 @@ import com.yadony.api.common.YadonyBusinessException;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import java.util.stream.Stream;
 
 /**
  * Magasins de départ et d'arrivée choisis pour un trajet de société (création ou modification). En deux temps :
@@ -54,8 +56,12 @@ final class TripStoreSelection {
         if (!port.enabled()) {
             return Plan.DISABLED;
         }
-        Side departure = departureStoreId == null ? null : claim(port, creatorId, departureStoreId);
-        Side arrival = arrivalStoreId == null ? null : claim(port, creatorId, arrivalStoreId);
+        // Les deux magasins d'une même société : une seule vérification de la société et un seul verrou.
+        List<UUID> storeIds = Stream.of(departureStoreId, arrivalStoreId).filter(Objects::nonNull).toList();
+        List<TripStorePort.StoreAddress> addresses = storeIds.isEmpty() ? List.of()
+                : port.claimAll(creatorId, storeIds);
+        Side departure = departureStoreId == null ? null : side(addresses.get(0));
+        Side arrival = arrivalStoreId == null ? null : side(addresses.get(addresses.size() - 1));
         return new Plan(true, departure, arrival, departure != null || arrival != null);
     }
 
@@ -108,7 +114,10 @@ final class TripStoreSelection {
     }
 
     private static Side claim(TripStorePort port, UUID companyId, UUID storeId) {
-        TripStorePort.StoreAddress address = port.claim(companyId, storeId);
+        return side(port.claim(companyId, storeId));
+    }
+
+    private static Side side(TripStorePort.StoreAddress address) {
         return new Side(address.id(), address.addressLabel(), address.lat(), address.lng());
     }
 }

@@ -169,7 +169,7 @@ public class ParcelScanController {
                 : "Bonjour, j'ai une question sur le colis " + trackingNumber + ".";
         model.addAttribute("whatsappUrl", whatsappNumber.isEmpty()
                 ? null
-                : "https://wa.me/" + whatsappNumber + "?text=" + encode(text));
+                : com.yadony.api.common.WhatsAppLinks.waMe(whatsappNumber, text));
         model.addAttribute("supportEmail", supportEmail);
         model.addAttribute("mailtoUrl", "mailto:" + supportEmail + "?subject=" + encode(subject));
         model.addAttribute("storeIos", blankToNull(storeIos));

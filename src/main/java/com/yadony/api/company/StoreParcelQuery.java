@@ -8,6 +8,7 @@ import com.yadony.api.common.Msisdn;
 import com.yadony.api.common.PageResponse;
 import com.yadony.api.common.PublicNameFormatter;
 import com.yadony.api.common.PublicTextSanitizer;
+import com.yadony.api.common.WhatsAppLinks;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
@@ -27,8 +28,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -60,7 +59,6 @@ import java.util.stream.Collectors;
 public class StoreParcelQuery {
 
     static final int MAX_PAGE_SIZE = 100;
-    private static final String WA_ME = "https://wa.me/";
 
     /**
      * Table de {@link AccentFolding} en minuscules puis en majuscules, appliquée en SQL avant {@code lower()} : une
@@ -269,7 +267,7 @@ public class StoreParcelQuery {
         /** {@code https://wa.me/<chiffres>?text=<message>}. */
         String url(BidEntity bid, String digits) {
             String text = m.get("store.parcels.notify.message", bid.getTrackingNumber(), storeName, hoursSentence);
-            return WA_ME + digits + "?text=" + URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
+            return WhatsAppLinks.waMe(digits, text);
         }
     }
 
@@ -299,19 +297,9 @@ public class StoreParcelQuery {
             if (cleaned.isEmpty()) {
                 return new Search("", "%", "%");
             }
-            String folded = fold(cleaned);
+            String folded = AccentFolding.fold(cleaned);
             String firstWord = folded.split(" ")[0];
             return new Search(folded, "%" + cleaned.toUpperCase(Locale.ROOT) + "%", firstWord + "%");
-        }
-
-        private static String fold(String s) {
-            String lower = s.toLowerCase(Locale.ROOT);
-            StringBuilder out = new StringBuilder(lower.length());
-            for (char c : lower.toCharArray()) {
-                int i = AccentFolding.ACCENTED.indexOf(c);
-                out.append(i >= 0 ? AccentFolding.UNACCENTED.charAt(i) : c);
-            }
-            return out.toString();
         }
     }
 }

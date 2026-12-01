@@ -96,6 +96,7 @@ class InviteLinkServiceTest {
         ReflectionTestUtils.setField(paris, "id", UUID.randomUUID());
         when(stores.findActiveOwned(company.getId(), paris.getId())).thenReturn(paris);
         when(storeRepository.findById(paris.getId())).thenReturn(Optional.of(paris));
+        when(storeRepository.findAllById(any())).thenReturn(List.of(paris));
 
         when(repository.save(any())).thenAnswer(inv -> {
             InviteLinkEntity e = inv.getArgument(0);

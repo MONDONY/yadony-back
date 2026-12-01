@@ -16,11 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -32,9 +30,6 @@ import java.util.stream.Collectors;
 @Service
 public class AdminCompanyViewService {
 
-    /** Équipe visible : invités, à confirmer, acceptés. Les refus, retraits et départs sont de l'histoire. */
-    private static final Set<CompanyMemberStatus> LIVE_STATUSES = EnumSet.of(
-            CompanyMemberStatus.INVITED, CompanyMemberStatus.PENDING_CONFIRMATION, CompanyMemberStatus.ACCEPTED);
 
     private final StoreRepository storeRepository;
     private final CompanyMemberRepository memberRepository;
@@ -57,7 +52,7 @@ public class AdminCompanyViewService {
     public AdminCompanyView viewOf(UUID companyId) {
         List<StoreEntity> stores = storeRepository.findByCompanyIdOrderByNameAsc(companyId);
         List<CompanyMemberEntity> members =
-                memberRepository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId, LIVE_STATUSES);
+                memberRepository.findByCompanyIdAndStatusInOrderByInvitedAtDesc(companyId, CompanyMemberStatus.LIVE);
         List<InviteLinkEntity> links = inviteLinkRepository
                 .findByCompanyIdAndUsedAtIsNullAndRevokedAtIsNullAndExpiresAtAfterOrderByCreatedAtDesc(
                         companyId, OffsetDateTime.now(clock).withOffsetSameInstant(ZoneOffset.UTC));

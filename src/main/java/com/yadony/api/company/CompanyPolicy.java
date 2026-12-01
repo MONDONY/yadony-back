@@ -48,6 +48,15 @@ public class CompanyPolicy {
         return user.getId() != null && proofs.existsByUserIdAndStatus(user.getId(), CompanyProofStatus.ACCEPTED);
     }
 
+    /**
+     * Nom affiché d'une société : sa raison sociale, sinon {@code fallback} (chaque écran garde le sien : pseudo ou
+     * prénom + initiale).
+     */
+    static String companyName(UserEntity company, String fallback) {
+        String name = company.getBusinessName();
+        return notBlank(name) ? name : fallback;
+    }
+
     private static boolean notBlank(String s) {
         return s != null && !s.isBlank();
     }
