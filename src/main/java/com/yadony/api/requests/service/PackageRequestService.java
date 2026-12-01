@@ -14,6 +14,7 @@ import com.yadony.api.common.commission.CommissionReductions;
 import com.yadony.api.common.commission.CommissionResult;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.customs.CustomsValuePolicy;
 import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.config.ContentCategoryNormalizer;
 import com.yadony.api.config.PlatformSettingsService;
@@ -87,6 +88,8 @@ public class PackageRequestService {
     private final TravelerNegotiationLookup negotiationLookup;
     private final CommissionGridService commissionGridService;
     private final com.yadony.api.matching.TransportModeGuard transportModeGuard;
+    /** Valeur estimée du colis : au-delà de 500 €, signature du risque de saisie douanière exigée à la publication. */
+    private final CustomsValuePolicy customsValuePolicy;
 
     public PackageRequestService(PackageRequestRepository repository,
                                   UserRepository userRepository,
@@ -111,7 +114,8 @@ public class PackageRequestService {
                                   PackageRequestInsightService insightService,
                                   TravelerNegotiationLookup negotiationLookup,
                                   CommissionGridService commissionGridService,
-                                  com.yadony.api.matching.TransportModeGuard transportModeGuard) {
+                                  com.yadony.api.matching.TransportModeGuard transportModeGuard,
+                                  CustomsValuePolicy customsValuePolicy) {
         this.repository = repository;
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
@@ -136,6 +140,7 @@ public class PackageRequestService {
         this.negotiationLookup = negotiationLookup;
         this.commissionGridService = commissionGridService;
         this.transportModeGuard = transportModeGuard;
+        this.customsValuePolicy = customsValuePolicy;
     }
 
     /**
@@ -331,6 +336,27 @@ public class PackageRequestService {
     }
 
     /**
+     * Évalue la valeur estimée du colis ({@link CustomsValuePolicy#assess}) dans sa devise : celle saisie si
+     * fournie (même contrôle que la devise de la demande, 422 {@code currency-unsupported}), sinon
+     * {@code requestCurrency}. {@code null} sans valeur (ancienne app) : la devise saisie est alors ignorée.
+     */
+    private CustomsValuePolicy.Assessment assessParcelValue(PackageRequestCreateRequest req, String requestCurrency) {
+        if (req.parcelValue() == null) {
+            return null;
+        }
+        String valueCurrency = requestCurrency;
+        if (req.parcelValueCurrency() != null && !req.parcelValueCurrency().isBlank()) {
+            SupportedCurrency validated = SupportedCurrency.fromCode(req.parcelValueCurrency());
+            if (validated == null) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "currency-unsupported",
+                    "problem.currency-unsupported");
+            }
+            valueCurrency = validated.code().toUpperCase(java.util.Locale.ROOT);
+        }
+        return customsValuePolicy.assess(req.parcelValue(), valueCurrency);
+    }
+
+    /**
      * Mode de transport brut du DTO : absent/null → avion (anciennes apps qui ne l'envoient pas),
      * « ANY » → {@code null} (peu importe), sinon le mode nommé.
      */
@@ -403,6 +429,13 @@ public class PackageRequestService {
         String currency = resolvePackageRequestCurrency(req.currency(), senderId);
         // C'est la devise qui fixe le plafond du budget, d'où la borne posée ici.
         assertBudgetWithinBounds(req.totalBudgetEur(), currency, requestedMode);
+        // Valeur estimée du colis (dans sa devise, sinon celle de la demande). Publiée au-delà de 500 € : 422
+        // customs-risk-not-acknowledged sans la case cochée, AVANT toute écriture. Un brouillon l'enregistre sans
+        // signature : elle sera exigée à sa publication (publish rejoue la règle sur la valeur enregistrée).
+        CustomsValuePolicy.Assessment parcelValue = assessParcelValue(req, currency);
+        if (!isDraft) {
+            customsValuePolicy.requireAcknowledgement(parcelValue, req.customsRiskAcknowledged());
+        }
         // Grille figée à la création, brouillon compris : les fils ouverts sur cette demande en
         // héritent, et le net stocké est calculé sur elle (le brut saisi n'est pas conservé).
         CommissionGrid grid = commissionGridService.current().orElse(null);
@@ -439,18 +472,22 @@ public class PackageRequestService {
                 .restrictToCurrency(req.acceptedPaymentMethods(), currency));
         entity.setPromoCode(normalizePromoCode(req.promoCode()));
         entity.setStatus(isDraft ? PackageRequestStatus.DRAFT : PackageRequestStatus.OPEN);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         // Le disclaimer douanier est accepté à la publication. Tant que la demande
         // est un brouillon, l'expéditeur n'a rien publié — donc rien signé.
         if (!isDraft) {
-            entity.setDisclaimerSignedAt(LocalDateTime.now(ZoneOffset.UTC));
+            entity.setDisclaimerSignedAt(now);
         }
+        // Signature douane : au-delà de 500 € avec la case cochée seulement (brouillon compris, elle vaudra à
+        // la publication) ; à 500 € et moins la case est ignorée. Sans valeur, les quatre champs restent nuls.
+        PackageRequestParcelValue.apply(entity, parcelValue, req.customsRiskAcknowledged(), now);
 
         PackageRequestEntity saved = repository.save(entity);
         photoService.replacePhotos(saved.getId(), senderId, req.photoKeys());
 
         if (isDraft) {
             auditService.log("PACKAGE_REQUEST", saved.getId(), "DRAFT_CREATED", senderId,
-                Map.of("corridor", saved.getDepartureCity() + "->" + saved.getArrivalCity()));
+                declarationAuditPayload(saved));
         } else {
             eventPublisher.publishEvent(new PackageRequestCreatedEvent(
                 saved.getId(), senderId, saved.getDepartureCity(),
@@ -458,7 +495,7 @@ public class PackageRequestService {
             ));
             publishDescription(saved, senderId);
             auditService.log("PACKAGE_REQUEST", saved.getId(), "CREATED", senderId,
-                Map.of("corridor", saved.getDepartureCity() + "->" + saved.getArrivalCity()));
+                declarationAuditPayload(saved));
         }
 
         return saved;
@@ -541,6 +578,14 @@ public class PackageRequestService {
         }
         // Une demande garde sa devise d'origine : le plafond du nouveau budget se lit dessus.
         assertBudgetWithinBounds(req.totalBudgetEur(), entity.getCurrency(), newMode);
+        // Valeur du colis : absente = valeur et signature enregistrées conservées (ancienne app, comme la taille
+        // et les dimensions). Fournie, mêmes règles qu'à la création sur l'état obtenu : une demande publiée
+        // au-delà de 500 € exige la case (422 avant toute écriture, offres en cours comprises), un brouillon non.
+        boolean parcelValueProvided = req.parcelValue() != null;
+        CustomsValuePolicy.Assessment parcelValue = assessParcelValue(req, entity.getCurrency());
+        if (parcelValueProvided && entity.getStatus() != PackageRequestStatus.DRAFT) {
+            customsValuePolicy.requireAcknowledgement(parcelValue, req.customsRiskAcknowledged());
+        }
 
         // Grille figée à la création de la demande (jamais la grille courante) : le prix vu par
         // les voyageurs et hérité par les fils reste calculé sur elle.
@@ -580,6 +625,12 @@ public class PackageRequestService {
         entity.setAcceptedPaymentMethods(com.yadony.api.payments.currency.AnnouncementPaymentRails
                 .restrictToCurrency(req.acceptedPaymentMethods(), entity.getCurrency()));
         entity.setPromoCode(normalizePromoCode(req.promoCode()));
+        if (parcelValueProvided) {
+            // Nouvelle signature au-delà de 500 € avec la case cochée ; à 500 € et moins (ou brouillon sans case)
+            // la signature précédente est effacée : elle valait pour une autre déclaration.
+            PackageRequestParcelValue.apply(entity, parcelValue, req.customsRiskAcknowledged(),
+                LocalDateTime.now(ZoneOffset.UTC));
+        }
         // Repasser en OPEN sert à sortir d'une négociation dont les termes ont
         // changé. Un brouillon n'a pas de négociation et ne doit pas être publié
         // par une simple édition.
@@ -595,7 +646,7 @@ public class PackageRequestService {
         }
 
         auditService.log("PACKAGE_REQUEST", saved.getId(), "UPDATED", callerUid,
-            Map.of("corridor", saved.getDepartureCity() + "->" + saved.getArrivalCity()));
+            declarationAuditPayload(saved));
         if (saved.getStatus() != PackageRequestStatus.DRAFT) {
             publishDescription(saved, callerUid);
         }
@@ -610,6 +661,20 @@ public class PackageRequestService {
     private void publishDescription(PackageRequestEntity saved, UUID senderId) {
         eventPublisher.publishEvent(new com.yadony.api.requests.event.PackageRequestDescriptionSubmittedEvent(
             saved.getId(), senderId, saved.getDescription()));
+    }
+
+    /**
+     * Charge d'audit d'une demande créée, modifiée ou publiée : corridor, valeur du colis ({@code "<montant>
+     * <devise>"}, ou {@code "null"}) et heure de la signature douane ({@code "null"} sans signature). Une édition
+     * peut effacer la signature de la demande ; la ligne d'audit, immuable, garde ce qui avait été signé.
+     */
+    private static Map<String, Object> declarationAuditPayload(PackageRequestEntity saved) {
+        return Map.of(
+            "corridor", saved.getDepartureCity() + "->" + saved.getArrivalCity(),
+            "parcelValue", saved.getParcelValueAmount() != null
+                ? saved.getParcelValueAmount().toPlainString() + " " + saved.getParcelValueCurrency()
+                : "null",
+            "customsRiskAcknowledgedAt", String.valueOf(saved.getCustomsRiskAcknowledgedAt()));
     }
 
     // ─── publish ─────────────────────────────────────────────────────────────────
@@ -659,6 +724,11 @@ public class PackageRequestService {
         com.yadony.api.matching.ParcelFitRules.assertBoatDimensionsPresent(
             entity.getTransportMode(), entity.getVolumeM3());
         requireTargetPrice(entity.getTargetPriceEur());
+        // Valeur du colis au-delà de 500 € : la signature enregistrée (case cochée à la création du brouillon ou à
+        // son édition) vaut accord, sinon 422 customs-risk-not-acknowledged. Verdict relu tel qu'enregistré,
+        // jamais reconverti au taux du jour : il ne bouge pas si le taux change. Sans valeur (ancienne app), rien.
+        customsValuePolicy.requireAcknowledgement(PackageRequestParcelValue.stored(entity),
+            entity.getCustomsRiskAcknowledgedAt() != null);
         long openCount = repository.countBySenderIdAndStatusIn(callerUid,
             List.of(PackageRequestStatus.OPEN, PackageRequestStatus.NEGOTIATING));
         if (openCount >= config.maxOpenRequestsPerSender()) {
@@ -675,7 +745,7 @@ public class PackageRequestService {
         ));
         publishDescription(saved, callerUid);
         auditService.log("PACKAGE_REQUEST", saved.getId(), "PUBLISHED", callerUid,
-            Map.of("corridor", saved.getDepartureCity() + "->" + saved.getArrivalCity()));
+            declarationAuditPayload(saved));
 
         return toResponse(saved, callerUid);
     }
@@ -1319,7 +1389,12 @@ public class PackageRequestService {
             e.getStatus() == PackageRequestStatus.REMOVED_BY_ADMIN,
             e.getCommissionGridId(),
             e.getItemSize() == null ? null : e.getItemSize().name(),
-            e.getLengthCm(), e.getWidthCm(), e.getHeightCm(), e.getVolumeM3()
+            e.getLengthCm(), e.getWidthCm(), e.getHeightCm(), e.getVolumeM3(),
+            // Valeur du colis, servie à tout lecteur (le voyageur sait ce qu'il accepte de porter). Pastille lue
+            // sur l'équivalent euros figé à la saisie, jamais reconverti au taux du jour.
+            e.getParcelValueAmount(),
+            e.getParcelValueCurrency(),
+            PackageRequestParcelValue.isHighValue(e.getParcelValueEur())
         );
     }
 

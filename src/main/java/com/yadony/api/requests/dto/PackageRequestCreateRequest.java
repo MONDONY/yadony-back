@@ -62,8 +62,37 @@ public record PackageRequestCreateRequest(
     // Modification : absentes = dimensions conservées (ancienne app) ; ignorées hors bateau et « peu importe ».
     @Min(1) @Max(400) Integer lengthCm,
     @Min(1) @Max(400) Integer widthCm,
-    @Min(1) @Max(400) Integer heightCm
+    @Min(1) @Max(400) Integer heightCm,
+    // Valeur estimée du colis ; facultative (ancienne app : absente = acceptée, et conservée en modification).
+    // Au-delà de 500 € (équivalent euros), une demande publiée exige customsRiskAcknowledged (CustomsValuePolicy) ;
+    // un brouillon l'enregistre sans signature, exigée à sa publication. Deux décimales au plus : la colonne
+    // NUMERIC(14,2) arrondirait 500,004 à 500,00 après un verdict « au-dessus de 500 € ».
+    // Ces trois champs doivent rester en DERNIER.
+    @DecimalMin(value = "0.01", message = "{validation.amount.min-cent}") @DecimalMax("100000000")
+    @Digits(integer = 12, fraction = 2) BigDecimal parcelValue,
+    // Devise de parcelValue ; absente = devise de la demande. Validée au service contre SupportedCurrency
+    // (422 currency-unsupported), comme currency.
+    String parcelValueCurrency,
+    // Case « risque de saisie douanière » cochée ; sans effet à 500 € et moins.
+    Boolean customsRiskAcknowledged
 ) {
+    /**
+     * Constructeur de compatibilité (sans valeur du colis) — l'ancienne forme canonique : valeur, devise et
+     * signature absentes (null), comme chez une ancienne application.
+     */
+    public PackageRequestCreateRequest(
+            String departureCity, String arrivalCity, LocalDate desiredDate, Integer dateToleranceDays,
+            BigDecimal weightKg, String contentCategory, String description, BigDecimal totalBudgetEur,
+            String photoUrl, String pickupNeighborhood, String deliveryNeighborhood, boolean negotiable,
+            Set<PaymentMethod> acceptedPaymentMethods, List<String> photoKeys, Boolean saveAsDraft,
+            String promoCode, String currency, String transportMode, String itemSize,
+            Integer lengthCm, Integer widthCm, Integer heightCm) {
+        this(departureCity, arrivalCity, desiredDate, dateToleranceDays, weightKg, contentCategory,
+            description, totalBudgetEur, photoUrl, pickupNeighborhood, deliveryNeighborhood, negotiable,
+            acceptedPaymentMethods, photoKeys, saveAsDraft, promoCode, currency, transportMode, itemSize,
+            lengthCm, widthCm, heightCm, null, null, null);
+    }
+
     /**
      * Constructeur de compatibilité (sans dimensions) — l'ancienne forme canonique : les dimensions y sont
      * absentes (null), comme chez une ancienne application.

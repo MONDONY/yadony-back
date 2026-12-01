@@ -78,8 +78,58 @@ public record PackageRequestResponse(
     @JsonInclude(JsonInclude.Include.ALWAYS) Integer lengthCm,
     @JsonInclude(JsonInclude.Include.ALWAYS) Integer widthCm,
     @JsonInclude(JsonInclude.Include.ALWAYS) Integer heightCm,
-    @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal volumeM3
+    @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal volumeM3,
+    /**
+     * Valeur estimée du colis saisie par l'expéditeur, dans {@code parcelValueCurrency} ; null pour une demande
+     * d'avant ou d'une ancienne app. Servie à tout lecteur : le voyageur sait ce qu'il accepte de porter.
+     * Toujours sérialisée (null explicite). Additif, en fin de record.
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal parcelValue,
+    /** Devise de {@code parcelValue} ; null sans valeur. Toujours sérialisée (null explicite). */
+    @JsonInclude(JsonInclude.Include.ALWAYS) String parcelValueCurrency,
+    /**
+     * Équivalent euros enregistré strictement supérieur à 500 €
+     * ({@link com.yadony.api.common.customs.CustomsValuePolicy#THRESHOLD_EUR}) : pastille « Colis > 500 € ».
+     * Lu sur l'équivalent figé à la saisie, jamais reconverti au taux du jour ; false sans valeur. Absent chez
+     * un ancien back : l'app le lit {@code false}.
+     */
+    boolean highValueParcel
 ) {
+    /** Constructeur de compatibilité, sans valeur du colis (null, pas de pastille) : l'arité d'avant la douane. */
+    public PackageRequestResponse(
+            UUID id, UUID senderId,
+            String departureCity, String arrivalCity,
+            LocalDate desiredDate, int dateToleranceDays,
+            BigDecimal weightKg, ParcelSize parcelSize,
+            TransportMode transportMode,
+            String contentCategory,
+            String description, BigDecimal targetPriceEur, String photoUrl,
+            String pickupNeighborhood, String deliveryNeighborhood,
+            PackageRequestStatus status,
+            LocalDateTime createdAt,
+            boolean negotiable,
+            Set<PaymentMethod> acceptedPaymentMethods,
+            BigDecimal grossPriceEur,
+            List<PackageRequestPhotoResponse> photos,
+            UUID viewerThreadId,
+            String viewerThreadStatus,
+            String promoCode,
+            String currency,
+            Set<PaymentMethod> availablePaymentMethods,
+            BigDecimal convertedDisplayPrice,
+            String convertedCurrency,
+            boolean moderationRemoved,
+            UUID commissionGridId,
+            String itemSize,
+            Integer lengthCm, Integer widthCm, Integer heightCm, BigDecimal volumeM3) {
+        this(id, senderId, departureCity, arrivalCity, desiredDate, dateToleranceDays, weightKg, parcelSize,
+            transportMode, contentCategory, description, targetPriceEur, photoUrl, pickupNeighborhood,
+            deliveryNeighborhood, status, createdAt, negotiable, acceptedPaymentMethods, grossPriceEur, photos,
+            viewerThreadId, viewerThreadStatus, promoCode, currency, availablePaymentMethods,
+            convertedDisplayPrice, convertedCurrency, moderationRemoved, commissionGridId, itemSize,
+            lengthCm, widthCm, heightCm, volumeM3, null, null, false);
+    }
+
     /** Constructeur de compatibilité, sans dimensions ni volume (null) : l'arité d'avant le lot 3 bateau. */
     public PackageRequestResponse(
             UUID id, UUID senderId,
@@ -240,6 +290,6 @@ public record PackageRequestResponse(
             deliveryNeighborhood, status, createdAt, negotiable, acceptedPaymentMethods, grossPriceEur, photos,
             viewerThreadId, viewerThreadStatus, promoCode, currency, availablePaymentMethods,
             convertedDisplayPrice, convertedCurrency, moderationRemoved, commissionGridId, itemSize,
-            lengthCm, widthCm, heightCm, volumeM3);
+            lengthCm, widthCm, heightCm, volumeM3, parcelValue, parcelValueCurrency, highValueParcel);
     }
 }

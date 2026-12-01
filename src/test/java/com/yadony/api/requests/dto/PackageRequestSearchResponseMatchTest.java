@@ -45,6 +45,35 @@ class PackageRequestSearchResponseMatchTest {
     }
 
     @Test
+    void lesCopiesGardentLaValeurDuColis() {
+        PackageRequestSearchResponse b = base(UUID.randomUUID());
+        PackageRequestSearchResponse avecValeur = new PackageRequestSearchResponse(
+                b.id(), b.departureCity(), b.arrivalCity(), b.departureLat(), b.departureLng(), b.arrivalLat(),
+                b.arrivalLng(), b.desiredDate(), b.dateToleranceDays(), b.weightKg(), b.parcelSize(),
+                b.transportMode(), b.contentCategory(), b.targetPriceEur(), b.negotiable(), b.photoUrl(),
+                b.pickupNeighborhood(), b.deliveryNeighborhood(), b.sender(), b.acceptedPaymentMethods(),
+                b.photos(), b.isFavorite(), b.urgent(), b.matchScore(), b.matchedTripId(),
+                b.matchedTripDepartureDate(), b.currency(), b.availablePaymentMethods(), b.grossPriceEur(),
+                b.convertedDisplayPrice(), b.convertedCurrency(), b.uniqueViewerCount(), b.myNegotiation(),
+                b.commissionGridId(), b.itemSize(), new BigDecimal("750.00"), "EUR", true);
+
+        for (PackageRequestSearchResponse copie : List.of(
+                avecValeur.withMatch(new MatchingService.MatchInfo(b.id(), UUID.randomUUID(),
+                        LocalDate.of(2026, 8, 12), 94)),
+                avecValeur.withConvertedPrice(new BigDecimal("29384"), "XOF"),
+                avecValeur.withUniqueViewerCount(3L),
+                avecValeur.withMyNegotiation(null))) {
+            assertThat(copie.parcelValue()).isEqualByComparingTo("750.00");
+            assertThat(copie.parcelValueCurrency()).isEqualTo("EUR");
+            assertThat(copie.highValueParcel()).isTrue();
+        }
+        // Ancienne arité : pas de valeur, pas de pastille.
+        assertThat(b.parcelValue()).isNull();
+        assertThat(b.parcelValueCurrency()).isNull();
+        assertThat(b.highValueParcel()).isFalse();
+    }
+
+    @Test
     void sansMatch_lesTroisChampsSontNuls() {
         PackageRequestSearchResponse sans = base(UUID.randomUUID());
 

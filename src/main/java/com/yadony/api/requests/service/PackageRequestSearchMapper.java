@@ -164,7 +164,12 @@ public class PackageRequestSearchMapper {
                 // Négociation en cours : posée par le service, qui connaît le lecteur.
                 null,
                 entity.getCommissionGridId(),
-                entity.getItemSize() == null ? null : entity.getItemSize().name()
+                entity.getItemSize() == null ? null : entity.getItemSize().name(),
+                // Valeur du colis : le voyageur la voit avant de proposer. Pastille lue sur l'équivalent euros
+                // figé à la saisie, jamais reconverti au taux du jour.
+                entity.getParcelValueAmount(),
+                entity.getParcelValueCurrency(),
+                PackageRequestParcelValue.isHighValue(entity.getParcelValueEur())
         );
     }
 

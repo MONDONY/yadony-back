@@ -178,7 +178,19 @@ class WeightDtoBoundsValidationTest {
             assertThat(violatesWeight(checkoutWithValue(value), "parcelValue")).as("checkout %s", value).isTrue();
             assertThat(violatesWeight(negotiationWithValue(value), "parcelValue")).as("negotiation %s", value)
                     .isTrue();
+            assertThat(violatesWeight(packageRequestWithValue(value), "parcelValue")).as("request %s", value)
+                    .isTrue();
         }
+    }
+
+    @Test
+    void packageRequest_parcelValueBounds() {
+        assertThat(violatesWeight(packageRequestWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(packageRequestWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(packageRequestWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(packageRequestWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(packageRequestWithValue("-5"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(packageRequestWithValue("100000000.01"), "parcelValue")).isTrue();
     }
 
     @Test
@@ -187,6 +199,8 @@ class WeightDtoBoundsValidationTest {
             assertThat(violatesWeight(bidWithValue(value), "parcelValue")).as("bid %s", value).isFalse();
             assertThat(violatesWeight(checkoutWithValue(value), "parcelValue")).as("checkout %s", value).isFalse();
             assertThat(violatesWeight(negotiationWithValue(value), "parcelValue")).as("negotiation %s", value)
+                    .isFalse();
+            assertThat(violatesWeight(packageRequestWithValue(value), "parcelValue")).as("request %s", value)
                     .isFalse();
         }
     }
@@ -235,6 +249,14 @@ class WeightDtoBoundsValidationTest {
         return new BidNegotiationStartRequest(BigDecimal.TEN, "Vêtements", "CLOTHING",
                 "Aminata Diallo", "+221701234567", true,
                 "CASH", null, null, null, new BigDecimal("45.00"), null, null, itemSize);
+    }
+
+    private static PackageRequestCreateRequest packageRequestWithValue(String value) {
+        return new PackageRequestCreateRequest(
+                "Paris", "Dakar", LocalDate.now().plusDays(7), 2,
+                BigDecimal.TEN, "vetements", "Cadeau", new BigDecimal("28.00"), null,
+                "10e", "Plateau", true, EnumSet.of(PaymentMethod.STRIPE), List.of(), null,
+                null, null, "CAR", null, null, null, null, amount(value), null, true);
     }
 
     private static PackageRequestCreateRequest packageRequest(BigDecimal kg) {

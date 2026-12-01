@@ -282,6 +282,10 @@ class GuestDataExposureIT {
             // et itemSize, que le transporteur doit voir pour decider de la prendre. Aucune donnee
             // personnelle ; le volume est calcule par le serveur.
             "lengthCm", "widthCm", "heightCm", "volumeM3",
+            // Valeur estimee du colis, sa devise et la pastille « > 500 € » (signature du risque de saisie
+            // douaniere) : declarees par l'expediteur POUR le transporteur, qui doit savoir ce qu'il accepte de
+            // porter (meme nature que weightKg). Ni identite ni adresse ; l'heure de signature n'est pas servie.
+            "parcelValue", "parcelValueCurrency", "highValueParcel",
             // targetPriceEur est bien un net, mais AUCUN des deux motifs qui ont fait masquer le
             // net d'un trajet ne s'y applique, verification faite : la recherche de colis ne sert
             // aucun brut a cote (il n'y a donc pas de couple a lire, et le masquer priverait le

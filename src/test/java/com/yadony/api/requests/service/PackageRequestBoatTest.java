@@ -117,7 +117,9 @@ class PackageRequestBoatTest {
                 yadonyConfig, announcementRepository, commissionRateResolver,
                 com.yadony.api.config.PlatformSettingsTestFactory.withProEnabled(true),
                 blockVisibility, TestMessages.resolver(), insightService, negotiationLookup,
-                commissionGridService, transportModeGuard);
+                commissionGridService, transportModeGuard,
+                // Règle douane réelle : sans valeur du colis dans ces demandes, elle ne lit aucun taux.
+                new com.yadony.api.common.customs.CustomsValuePolicy(exchangeRateService));
     }
 
     @AfterEach
