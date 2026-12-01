@@ -162,12 +162,12 @@ class TrackingReadMaskTest {
         CompanyMemberEntity link = new CompanyMemberEntity(creatorId, keeper.getId(), OffsetDateTime.now(),
                 CompanyMemberRole.STOREKEEPER, store);
         link.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
-        when(memberRepository.findByMemberIdAndRoleAndStatus(keeper.getId(), CompanyMemberRole.STOREKEEPER,
+        lenient().when(memberRepository.findByMemberIdAndRoleAndStatus(keeper.getId(), CompanyMemberRole.STOREKEEPER,
                 CompanyMemberStatus.ACCEPTED)).thenReturn(List.of(link));
         StoreEntity entity = new StoreEntity(creatorId, storeName, "1 rue X", "Paris", "FR",
                 new BigDecimal("48.000000"), new BigDecimal("2.000000"), null, "Europe/Paris", "{}");
         ReflectionTestUtils.setField(entity, "id", store);
-        when(storeRepository.findAllById(anyCollection())).thenReturn(List.of(entity));
+        lenient().when(storeRepository.findAllById(anyCollection())).thenReturn(List.of(entity));
     }
 
     @Test
@@ -233,5 +233,90 @@ class TrackingReadMaskTest {
         List<TripScanHistoryEntryDto> history = service.getTripScanHistory(annId, "uid-creator");
         assertThat(json.writeValueAsString(history)).isEqualTo(json.writeValueAsString(List.of(
                 new TripScanHistoryEntryDto("DON-ABC123", "Aminata Traoré Koné", "DEPART", scannedAt, null))));
+    }
+
+    // ── Revue finale, point 3 : GPS et photos des étapes des autres lieux ──────────────────────────────────────
+
+    private TrackingEventEntity located(TrackingEventType type, UUID store, String photoKey) {
+        TrackingEventEntity e = new TrackingEventEntity();
+        ReflectionTestUtils.setField(e, "id", UUID.randomUUID());
+        e.setBidId(bidId);
+        e.setEventType(type);
+        e.setScannedAt(scannedAt);
+        e.setStoreId(store);
+        e.setGpsLat(new BigDecimal("5.359952"));
+        e.setGpsLon(new BigDecimal("-4.008256"));
+        e.setGpsLabel("Rue du destinataire");
+        e.setPhotoUrl(photoKey);
+        return e;
+    }
+
+    private void stubLocatedEvents() {
+        when(trackingEventRepository.findByBidIdOrderByScannedAtAsc(bidId)).thenReturn(List.of(
+                located(TrackingEventType.DEPART, storeId, "tracking/" + bidId + "/depart.jpg"),
+                located(TrackingEventType.STORE_ARRIVAL, arrivalStoreId, "tracking/" + bidId + "/store.jpg"),
+                located(TrackingEventType.ARRIVEE, null, "tracking/" + bidId + "/arrivee.jpg")));
+        lenient().when(storageService.generatePresignedUrl(any(), any()))
+                .thenAnswer(inv -> "https://r2/" + inv.getArgument(0));
+    }
+
+    @Test
+    void departure_storekeeper_gets_gps_and_photo_of_own_store_steps_only() {
+        stubKeeper("uid-keeper-dep", storeId, "Paris 18e");
+        stubLocatedEvents();
+
+        List<com.yadony.api.tracking.dto.TrackingEventResponse> events = service.getEvents(bidId, "uid-keeper-dep");
+
+        assertThat(events).hasSize(3);
+        assertThat(events.get(0).gpsLat()).isNotNull();
+        assertThat(events.get(0).photoUrl()).contains("depart.jpg");
+        for (var other : events.subList(1, 3)) {
+            assertThat(other.gpsLat()).as(other.step()).isNull();
+            assertThat(other.gpsLon()).as(other.step()).isNull();
+            assertThat(other.gpsLabel()).as(other.step()).isNull();
+            assertThat(other.photoUrl()).as(other.step()).isNull();
+        }
+    }
+
+    @Test
+    void arrival_storekeeper_gets_gps_and_photo_of_store_arrival_only_never_of_recipient_delivery() {
+        stubKeeper("uid-keeper-arr", arrivalStoreId, "Abidjan Cocody");
+        stubLocatedEvents();
+
+        List<com.yadony.api.tracking.dto.TrackingEventResponse> events = service.getEvents(bidId, "uid-keeper-arr");
+
+        assertThat(events.get(1).gpsLat()).isNotNull();
+        assertThat(events.get(1).photoUrl()).contains("store.jpg");
+        assertThat(events.get(0).gpsLat()).isNull();
+        assertThat(events.get(0).photoUrl()).isNull();
+        assertThat(events.get(2).gpsLat()).isNull();
+        assertThat(events.get(2).gpsLabel()).isNull();
+        assertThat(events.get(2).photoUrl()).isNull();
+    }
+
+    @Test
+    void carrier_and_creator_keep_gps_and_photos_of_every_step() {
+        stubLocatedEvents();
+        for (String uid : List.of("uid-carrier", "uid-creator")) {
+            List<com.yadony.api.tracking.dto.TrackingEventResponse> events = service.getEvents(bidId, uid);
+            assertThat(events).as(uid).allSatisfy(e -> {
+                assertThat(e.gpsLat()).isNotNull();
+                assertThat(e.gpsLabel()).isNotNull();
+                assertThat(e.photoUrl()).isNotNull();
+            });
+        }
+    }
+
+    // ── Revue finale, point 6 : magasinier sans KYC vérifié ─────────────────────────────────────────────────
+
+    @Test
+    void storekeeper_without_verified_kyc_reads_nothing() {
+        stubKeeper("uid-keeper-arr", arrivalStoreId, "Abidjan Cocody");
+        userRepository.findByFirebaseUid("uid-keeper-arr").orElseThrow().setKycStatus(KycStatus.PENDING);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getEvents(bidId, "uid-keeper-arr"))
+                .isInstanceOf(com.yadony.api.common.YadonyBusinessException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getTripScanHistory(annId, "uid-keeper-arr"))
+                .isInstanceOf(com.yadony.api.common.YadonyBusinessException.class);
     }
 }

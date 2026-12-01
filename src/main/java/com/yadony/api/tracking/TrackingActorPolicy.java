@@ -130,7 +130,11 @@ public class TrackingActorPolicy {
         throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, forbiddenCode, forbiddenKey);
     }
 
-    /** Lecture du suivi : complète pour le créateur, masquée pour le porteur et le magasinier d'un des deux magasins. */
+    /**
+     * Lecture du suivi : complète pour le créateur, masquée pour le porteur et le magasinier d'un des deux magasins.
+     * Le magasinier lit seulement avec un KYC VERIFIED (comme la liste de son magasin, {@code StoreParcelQuery}) ;
+     * sinon aucune lecture par ce lien.
+     */
     public ReadAccess readAccess(AnnouncementEntity announcement, UserEntity user) {
         if (isCreator(announcement, user)) {
             return ReadAccess.FULL;
@@ -139,7 +143,7 @@ public class TrackingActorPolicy {
         UUID arrival = announcement.getArrivalStoreId();
         if (departure != null || arrival != null) {
             // Magasinier : la lecture de son côté ; des deux magasins du trajet, la plus large (l'arrivée).
-            Set<UUID> acting = actingStores(coherentKeeperLinks(user), announcement);
+            Set<UUID> acting = readableStores(announcement, user);
             if (arrival != null && acting.contains(arrival)) {
                 return ReadAccess.MASKED_ARRIVAL_STORE;
             }
@@ -148,6 +152,28 @@ public class TrackingActorPolicy {
             }
         }
         return isCarrier(announcement, user) ? ReadAccess.MASKED_CARRIER : ReadAccess.NONE;
+    }
+
+    /**
+     * Magasins dont un magasinier peut voir le GPS et les photos des étapes (revue finale, point 3) : seulement ceux
+     * du trajet qui sont les siens (KYC VERIFIED). {@code null} = aucune restriction : créateur et porteur, qui voient
+     * les lieux de toutes les étapes comme avant.
+     */
+    public Set<UUID> storeReadScope(AnnouncementEntity announcement, UserEntity user) {
+        if (isCreator(announcement, user) || isCarrier(announcement, user)) {
+            return null;
+        }
+        return readableStores(announcement, user);
+    }
+
+    /** Magasins du trajet (départ ou arrivée) où ce magasinier lit, KYC VERIFIED exigé ; vide sinon. */
+    private Set<UUID> readableStores(AnnouncementEntity announcement, UserEntity user) {
+        if (user.getKycStatus() != KycStatus.VERIFIED) {
+            return Set.of();
+        }
+        return actingStores(coherentKeeperLinks(user), announcement).stream()
+                .filter(id -> id.equals(announcement.getDepartureStoreId()) || id.equals(announcement.getArrivalStoreId()))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /** {@link CompanyProperties#usesDepartureStore} ; faux sans réglages (services construits à la main). */

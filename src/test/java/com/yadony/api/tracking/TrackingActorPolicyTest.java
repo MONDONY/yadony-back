@@ -418,6 +418,33 @@ class TrackingActorPolicyTest {
     }
 
     @Test
+    void storekeeper_without_verified_kyc_has_no_read_access() {
+        // Revue finale, point 6 : comme StoreParcelQuery, la lecture exige le KYC VERIFIED du magasinier.
+        TrackingActorPolicy p = policy(true);
+        AnnouncementEntity a = tripWithStores();
+        for (KycStatus kyc : new KycStatus[]{KycStatus.PENDING, KycStatus.REJECTED, null}) {
+            assertThat(p.readAccess(a, keeperOf(departureStore, kyc))).as("%s", kyc).isEqualTo(ReadAccess.NONE);
+            assertThat(p.readAccess(a, keeperOf(arrivalStore, kyc))).as("%s", kyc).isEqualTo(ReadAccess.NONE);
+            assertThat(p.storeReadScope(a, keeperOf(arrivalStore, kyc))).as("%s", kyc).isEmpty();
+        }
+        // porteur sans KYC : lecture inchangée (seul le geste exige le KYC)
+        ReflectionTestUtils.setField(a, "carrierId", carrierId);
+        assertThat(p.readAccess(a, user(carrierId, KycStatus.PENDING))).isEqualTo(ReadAccess.MASKED_CARRIER);
+    }
+
+    @Test
+    void store_read_scope_is_own_store_for_storekeeper_and_null_for_others() {
+        TrackingActorPolicy p = policy(true);
+        AnnouncementEntity a = tripWithStores();
+        ReflectionTestUtils.setField(a, "carrierId", carrierId);
+        assertThat(p.storeReadScope(a, keeperOf(departureStore))).containsExactly(departureStore.getId());
+        assertThat(p.storeReadScope(a, keeperOf(arrivalStore))).containsExactly(arrivalStore.getId());
+        // créateur et porteur : aucune restriction
+        assertThat(p.storeReadScope(a, user(creatorId))).isNull();
+        assertThat(p.storeReadScope(a, user(carrierId))).isNull();
+    }
+
+    @Test
     void incoherent_link_company_and_store_is_refused() {
         // lien d'équipe avec la société A, mais store_id d'un magasin de la société B (le créateur du trajet)
         TrackingActorPolicy p = policy(true);

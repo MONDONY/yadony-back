@@ -58,6 +58,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -768,8 +769,9 @@ public class TrackingService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
 
         boolean isSender = currentUser.getId().equals(bid.getSenderId());
-        // Porteur et magasinier lisent les étapes telles quelles : elles ne portent ni nom, ni téléphone, ni montant.
-        boolean isTraveler = actorPolicy.readAccess(announcement, currentUser) != TrackingActorPolicy.ReadAccess.NONE;
+        // Porteur et magasinier lisent les étapes : elles ne portent ni nom, ni téléphone, ni montant.
+        TrackingActorPolicy.ReadAccess access = actorPolicy.readAccess(announcement, currentUser);
+        boolean isTraveler = access != TrackingActorPolicy.ReadAccess.NONE;
         // Le destinataire qui a confirmé le colis dans l'app suit aussi ses étapes (lecture seule).
         boolean isConfirmedRecipient = !isSender && !isTraveler
                 && recipientLinkRepository.existsByBidIdAndRecipientUserIdAndStatus(
@@ -779,8 +781,14 @@ public class TrackingService {
         }
 
         StepContext labels = stepContext(announcement);
+        // Magasinier (revue finale, point 3) : GPS et photo des seules étapes de son magasin ; jamais ceux de la
+        // remise au destinataire ni de l'autre magasin. Créateur, porteur, expéditeur et destinataire : inchangé.
+        Set<UUID> placeScope = !isSender && access.showsSenderInitials()
+                ? actorPolicy.storeReadScope(announcement, currentUser) : null;
         return trackingEventRepository.findByBidIdOrderByScannedAtAsc(bidId).stream()
-                .map(e -> toEventResponse(e, resolvePhotoUrl(e.getPhotoUrl()), labels))
+                .map(e -> placeScope == null || (e.getStoreId() != null && placeScope.contains(e.getStoreId()))
+                        ? toEventResponse(e, resolvePhotoUrl(e.getPhotoUrl()), labels)
+                        : withoutPlace(toEventResponse(e, null, labels)))
                 .toList();
     }
 
@@ -883,6 +891,13 @@ public class TrackingService {
                 e.getOfflineTimestamp(), e.getCreatedAt(), scanMethodName(e),
                 e.getPhotoPurgedAt() != null,
                 e.getEventType().name(), labels.label(e.getEventType()), actorName);
+    }
+
+    /** La même étape sans son lieu : ni GPS, ni libellé de lieu, ni photo. */
+    private static TrackingEventResponse withoutPlace(TrackingEventResponse r) {
+        return new TrackingEventResponse(r.id(), r.bidId(), r.eventType(), r.scannedAt(), null, null, null, null,
+                r.offlineTimestamp(), r.createdAt(), r.scanMethod(), r.photoPurged(), r.step(), r.stepLabel(),
+                r.actorName());
     }
 
     private static String scanMethodName(TrackingEventEntity e) {
