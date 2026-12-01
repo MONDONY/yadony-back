@@ -265,6 +265,9 @@ public class CompanyMemberService {
             throw notFound();
         }
         requireStatus(link, CompanyMemberStatus.PENDING_CONFIRMATION);
+        if (target == CompanyMemberStatus.ACCEPTED) {
+            requireActiveStoreOfStorekeeper(link);
+        }
         link.moveTo(target, OffsetDateTime.now(clock));
         repository.save(link);
         audit.log("COMPANY_MEMBER", linkId, auditAction, companyId,
@@ -273,6 +276,25 @@ public class CompanyMemberService {
         Messages m = notifications.messagesFor(link.getMemberId());
         notifications.notifyUser(link.getMemberId(), m.get(messageKey + ".title"), m.get(messageKey + ".body", who),
                 Map.of("type", notificationType, "linkId", linkId.toString()));
+    }
+
+    /**
+     * Confirmer un magasinier exige son magasin ACTIVE (revue finale, point 7) : un lien accepté par lien d'invitation
+     * pendant l'archivage du magasin ne doit pas devenir un magasinier d'un magasin archivé. 409
+     * {@code store-not-active} ; le lien reste en attente, la société peut changer son magasin puis confirmer, ou le
+     * refuser.
+     */
+    private void requireActiveStoreOfStorekeeper(CompanyMemberEntity link) {
+        if (link.getRole() != CompanyMemberRole.STOREKEEPER) {
+            return;
+        }
+        boolean active = link.getStoreId() != null && storeRepository.findById(link.getStoreId())
+                .filter(st -> st.getStatus() == StoreStatus.ACTIVE && st.getCompanyId().equals(link.getCompanyId()))
+                .isPresent();
+        if (!active) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "store-not-active",
+                    "problem.store-not-active");
+        }
     }
 
     @Transactional

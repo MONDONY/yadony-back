@@ -38,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -540,6 +541,39 @@ class CompanyMemberServiceTest {
                 eq(company.getId()), anyMap());
         verify(notifications).notifyUser(eq(traveler.getId()), any(), any(), anyMap());
         assertThat(service.isAcceptedMember(company.getId(), traveler.getId())).isFalse();
+    }
+
+    @Test
+    void confirm_storekeeper_link_on_archived_store_is_409_and_link_stays_pending() {
+        // Revue finale, point 7 : un lien de magasinier accepté par lien d'invitation pendant l'archivage du magasin.
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity link = new CompanyMemberEntity(company.getId(), traveler.getId(),
+                OffsetDateTime.now(clock), CompanyMemberRole.STOREKEEPER, st.getId());
+        link.moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, OffsetDateTime.now(clock));
+        ReflectionTestUtils.setField(link, "id", UUID.randomUUID());
+        store.add(link);
+        ReflectionTestUtils.setField(st, "status", StoreStatus.ARCHIVED);
+
+        assertRefused(() -> service.confirm(company.getId(), link.getId()), HttpStatus.CONFLICT, "store-not-active");
+        // Le lien reste en attente : la société peut changer son magasin puis confirmer, ou le refuser.
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.PENDING_CONFIRMATION);
+        verify(audit, never()).log(any(), eq(link.getId()), eq("COMPANY_MEMBER_CONFIRMED"), any(), anyMap());
+        service.reject(company.getId(), link.getId());
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.REFUSED);
+    }
+
+    @Test
+    void confirm_storekeeper_link_on_active_store_is_accepted() {
+        StoreEntity st = storeOf(company, "Paris 18e");
+        CompanyMemberEntity link = new CompanyMemberEntity(company.getId(), traveler.getId(),
+                OffsetDateTime.now(clock), CompanyMemberRole.STOREKEEPER, st.getId());
+        link.moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, OffsetDateTime.now(clock));
+        ReflectionTestUtils.setField(link, "id", UUID.randomUUID());
+        store.add(link);
+
+        service.confirm(company.getId(), link.getId());
+
+        assertThat(link.getStatus()).isEqualTo(CompanyMemberStatus.ACCEPTED);
     }
 
     @Test
