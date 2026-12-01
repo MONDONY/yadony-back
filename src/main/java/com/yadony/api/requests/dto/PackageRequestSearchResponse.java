@@ -88,7 +88,8 @@ public record PackageRequestSearchResponse(
     @JsonInclude(JsonInclude.Include.ALWAYS) String itemSize,
     /**
      * Valeur estimée du colis saisie par l'expéditeur, dans {@code parcelValueCurrency} ; null pour une demande
-     * d'avant ou d'une ancienne app. Le voyageur la voit sur la carte, avant de proposer. Toujours sérialisée
+     * d'avant ou d'une ancienne app. Le voyageur inscrit la voit sur la carte, avant de proposer ; un invité lit
+     * null, devise comprise, et pas de pastille ({@code GuestSession.parcelValueOrNull}). Toujours sérialisée
      * (null explicite). Additif, en fin de record.
      */
     @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal parcelValue,

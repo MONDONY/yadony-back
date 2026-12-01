@@ -3687,6 +3687,37 @@ class PackageRequestServiceTest {
             verifyNoInteractions(exchangeRateLookup);
         }
 
+        @Test @DisplayName("invité (session anonyme) : détail et carte de recherche servent valeur et devise nulles, sans pastille")
+        void toResponse_and_searchMapper_hideParcelValueFromGuest() {
+            PackageRequestSearchMapper mapper = new PackageRequestSearchMapper(
+                userRepository, cityRepository, storageService, photoService,
+                com.yadony.api.config.PlatformSettingsTestFactory.withUrgencyThresholdDays(3),
+                commissionGridService);
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "750", "EUR", "750.0000",
+                LocalDateTime.of(2026, 11, 30, 18, 5));
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("uid-invite", null,
+                    List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                        com.yadony.api.common.GuestSession.ROLE_GUEST))));
+            try {
+                var detail = service.toResponse(e);
+                PackageRequestSearchResponse card = mapper.toSearchResponse(e, false, ViewerPaymentCapabilities.NONE,
+                    java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
+
+                assertThat(detail.parcelValue()).isNull();
+                assertThat(detail.parcelValueCurrency()).isNull();
+                assertThat(detail.highValueParcel()).isFalse();
+                assertThat(card.parcelValue()).isNull();
+                assertThat(card.parcelValueCurrency()).isNull();
+                assertThat(card.highValueParcel()).isFalse();
+            } finally {
+                org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            }
+            // Même demande lue hors session anonyme : la valeur revient.
+            assertThat(service.toResponse(e).parcelValue()).isEqualByComparingTo("750");
+            assertThat(service.toResponse(e).highValueParcel()).isTrue();
+        }
+
         @Test @DisplayName("recherche voyageur : la carte servie par search() porte la valeur et la pastille")
         void search_cardCarriesParcelValue() {
             PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "750", "EUR", "750.0000",

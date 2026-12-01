@@ -81,8 +81,9 @@ public record PackageRequestResponse(
     @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal volumeM3,
     /**
      * Valeur estimée du colis saisie par l'expéditeur, dans {@code parcelValueCurrency} ; null pour une demande
-     * d'avant ou d'une ancienne app. Servie à tout lecteur : le voyageur sait ce qu'il accepte de porter.
-     * Toujours sérialisée (null explicite). Additif, en fin de record.
+     * d'avant ou d'une ancienne app. Servie aux comptes inscrits (le voyageur sait ce qu'il accepte de porter),
+     * null pour un invité ({@code GuestSession.parcelValueOrNull}), comme sa devise ; la pastille y est alors
+     * false. Toujours sérialisée (null explicite). Additif, en fin de record.
      */
     @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal parcelValue,
     /** Devise de {@code parcelValue} ; null sans valeur. Toujours sérialisée (null explicite). */

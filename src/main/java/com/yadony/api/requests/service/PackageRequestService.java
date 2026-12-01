@@ -1390,11 +1390,13 @@ public class PackageRequestService {
             e.getCommissionGridId(),
             e.getItemSize() == null ? null : e.getItemSize().name(),
             e.getLengthCm(), e.getWidthCm(), e.getHeightCm(), e.getVolumeM3(),
-            // Valeur du colis, servie à tout lecteur (le voyageur sait ce qu'il accepte de porter). Pastille lue
-            // sur l'équivalent euros figé à la saisie, jamais reconverti au taux du jour.
-            e.getParcelValueAmount(),
-            e.getParcelValueCurrency(),
-            PackageRequestParcelValue.isHighValue(e.getParcelValueEur())
+            // Valeur du colis : servie aux comptes inscrits (le voyageur sait ce qu'il accepte de porter), null
+            // et pas de pastille pour un invité (GuestSession). Pastille lue sur l'équivalent euros figé à la
+            // saisie, jamais reconverti au taux du jour.
+            com.yadony.api.common.GuestSession.parcelValueOrNull(e.getParcelValueAmount()),
+            com.yadony.api.common.GuestSession.parcelValueOrNull(e.getParcelValueCurrency()),
+            com.yadony.api.common.GuestSession.highValueParcelOrFalse(
+                PackageRequestParcelValue.isHighValue(e.getParcelValueEur()))
         );
     }
 
