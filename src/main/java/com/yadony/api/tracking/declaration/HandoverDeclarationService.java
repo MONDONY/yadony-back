@@ -705,6 +705,30 @@ public class HandoverDeclarationService {
         escalate(d, bid, null, "HANDOVER_UNCONFIRMED_ESCALATED", DisputeTypes.HANDOVER_UNCONFIRMED);
     }
 
+    /**
+     * Décision de l'admin sur le colis d'un litige : la déclaration ouverte de l'étape et ses déclarations
+     * {@code CONTESTED} passent {@code status} ({@code CONFIRMED} quand l'étape est actée, {@code SUPERSEDED} quand le
+     * colis n'a jamais été remis). Aucun {@link DeclarationDisputeWithdrawnEvent} : le litige n'est pas retiré, l'admin
+     * le résout dans la même transaction. Appelé sous le verrou du colis tenu par l'appelant ; actif drapeau éteint.
+     */
+    public void closeByAdminDecision(UUID bidId, DeclarationStage stage, DeclarationStatus status, UUID adminId) {
+        List<HandoverDeclarationEntity> toClose = new ArrayList<>();
+        declarations.findOpenByBidIdAndStage(bidId, stage).ifPresent(toClose::add);
+        toClose.addAll(declarations.findByBidIdAndStageAndStatus(bidId, stage, DeclarationStatus.CONTESTED));
+        for (HandoverDeclarationEntity d : toClose) {
+            DeclarationStatus previous = d.getStatus();
+            d.setStatus(status);
+            d.setNextReminderAt(null);
+            if (status == DeclarationStatus.CONFIRMED) {
+                d.setRespondedAt(now());
+            }
+            declarations.save(d);
+            audit(d, "DECLARATION_DECIDED_BY_ADMIN", adminId, Map.of("previousStatus", previous.name()));
+            // L'admin n'est pas une partie du colis : changement « système » pour la conversation.
+            changed(d, null);
+        }
+    }
+
     /** Déclaration que la tâche des relances trouve sans objet (colis annulé, etc.) : close sans litige ni message. */
     public void closeObsolete(HandoverDeclarationEntity d) {
         supersede(d);

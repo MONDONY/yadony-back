@@ -4,7 +4,12 @@ import com.yadony.api.admin.account.AdminPrincipal;
 import com.yadony.api.admin.dto.AdminDisputeDetailResponse;
 import com.yadony.api.admin.dto.AdminDisputeListItemResponse;
 import com.yadony.api.admin.dto.AdminGuaranteeFundRequest;
+import com.yadony.api.admin.dto.AdminParcelDecisionRequest;
 import com.yadony.api.admin.dto.AdminResolveDisputeRequest;
+import com.yadony.api.admin.events.AdminParcelDecisionEvent;
+import com.yadony.api.cancellation.AdminBidCancelReason;
+import com.yadony.api.cancellation.AdminBidCancellationService;
+import com.yadony.api.cancellation.dto.AdminBidCancelRequest;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.payments.PaymentRepository;
 import com.yadony.api.payments.currency.SupportedCurrency;
@@ -57,6 +62,7 @@ public class AdminDisputesController {
     private final PaymentRepository paymentRepo;
     private final com.yadony.api.payments.split.PaymentSplitService splitService;
     private final org.springframework.transaction.support.TransactionTemplate decisionTransaction;
+    private final AdminBidCancellationService bidCancellation;
 
     public AdminDisputesController(DisputeRepository disputeRepo,
                                    CancellationRepository cancellationRepo,
@@ -66,7 +72,8 @@ public class AdminDisputesController {
                                    BidRepository bidRepo,
                                    PaymentRepository paymentRepo,
                                    com.yadony.api.payments.split.PaymentSplitService splitService,
-                                   org.springframework.transaction.PlatformTransactionManager transactionManager) {
+                                   org.springframework.transaction.PlatformTransactionManager transactionManager,
+                                   AdminBidCancellationService bidCancellation) {
         this.disputeRepo = disputeRepo;
         this.cancellationRepo = cancellationRepo;
         this.auditService = auditService;
@@ -76,6 +83,7 @@ public class AdminDisputesController {
         this.paymentRepo = paymentRepo;
         this.splitService = splitService;
         this.decisionTransaction = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        this.bidCancellation = bidCancellation;
     }
 
     // -------------------------------------------------------------------------
@@ -145,17 +153,12 @@ public class AdminDisputesController {
             com.yadony.api.payments.split.PaymentSplitService.SplitPlan plan = request.hasSplit()
                     ? splitService.plan(d.getBidId(), request.senderRefundAmount(), request.travelerPayoutAmount())
                     : null;
-            d.setStatus("RESOLVED");
-            d.setResolutionType(request.resolution());
-            d.setResolutionNote(request.note());
-            d.setResolvedAt(OffsetDateTime.now(ZoneOffset.UTC));
             if (plan != null) {
                 d.setSenderRefundAmount(plan.senderRefund());
                 d.setTravelerPayoutAmount(plan.travelerPayout());
                 d.setSplitCurrency(plan.currency());
             }
-            disputeRepo.save(d);
-            resolveLinkedCancellation(d);
+            markResolved(d, request.resolution(), request.note());
             if (plan != null) {
                 splitService.claim(plan, d.getId(), adminId);
             }
@@ -168,14 +171,93 @@ public class AdminDisputesController {
                 payload.put("travelerPayoutAmount", plan.travelerPayout().toPlainString());
                 payload.put("currency", plan.currency());
             }
-            auditService.log("DISPUTE", d.getId(), "RESOLVE", adminId, payload);
-            eventPublisher.publishEvent(new DisputeResolvedEvent(
-                    id, d.getBidId(), d.getSenderId(), d.getTravelerId(), request.resolution()));
+            announceResolved(id, d, adminId, "RESOLVE", payload);
             return d;
         });
 
         splitService.findForDispute(id).ifPresent(split -> splitService.execute(split.getId()));
         return ResponseEntity.ok(toDisputeDetail(entity, usersOf(entity)));
+    }
+
+    /**
+     * Statut du colis décidé par l'admin sur un litige de déclaration (les cinq types de
+     * {@link DisputeTypes#allowsParcelDecision}) : {@code HANDED_OVER} (mêmes effets qu'un scan DEPART),
+     * {@code DELIVERED} (mêmes effets que le code de retrait, donc versement du voyageur) ou
+     * {@code NOT_HANDED_OVER} (annulation et remboursement intégral par l'annulation admin). Tout se fait dans une
+     * transaction : litige résolu (et déclaration d'absence liée close), colis verrouillé et transitionné par
+     * {@code tracking} ({@link AdminParcelDecisionEvent}, synchrone), annulation éventuelle, audit
+     * {@code DISPUTE_PARCEL_DECISION}, {@link DisputeResolvedEvent}. Un refus annule le tout.
+     */
+    @PreAuthorize("hasAuthority('DISPUTE_RESOLVE')")
+    @PostMapping("/admin/disputes/{id}/parcel-decision")
+    public ResponseEntity<AdminDisputeDetailResponse> decideParcel(
+            @PathVariable UUID id,
+            @jakarta.validation.Valid @RequestBody AdminParcelDecisionRequest request,
+            Authentication authentication) {
+
+        UUID adminId = AdminPrincipal.requireAdminId(authentication);
+        DisputeEntity entity = decisionTransaction.execute(status -> {
+            DisputeEntity d = findDisputeOrThrow(id);
+            if (!DisputeTypes.STATUS_OPEN.equals(d.getStatus())) {
+                throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "dispute-not-open",
+                        "problem.admin.dispute-not-open");
+            }
+            if (!DisputeTypes.allowsParcelDecision(d.getType()) || d.getBidId() == null) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "parcel-decision-not-allowed",
+                        "problem.admin.parcel-decision-not-allowed");
+            }
+            String resolution = PARCEL_RESOLUTIONS.get(request.decision());
+            // Résolu avant la transition : la déclaration d'absence liée (SENDER_NO_SHOW_UNCONTESTED) close ici ne
+            // bloque plus la remise, et l'annulation admin refuse un colis dont un litige est encore ouvert.
+            markResolved(d, resolution, request.note());
+            eventPublisher.publishEvent(new AdminParcelDecisionEvent(id, d.getBidId(), request.decision(), adminId));
+            if (AdminParcelDecisionEvent.NOT_HANDED_OVER.equals(request.decision())) {
+                bidCancellation.cancel(d.getBidId(), adminId, new AdminBidCancelRequest(AdminBidCancelReason.OTHER,
+                        notHandedOverNote(id, request.note())));
+            }
+            announceResolved(id, d, adminId, "DISPUTE_PARCEL_DECISION", Map.of(
+                    "decision", request.decision(),
+                    "resolution", resolution,
+                    "bidId", d.getBidId().toString(),
+                    "type", d.getType(),
+                    "note", Objects.toString(request.note(), "")));
+            return d;
+        });
+        return ResponseEntity.ok(toDisputeDetail(entity, usersOf(entity)));
+    }
+
+    /** Type de résolution enregistré pour chaque décision sur le colis. */
+    private static final Map<String, String> PARCEL_RESOLUTIONS = Map.of(
+            AdminParcelDecisionEvent.HANDED_OVER, "PARCEL_HANDED_OVER",
+            AdminParcelDecisionEvent.DELIVERED, "PARCEL_DELIVERED",
+            AdminParcelDecisionEvent.NOT_HANDED_OVER, "PARCEL_NOT_HANDED_OVER");
+
+    /**
+     * Note de l'annulation d'un colis jamais remis. Motif {@code OTHER} : aucun motif existant ne dit « jamais remis »
+     * sans désigner un fautif ({@code TRAVELER_UNAVAILABLE} serait montré aux parties) ; sa note obligatoire porte le
+     * litige et la note de l'admin.
+     */
+    private static String notHandedOverNote(UUID disputeId, String adminNote) {
+        String note = "Colis jamais remis, décision sur le litige " + disputeId;
+        return adminNote == null || adminNote.isBlank() ? note : note + " : " + adminNote.trim();
+    }
+
+    /** Litige marqué résolu et enregistré, déclaration d'absence liée close (résolution et partage partagés). */
+    private void markResolved(DisputeEntity d, String resolution, String note) {
+        d.setStatus("RESOLVED");
+        d.setResolutionType(resolution);
+        d.setResolutionNote(note);
+        d.setResolvedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        disputeRepo.save(d);
+        resolveLinkedCancellation(d);
+    }
+
+    /** Trace d'audit de la décision puis {@link DisputeResolvedEvent} (notification des parties). */
+    private void announceResolved(UUID disputeId, DisputeEntity d, UUID adminId, String auditAction,
+                                  Map<String, Object> payload) {
+        auditService.log("DISPUTE", d.getId(), auditAction, adminId, payload);
+        eventPublisher.publishEvent(new DisputeResolvedEvent(
+                disputeId, d.getBidId(), d.getSenderId(), d.getTravelerId(), d.getResolutionType()));
     }
 
     /** Montants répartissables du colis d'un litige (formulaire de partage). */

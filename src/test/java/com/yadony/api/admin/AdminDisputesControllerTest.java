@@ -47,6 +47,7 @@ class AdminDisputesControllerTest {
     @Mock com.yadony.api.payments.PaymentRepository paymentRepo;
     @Mock com.yadony.api.payments.split.PaymentSplitService splitService;
     @Mock org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Mock com.yadony.api.cancellation.AdminBidCancellationService bidCancellation;
 
     static final UUID ADMIN_ID = UUID.randomUUID();
 
@@ -61,7 +62,7 @@ class AdminDisputesControllerTest {
     private AdminDisputesController controller() {
         return new AdminDisputesController(
                 disputeRepo, cancellationRepo, auditService, userRepo, eventPublisher, bidRepo, paymentRepo,
-                splitService, transactionManager);
+                splitService, transactionManager, bidCancellation);
     }
 
     private com.yadony.api.matching.BidEntity bidIn(String currency) {
