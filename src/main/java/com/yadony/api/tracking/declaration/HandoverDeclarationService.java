@@ -4,7 +4,6 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
-import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.disputes.events.DisputeOpenedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
@@ -17,13 +16,10 @@ import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.notifications.NotificationText;
 import com.yadony.api.notifications.NotificationTexts;
 import com.yadony.api.tracking.AbsenceReportLookup;
-import com.yadony.api.tracking.HandoverBlocker;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
 import com.yadony.api.tracking.declaration.events.DeclarationDisputeWithdrawnEvent;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -51,8 +47,6 @@ import java.util.UUID;
 @Transactional
 public class HandoverDeclarationService {
 
-    private static final Logger log = LoggerFactory.getLogger(HandoverDeclarationService.class);
-
     static final String NOTIFICATION_TYPE = "HANDOVER_CONFIRMATION_PENDING";
     private static final String AUDIT_ENTITY = "HANDOVER_DECLARATION";
 
@@ -66,8 +60,6 @@ public class HandoverDeclarationService {
     private final NotificationDispatcher notificationDispatcher;
     private final DeclarationProperties properties;
     private final List<AbsenceReportLookup> absenceReportLookups;
-    private final List<HandoverBlocker> handoverBlockers;
-    private final MessagesResolver messagesResolver;
     private final Clock clock;
 
     @Autowired
@@ -80,12 +72,9 @@ public class HandoverDeclarationService {
                                       ApplicationEventPublisher eventPublisher,
                                       NotificationDispatcher notificationDispatcher,
                                       DeclarationProperties properties,
-                                      List<AbsenceReportLookup> absenceReportLookups,
-                                      List<HandoverBlocker> handoverBlockers,
-                                      MessagesResolver messagesResolver) {
+                                      List<AbsenceReportLookup> absenceReportLookups) {
         this(declarations, bidRepository, announcementRepository, userRepository, parcelTransitions, auditService,
-                eventPublisher, notificationDispatcher, properties, absenceReportLookups, handoverBlockers,
-                messagesResolver, Clock.systemUTC());
+                eventPublisher, notificationDispatcher, properties, absenceReportLookups, Clock.systemUTC());
     }
 
     HandoverDeclarationService(HandoverDeclarationRepository declarations,
@@ -98,8 +87,6 @@ public class HandoverDeclarationService {
                                NotificationDispatcher notificationDispatcher,
                                DeclarationProperties properties,
                                List<AbsenceReportLookup> absenceReportLookups,
-                               List<HandoverBlocker> handoverBlockers,
-                               MessagesResolver messagesResolver,
                                Clock clock) {
         this.declarations = declarations;
         this.bidRepository = bidRepository;
@@ -111,8 +98,6 @@ public class HandoverDeclarationService {
         this.notificationDispatcher = notificationDispatcher;
         this.properties = properties;
         this.absenceReportLookups = List.copyOf(absenceReportLookups);
-        this.handoverBlockers = List.copyOf(handoverBlockers);
-        this.messagesResolver = messagesResolver;
         this.clock = clock;
     }
 
@@ -324,8 +309,8 @@ public class HandoverDeclarationService {
         BidEntity bid = loadBid(d.getBidId());
         requireAccepted(bid);
         requireNoAbsenceReport(bid.getId());
-        requireNoHandoverBlocker(bid);
-        String key = validatedPhotoKey(bid, photoKey);
+        parcelTransitions.assertHandoverNotBlocked(bid);
+        String key = ParcelTransitions.validatedPhotoKey(bid, photoKey);
         AnnouncementEntity announcement = loadAnnouncement(bid);
 
         parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(bid, announcement, traveler.getId(),
@@ -427,37 +412,6 @@ public class HandoverDeclarationService {
                         "problem.absence-report-open");
             }
         }
-    }
-
-    /** Même garde que le scan DEPART : un supplément de prix ou une modification en attente bloque la remise. */
-    private void requireNoHandoverBlocker(BidEntity bid) {
-        for (HandoverBlocker blocker : handoverBlockers) {
-            Optional<String> code = blocker.blockingCode(bid.getId());
-            if (code.isPresent()) {
-                log.info("Confirmation de remise du colis {} refusée : {}", bid.getId(), code.get());
-                Map<String, Object> props = Map.of("bidId", bid.getId().toString());
-                throw blocker.messageKey() != null
-                        ? YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
-                                "problem.handover-blocked.resolved", props,
-                                messagesResolver.forRequest().get(blocker.messageKey()))
-                        : YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
-                                "problem.handover-blocked.pending-request", props);
-            }
-        }
-    }
-
-    /** Même règle que le scan : clé interne du colis ({@code tracking/{bidId}/…}), jamais une URL. */
-    private static String validatedPhotoKey(BidEntity bid, String photoKey) {
-        if (photoKey == null || photoKey.isBlank()) {
-            return null;
-        }
-        String expectedPrefix = "tracking/" + bid.getId() + "/";
-        if (photoKey.startsWith("http://") || photoKey.startsWith("https://")
-                || photoKey.contains("..") || !photoKey.startsWith(expectedPrefix)) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-url",
-                    "problem.invalid-photo-url.l-url-de-la-photo-doit-etre-une");
-        }
-        return photoKey;
     }
 
     private static ZoneId zoneOf(AnnouncementEntity announcement) {

@@ -142,11 +142,8 @@ public class TrackingService {
     }
 
     /** Raisons de bloquer la remise (supplément de prix, modification du colis) ; aucune tant que Spring ne les a pas injectées. */
-    private List<HandoverBlocker> handoverBlockers = List.of();
-
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setHandoverBlockers(List<HandoverBlocker> handoverBlockers) {
-        this.handoverBlockers = List.copyOf(handoverBlockers);
         parcelTransitions.setHandoverBlockers(handoverBlockers);
     }
 
@@ -398,10 +395,10 @@ public class TrackingService {
 
         if (request.eventType() == TrackingEventType.DEPART) {
             assertTrackingNumberOnDepart(bid, request.trackingNumber(), request.scanMethod());
-            assertHandoverNotBlocked(bid);
+            parcelTransitions.assertHandoverNotBlocked(bid);
         }
 
-        String photoKey = validatedPhotoKey(bid, request.photoUrl());
+        String photoKey = ParcelTransitions.validatedPhotoKey(bid, request.photoUrl());
 
         // Colis payé au dépôt : le transporteur est payé à ce scan, sans retour possible. Il ne peut pas le
         // déclencher seul : il prouve qu'il a le colis en main (jeton secret du QR du colis) et le photographie
@@ -501,7 +498,7 @@ public class TrackingService {
             eventPublisher.publishEvent(new LateHandoverScanEvent(bid.getId(), traveler.getId(), bid.getStatus().name(),
                     bid.getRejectionReason(), decidedAt, offline,
                     request.scanMethod() != null ? request.scanMethod().name() : null,
-                    validatedPhotoKey(bid, request.photoUrl()),
+                    ParcelTransitions.validatedPhotoKey(bid, request.photoUrl()),
                     numberVerified, numberVerified ? "TRACKING_NUMBER" : "NONE"));
         } catch (RuntimeException e) {
             log.error("Signalement de la remise hors ligne tardive du colis {} en échec", bid.getId(), e);
@@ -518,7 +515,7 @@ public class TrackingService {
         }
         try {
             assertTrackingNumberOnDepart(bid, request.trackingNumber(), request.scanMethod());
-            validatedPhotoKey(bid, request.photoUrl());
+            ParcelTransitions.validatedPhotoKey(bid, request.photoUrl());
             return true;
         } catch (YadonyBusinessException e) {
             return false;
@@ -621,51 +618,6 @@ public class TrackingService {
     }
 
     /**
-     * Une demande en cours sur le colis retient la remise : déclaration d'absence de l'expéditeur
-     * contestée ou confirmée (une déclaration encore en attente est levée par ce scan une fois la
-     * remise enregistrée, {@link HandoverBlocker#onHandover}), supplément de prix en attente de l'expéditeur,
-     * modification du colis en attente du voyageur ou d'un paiement. Tous les {@link HandoverBlocker} sont consultés, dans l'ordre
-     * ({@code @Order}), jusqu'au premier qui bloque. Sous le verrou du colis, que la création d'un
-     * supplément, d'une modification ou d'une déclaration d'absence prend aussi : aucune course entre
-     * elles. Le 409 n'est pas définitif pour l'app : un scan hors ligne reste en file et se rejoue
-     * plus tard. Seul un colis ACCEPTED est concerné : TRANSIT et livraison ne passent jamais ici.
-     */
-    private void assertHandoverNotBlocked(BidEntity bid) {
-        if (bid.getStatus() != BidStatus.ACCEPTED) {
-            return;
-        }
-        for (HandoverBlocker blocker : handoverBlockers) {
-            Optional<String> code = blocker.blockingCode(bid.getId());
-            if (code.isPresent()) {
-                log.info("Scan DEPART du colis {} refusé : {}", bid.getId(), code.get());
-                Map<String, Object> props = Map.of("bidId", bid.getId().toString());
-                throw blocker.messageKey() != null
-                        ? YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
-                                "problem.handover-blocked.resolved", props,
-                                messagesResolver.forRequest().get(blocker.messageKey()))
-                        : YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
-                                "problem.handover-blocked.pending-request", props);
-            }
-        }
-    }
-
-    /**
-     * La photo envoyée par le client doit être une clé S3 interne du bid
-     * (tracking/{bidId}/...). Les URL absolues sont refusées : elles seraient
-     * affichées telles quelles sur la page publique du destinataire.
-     */
-    private String validatedPhotoKey(BidEntity bid, String photoKey) {
-        if (photoKey == null || photoKey.isBlank()) return null;
-        String expectedPrefix = "tracking/" + bid.getId() + "/";
-        if (photoKey.startsWith("http://") || photoKey.startsWith("https://")
-                || photoKey.contains("..")
-                || !photoKey.startsWith(expectedPrefix)) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-url", "problem.invalid-photo-url.l-url-de-la-photo-doit-etre-une");
-        }
-        return photoKey;
-    }
-
-    /**
      * Preuve que le transporteur a le colis en main : le jeton secret du colis ({@code bids.qr_token}), porté par le
      * QR que l'expéditeur colle ou présente (paramètre {@value #DEPOSIT_QR_TOKEN_PARAM}) et jamais servi par l'API au
      * transporteur. Le numéro de suivi n'en est pas une (lisible sur la page publique du colis, que le transporteur
@@ -686,7 +638,7 @@ public class TrackingService {
     }
 
     /**
-     * Photo du colis déposé : une clé du colis ({@link #validatedPhotoKey}) ne suffit pas, l'objet doit avoir été
+     * Photo du colis déposé : une clé du colis ({@link ParcelTransitions#validatedPhotoKey}) ne suffit pas, l'objet doit avoir été
      * réellement téléversé pour CE colis par CE transporteur ({@code media_uploads}, inscrit par
      * {@code StorageService.storeImage} via {@code POST /storage/upload/tracking}, taille écrite après l'envoi).
      * Sinon 422 {@code boat-deposit-photo-required}.
@@ -914,7 +866,7 @@ public class TrackingService {
 
         // Validée avant de consommer le code : une clé rejetée ne doit pas
         // laisser le colis COMPLETED sans sa photo de preuve.
-        String photoKey = validatedPhotoKey(bid, request.photoUrl());
+        String photoKey = ParcelTransitions.validatedPhotoKey(bid, request.photoUrl());
 
         TrackingEventEntity event = parcelTransitions.markDelivered(new ParcelTransitions.DeliveryInput(
                 bid, traveler.getId(), traveler.getId(), request.scanMethod(), photoKey,

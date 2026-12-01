@@ -242,6 +242,65 @@ class ParcelTransitionsTest {
                 Map.of("bidId", bidId.toString(), "bidStatus", "HANDED_OVER"));
     }
 
+    // ── Gardes partagées (scan et déclaration) ───────────────────────────────
+
+    @Test
+    void assertHandoverNotBlocked_blockerWithoutMessageKey_isConflictWithItsCode() {
+        HandoverBlocker blocker = org.mockito.Mockito.mock(HandoverBlocker.class);
+        when(blocker.blockingCode(bidId)).thenReturn(Optional.of("supplement-pending"));
+        transitions.setHandoverBlockers(List.of(blocker));
+
+        Throwable thrown = catchThrowable(() -> transitions.assertHandoverNotBlocked(
+                bid(BidStatus.ACCEPTED, PayoutTrigger.DELIVERY)));
+
+        assertThat(thrown).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+            assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT);
+            assertThat(e.getErrorCode()).isEqualTo("supplement-pending");
+            assertThat(e.getProperties()).containsEntry("bidId", bidId.toString());
+        });
+    }
+
+    @Test
+    void assertHandoverNotBlocked_blockerWithMessageKey_isConflictWithResolvedDetail() {
+        HandoverBlocker blocker = org.mockito.Mockito.mock(HandoverBlocker.class);
+        when(blocker.blockingCode(bidId)).thenReturn(Optional.of("sender-no-show-pending"));
+        when(blocker.messageKey()).thenReturn("problem.handover-blocked.pending-request.detail");
+        transitions.setHandoverBlockers(List.of(blocker));
+
+        Throwable thrown = catchThrowable(() -> transitions.assertHandoverNotBlocked(
+                bid(BidStatus.ACCEPTED, PayoutTrigger.DELIVERY)));
+
+        assertThat(thrown).isInstanceOfSatisfying(YadonyBusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("sender-no-show-pending"));
+    }
+
+    @Test
+    void assertHandoverNotBlocked_notAcceptedOrNoBlocker_passes() {
+        HandoverBlocker blocker = org.mockito.Mockito.mock(HandoverBlocker.class);
+        transitions.setHandoverBlockers(List.of(blocker));
+        transitions.assertHandoverNotBlocked(bid(BidStatus.HANDED_OVER, PayoutTrigger.DELIVERY));
+        verify(blocker, never()).blockingCode(any());
+
+        when(blocker.blockingCode(bidId)).thenReturn(Optional.empty());
+        transitions.assertHandoverNotBlocked(bid(BidStatus.ACCEPTED, PayoutTrigger.DELIVERY));
+    }
+
+    @Test
+    void validatedPhotoKey_acceptsOwnKey_nullsBlank_rejectsUrlsTraversalAndForeignKeys() {
+        BidEntity b = bid(BidStatus.ACCEPTED, PayoutTrigger.DELIVERY);
+        String own = "tracking/" + bidId + "/1700000000_DEPART.jpg";
+        assertThat(ParcelTransitions.validatedPhotoKey(b, own)).isEqualTo(own);
+        assertThat(ParcelTransitions.validatedPhotoKey(b, null)).isNull();
+        assertThat(ParcelTransitions.validatedPhotoKey(b, "  ")).isNull();
+        for (String bad : List.of("https://evil.example/x.jpg", "http://x/y.jpg",
+                "tracking/" + bidId + "/../other.jpg", "tracking/" + UUID.randomUUID() + "/x.jpg")) {
+            assertThat(catchThrowable(() -> ParcelTransitions.validatedPhotoKey(b, bad)))
+                    .as(bad)
+                    .isInstanceOfSatisfying(YadonyBusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("invalid-photo-url"));
+        }
+    }
+
     // ── Gabarits ─────────────────────────────────────────────────────────────
 
     private ParcelTransitions.HandoverInput handover(BidEntity bid, ScanMethod method, LocalDateTime offline,

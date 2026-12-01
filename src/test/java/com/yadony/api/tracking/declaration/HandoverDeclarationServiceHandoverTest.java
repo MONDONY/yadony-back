@@ -14,7 +14,6 @@ import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.tracking.AbsenceReportLookup;
-import com.yadony.api.tracking.HandoverBlocker;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
@@ -38,7 +37,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -52,7 +50,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -82,7 +79,6 @@ class HandoverDeclarationServiceHandoverTest {
     private final UUID annId = UUID.randomUUID();
     private final UUID declId = UUID.randomUUID();
 
-    private final List<HandoverBlocker> blockers = new ArrayList<>();
     private HandoverDeclarationService service;
     private BidEntity bid;
     private UserEntity sender;
@@ -389,18 +385,16 @@ class HandoverDeclarationServiceHandoverTest {
     }
 
     @Test
-    void confirmHandover_whenHandoverBlocked_isRejectedLikeTheScan() {
+    void confirmHandover_whenHandoverBlocked_isRejectedByTheSharedGuard() {
         when(declarations.findById(declId)).thenReturn(Optional.of(declaration(DeclarationStatus.PENDING)));
-        HandoverBlocker blocker = mock(HandoverBlocker.class);
-        when(blocker.blockingCode(bidId)).thenReturn(Optional.of("supplement-pending"));
-        blockers.add(blocker);
-        service = newService(true);
+        YadonyBusinessException blocked = YadonyBusinessException.localized(HttpStatus.CONFLICT,
+                "supplement-pending", "problem.handover-blocked.pending-request");
+        org.mockito.Mockito.doThrow(blocked).when(parcelTransitions).assertHandoverNotBlocked(bid);
 
         YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
                 () -> service.confirmHandover(declId, "uid-traveler", null));
 
-        assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(ex.getErrorCode()).isEqualTo("supplement-pending");
+        assertThat(ex).isSameAs(blocked);
         verify(parcelTransitions, never()).markHandedOver(any());
     }
 
@@ -561,7 +555,7 @@ class HandoverDeclarationServiceHandoverTest {
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new HandoverDeclarationService(declarations, bidRepository, announcementRepository, userRepository,
                 parcelTransitions, auditService, eventPublisher, notificationDispatcher, props,
-                List.of(absenceReportLookup), blockers, TestMessages.resolver(), Clock.fixed(now, ZoneOffset.UTC));
+                List.of(absenceReportLookup), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private HandoverDeclarationEntity declaration(DeclarationStatus status) {

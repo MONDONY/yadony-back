@@ -27,6 +27,7 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -257,6 +258,52 @@ public class ParcelTransitions {
                         "bidStatus", bid.getStatus().name()));
         throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, TRIP_NOT_DEPARTED,
                 "problem.trip-not-departed.resolved", messagesResolver.forRequest().get("problem.trip-not-departed"));
+    }
+
+    /**
+     * Une demande en cours sur le colis retient la remise : déclaration d'absence de l'expéditeur
+     * contestée ou confirmée (une déclaration encore en attente est levée une fois la remise enregistrée,
+     * {@link HandoverBlocker#onHandover}), supplément de prix en attente de l'expéditeur, modification du colis
+     * en attente du voyageur ou d'un paiement. Tous les {@link HandoverBlocker} sont consultés, dans l'ordre
+     * ({@code @Order}), jusqu'au premier qui bloque (409). Garde unique de la remise, quelle qu'en soit la preuve
+     * (scan DEPART, déclaration confirmée) : à appeler sous le verrou du colis, que la création d'un supplément,
+     * d'une modification ou d'une déclaration d'absence prend aussi. Le 409 n'est pas définitif pour l'app : un
+     * scan hors ligne reste en file et se rejoue plus tard. Seul un colis ACCEPTED est concerné.
+     */
+    public void assertHandoverNotBlocked(BidEntity bid) {
+        if (bid.getStatus() != BidStatus.ACCEPTED) {
+            return;
+        }
+        for (HandoverBlocker blocker : handoverBlockers) {
+            Optional<String> code = blocker.blockingCode(bid.getId());
+            if (code.isPresent()) {
+                log.info("Remise du colis {} refusée : {}", bid.getId(), code.get());
+                Map<String, Object> props = Map.of("bidId", bid.getId().toString());
+                throw blocker.messageKey() != null
+                        ? YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
+                                "problem.handover-blocked.resolved", props,
+                                messagesResolver.forRequest().get(blocker.messageKey()))
+                        : YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
+                                "problem.handover-blocked.pending-request", props);
+            }
+        }
+    }
+
+    /**
+     * La photo envoyée par le client doit être une clé S3 interne du colis ({@code tracking/{bidId}/...}), nulle
+     * si absente. Les URL absolues sont refusées : elles seraient affichées telles quelles sur la page publique du
+     * destinataire. Règle unique pour le scan, le code et la déclaration.
+     */
+    public static String validatedPhotoKey(BidEntity bid, String photoKey) {
+        if (photoKey == null || photoKey.isBlank()) return null;
+        String expectedPrefix = "tracking/" + bid.getId() + "/";
+        if (photoKey.startsWith("http://") || photoKey.startsWith("https://")
+                || photoKey.contains("..")
+                || !photoKey.startsWith(expectedPrefix)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-url",
+                    "problem.invalid-photo-url.l-url-de-la-photo-doit-etre-une");
+        }
+        return photoKey;
     }
 
     static String scanMethodName(TrackingEventEntity e) {
