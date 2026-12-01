@@ -30,8 +30,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -43,7 +45,9 @@ import java.util.UUID;
 
 /**
  * Déclarations de remise (§ 5.1) : l'expéditeur dit avoir donné son colis, le voyageur confirme (mêmes effets
- * qu'un scan DEPART, via {@link ParcelTransitions}) ou dément (litige {@code HANDOVER_DENIED}). Ne dépend jamais
+ * qu'un scan DEPART, via {@link ParcelTransitions}) ou dément (litige {@code HANDOVER_DENIED}). Déclarations de
+ * livraison (§ 5.2) : le voyageur dit avoir livré, l'expéditeur confirme (mêmes effets que le code de retrait),
+ * dément (le voyageur conteste ou retire) ou se tait (validation ou litige à 48 h). Ne dépend jamais
  * de {@code TrackingService} : c'est lui qui appelle {@link #supersedeIfOpen} après un scan ou un code.
  *
  * <p>Toute écriture se fait sous le verrou du colis ({@code bidRepository.lockForUpdate}), propriété vérifiée
@@ -126,10 +130,10 @@ public class HandoverDeclarationService {
             return open.get();
         }
         requireAccepted(bid);
-        requireNoAbsenceReport(bidId);
+        requireNoAbsenceReport(bidId, DeclarationStage.HANDOVER);
         AnnouncementEntity announcement = loadAnnouncement(bid);
 
-        HandoverDeclarationEntity d = newDeclaration(bid);
+        HandoverDeclarationEntity d = newDeclaration(bid, DeclarationStage.HANDOVER, DeclarationParty.SENDER);
         d.setStatus(DeclarationStatus.ASKED);
         d.setNextReminderAt(ReminderSchedule.outOfQuietHours(now(), zoneOf(announcement),
                 properties.quietStart(), properties.quietEnd()));
@@ -156,10 +160,11 @@ public class HandoverDeclarationService {
             return open.get();
         }
         requireAccepted(bid);
-        requireNoAbsenceReport(bidId);
+        requireNoAbsenceReport(bidId, DeclarationStage.HANDOVER);
         AnnouncementEntity announcement = loadAnnouncement(bid);
 
-        HandoverDeclarationEntity d = open.orElseGet(() -> newDeclaration(bid));
+        HandoverDeclarationEntity d = open.orElseGet(
+                () -> newDeclaration(bid, DeclarationStage.HANDOVER, DeclarationParty.SENDER));
         LocalDateTime now = now();
         d.setStatus(DeclarationStatus.PENDING);
         d.setDeclarerId(sender.getId());
@@ -186,7 +191,7 @@ public class HandoverDeclarationService {
         requireSender(partiesOf(bidId), sender);
 
         bidRepository.lockForUpdate(bidId);
-        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStatus.ASKED);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
         BidEntity bid = loadBid(bidId);
         AnnouncementEntity announcement = loadAnnouncement(bid);
         d.setNextReminderAt(ReminderSchedule.nextAfter(now(), d.getReminderCount(), properties, zoneOf(announcement)));
@@ -206,7 +211,7 @@ public class HandoverDeclarationService {
         requireSender(partiesOf(bidId), sender);
 
         bidRepository.lockForUpdate(bidId);
-        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStatus.DENIED);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.DENIED);
         d.setStatus(DeclarationStatus.WITHDRAWN);
         d.setNextReminderAt(null);
         declarations.save(d);
@@ -226,7 +231,7 @@ public class HandoverDeclarationService {
         requireTraveler(partiesOf(bidId), traveler);
 
         bidRepository.lockForUpdate(bidId);
-        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStatus.PENDING);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.PENDING);
         markReceived(d, traveler, photoKey, "HANDOVER_CONFIRMED");
         return d;
     }
@@ -308,7 +313,7 @@ public class HandoverDeclarationService {
         requireTraveler(partiesOf(bidId), traveler);
 
         bidRepository.lockForUpdate(bidId);
-        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStatus.CONFIRMED);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.CONFIRMED);
         BidEntity bid = loadBid(bidId);
         String key = ParcelTransitions.validatedPhotoKey(bid, photoKey);
         if (key == null) {
@@ -335,7 +340,7 @@ public class HandoverDeclarationService {
         requireTraveler(partiesOf(bidId), traveler);
 
         bidRepository.lockForUpdate(bidId);
-        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStatus.PENDING);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.PENDING);
         BidEntity bid = loadBid(bidId);
         requireAccepted(bid);
 
@@ -366,10 +371,216 @@ public class HandoverDeclarationService {
         requireTraveler(partiesOf(bidId), traveler);
 
         bidRepository.lockForUpdate(bidId);
-        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStatus.DENIED);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.DENIED);
         markReceived(d, traveler, photoKey, "HANDOVER_CORRECTED_TO_RECEIVED");
         eventPublisher.publishEvent(new DeclarationDisputeWithdrawnEvent(bidId, DisputeTypes.HANDOVER_DENIED,
                 traveler.getId()));
+    }
+
+    // ── Livraison (§ 5.2) ────────────────────────────────────────────────────
+
+    /**
+     * « J'ai livré », spontané ou en réponse à la question : une fois le trajet parti, colis en route, sans
+     * signalement d'absence du destinataire. Déclaration {@code PENDING}, validée d'office {@code autoConfirmAfter}
+     * (48 h) pile après la déclaration (jamais décalée par la nuit) ; premier rappel à l'expéditeur au premier
+     * {@code deliveryReminders} (24 h), hors pause de nuit dans le fuseau de la ville d'arrivée. Idempotent : une
+     * déclaration déjà faite est rendue telle quelle.
+     */
+    public HandoverDeclarationEntity declareDelivered(UUID bidId, String travelerFirebaseUid, String photoKey) {
+        requireEnabled();
+        UserEntity traveler = currentUser(travelerFirebaseUid);
+        requireTraveler(partiesOf(bidId), traveler);
+
+        bidRepository.lockForUpdate(bidId);
+        BidEntity bid = loadBid(bidId);
+        Optional<HandoverDeclarationEntity> open = declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY);
+        if (open.isPresent() && open.get().getStatus() != DeclarationStatus.ASKED) {
+            return open.get();
+        }
+        requireDeliverable(bid);
+        AnnouncementEntity announcement = loadAnnouncement(bid);
+        parcelTransitions.assertTripDeparted(bid, announcement, traveler);
+        requireNoAbsenceReport(bidId, DeclarationStage.DELIVERY);
+        String key = ParcelTransitions.validatedPhotoKey(bid, photoKey);
+
+        HandoverDeclarationEntity d = open.orElseGet(
+                () -> newDeclaration(bid, DeclarationStage.DELIVERY, DeclarationParty.TRAVELER));
+        LocalDateTime now = now();
+        d.setStatus(DeclarationStatus.PENDING);
+        d.setDeclarerId(traveler.getId());
+        d.setDeclaredAt(now);
+        d.setDeclarationPhotoKey(key);
+        d.setAutoConfirmAt(now.plus(properties.autoConfirmAfter()));
+        d.setReminderCount(0);
+        d.setNextReminderAt(ReminderSchedule.outOfQuietHours(now.plus(properties.deliveryReminders().get(0)),
+                deliveryZoneOf(announcement), properties.quietStart(), properties.quietEnd()));
+        d = declarations.save(d);
+        audit(d, "DELIVERY_DECLARED", traveler.getId(), Map.of("withPhoto", String.valueOf(key != null)));
+        changed(d, traveler.getId());
+
+        NotificationText text = NotificationTexts.deliveryDeclared(
+                notificationDispatcher.messagesFor(bid.getSenderId()), traveler.getFirstName());
+        notify(bid.getSenderId(), text, bidId);
+        return d;
+    }
+
+    /** « Pas encore » à la question « Avez-vous livré ? » : la question reste posée, relance suivante (§ 5.7). */
+    public void answerDeliveryNotYet(UUID declarationId, String travelerFirebaseUid) {
+        requireEnabled();
+        UserEntity traveler = currentUser(travelerFirebaseUid);
+        UUID bidId = bidIdOf(declarationId);
+        requireTraveler(partiesOf(bidId), traveler);
+
+        bidRepository.lockForUpdate(bidId);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.DELIVERY, DeclarationStatus.ASKED);
+        AnnouncementEntity announcement = loadAnnouncement(loadBid(bidId));
+        d.setNextReminderAt(ReminderSchedule.nextAfter(now(), d.getReminderCount(), properties,
+                deliveryZoneOf(announcement)));
+        declarations.save(d);
+        audit(d, "DELIVERY_NOT_YET", traveler.getId(), Map.of());
+        changed(d, traveler.getId());
+    }
+
+    /**
+     * « Reçu » de l'expéditeur : mêmes effets que le code de retrait ({@code COMPLETED}, étape {@code ARRIVEE},
+     * {@code DeliveryConfirmedEvent}, versement du voyageur). Sous le verrou, la déclaration doit être encore
+     * {@code PENDING} et le colis encore en route : un code saisi juste avant a clos la déclaration et passé le
+     * colis {@code COMPLETED}, ce second chemin refuse alors (409) et ne livre jamais deux fois.
+     */
+    public HandoverDeclarationEntity confirmDelivery(UUID declarationId, String senderFirebaseUid) {
+        requireEnabled();
+        UserEntity sender = currentUser(senderFirebaseUid);
+        UUID bidId = bidIdOf(declarationId);
+        BidRepository.BidParties parties = partiesOf(bidId);
+        requireSender(parties, sender);
+
+        bidRepository.lockForUpdate(bidId);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.DELIVERY, DeclarationStatus.PENDING);
+        BidEntity bid = loadBid(bidId);
+        requireDeliverable(bid);
+        applyDelivered(d, bid, sender.getId(), DeclarationStatus.CONFIRMED, "DELIVERY_CONFIRMED_BY_SENDER");
+        return d;
+    }
+
+    /**
+     * L'expéditeur dit « Reçu » de lui-même, après le départ, avec ou sans déclaration du voyageur : mêmes effets
+     * que le code. Une déclaration ouverte est confirmée ; sans elle, une déclaration faite et confirmée par
+     * l'expéditeur garde la trace de la réception.
+     */
+    public HandoverDeclarationEntity senderReceived(UUID bidId, String senderFirebaseUid) {
+        requireEnabled();
+        UserEntity sender = currentUser(senderFirebaseUid);
+        requireSender(partiesOf(bidId), sender);
+
+        bidRepository.lockForUpdate(bidId);
+        BidEntity bid = loadBid(bidId);
+        requireDeliverable(bid);
+        parcelTransitions.assertTripDeparted(bid, loadAnnouncement(bid), sender);
+
+        HandoverDeclarationEntity d = declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY)
+                .orElseGet(() -> {
+                    HandoverDeclarationEntity own = newDeclaration(bid, DeclarationStage.DELIVERY,
+                            DeclarationParty.SENDER);
+                    own.setDeclarerId(sender.getId());
+                    own.setDeclaredAt(now());
+                    return own;
+                });
+        applyDelivered(d, bid, sender.getId(), DeclarationStatus.CONFIRMED, "DELIVERY_CONFIRMED_BY_SENDER");
+        return d;
+    }
+
+    /**
+     * « Pas reçu » : déclaration {@code DENIED}, le voyageur est prévenu (écran 8 : contester ou retirer). Pas
+     * encore de litige : c'est la contestation du voyageur qui l'ouvre.
+     */
+    public void denyDelivery(UUID declarationId, String senderFirebaseUid) {
+        requireEnabled();
+        UserEntity sender = currentUser(senderFirebaseUid);
+        UUID bidId = bidIdOf(declarationId);
+        BidRepository.BidParties parties = partiesOf(bidId);
+        requireSender(parties, sender);
+
+        bidRepository.lockForUpdate(bidId);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.DELIVERY, DeclarationStatus.PENDING);
+        requireDeliverable(loadBid(bidId));
+
+        d.setStatus(DeclarationStatus.DENIED);
+        d.setRespondedAt(now());
+        d.setNextReminderAt(null);
+        declarations.save(d);
+        audit(d, "DELIVERY_DENIED", sender.getId(), Map.of());
+        changed(d, sender.getId());
+
+        UUID travelerId = parties.getTravelerId();
+        NotificationText text = NotificationTexts.deliveryDenied(
+                notificationDispatcher.messagesFor(travelerId), sender.getFirstName());
+        notify(travelerId, text, bidId);
+    }
+
+    /** « Contester » après un « Pas reçu » : déclaration {@code CONTESTED}, litige {@code DELIVERY_DENIED_CONTESTED}. */
+    public void contestDeliveryDenial(UUID declarationId, String travelerFirebaseUid) {
+        requireEnabled();
+        UserEntity traveler = currentUser(travelerFirebaseUid);
+        UUID bidId = bidIdOf(declarationId);
+        requireTraveler(partiesOf(bidId), traveler);
+
+        bidRepository.lockForUpdate(bidId);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.DELIVERY, DeclarationStatus.DENIED);
+        BidEntity bid = loadBid(bidId);
+        escalate(d, bid, traveler.getId(), "DELIVERY_DENIAL_CONTESTED", DisputeTypes.DELIVERY_DENIED_CONTESTED);
+    }
+
+    /** « Je ne l'ai pas livré » après un « Pas reçu » : déclaration retirée, colis inchangé (de nouveau à livrer). */
+    public void withdrawDelivery(UUID declarationId, String travelerFirebaseUid) {
+        requireEnabled();
+        UserEntity traveler = currentUser(travelerFirebaseUid);
+        UUID bidId = bidIdOf(declarationId);
+        requireTraveler(partiesOf(bidId), traveler);
+
+        bidRepository.lockForUpdate(bidId);
+        HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.DELIVERY, DeclarationStatus.DENIED);
+        d.setStatus(DeclarationStatus.WITHDRAWN);
+        d.setNextReminderAt(null);
+        declarations.save(d);
+        audit(d, "DELIVERY_WITHDRAWN", traveler.getId(), Map.of());
+        changed(d, traveler.getId());
+    }
+
+    /**
+     * Échéance d'une livraison déclarée restée sans réponse (tâche des relances). Si l'app de l'expéditeur a déjà
+     * lu ses confirmations en attente ({@code users.pending_confirmations_seen_at}), elle savait afficher l'écran
+     * 7 : livraison validée d'office ({@code AUTO_CONFIRMED}, mêmes effets que le code). Sinon, litige
+     * {@code DELIVERY_UNCONFIRMED} et aucun versement. Idempotent : sous le verrou, une déclaration qui n'est plus
+     * en attente ou pas encore échue est laissée telle quelle ; un colis sorti du parcours de livraison (livré
+     * par code, annulé…) clôt la déclaration sans rien verser. Sans effet drapeau éteint.
+     */
+    public void autoConfirmOrEscalate(UUID declarationId, Instant now) {
+        if (!properties.enabled()) {
+            return;
+        }
+        Optional<UUID> bidId = declarations.findBidIdById(declarationId);
+        if (bidId.isEmpty()) {
+            return;
+        }
+        bidRepository.lockForUpdate(bidId.get());
+        HandoverDeclarationEntity d = declarations.findById(declarationId).orElse(null);
+        if (d == null || d.getStage() != DeclarationStage.DELIVERY || d.getStatus() != DeclarationStatus.PENDING
+                || d.getAutoConfirmAt() == null
+                || d.getAutoConfirmAt().isAfter(LocalDateTime.ofInstant(now, ZoneOffset.UTC))) {
+            return;
+        }
+        BidEntity bid = loadBid(d.getBidId());
+        if (!BidStatus.EN_ROUTE.contains(bid.getStatus())) {
+            supersedeIfOpen(bid.getId(), DeclarationStage.DELIVERY);
+            return;
+        }
+        boolean senderAppSeen = userRepository.findById(bid.getSenderId())
+                .map(UserEntity::getPendingConfirmationsSeenAt).isPresent();
+        if (senderAppSeen) {
+            applyDelivered(d, bid, null, DeclarationStatus.AUTO_CONFIRMED, "DELIVERY_AUTO_CONFIRMED");
+        } else {
+            escalate(d, bid, null, "DELIVERY_UNCONFIRMED", DisputeTypes.DELIVERY_UNCONFIRMED);
+        }
     }
 
     // ── Scan ou code arrivé entre-temps ──────────────────────────────────────
@@ -421,7 +632,7 @@ public class HandoverDeclarationService {
 
     /** Gardes partagés de la remise : pas de signalement d'absence ouvert, pas de blocage (§ 5.1). */
     private void requireReceivable(BidEntity bid) {
-        requireNoAbsenceReport(bid.getId());
+        requireNoAbsenceReport(bid.getId(), DeclarationStage.HANDOVER);
         parcelTransitions.assertHandoverNotBlocked(bid);
     }
 
@@ -440,17 +651,78 @@ public class HandoverDeclarationService {
         changed(d, traveler.getId());
     }
 
+    /**
+     * Effets d'une livraison validée (expéditeur ou échéance), colis relu en route sous le verrou : livraison du
+     * colis (versement via {@code DeliveryConfirmedEvent}) puis déclaration close. La photo est celle de la
+     * déclaration du voyageur, déjà validée.
+     */
+    private void applyDelivered(HandoverDeclarationEntity d, BidEntity bid, UUID actorId, DeclarationStatus status,
+                                String auditAction) {
+        UUID travelerId = loadAnnouncement(bid).getTravelerId();
+        parcelTransitions.markDelivered(new ParcelTransitions.DeliveryInput(bid, travelerId, actorId,
+                ScanMethod.DECLARATION, d.getDeclarationPhotoKey(), null, null, null, auditAction));
+
+        d.setStatus(status);
+        d.setRespondedAt(now());
+        d.setNextReminderAt(null);
+        HandoverDeclarationEntity saved = declarations.save(d);
+        audit(saved, auditAction, actorId, Map.of());
+        changed(saved, actorId);
+    }
+
+    /** Désaccord ou silence sur une livraison : déclaration {@code CONTESTED} et litige ouvert, aucun versement. */
+    private void escalate(HandoverDeclarationEntity d, BidEntity bid, UUID actorId, String auditAction,
+                          String disputeType) {
+        d.setStatus(DeclarationStatus.CONTESTED);
+        d.setNextReminderAt(null);
+        declarations.save(d);
+        // Le litige lui-même est créé et journalisé par disputes/ après le commit.
+        audit(d, auditAction, actorId, Map.of("disputeType", disputeType));
+        UUID travelerId = loadAnnouncement(bid).getTravelerId();
+        eventPublisher.publishEvent(new DisputeOpenedEvent(bid.getId(), bid.getSenderId(), travelerId, disputeType));
+        changed(d, actorId);
+    }
+
+    /**
+     * Colis livrable par déclaration : en route ({@code HANDED_OVER}, {@code IN_TRANSIT}, {@code ARRIVED}). Déjà
+     * {@code COMPLETED} (code saisi, autre réponse) : 409, jamais une seconde livraison.
+     */
+    private static void requireDeliverable(BidEntity bid) {
+        if (bid.getStatus() == BidStatus.COMPLETED) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "parcel-already-delivered",
+                    "problem.parcel-already-delivered");
+        }
+        if (!BidStatus.EN_ROUTE.contains(bid.getStatus())) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-deliverable",
+                    "problem.bid-not-deliverable");
+        }
+    }
+
+    /**
+     * Fuseau de la livraison : celui de la ville d'arrivée (référentiel des villes, puis pays), celui du trajet
+     * quand l'arrivée n'est pas renseignée.
+     */
+    private ZoneId deliveryZoneOf(AnnouncementEntity announcement) {
+        String city = announcement.getArrivalCity();
+        String country = announcement.getArrivalCountryCode();
+        boolean known = (city != null && !city.isBlank()) || (country != null && !country.isBlank());
+        String zone = known
+                ? TripTimezones.resolve(city, country, TripTimezones.Lookup.of(announcementRepository))
+                : null;
+        return zone != null ? TripTimezones.zoneOf(zone) : zoneOf(announcement);
+    }
+
     private static YadonyBusinessException listStale() {
         return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "declaration-list-stale",
                 "problem.declaration-list-stale");
     }
 
-    private HandoverDeclarationEntity newDeclaration(BidEntity bid) {
+    private HandoverDeclarationEntity newDeclaration(BidEntity bid, DeclarationStage stage, DeclarationParty party) {
         HandoverDeclarationEntity d = new HandoverDeclarationEntity();
         d.setBidId(bid.getId());
         d.setAnnouncementId(bid.getAnnouncementId());
-        d.setStage(DeclarationStage.HANDOVER);
-        d.setDeclaredBy(DeclarationParty.SENDER);
+        d.setStage(stage);
+        d.setDeclaredBy(party);
         d.setReminderCount(0);
         return d;
     }
@@ -506,12 +778,12 @@ public class HandoverDeclarationService {
                         "problem.announcement-not-found"));
     }
 
-    /** Déclaration relue sous verrou, qui doit être une remise dans le statut attendu (sinon 409). */
-    private HandoverDeclarationEntity loadOpen(UUID declarationId, DeclarationStatus expected) {
+    /** Déclaration relue sous verrou, qui doit être de cette étape et dans le statut attendu (sinon 409). */
+    private HandoverDeclarationEntity loadOpen(UUID declarationId, DeclarationStage stage, DeclarationStatus expected) {
         HandoverDeclarationEntity d = declarations.findById(declarationId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "declaration-not-found",
                         "problem.declaration-not-found"));
-        if (d.getStage() != DeclarationStage.HANDOVER || d.getStatus() != expected) {
+        if (d.getStage() != stage || d.getStatus() != expected) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "declaration-not-open",
                     "problem.declaration-not-open");
         }
@@ -525,9 +797,9 @@ public class HandoverDeclarationService {
         }
     }
 
-    private void requireNoAbsenceReport(UUID bidId) {
+    private void requireNoAbsenceReport(UUID bidId, DeclarationStage stage) {
         for (AbsenceReportLookup lookup : absenceReportLookups) {
-            if (lookup.hasOpenAbsenceReport(bidId, DeclarationStage.HANDOVER)) {
+            if (lookup.hasOpenAbsenceReport(bidId, stage)) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "absence-report-open",
                         "problem.absence-report-open");
             }
@@ -539,7 +811,7 @@ public class HandoverDeclarationService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.now(clock.withZone(java.time.ZoneOffset.UTC));
+        return LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
     }
 
     private void audit(HandoverDeclarationEntity d, String action, UUID actorId, Map<String, Object> extra) {

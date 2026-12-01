@@ -131,6 +131,10 @@ class NotificationTextsTest {
         map.put("handoverDeclared sans nom", NotificationTexts.handoverDeclared(m, null));
         map.put("handoverDenied", NotificationTexts.handoverDenied(m, NOM));
         map.put("handoverDenied sans nom", NotificationTexts.handoverDenied(m, " "));
+        map.put("deliveryDeclared", NotificationTexts.deliveryDeclared(m, NOM));
+        map.put("deliveryDeclared sans nom", NotificationTexts.deliveryDeclared(m, null));
+        map.put("deliveryDenied", NotificationTexts.deliveryDenied(m, NOM));
+        map.put("deliveryDenied sans nom", NotificationTexts.deliveryDenied(m, " "));
         map.put("confirmationCodeBlocked", NotificationTexts.confirmationCodeBlocked(m));
         map.put("confirmationCodeRequested", NotificationTexts.confirmationCodeRequested(m));
         map.put("deliveryConfirmed", NotificationTexts.deliveryConfirmed(m));

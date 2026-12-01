@@ -308,6 +308,24 @@ public final class NotificationTexts {
                 m.get("notification.handover-denied.body", who));
     }
 
+    /** À l'expéditeur : le voyageur déclare avoir livré le colis, à confirmer dans l'app. */
+    public static NotificationText deliveryDeclared(Messages m, String travelerName) {
+        String who = travelerName == null || travelerName.isBlank()
+                ? m.get("notification.fallback.traveler")
+                : shortDisplayName(travelerName);
+        return new NotificationText(m.get("notification.delivery-declared.title"),
+                m.get("notification.delivery-declared.body", who));
+    }
+
+    /** Au voyageur : l'expéditeur dit ne pas avoir reçu le colis déclaré livré, à contester ou retirer. */
+    public static NotificationText deliveryDenied(Messages m, String senderName) {
+        String who = senderName == null || senderName.isBlank()
+                ? m.get("notification.fallback.sender")
+                : shortDisplayName(senderName);
+        return new NotificationText(m.get("notification.delivery-denied.title"),
+                m.get("notification.delivery-denied.body", who));
+    }
+
     public static NotificationText handoverReminder(Messages m, String location) {
         String lieu = location == null || location.isBlank()
                 ? m.get("notification.handover-reminder.default-location")
