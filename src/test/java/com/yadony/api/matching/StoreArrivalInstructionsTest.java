@@ -24,14 +24,14 @@ class StoreArrivalInstructionsTest {
     void nom_et_adresse_seulement_sans_horaires_du_jour() throws Exception {
         StoreView v = store("{\"monday\":[{\"open\":\"08:00\",\"close\":\"12:00\"},"
                 + "{\"open\":\"14:00\",\"close\":\"16:00\"}]}", "Africa/Abidjan");
-        assertThat(StoreArrivalInstructions.of(v)).isEqualTo("Abidjan Cocody, Rue des Jardins.");
+        assertThat(AnnouncementService.storeArrivalInstructions(v)).isEqualTo("Abidjan Cocody, Rue des Jardins.");
     }
 
     @Test
     void magasin_ferme_ou_sans_fuseau_meme_texte() throws Exception {
-        assertThat(StoreArrivalInstructions.of(store("{\"monday\":[]}", "Africa/Abidjan")))
+        assertThat(AnnouncementService.storeArrivalInstructions(store("{\"monday\":[]}", "Africa/Abidjan")))
                 .isEqualTo("Abidjan Cocody, Rue des Jardins.");
-        assertThat(StoreArrivalInstructions.of(store("{}", null)))
+        assertThat(AnnouncementService.storeArrivalInstructions(store("{}", null)))
                 .isEqualTo("Abidjan Cocody, Rue des Jardins.")
                 .doesNotContain("aujourd'hui").doesNotContain("Fermé").doesNotContain("Ouvert");
     }

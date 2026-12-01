@@ -757,17 +757,9 @@ public class TrackingService {
     }
 
     /**
-     * Relecture, dans une transaction neuve, du DEPART qu'une requête concurrente vient de
-     * commiter (filet de {@code TrackingController} quand l'insert heurte l'index unique).
-     * Mêmes gardes que le scan : seul le voyageur de l'annonce y accède.
-     */
-    public TrackingEventResponse findRecordedDepart(UUID bidId, String firebaseUid) {
-        return findRecordedStep(bidId, TrackingEventType.DEPART, firebaseUid);
-    }
-
-    /**
-     * Comme {@link #findRecordedDepart}, pour l'étape unique par colis {@code type} (DEPART ou STORE_ARRIVAL), avec
-     * le contrôle du droit du côté de cette étape.
+     * Relecture, dans une transaction neuve, de l'étape unique par colis {@code type} (DEPART ou STORE_ARRIVAL)
+     * qu'une requête concurrente vient de commiter (filet de {@code TrackingController} quand l'insert heurte l'index
+     * unique). Mêmes gardes que le scan, avec le contrôle du droit du côté de cette étape.
      */
     public TrackingEventResponse findRecordedStep(UUID bidId, TrackingEventType type, String firebaseUid) {
         BidEntity bid = bidRepository.findById(bidId)

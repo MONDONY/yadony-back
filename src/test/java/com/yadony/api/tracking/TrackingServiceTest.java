@@ -764,7 +764,7 @@ class TrackingServiceTest {
         when(trackingEventRepository.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART))
                 .thenReturn(Optional.of(existing));
 
-        assertThat(service.findRecordedDepart(bidId, "uid-traveler").id()).isEqualTo(existing.getId());
+        assertThat(service.findRecordedStep(bidId, TrackingEventType.DEPART, "uid-traveler").id()).isEqualTo(existing.getId());
     }
 
     @Test
@@ -778,7 +778,7 @@ class TrackingServiceTest {
         when(trackingEventRepository.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART))
                 .thenReturn(Optional.empty());
 
-        Throwable thrown = catchThrowable(() -> service.findRecordedDepart(bidId, "uid-traveler"));
+        Throwable thrown = catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "uid-traveler"));
 
         assertThat(((YadonyBusinessException) thrown).getErrorCode()).isEqualTo("scan-already-recorded");
         assertThat(((YadonyBusinessException) thrown).getStatus())
@@ -788,22 +788,22 @@ class TrackingServiceTest {
     @Test
     void findRecordedDepart_guards() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.empty());
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("bid-not-found");
 
         BidEntity bid = buildBid(BidStatus.HANDED_OVER, "qt");
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
         when(announcementRepository.findById(annId)).thenReturn(Optional.empty());
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("announcement-not-found");
 
         when(announcementRepository.findById(annId)).thenReturn(Optional.of(buildAnnouncement()));
         when(userRepository.findByFirebaseUid("u")).thenReturn(Optional.empty());
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("user-not-found");
 
         when(userRepository.findByFirebaseUid("u")).thenReturn(Optional.of(buildUser(UUID.randomUUID(), "u")));
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("forbidden");
     }
 
@@ -2825,6 +2825,6 @@ class TrackingServiceTest {
         when(trackingEventRepository.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART))
                 .thenReturn(Optional.of(depart));
 
-        assertThat(service.findRecordedDepart(bidId, "uid-carrier").eventType()).isEqualTo("DEPART");
+        assertThat(service.findRecordedStep(bidId, TrackingEventType.DEPART, "uid-carrier").eventType()).isEqualTo("DEPART");
     }
 }

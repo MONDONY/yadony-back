@@ -119,7 +119,8 @@ class TrackingControllerScanMethodTest {
         when(trackingService.recordScan(any(), anyString())).thenThrow(new DataIntegrityViolationException(
                 "could not execute statement",
                 new RuntimeException("duplicate key value violates unique constraint \"uq_tracking_one_depart_per_bid\"")));
-        when(trackingService.findRecordedDepart(eq(bidId), eq("uid-traveler-race"))).thenReturn(winner);
+        when(trackingService.findRecordedStep(eq(bidId), eq(TrackingEventType.DEPART), eq("uid-traveler-race")))
+                .thenReturn(winner);
 
         mockMvc.perform(post("/tracking/events")
                         .with(authentication(user("uid-traveler-race", "ROLE_TRAVELER")))
@@ -141,7 +142,7 @@ class TrackingControllerScanMethodTest {
                         .content("{\"bidId\":\"" + bidId + "\",\"eventType\":\"DEPART\"}"))
                 .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotIn(200, 201));
 
-        verify(trackingService, never()).findRecordedDepart(any(), anyString());
+        verify(trackingService, never()).findRecordedStep(any(), any(), anyString());
     }
 
     @Test

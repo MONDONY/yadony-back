@@ -2508,7 +2508,8 @@ public class AnnouncementService {
      * ceux récupérés entre-temps.
      *
      * <p>Créateur ou porteur du trajet (spec §6). Sur un trajet avec magasin d'arrivée (drapeau allumé), des
-     * instructions vides prennent celles du magasin (nom, adresse, horaires du jour).
+     * instructions vides prennent celles du magasin (nom et adresse ; les horaires restent servis vivants par la vue du
+     * magasin).
      *
      * <p>Refuse si aucun colis n'est pris en charge, ou si aucun n'a été récupéré.
      */
@@ -2613,7 +2614,17 @@ public class AnnouncementService {
             return null;
         }
         com.yadony.api.company.dto.StoreView view = tripStorePort.view(announcement.getArrivalStoreId(), false);
-        return view != null ? StoreArrivalInstructions.of(view) : null;
+        return view != null ? storeArrivalInstructions(view) : null;
+    }
+
+    /**
+     * Instructions de retrait par défaut d'un trajet avec magasin d'arrivée (spec §6, passage 3) : « {nom},
+     * {adresse}. ». Écrites une fois dans {@code announcements.arrival_instructions}, champ libre partagé par tous les
+     * lecteurs. Les horaires n'y sont jamais figés (ils changeraient le lendemain) : la vue du magasin d'arrivée les
+     * sert vivants ({@code openNow}, {@code nextChange}).
+     */
+    static String storeArrivalInstructions(com.yadony.api.company.dto.StoreView store) {
+        return store.name() + ", " + store.addressLabel() + ".";
     }
 
     /**

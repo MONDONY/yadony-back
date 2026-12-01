@@ -88,7 +88,8 @@ public class TrackingController {
             if (!isDuplicateDepart(e)) {
                 throw e;
             }
-            return ResponseEntity.ok(trackingService.findRecordedDepart(request.bidId(), firebaseUid));
+            return ResponseEntity.ok(trackingService.findRecordedStep(request.bidId(), TrackingEventType.DEPART,
+                    firebaseUid));
         }
     }
 
