@@ -696,8 +696,13 @@ class HandoverDeclarationServiceDeliveryTest {
         assertDisputeOpened(DisputeTypes.DELIVERY_UNCONFIRMED);
     }
 
+    /**
+     * Revue finale, Important 3 (§ 5.5) : un signalement d'absence du destinataire ouvert pendant les 48 h laisse
+     * l'argent au parcours d'absence. Ni versement d'office ni litige {@code DELIVERY_UNCONFIRMED} : ce litige en plus
+     * bloquait à vie le versement « colis non réclamé », et sa résolution par l'admin close le signalement d'absence.
+     */
     @Test
-    void autoConfirm_absenceReportOpenedDuring48h_doesNotPay() {
+    void autoConfirm_absenceReportOpenedDuring48h_closesWithoutPaymentNorDispute() {
         sender.setPendingConfirmationsSeenAt(NOW_UTC.minusDays(3));
         HandoverDeclarationEntity pending = duePending();
         when(declarations.findById(declId)).thenReturn(Optional.of(pending));
@@ -706,9 +711,27 @@ class HandoverDeclarationServiceDeliveryTest {
         service.autoConfirmOrEscalate(declId, NOW);
 
         verify(parcelTransitions, never()).markDelivered(any());
-        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
-        assertThat(pending.getDisputeType()).isEqualTo(DisputeTypes.DELIVERY_UNCONFIRMED);
-        assertDisputeOpened(DisputeTypes.DELIVERY_UNCONFIRMED);
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        assertThat(pending.getDisputeType()).isNull();
+        assertThat(pending.getNextReminderAt()).isNull();
+        verify(eventPublisher, never()).publishEvent(any(DisputeOpenedEvent.class));
+        verify(eventPublisher, never()).publishEvent(any(DeclarationDisputeWithdrawnEvent.class));
+        verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId),
+                eq("DELIVERY_AUTO_CONFIRM_SKIPPED_ABSENCE_REPORT"), eq(null), anyMap());
+    }
+
+    /** Le signalement d'absence prime aussi sur l'app jamais vue : pas de litige, le parcours d'absence décide. */
+    @Test
+    void autoConfirm_absenceReportOpen_andSenderAppNeverSeen_stillOpensNoDispute() {
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+        when(absenceReportLookup.hasOpenAbsenceReport(bidId, DeclarationStage.DELIVERY)).thenReturn(true);
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(parcelTransitions, never()).markDelivered(any());
+        verify(eventPublisher, never()).publishEvent(any(DisputeOpenedEvent.class));
     }
 
     @Test

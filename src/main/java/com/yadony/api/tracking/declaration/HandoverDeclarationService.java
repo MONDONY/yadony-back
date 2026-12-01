@@ -594,10 +594,13 @@ public class HandoverDeclarationService {
     /**
      * Échéance d'une livraison déclarée restée sans réponse (tâche des relances). Si l'app de l'expéditeur a déjà
      * lu ses confirmations en attente ({@code users.pending_confirmations_seen_at}), elle savait afficher l'écran
-     * 7 : livraison validée d'office ({@code AUTO_CONFIRMED}, mêmes effets que le code). Sinon, litige
-     * {@code DELIVERY_UNCONFIRMED} et aucun versement. Idempotent : sous le verrou, une déclaration qui n'est plus
-     * en attente ou pas encore échue est laissée telle quelle ; un colis sorti du parcours de livraison (livré
-     * par code, annulé…) clôt la déclaration sans rien verser. Sans effet drapeau éteint.
+     * 7 : livraison validée d'office ({@code AUTO_CONFIRMED}, mêmes effets que le code). Sinon (app jamais vue, ou
+     * litige de livraison déjà ouvert), litige {@code DELIVERY_UNCONFIRMED} et aucun versement. Un signalement
+     * d'absence du destinataire ouvert pendant les 48 h prime (§ 5.5) : la déclaration est close sans litige ni
+     * versement (audit {@code DELIVERY_AUTO_CONFIRM_SKIPPED_ABSENCE_REPORT}), le parcours d'absence décide de
+     * l'argent ; un litige en plus bloquerait à vie le versement « colis non réclamé ». Idempotent : sous le verrou,
+     * une déclaration qui n'est plus en attente ou pas encore échue est laissée telle quelle ; un colis sorti du
+     * parcours de livraison (livré par code, annulé…) clôt la déclaration sans rien verser. Sans effet drapeau éteint.
      */
     public void autoConfirmOrEscalate(UUID declarationId, Instant now) {
         if (!properties.enabled()) {
@@ -620,12 +623,16 @@ public class HandoverDeclarationService {
             supersede(d);
             return;
         }
+        if (hasAbsenceReport(bid.getId(), DeclarationStage.DELIVERY)) {
+            // Signalement d'absence du destinataire ouvert pendant les 48 h : ni versement d'office ni litige, le
+            // parcours d'absence (nouveau rendez-vous, garde puis « non réclamé », arbitrage) décide.
+            supersede(d, "DELIVERY_AUTO_CONFIRM_SKIPPED_ABSENCE_REPORT");
+            return;
+        }
         boolean senderAppSeen = userRepository.findById(bid.getSenderId())
                 .map(UserEntity::getPendingConfirmationsSeenAt).isPresent();
-        // Signalement d'absence du destinataire ou litige de livraison ouverts pendant les 48 h : jamais de
-        // versement d'office, l'admin tranche.
-        boolean contested = hasAbsenceReport(bid.getId(), DeclarationStage.DELIVERY)
-                || hasContested(bid.getId(), DeclarationStage.DELIVERY);
+        // Litige de livraison ouvert pendant les 48 h : jamais de versement d'office, l'admin tranche.
+        boolean contested = hasContested(bid.getId(), DeclarationStage.DELIVERY);
         if (senderAppSeen && !contested) {
             applyDelivered(d, bid, null, DeclarationStatus.AUTO_CONFIRMED, "DELIVERY_AUTO_CONFIRMED");
         } else {
@@ -772,11 +779,16 @@ public class HandoverDeclarationService {
      * l'ouverture, {@code disputeType}), s'il existe, est retiré.
      */
     private void supersede(HandoverDeclarationEntity d) {
+        supersede(d, "DECLARATION_SUPERSEDED");
+    }
+
+    /** {@link #supersede(HandoverDeclarationEntity)} journalisé sous {@code auditAction}. */
+    private void supersede(HandoverDeclarationEntity d, String auditAction) {
         DeclarationStatus previous = d.getStatus();
         d.setStatus(DeclarationStatus.SUPERSEDED);
         d.setNextReminderAt(null);
         declarations.save(d);
-        audit(d, "DECLARATION_SUPERSEDED", null, Map.of("previousStatus", previous.name()));
+        audit(d, auditAction, null, Map.of("previousStatus", previous.name()));
         if (d.getDisputeType() != null) {
             // Le scan, le code ou la décision qui vient d'enregistrer l'étape prive le litige d'objet. Le
             // voyageur est l'auteur de cette preuve.
