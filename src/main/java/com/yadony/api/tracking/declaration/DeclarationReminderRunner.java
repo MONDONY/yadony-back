@@ -52,6 +52,12 @@ public class DeclarationReminderRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DeclarationReminderRunner.class);
 
+    /**
+     * Une déclaration retirée depuis plus longtemps que cela (mesuré sur {@code respondedAt}) ne bloque plus une
+     * nouvelle question : sans cela, un colis dont la déclaration a été retirée tomberait dans l'oubli.
+     */
+    static final Duration WITHDRAWN_COOLDOWN = Duration.ofHours(24);
+
     private final HandoverDeclarationRepository declarations;
     private final BidRepository bidRepository;
     private final AnnouncementRepository announcementRepository;
@@ -87,12 +93,14 @@ public class DeclarationReminderRunner {
 
     /**
      * Première question à l'expéditeur : colis {@code ACCEPTED}, remise non scannée, aucune déclaration, trajet non
-     * parti, {@code firstAskBeforeDeadline} (2 h) avant la date limite de dépôt. La question part à la relance qui suit.
+     * parti, {@code firstAskBeforeDeadline} (2 h) avant la date limite de dépôt. La question part dans le même passage
+     * (sauf pause de nuit : elle part alors à 07:00 par la relance échue).
      */
     public void askSendersDue(Instant now) {
         LocalDateTime nowUtc = utc(now);
         forEach("question à l'expéditeur",
-                declarations.findHandoverAskCandidates(nowUtc.plus(properties.firstAskBeforeDeadline())),
+                declarations.findHandoverAskCandidates(nowUtc.plus(properties.firstAskBeforeDeadline()),
+                        nowUtc.minus(WITHDRAWN_COOLDOWN)),
                 bidId -> askSender(bidId, now, nowUtc));
     }
 
@@ -111,12 +119,13 @@ public class DeclarationReminderRunner {
         forEach("validation de livraison à 48 h", due, id -> service.autoConfirmOrEscalate(id, now));
     }
 
-    /** Question « Avez-vous livré ? » au voyageur dont le jour d'arrivée est passé. */
+    /** Question « Avez-vous livré ? » au voyageur dont le jour d'arrivée est passé, envoyée dans le même passage. */
     public void askTravelersDeliveryDue(Instant now) {
         LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
-        forEach("question au voyageur", declarations.findDeliveryAskCandidates(today), bidId -> {
+        forEach("question au voyageur",
+                declarations.findDeliveryAskCandidates(today, utc(now).minus(WITHDRAWN_COOLDOWN)), bidId -> {
             try {
-                service.askTraveler(bidId, now);
+                service.askTraveler(bidId, now).ifPresent(d -> sendFirstQuestion(d, now));
             } catch (YadonyBusinessException e) {
                 log.debug("Question de livraison du colis {} sautée : {}", bidId, e.getErrorCode());
             }
@@ -143,7 +152,7 @@ public class DeclarationReminderRunner {
             return;
         }
         try {
-            service.askSender(bidId);
+            sendFirstQuestion(service.askSender(bidId), now);
         } catch (YadonyBusinessException e) {
             // Colis plus accepté, signalement d'absence ouvert : rien à demander.
             log.debug("Question de remise du colis {} sautée : {}", bidId, e.getErrorCode());
@@ -183,6 +192,36 @@ public class DeclarationReminderRunner {
             return;
         }
 
+        sendAndSchedule(d, bid, announcement, nowUtc);
+    }
+
+    /**
+     * Première notification d'une question qui vient d'être posée ({@code ASKED}, aucune relance partie) : elle part
+     * tout de suite, comme la spec le demande, sauf dans la pause de nuit où la relance échue de 07:00 la portera.
+     */
+    private void sendFirstQuestion(HandoverDeclarationEntity d, Instant now) {
+        if (d == null || d.getStatus() != DeclarationStatus.ASKED || d.getReminderCount() != 0) {
+            return;
+        }
+        BidEntity bid = bidRepository.findById(d.getBidId()).orElse(null);
+        AnnouncementEntity announcement = bid == null ? null
+                : announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
+        if (announcement == null) {
+            return;
+        }
+        LocalDateTime nowUtc = utc(now);
+        ZoneId zone = d.getStage() == DeclarationStage.HANDOVER
+                ? TripTimezones.zoneOf(announcement.getTimezone()) : service.deliveryZoneOf(announcement);
+        if (!ReminderSchedule.outOfQuietHours(nowUtc, zone, properties.quietStart(), properties.quietEnd())
+                .equals(nowUtc)) {
+            return;
+        }
+        sendAndSchedule(d, bid, announcement, nowUtc);
+    }
+
+    /** Envoie, compte la relance partie ({@code reminderCount++}) et planifie la suivante. */
+    private void sendAndSchedule(HandoverDeclarationEntity d, BidEntity bid, AnnouncementEntity announcement,
+                                 LocalDateTime nowUtc) {
         send(d, bid, announcement);
         d.setReminderCount(d.getReminderCount() + 1);
         d.setNextReminderAt(nextReminder(d, announcement, nowUtc));
@@ -195,15 +234,21 @@ public class DeclarationReminderRunner {
                 : BidStatus.EN_ROUTE.contains(bid.getStatus());
     }
 
+    /**
+     * Prochaine relance, {@code reminderCount} déjà incrémenté pour la relance qui vient de partir. Rythme : la
+     * question, puis {@code slowCount} (5) intervalles de 2 h, puis 1 h : {@code nextAfter} reçoit donc le nombre de
+     * relances parties AVANT celle-ci ({@code reminderCount - 1}).
+     */
     private LocalDateTime nextReminder(HandoverDeclarationEntity d, AnnouncementEntity announcement,
                                        LocalDateTime nowUtc) {
+        int sentBefore = d.getReminderCount() - 1;
         if (d.getStage() == DeclarationStage.HANDOVER) {
-            return ReminderSchedule.nextAfter(nowUtc, d.getReminderCount(), properties,
+            return ReminderSchedule.nextAfter(nowUtc, sentBefore, properties,
                     TripTimezones.zoneOf(announcement.getTimezone()));
         }
         ZoneId zone = service.deliveryZoneOf(announcement);
         if (d.getStatus() == DeclarationStatus.ASKED) {
-            return ReminderSchedule.nextAfter(nowUtc, d.getReminderCount(), properties, zone);
+            return ReminderSchedule.nextAfter(nowUtc, sentBefore, properties, zone);
         }
         // Livraison déclarée : rappels à l'expéditeur aux échéances fixes depuis la déclaration, puis plus rien.
         List<Duration> schedule = properties.deliveryReminders();

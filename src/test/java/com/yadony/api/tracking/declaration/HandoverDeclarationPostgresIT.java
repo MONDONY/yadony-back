@@ -198,14 +198,25 @@ class HandoverDeclarationPostgresIT {
 
         // Question de remise : date limite connue et échue à la borne, aucune déclaration, remise non scannée.
         jdbc.update("UPDATE bids SET handover_deadline = ? WHERE id = ?", now.plusHours(1), bid);
-        assertThat(repository.findHandoverAskCandidates(now.plusHours(2))).contains(bid);
-        assertThat(repository.findHandoverAskCandidates(now.plusMinutes(30))).doesNotContain(bid);
-        insertDeclaration("HANDOVER", "WITHDRAWN");
-        assertThat(repository.findHandoverAskCandidates(now.plusHours(2))).doesNotContain(bid);
+        LocalDateTime cooldown = now.minusHours(24);
+        assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).contains(bid);
+        assertThat(repository.findHandoverAskCandidates(now.plusMinutes(30), cooldown)).doesNotContain(bid);
+        // Toute déclaration bloque, sauf une déclaration retirée dont la réponse date de plus de 24 h.
+        insertDeclaration("HANDOVER", "PENDING");
+        assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).doesNotContain(bid);
+        jdbc.update("UPDATE handover_declarations SET status = 'WITHDRAWN', responded_at = ? WHERE bid_id = ?",
+                now.minusHours(2), bid);
+        assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).doesNotContain(bid);
+        jdbc.update("UPDATE handover_declarations SET responded_at = NULL WHERE bid_id = ?", bid);
+        assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).doesNotContain(bid);
+        jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(25), bid);
+        assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).contains(bid);
+        jdbc.update("UPDATE handover_declarations SET status = 'CONTESTED' WHERE bid_id = ?", bid);
+        assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).doesNotContain(bid);
         jdbc.update("DELETE FROM handover_declarations WHERE bid_id = ?", bid);
         jdbc.update("INSERT INTO tracking_events (id, bid_id, event_type, scanned_at) VALUES (?, ?, 'DEPART', now())",
                 UUID.randomUUID(), bid);
-        assertThat(repository.findHandoverAskCandidates(now.plusHours(2))).doesNotContain(bid);
+        assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).doesNotContain(bid);
         jdbc.update("DELETE FROM tracking_events WHERE bid_id = ?", bid);
 
         // Litige de remise : trajet parti à la date donnée, ni DEPART ni litige déjà ouvert (CONTESTED, DENIED).
@@ -225,18 +236,25 @@ class HandoverDeclarationPostgresIT {
         jdbc.update("DELETE FROM tracking_events WHERE bid_id = ?", bid);
 
         // Question de livraison : colis en route, jour d'arrivée passé (date max, sinon arrivée, sinon départ).
-        assertThat(repository.findDeliveryAskCandidates(today)).doesNotContain(bid); // encore ACCEPTED
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid); // encore ACCEPTED
         jdbc.update("UPDATE bids SET status = 'IN_TRANSIT' WHERE id = ?", bid);
-        assertThat(repository.findDeliveryAskCandidates(today)).contains(bid); // départ en date d'hier ou avant
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).contains(bid); // départ en date d'hier ou avant
         jdbc.update("UPDATE announcements SET arrival_date = ? WHERE id = ?", today.plusDays(3), announcement);
-        assertThat(repository.findDeliveryAskCandidates(today)).doesNotContain(bid);
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid);
         jdbc.update("UPDATE announcements SET transport_mode = 'BOAT', arrival_date = ?, arrival_date_max = ? "
                 + "WHERE id = ?", today.minusDays(1), today.plusDays(2), announcement);
-        assertThat(repository.findDeliveryAskCandidates(today)).doesNotContain(bid);
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid);
         jdbc.update("UPDATE announcements SET transport_mode = 'PLANE', arrival_date_max = NULL WHERE id = ?",
                 announcement);
-        assertThat(repository.findDeliveryAskCandidates(today)).contains(bid);
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).contains(bid);
         insertDeclaration("DELIVERY", "WITHDRAWN");
-        assertThat(repository.findDeliveryAskCandidates(today)).doesNotContain(bid);
+        jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(2), bid);
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid);
+        jdbc.update("UPDATE handover_declarations SET responded_at = NULL WHERE bid_id = ?", bid);
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid);
+        jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(25), bid);
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).contains(bid);
+        jdbc.update("UPDATE handover_declarations SET status = 'CONTESTED' WHERE bid_id = ?", bid);
+        assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid);
     }
 }

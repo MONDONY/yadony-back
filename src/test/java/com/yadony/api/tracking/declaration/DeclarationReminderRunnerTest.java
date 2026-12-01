@@ -46,6 +46,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -128,7 +129,7 @@ class DeclarationReminderRunnerTest {
 
     @Test
     void askSendersDue_twoHoursBeforeDeadline_createsAskedDeclaration() {
-        when(declarations.findHandoverAskCandidates(NOW_UTC.plusHours(2))).thenReturn(List.of(bidId));
+        when(declarations.findHandoverAskCandidates(NOW_UTC.plusHours(2), NOW_UTC.minusHours(24))).thenReturn(List.of(bidId));
 
         runner.askSendersDue(NOW);
 
@@ -136,13 +137,69 @@ class DeclarationReminderRunnerTest {
         assertThat(saved.getStage()).isEqualTo(DeclarationStage.HANDOVER);
         assertThat(saved.getDeclaredBy()).isEqualTo(DeclarationParty.SENDER);
         assertThat(saved.getStatus()).isEqualTo(DeclarationStatus.ASKED);
-        assertThat(saved.getNextReminderAt()).isEqualTo(NOW_UTC);
         verify(bidRepository).lockForUpdate(bidId);
     }
 
     @Test
+    void askSendersDue_sendsFirstQuestionImmediately() {
+        when(declarations.findHandoverAskCandidates(NOW_UTC.plusHours(2), NOW_UTC.minusHours(24)))
+                .thenReturn(List.of(bidId));
+
+        runner.askSendersDue(NOW);
+
+        HandoverDeclarationEntity saved = savedDeclaration();
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(notificationDispatcher).notifyUser(eq(senderId), anyString(), body.capture(),
+                eq(Map.of("type", "HANDOVER_CONFIRMATION_PENDING", "bidId", bidId.toString())));
+        assertThat(body.getValue()).contains("Avez-vous remis votre colis à Moussa");
+        assertThat(saved.getReminderCount()).isEqualTo(1);
+        assertThat(saved.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+    }
+
+    @Test
+    void askSendersDue_atNight_createsTheQuestionButWaitsForSevenLocal() {
+        Instant night = Instant.parse("2026-12-01T22:15:00Z"); // 23:15 à Paris
+        bid.setHandoverDeadline(LocalDateTime.ofInstant(night, ZoneOffset.UTC).plusHours(1));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
+
+        runnerFor(realService(night)).askSendersDue(night);
+
+        HandoverDeclarationEntity saved = savedDeclaration();
+        assertThat(saved.getStatus()).isEqualTo(DeclarationStatus.ASKED);
+        assertThat(saved.getReminderCount()).isZero();
+        assertThat(saved.getNextReminderAt()).isEqualTo(LocalDateTime.of(2026, 12, 2, 6, 0));
+        verifyNoInteractions(notificationDispatcher);
+    }
+
+    @Test
+    void cadence_initialThenFiveTwoHourGapsThenHourly() {
+        Instant start = Instant.parse("2026-12-01T06:00:00Z"); // 07:00 à Paris
+        bid.setHandoverDeadline(LocalDateTime.ofInstant(start, ZoneOffset.UTC).plusHours(1));
+        DeclarationReminderRunner cadence = runnerFor(realService(start));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
+
+        cadence.askSendersDue(start); // envoi 1
+        HandoverDeclarationEntity d = savedDeclaration();
+        when(declarations.findById(declId)).thenReturn(Optional.of(d));
+        java.util.List<LocalDateTime> next = new java.util.ArrayList<>();
+        next.add(d.getNextReminderAt());
+        for (int send = 2; send <= 7; send++) {
+            cadence.remind(declId, d.getNextReminderAt().toInstant(ZoneOffset.UTC));
+            next.add(d.getNextReminderAt());
+        }
+
+        assertThat(d.getReminderCount()).isEqualTo(7);
+        // Envois à 06:00 (la question), 08, 10, 12, 14, 16 : cinq intervalles de 2 h ; le 7e, 17:00 : 1 h.
+        assertThat(next).containsExactly(
+                LocalDateTime.of(2026, 12, 1, 8, 0), LocalDateTime.of(2026, 12, 1, 10, 0),
+                LocalDateTime.of(2026, 12, 1, 12, 0), LocalDateTime.of(2026, 12, 1, 14, 0),
+                LocalDateTime.of(2026, 12, 1, 16, 0), LocalDateTime.of(2026, 12, 1, 17, 0),
+                LocalDateTime.of(2026, 12, 1, 18, 0));
+    }
+
+    @Test
     void askSendersDue_departAlreadyScanned_doesNothing() {
-        when(declarations.findHandoverAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
         when(trackingEvents.existsByBidIdAndEventType(bidId, TrackingEventType.DEPART)).thenReturn(true);
 
         runner.askSendersDue(NOW);
@@ -154,7 +211,7 @@ class DeclarationReminderRunnerTest {
     @Test
     void askSendersDue_deadlineMoreThanTwoHoursAway_doesNothing() {
         bid.setHandoverDeadline(NOW_UTC.plusHours(3));
-        when(declarations.findHandoverAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
         runner.askSendersDue(NOW);
 
@@ -164,7 +221,7 @@ class DeclarationReminderRunnerTest {
     @Test
     void askSendersDue_tripAlreadyDeparted_doesNothing() {
         announcement.setDepartureDate(LocalDate.of(2026, 11, 30));
-        when(declarations.findHandoverAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
         runner.askSendersDue(NOW);
 
@@ -179,7 +236,7 @@ class DeclarationReminderRunnerTest {
         orphan.setHandoverDeadline(NOW_UTC.plusHours(1));
         when(bidRepository.findById(ghost)).thenReturn(Optional.empty());
         when(bidRepository.findById(orphan.getId())).thenReturn(Optional.of(orphan));
-        when(declarations.findHandoverAskCandidates(any())).thenReturn(List.of(ghost, orphan.getId()));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(ghost, orphan.getId()));
 
         runner.askSendersDue(NOW);
 
@@ -188,7 +245,7 @@ class DeclarationReminderRunnerTest {
 
     @Test
     void askSendersDue_absenceReportOpen_isSkippedWithoutError() {
-        when(declarations.findHandoverAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
         when(absenceReportLookup.hasOpenAbsenceReport(bidId, DeclarationStage.HANDOVER)).thenReturn(true);
 
         runner.askSendersDue(NOW);
@@ -516,7 +573,7 @@ class DeclarationReminderRunnerTest {
     void askTravelersDeliveryDue_afterArrivalDate_createsAskedDelivery() {
         bid.setStatus(BidStatus.IN_TRANSIT);
         announcement.setArrivalDate(LocalDate.of(2026, 11, 30));
-        when(declarations.findDeliveryAskCandidates(LocalDate.of(2026, 12, 1))).thenReturn(List.of(bidId));
+        when(declarations.findDeliveryAskCandidates(LocalDate.of(2026, 12, 1), NOW_UTC.minusHours(24))).thenReturn(List.of(bidId));
 
         runner.askTravelersDeliveryDue(NOW);
 
@@ -524,14 +581,19 @@ class DeclarationReminderRunnerTest {
         assertThat(d.getStage()).isEqualTo(DeclarationStage.DELIVERY);
         assertThat(d.getDeclaredBy()).isEqualTo(DeclarationParty.TRAVELER);
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.ASKED);
-        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC);
+        // La question part tout de suite : relance comptée, suivante 2 h plus tard.
+        assertThat(d.getReminderCount()).isEqualTo(1);
+        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(notificationDispatcher).notifyUser(eq(travelerId), anyString(), body.capture(), anyMap());
+        assertThat(body.getValue()).contains("Avez-vous livré le colis de Awa");
     }
 
     @Test
     void askTravelersDeliveryDue_arrivalDayNotOverInArrivalZone_doesNothing() {
         bid.setStatus(BidStatus.ARRIVED);
         announcement.setArrivalDate(LocalDate.of(2026, 12, 1)); // fin de journée à Dakar : 2 décembre 00:00 UTC
-        when(declarations.findDeliveryAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findDeliveryAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
         runner.askTravelersDeliveryDue(NOW);
 
@@ -543,7 +605,7 @@ class DeclarationReminderRunnerTest {
         bid.setStatus(BidStatus.IN_TRANSIT);
         announcement.setArrivalDate(LocalDate.of(2026, 11, 25));
         announcement.setArrivalDateMax(LocalDate.of(2026, 12, 3));
-        when(declarations.findDeliveryAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findDeliveryAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
         runner.askTravelersDeliveryDue(NOW);
 
@@ -555,7 +617,7 @@ class DeclarationReminderRunnerTest {
         bid.setStatus(BidStatus.IN_TRANSIT);
         announcement.setArrivalDate(null);
         announcement.setDepartureDate(LocalDate.of(2026, 11, 30));
-        when(declarations.findDeliveryAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findDeliveryAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
         runner.askTravelersDeliveryDue(NOW);
 
@@ -565,7 +627,7 @@ class DeclarationReminderRunnerTest {
     @Test
     void askTravelersDeliveryDue_recipientAbsenceOpenOrParcelNotEnRoute_isSkippedWithoutError() {
         announcement.setArrivalDate(LocalDate.of(2026, 11, 30));
-        when(declarations.findDeliveryAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findDeliveryAskCandidates(any(), any())).thenReturn(List.of(bidId));
         bid.setStatus(BidStatus.IN_TRANSIT);
         when(absenceReportLookup.hasOpenAbsenceReport(bidId, DeclarationStage.DELIVERY)).thenReturn(true);
         runner.askTravelersDeliveryDue(NOW);
@@ -583,7 +645,7 @@ class DeclarationReminderRunnerTest {
         HandoverDeclarationEntity contested = declaration(DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED);
         when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
                 .thenReturn(List.of(contested));
-        when(declarations.findDeliveryAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findDeliveryAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
         runner.askTravelersDeliveryDue(NOW);
 
@@ -595,7 +657,7 @@ class DeclarationReminderRunnerTest {
         bid.setStatus(BidStatus.IN_TRANSIT);
         HandoverDeclarationEntity d = declaration(DeclarationStage.DELIVERY, DeclarationStatus.PENDING);
         when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY)).thenReturn(Optional.of(d));
-        when(declarations.findDeliveryAskCandidates(any())).thenReturn(List.of(bidId));
+        when(declarations.findDeliveryAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
         runner.askTravelersDeliveryDue(NOW);
 
@@ -610,7 +672,7 @@ class DeclarationReminderRunnerTest {
         BidEntity second = bid(UUID.randomUUID());
         second.setHandoverDeadline(NOW_UTC.plusHours(1));
         when(bidRepository.findById(second.getId())).thenReturn(Optional.of(second));
-        when(declarations.findHandoverAskCandidates(any())).thenReturn(List.of(bidId, second.getId()));
+        when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId, second.getId()));
         doThrow(new IllegalStateException("boom")).when(service).askSender(bidId);
 
         runnerFor(service).askSendersDue(NOW);
@@ -727,7 +789,7 @@ class DeclarationReminderRunnerTest {
 
     private HandoverDeclarationEntity savedDeclaration() {
         ArgumentCaptor<HandoverDeclarationEntity> captor = ArgumentCaptor.forClass(HandoverDeclarationEntity.class);
-        verify(declarations).save(captor.capture());
+        verify(declarations, atLeastOnce()).save(captor.capture());
         return captor.getValue();
     }
 
