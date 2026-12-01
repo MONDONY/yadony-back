@@ -59,6 +59,46 @@ class AdminDisputesControllerTest {
                 null, List.of());
     }
 
+    /**
+     * Les décisions relisent le litige sous verrou ({@code findByIdForUpdate}) : par défaut, la lecture verrouillée
+     * rend ce que chaque test a préparé pour {@code findById}.
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void lockedReadDelegatesToFindById() {
+        lenient().when(disputeRepo.findByIdForUpdate(any()))
+                .thenAnswer(inv -> disputeRepo.findById(inv.getArgument(0)));
+    }
+
+    @Test
+    void resolveDispute_disputeResolvedByParcelDecisionMeanwhile_rereadUnderLock_409WithoutAnyEffect() {
+        UUID id = UUID.randomUUID();
+        // Vu ouvert avant le verrou (liste admin), résolu par une décision sur le colis commitée entre-temps.
+        DisputeEntity seen = new DisputeEntity();
+        seen.setStatus("OPEN");
+        lenient().when(disputeRepo.findById(id)).thenReturn(Optional.of(seen));
+        DisputeEntity locked = new DisputeEntity();
+        locked.setStatus("RESOLVED");
+        locked.setResolutionType("PARCEL_DELIVERED");
+        locked.setBidId(UUID.randomUUID());
+        doReturn(Optional.of(locked)).when(disputeRepo).findByIdForUpdate(id);
+        when(transactionManager.getTransaction(any())).thenReturn(
+                new org.springframework.transaction.support.SimpleTransactionStatus());
+
+        YadonyBusinessException error = assertThrows(YadonyBusinessException.class,
+                () -> controller().resolveDispute(id, new AdminResolveDisputeRequest("SPLIT", "partage",
+                        new java.math.BigDecimal("10.00"), new java.math.BigDecimal("5.00")),
+                        adminAuthWith("PAYMENT_RELEASE", "PAYMENT_REFUND")));
+
+        assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(error.getErrorCode()).isEqualTo("dispute-not-open");
+        verify(disputeRepo).findByIdForUpdate(id);
+        verify(disputeRepo, never()).save(any());
+        verify(splitService, never()).plan(any(), any(), any());
+        verify(splitService, never()).claim(any(), any(), any());
+        verify(splitService, never()).execute(any());
+        verifyNoInteractions(eventPublisher, auditService);
+    }
+
     private AdminDisputesController controller() {
         return new AdminDisputesController(
                 disputeRepo, cancellationRepo, auditService, userRepo, eventPublisher, bidRepo, paymentRepo,

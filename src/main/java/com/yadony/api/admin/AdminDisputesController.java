@@ -148,8 +148,8 @@ public class AdminDisputesController {
             requireMoneyAuthorities(authentication);
         }
         DisputeEntity entity = decisionTransaction.execute(status -> {
-            DisputeEntity d = findDisputeOrThrow(id);
-            requireNotResolved(d);
+            DisputeEntity d = lockDisputeOrThrow(id);
+            requireOpen(d);
             com.yadony.api.payments.split.PaymentSplitService.SplitPlan plan = request.hasSplit()
                     ? splitService.plan(d.getBidId(), request.senderRefundAmount(), request.travelerPayoutAmount())
                     : null;
@@ -196,12 +196,10 @@ public class AdminDisputesController {
             Authentication authentication) {
 
         UUID adminId = AdminPrincipal.requireAdminId(authentication);
+        requireParcelDecisionAuthorities(authentication, request.decision());
         DisputeEntity entity = decisionTransaction.execute(status -> {
-            DisputeEntity d = findDisputeOrThrow(id);
-            if (!DisputeTypes.STATUS_OPEN.equals(d.getStatus())) {
-                throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "dispute-not-open",
-                        "problem.admin.dispute-not-open");
-            }
+            DisputeEntity d = lockDisputeOrThrow(id);
+            requireOpen(d);
             if (!DisputeTypes.allowsParcelDecision(d.getType()) || d.getBidId() == null) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "parcel-decision-not-allowed",
                         "problem.admin.parcel-decision-not-allowed");
@@ -291,13 +289,34 @@ public class AdminDisputesController {
     }
 
     private static void requireMoneyAuthorities(Authentication authentication) {
-        java.util.Set<String> granted = authentication == null ? Set.of()
-                : authentication.getAuthorities().stream()
-                        .map(org.springframework.security.core.GrantedAuthority::getAuthority)
-                        .collect(Collectors.toSet());
+        Set<String> granted = grantedAuthorities(authentication);
         if (!granted.contains("PAYMENT_RELEASE") || !granted.contains("PAYMENT_REFUND")) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "split-permission-required", "problem.admin.split-permission-required");
         }
+    }
+
+    /**
+     * Droits exigés en plus de {@code DISPUTE_RESOLVE}, comme sur les chemins voisins qui déplacent l'argent :
+     * {@code DELIVERED} et {@code HANDED_OVER} versent au voyageur (livraison, ou dépôt pour un colis payé à la
+     * remise) → {@code PAYMENT_RELEASE} ; {@code NOT_HANDED_OVER} annule et rembourse le colis → {@code ADMIN_MANAGE}
+     * (annulation admin) et {@code PAYMENT_REFUND}. 403 {@code parcel-decision-permission-required} sinon, avant toute
+     * écriture.
+     */
+    private static void requireParcelDecisionAuthorities(Authentication authentication, String decision) {
+        Set<String> required = AdminParcelDecisionEvent.NOT_HANDED_OVER.equals(decision)
+                ? Set.of("ADMIN_MANAGE", "PAYMENT_REFUND")
+                : Set.of("PAYMENT_RELEASE");
+        if (!grantedAuthorities(authentication).containsAll(required)) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "parcel-decision-permission-required",
+                    "problem.admin.parcel-decision-permission-required");
+        }
+    }
+
+    private static Set<String> grantedAuthorities(Authentication authentication) {
+        return authentication == null ? Set.of()
+                : authentication.getAuthorities().stream()
+                        .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                        .collect(Collectors.toSet());
     }
 
     private Map<UUID, UserEntity> usersOf(DisputeEntity entity) {
@@ -318,7 +337,7 @@ public class AdminDisputesController {
             Authentication authentication) {
 
         UUID adminId = AdminPrincipal.requireAdminId(authentication);
-        DisputeEntity entity = findDisputeOrThrow(id);
+        DisputeEntity entity = lockDisputeOrThrow(id);
         requireNotResolved(entity);
         // Un versement sans bénéficiaire était enregistré tel quel : personne à payer, et le
         // montant restait invisible de l'export comptable. Le back-office envoyait un champ vide.
@@ -403,6 +422,17 @@ public class AdminDisputesController {
         return normalizedRequested;
     }
 
+    /**
+     * Litige encore ouvert, relu sous verrou ({@link #lockDisputeOrThrow}) : une résolution et une décision sur le
+     * colis concurrentes ne résolvent jamais deux fois (versement ou partage en double). 409 sinon.
+     */
+    private static void requireOpen(DisputeEntity entity) {
+        if (!DisputeTypes.STATUS_OPEN.equals(entity.getStatus())) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "dispute-not-open",
+                    "problem.admin.dispute-not-open");
+        }
+    }
+
     private void requireNotResolved(DisputeEntity entity) {
         if ("RESOLVED".equals(entity.getStatus())) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "dispute-already-resolved", "problem.admin.dispute-already-resolved");
@@ -415,6 +445,15 @@ public class AdminDisputesController {
     // -------------------------------------------------------------------------
     // Mapping helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * Litige verrouillé jusqu'à la fin de la transaction de décision, pris AVANT le colis (même ordre pour toutes
+     * les décisions : litige puis colis).
+     */
+    private DisputeEntity lockDisputeOrThrow(UUID id) {
+        return disputeRepo.findByIdForUpdate(id)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "dispute-not-found", "problem.admin.dispute-not-found"));
+    }
 
     private DisputeEntity findDisputeOrThrow(UUID id) {
         return disputeRepo.findById(id)

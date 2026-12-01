@@ -12,6 +12,15 @@ import java.util.UUID;
 
 public interface DisputeRepository extends JpaRepository<DisputeEntity, UUID> {
 
+    /**
+     * Litige lu sous verrou de ligne ({@code SELECT ... FOR UPDATE}), tenu jusqu'à la fin de la transaction : deux
+     * décisions admin concurrentes sur le même litige (résolution, partage, décision sur le colis, fonds de garantie)
+     * se sérialisent, la seconde relit le statut commité. Ordre des verrous : litige, puis colis.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM DisputeEntity d WHERE d.id = :id")
+    Optional<DisputeEntity> findByIdForUpdate(@Param("id") UUID id);
+
     // Préserve le comportement existant (seul type en usage avant cette feature) —
     // aucun appelant existant à modifier. Délègue à la version paramétrée par
     // type pour éviter de dupliquer le JPQL (même filtre).

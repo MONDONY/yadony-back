@@ -290,11 +290,113 @@ class AdminParcelDecisionIT {
         assertUntouched(bid, dispute, BidStatus.ACCEPTED);
     }
 
+    @Test
+    void resolveRacingParcelDecision_disputeResolvedOnce_atMostOnePayout() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            BidEntity bid = bid(departedTrip(), BidStatus.ARRIVED);
+            declaration(bid, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED,
+                    DisputeTypes.DELIVERY_DENIED_CONTESTED);
+            DisputeEntity dispute = dispute(bid, DisputeTypes.DELIVERY_DENIED_CONTESTED);
+
+            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                java.util.concurrent.Future<Integer> parcel = pool.submit(() -> {
+                    start.await();
+                    return decide(dispute, "DELIVERED").andReturn().getResponse().getStatus();
+                });
+                java.util.concurrent.Future<Integer> resolve = pool.submit(() -> {
+                    start.await();
+                    return mockMvc.perform(post("/admin/disputes/{id}/resolve", dispute.getId())
+                                    .with(authentication(admin("ROLE_ADMIN", "DISPUTE_RESOLVE")))
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"resolution\":\"DISMISSED\",\"note\":\"course\"}"))
+                            .andReturn().getResponse().getStatus();
+                });
+                start.countDown();
+                List<Integer> statuses = List.of(parcel.get(60, java.util.concurrent.TimeUnit.SECONDS),
+                        resolve.get(60, java.util.concurrent.TimeUnit.SECONDS));
+
+                // Exactement une décision passe, l'autre relit le litige sous verrou et reçoit 409.
+                assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+            } finally {
+                pool.shutdownNow();
+            }
+            int decisions = auditCount(dispute.getId(), "DISPUTE_PARCEL_DECISION")
+                    + auditCount(dispute.getId(), "RESOLVE");
+            assertThat(decisions).isEqualTo(1);
+            // Au plus un versement : une seule livraison décidée (un DeliveryConfirmedEvent par audit d'arrivée).
+            Integer deliveries = jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = ? "
+                    + "AND payload->>'bidId' = ?", Integer.class, "DELIVERY_CONFIRMED_BY_ADMIN", bid.getId().toString());
+            assertThat(deliveries).isLessThanOrEqualTo(1);
+            DisputeEntity after = disputeRepository.findById(dispute.getId()).orElseThrow();
+            assertThat(after.getStatus()).isEqualTo(DisputeTypes.STATUS_RESOLVED);
+            assertThat(after.getResolutionType()).isIn("PARCEL_DELIVERED", "DISMISSED");
+            assertThat(deliveries).isEqualTo("PARCEL_DELIVERED".equals(after.getResolutionType()) ? 1 : 0);
+        }
+    }
+
+    @Test
+    void handedOver_requiresPaymentRelease() throws Exception {
+        BidEntity bid = bid(departedTrip(), BidStatus.ACCEPTED);
+        DisputeEntity dispute = dispute(bid, DisputeTypes.HANDOVER_UNCONFIRMED);
+
+        assertPermissionRequired(decideAs(dispute, "HANDED_OVER",
+                "ROLE_ADMIN", "DISPUTE_RESOLVE", "PAYMENT_REFUND", "ADMIN_MANAGE"));
+        assertUntouched(bid, dispute, BidStatus.ACCEPTED);
+
+        decideAs(dispute, "HANDED_OVER", "ROLE_ADMIN", "DISPUTE_RESOLVE", "PAYMENT_RELEASE")
+                .andExpect(status().isOk());
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.HANDED_OVER);
+    }
+
+    @Test
+    void delivered_requiresPaymentRelease() throws Exception {
+        BidEntity bid = bid(departedTrip(), BidStatus.ARRIVED);
+        DisputeEntity dispute = dispute(bid, DisputeTypes.DELIVERY_UNCONFIRMED);
+
+        assertPermissionRequired(decideAs(dispute, "DELIVERED",
+                "ROLE_ADMIN", "DISPUTE_RESOLVE", "PAYMENT_REFUND", "ADMIN_MANAGE"));
+        assertUntouched(bid, dispute, BidStatus.ARRIVED);
+        assertThat(events.stream(DeliveryConfirmedEvent.class)).isEmpty();
+
+        decideAs(dispute, "DELIVERED", "ROLE_ADMIN", "DISPUTE_RESOLVE", "PAYMENT_RELEASE")
+                .andExpect(status().isOk());
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.COMPLETED);
+    }
+
+    @Test
+    void notHandedOver_requiresAdminManageAndPaymentRefund() throws Exception {
+        BidEntity bid = bid(departedTrip(), BidStatus.ACCEPTED);
+        DisputeEntity dispute = dispute(bid, DisputeTypes.HANDOVER_DENIED);
+
+        assertPermissionRequired(decideAs(dispute, "NOT_HANDED_OVER",
+                "ROLE_ADMIN", "DISPUTE_RESOLVE", "PAYMENT_RELEASE", "PAYMENT_REFUND"));
+        assertPermissionRequired(decideAs(dispute, "NOT_HANDED_OVER",
+                "ROLE_ADMIN", "DISPUTE_RESOLVE", "PAYMENT_RELEASE", "ADMIN_MANAGE"));
+        assertUntouched(bid, dispute, BidStatus.ACCEPTED);
+
+        decideAs(dispute, "NOT_HANDED_OVER", "ROLE_ADMIN", "DISPUTE_RESOLVE", "ADMIN_MANAGE", "PAYMENT_REFUND")
+                .andExpect(status().isOk());
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.CANCELLED);
+    }
+
+    private static void assertPermissionRequired(ResultActions result) throws Exception {
+        result.andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("parcel-decision-permission-required"));
+    }
+
     // ── Aides ────────────────────────────────────────────────────────────────
 
     private ResultActions decide(DisputeEntity dispute, String decision) throws Exception {
+        return decideAs(dispute, decision, "ROLE_ADMIN", "DISPUTE_VIEW", "DISPUTE_RESOLVE", "PAYMENT_RELEASE",
+                "PAYMENT_REFUND", "ADMIN_MANAGE");
+    }
+
+    private ResultActions decideAs(DisputeEntity dispute, String decision, String... authorities) throws Exception {
         return mockMvc.perform(post("/admin/disputes/{id}/parcel-decision", dispute.getId())
-                .with(authentication(admin("ROLE_ADMIN", "DISPUTE_VIEW", "DISPUTE_RESOLVE")))
+                .with(authentication(admin(authorities)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"decision\":\"" + decision + "\",\"note\":\"Note de l'admin\"}"));
     }
