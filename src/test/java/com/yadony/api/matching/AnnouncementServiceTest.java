@@ -2163,6 +2163,53 @@ class AnnouncementServiceTest {
             return a;
         }
 
+        /** Copie de {@code r} qui choisit ce magasin de départ. */
+        private AnnouncementRequest withDepartureStore(AnnouncementRequest r, UUID storeId) {
+            return new AnnouncementRequest(r.departureCity(), r.arrivalCity(), r.departureDate(), r.departureTime(),
+                    r.arrivalTime(), r.pickupAddress(), r.deliveryAddress(), r.availableKg(), r.pricePerKg(),
+                    r.transportMode(), r.description(), r.acceptedContentTypes(), r.refusedTypes(),
+                    r.acceptedPaymentMethods(), r.capacityUnit(), r.pricingMode(), r.departureCountryCode(),
+                    r.arrivalCountryCode(), r.handoverDeadline(), r.saveAsDraft(), r.negotiable(), r.currency(),
+                    r.arrivalDate(), r.stopsCount(), r.maxItemSize(), r.maxParcelWeightKg(), r.arrivalDateMax(),
+                    r.volumeCapacityM3(), r.pricePerM3(), r.carrierId(), storeId, null, null, null);
+        }
+
+        @Test
+        @DisplayName("modification qui choisit un magasin : ligne société verrouillée AVANT la ligne trajet")
+        void update_withStore_locksCompanyRowBeforeTripRow() {
+            // Revue finale, point 12 : même ordre que CarrierAssignmentService (société, puis trajet), sinon un
+            // archivage de magasin concurrent (société puis trajet) et cette modification (trajet puis société)
+            // s'interbloquent.
+            AnnouncementEntity a = stubUpdate(TransportMode.PLANE);
+            UUID storeId = UUID.randomUUID();
+            TripStorePort port = org.mockito.Mockito.mock(TripStorePort.class);
+            when(port.enabled()).thenReturn(true);
+            when(port.claim(a.getTravelerId(), storeId)).thenReturn(new TripStorePort.StoreAddress(storeId,
+                    "12 rue Marcadet", new BigDecimal("48.891200"), new BigDecimal("2.345600")));
+            announcementService.setTripStorePort(port);
+
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID,
+                    withDepartureStore(request(TransportMode.PLANE, null, null), storeId));
+
+            org.mockito.InOrder order = org.mockito.Mockito.inOrder(userRepository, announcementRepository, port);
+            order.verify(userRepository).lockForUpdate(a.getTravelerId());
+            order.verify(announcementRepository).lockForUpdate(ANNOUNCEMENT_ID);
+            order.verify(port).claim(a.getTravelerId(), storeId);
+            assertThat(a.getDepartureStoreId()).isEqualTo(storeId);
+        }
+
+        @Test
+        @DisplayName("modification sans magasin demandé : aucun verrou de la ligne société (inchangé)")
+        void update_withoutStore_doesNotLockCompanyRow() {
+            stubUpdate(TransportMode.PLANE);
+
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID,
+                    request(TransportMode.PLANE, null, null));
+
+            verify(userRepository, never()).lockForUpdate(any());
+            verify(announcementRepository).lockForUpdate(ANNOUNCEMENT_ID);
+        }
+
         @Test
         @DisplayName("modification route → avion : taille et poids max sont effacés")
         void update_roadToPlane_clearsSizeAndMaxWeight() {

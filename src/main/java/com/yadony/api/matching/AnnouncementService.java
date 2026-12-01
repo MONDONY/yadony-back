@@ -1900,11 +1900,21 @@ public class AnnouncementService {
         // trajet à un fil (NegotiationService : lockForUpdate) prennent un verrou en conflit puis
         // relisent la devise. Sans lui, un bid créé entre le contrôle et l'écriture garderait
         // l'ancienne devise.
+        // Choisir un magasin verrouille la ligne société (TripStorePort#claim, comme l'archivage d'un magasin et
+        // l'affectation du porteur) : on la prend AVANT la ligne trajet, dans le même ordre que
+        // CarrierAssignmentService, sinon deux transactions s'interbloquent. Ligne de l'appelant : celle de la société
+        // s'il est le créateur ; sinon le refus 403 tombe plus bas, avant tout magasin.
+        java.util.Optional<UserEntity> caller = userRepository.findByFirebaseUid(firebaseUid);
+        boolean choosesStore = tripStorePort.enabled()
+                && (request.departureStoreId() != null || request.arrivalStoreId() != null);
+        if (choosesStore && caller.isPresent()) {
+            userRepository.lockForUpdate(caller.get().getId());
+        }
         announcementRepository.lockForUpdate(id);
         AnnouncementEntity announcement = announcementRepository.findById(id)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
-        
-        UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
+
+        UserEntity user = caller
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
 
         if (!announcement.getTravelerId().equals(user.getId())) {
