@@ -56,7 +56,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Listes de colis (« Mes colis » de l'expéditeur, colis du voyageur) : un nombre de
  * requêtes SQL indépendant du nombre de colis, et des réponses identiques à la
- * conversion colis par colis.
+ * conversion colis par colis, hors champs réservés à la fiche d'un colis isolé
+ * ({@link #DETAIL_ONLY_FIELDS}).
  *
  * <p>YADONY-BACK-STAGING-W (test de charge du 08/10) : {@code GET /bids/me} sans
  * pagination, sur un compte de 741 colis, tenait sa connexion JDBC jusqu'à 125 s, une
@@ -70,6 +71,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class MyBidsQueryCountIntegrationTest {
 
     private static final Map<String, String> PAGES = new LinkedHashMap<>();
+
+    /**
+     * Champs servis sur la fiche d'un colis isolé seulement ({@code GET /bids/{id}}, réponse d'une action), jamais
+     * dans une liste : chacun coûterait une lecture de plus par colis. Le chemin groupé les laisse à null, la
+     * conversion à l'unité les remplit pour les parties du colis. Hors de la comparaison champ à champ, vérifiés à
+     * part : suivi approximatif du voyageur (#674), déclarations de remise et de livraison (#809).
+     */
+    private static final String[] DETAIL_ONLY_FIELDS = {"travelerTracking", "declarations"};
 
     static {
         PAGES.put("/bids/me", "$.length()");
@@ -123,7 +132,7 @@ class MyBidsQueryCountIntegrationTest {
     }
 
     @Test
-    @DisplayName("lectures groupées : chaque colis identique à sa conversion à l'unité")
+    @DisplayName("lectures groupées : chaque colis identique à sa conversion à l'unité, hors champs de la fiche")
     void prefetchedResponsesEqualOneByOneResponses() {
         for (int i = 0; i < 5; i++) {
             persistRichBid(i);
@@ -139,7 +148,12 @@ class MyBidsQueryCountIntegrationTest {
             for (BidEntity bid : bids) {
                 BidResponse oneByOne = bidService.toResponse(bid, sender, sender.getId());
                 BidResponse grouped = bidService.toResponse(bid, sender, sender.getId(), prefetch);
-                assertThat(grouped).as("colis %s", bid.getId()).isEqualTo(oneByOne);
+                assertThat(grouped).as("colis %s", bid.getId())
+                        .usingRecursiveComparison().ignoringFields(DETAIL_ONLY_FIELDS).isEqualTo(oneByOne);
+                assertThat(grouped).as("colis %s : aucun champ de la fiche dans une liste", bid.getId())
+                        .extracting(DETAIL_ONLY_FIELDS).containsOnlyNulls();
+                assertThat(oneByOne.declarations()).as("fiche du colis %s : déclarations servies à l'expéditeur",
+                        bid.getId()).isNotNull();
                 BidResponse travelerOneByOne = bidService.toResponse(bid, sender);
                 BidResponse travelerGrouped = bidService.toResponse(bid, sender, null, prefetch);
                 assertThat(travelerGrouped).as("colis %s vu du voyageur", bid.getId()).isEqualTo(travelerOneByOne);
