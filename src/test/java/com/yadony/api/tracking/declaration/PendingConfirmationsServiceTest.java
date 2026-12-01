@@ -111,7 +111,78 @@ class PendingConfirmationsServiceTest {
             assertThat(dto.parcelSummary()).isEqualTo("Vêtements & tissus · 5 kg");
             assertThat(dto.trackingNumber()).isEqualTo("DNY123456789");
             assertThat(dto.declarationPhotoUrl()).isNull();
+            assertThat(dto.snoozedUntil()).isNull();
         });
+    }
+
+    // ── Report « Pas encore » (snoozedUntil) ─────────────────────────────────
+
+    @Test
+    void askedQuestion_afterNotYet_staysListed_withSnoozedUntilTheNextReminder() {
+        HandoverDeclarationEntity asked = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
+        asked.setRespondedAt(NOW_UTC.minusMinutes(10));
+        asked.setNextReminderAt(NOW_UTC.plusMinutes(110));
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(asked));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("ASK_SENDER_HANDOVER");
+            assertThat(dto.snoozedUntil()).isEqualTo(NOW_UTC.plusMinutes(110));
+        });
+        // La consultation reste comptée : la validation d'office à 48 h ne change pas.
+        verify(userRepository).markPendingConfirmationsSeen(meId, NOW_UTC);
+    }
+
+    @Test
+    void askedDelivery_afterNotYet_isSnoozedForTheTravelerToo() {
+        meIsSender(false);
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        HandoverDeclarationEntity asked = declaration(DeclarationStage.DELIVERY, DeclarationStatus.ASKED);
+        asked.setRespondedAt(NOW_UTC.minusMinutes(1));
+        asked.setNextReminderAt(NOW_UTC.plusHours(2));
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(asked));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("ASK_TRAVELER_DELIVERY");
+            assertThat(dto.snoozedUntil()).isEqualTo(NOW_UTC.plusHours(2));
+        });
+    }
+
+    @Test
+    void askedQuestion_withoutNotYet_isNotSnoozed_evenWithAReminderPlanned() {
+        // Relance partie, prochaine planifiée : la question attend sa réponse, la fenêtre doit s'ouvrir.
+        HandoverDeclarationEntity asked = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
+        asked.setReminderCount(1);
+        asked.setNextReminderAt(NOW_UTC.plusHours(2));
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(asked));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement()
+                .extracting(PendingConfirmationDto::snoozedUntil).isNull();
+    }
+
+    @Test
+    void snooze_endsWhenTheNextReminderIsDue_evenBeforeTheTaskRuns() {
+        HandoverDeclarationEntity due = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
+        due.setRespondedAt(NOW_UTC.minusHours(2));
+        due.setNextReminderAt(NOW_UTC);
+        HandoverDeclarationEntity noReminder = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
+        noReminder.setRespondedAt(NOW_UTC.minusHours(1));
+        noReminder.setNextReminderAt(null);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(due, noReminder));
+
+        assertThat(service.listAndMarkSeen("uid-me")).hasSize(2)
+                .allSatisfy(dto -> assertThat(dto.snoozedUntil()).isNull());
+    }
+
+    @Test
+    void snoozedUntil_onlyForAskedQuestions() {
+        // Une déclaration répondue (démenti) a un respondedAt : ce n'est pas un report.
+        for (DeclarationStatus status : DeclarationStatus.values()) {
+            HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, status);
+            d.setRespondedAt(NOW_UTC.minusMinutes(5));
+            d.setNextReminderAt(NOW_UTC.plusHours(1));
+            assertThat(PendingConfirmationsService.snoozedUntil(d, NOW_UTC)).as("statut %s", status)
+                    .isEqualTo(status == DeclarationStatus.ASKED ? NOW_UTC.plusHours(1) : null);
+        }
     }
 
     @Test

@@ -220,6 +220,8 @@ class HandoverDeclarationServiceHandoverTest {
     void declareHandedOver_answeringAskedQuestion_turnsItPending() {
         HandoverDeclarationEntity asked = declaration(DeclarationStatus.ASKED);
         asked.setReminderCount(3);
+        // Un « Pas encore » antérieur.
+        asked.setRespondedAt(NOW_UTC.minusHours(1));
         when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.HANDOVER)).thenReturn(Optional.of(asked));
 
         HandoverDeclarationEntity d = service.declareHandedOver(bidId, "uid-sender");
@@ -228,6 +230,8 @@ class HandoverDeclarationServiceHandoverTest {
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.PENDING);
         assertThat(d.getReminderCount()).isZero();
         assertThat(d.getDeclarerId()).isEqualTo(senderId);
+        // Le report ne passe pas pour une réponse du voyageur.
+        assertThat(d.getRespondedAt()).isNull();
         verify(notificationDispatcher).notifyUser(eq(travelerId), anyString(), anyString(), anyMap());
     }
 
@@ -293,6 +297,9 @@ class HandoverDeclarationServiceHandoverTest {
         verify(bidRepository).lockForUpdate(bidId);
         assertThat(asked.getStatus()).isEqualTo(DeclarationStatus.ASKED);
         assertThat(asked.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        // Report noté : la liste « à confirmer » rendra snoozedUntil = nextReminderAt.
+        assertThat(asked.getRespondedAt()).isEqualTo(NOW_UTC);
+        assertThat(asked.getReminderCount()).isEqualTo(2);
         verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("HANDOVER_NOT_YET"), eq(senderId),
                 anyMap());
     }

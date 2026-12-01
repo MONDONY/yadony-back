@@ -59,6 +59,9 @@ import java.util.stream.Collectors;
  * un autre chemin (code, admin) retire donc sa ligne, sans attendre la tâche qui clôt la déclaration : un écran
  * bloquant ne doit jamais proposer une action que le serveur refuserait.
  *
+ * <p>Une question reportée par « Pas encore » reste listée (relances, escalade et validation d'office inchangées) ;
+ * {@code snoozedUntil} dit seulement à l'app de ne pas rouvrir la fenêtre avant la relance suivante.
+ *
  * <p>Tri par date de déclaration croissante (date de création pour une question pas encore répondue).
  */
 @Service
@@ -118,7 +121,8 @@ public class PendingConfirmationsService {
         UUID userId = userRepository.findIdByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",
                         "problem.user-not-found"));
-        userRepository.markPendingConfirmationsSeen(userId, LocalDateTime.now(clock.withZone(ZoneOffset.UTC)));
+        LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
+        userRepository.markPendingConfirmationsSeen(userId, now);
 
         List<HandoverDeclarationEntity> rows = declarations.findPendingFor(userId);
         if (rows.isEmpty()) {
@@ -146,7 +150,22 @@ public class PendingConfirmationsService {
         Set<UUID> counterpartIds = listed.stream().map(r -> r.counterpartId()).collect(Collectors.toSet());
         Map<UUID, UserEntity> counterparts = counterpartIds.isEmpty() ? Map.of()
                 : byId(userRepository.findAllByIdIncludingDeleted(counterpartIds), UserEntity::getId);
-        return listed.stream().map(r -> toDto(r, counterparts.get(r.counterpartId()))).toList();
+        return listed.stream().map(r -> toDto(r, counterparts.get(r.counterpartId()), now)).toList();
+    }
+
+    /**
+     * Fin du report d'une question après « Pas encore » : la prochaine relance ({@code nextReminderAt}), tant qu'elle
+     * n'est pas passée. Le report est noté par {@code respondedAt} (posé par « Pas encore », effacé par la relance
+     * suivante et par la déclaration) : sans lui, une relance planifiée ne dit rien, la question attend sa réponse et
+     * doit s'afficher. Vide pour tout ce qui n'est pas une question {@code ASKED}.
+     */
+    static LocalDateTime snoozedUntil(HandoverDeclarationEntity d, LocalDateTime now) {
+        LocalDateTime next = d.getNextReminderAt();
+        if (d.getStatus() != DeclarationStatus.ASKED || d.getRespondedAt() == null || next == null
+                || !next.isAfter(now)) {
+            return null;
+        }
+        return next;
     }
 
     /** Écran de l'app pour cette déclaration vue par cette partie, vide si elle n'attend rien de l'appelant. */
@@ -195,14 +214,14 @@ public class PendingConfirmationsService {
                 : r.declaration().getCreatedAt();
     }
 
-    private PendingConfirmationDto toDto(Row r, UserEntity counterpart) {
+    private PendingConfirmationDto toDto(Row r, UserEntity counterpart, LocalDateTime now) {
         HandoverDeclarationEntity d = r.declaration();
         AnnouncementEntity a = r.announcement();
         return new PendingConfirmationDto(d.getId(), r.kind(), d.getBidId(), d.getAnnouncementId(),
                 MatchingTextUtil.corridorLabel(a.getDepartureCity(), a.getArrivalCity()),
                 nameOf(counterpart), counterpart == null ? "?" : initialsOf(counterpart),
                 parcelSummary(r.bid()), r.bid().getTrackingNumber(), d.getDeclaredAt(), d.getAutoConfirmAt(),
-                photoUrl(d));
+                photoUrl(d), snoozedUntil(d, now));
     }
 
     /** « Vêtements &amp; tissus · 5 kg » : contenu déclaré et poids, ce que le voyageur a devant lui. */

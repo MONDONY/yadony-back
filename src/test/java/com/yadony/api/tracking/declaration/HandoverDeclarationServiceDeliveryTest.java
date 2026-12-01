@@ -257,6 +257,8 @@ class HandoverDeclarationServiceDeliveryTest {
     void declareDelivered_answersAnAskedQuestion_reusingTheDeclaration() {
         HandoverDeclarationEntity asked = declaration(DeclarationStatus.ASKED);
         asked.setReminderCount(3);
+        // Un « Pas encore » antérieur.
+        asked.setRespondedAt(NOW_UTC.minusHours(1));
         when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY)).thenReturn(Optional.of(asked));
 
         HandoverDeclarationEntity d = service.declareDelivered(bidId, "uid-traveler", null);
@@ -265,6 +267,8 @@ class HandoverDeclarationServiceDeliveryTest {
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.PENDING);
         assertThat(d.getReminderCount()).isZero();
         assertThat(d.getAutoConfirmAt()).isEqualTo(NOW_UTC.plusHours(48));
+        // Le report ne passe pas pour une réponse de l'expéditeur.
+        assertThat(d.getRespondedAt()).isNull();
     }
 
     @Test
@@ -277,6 +281,7 @@ class HandoverDeclarationServiceDeliveryTest {
 
         assertThat(asked.getStatus()).isEqualTo(DeclarationStatus.ASKED);
         assertThat(asked.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        assertThat(asked.getRespondedAt()).isEqualTo(NOW_UTC);
         verify(bidRepository).lockForUpdate(bidId);
         verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("DELIVERY_NOT_YET"), eq(travelerId),
                 anyMap());

@@ -45,6 +45,12 @@ public class HandoverDeclarationEntity extends BaseEntity {
     @Column(name = "declared_at")
     private LocalDateTime declaredAt;
 
+    /**
+     * Réponse de la partie interrogée. Déclaration close : heure de la confirmation, du démenti, du retrait. Question
+     * {@code ASKED} : heure du dernier « Pas encore », effacée par la relance suivante et par la déclaration elle-même ;
+     * renseignée, elle signale que la question est reportée jusqu'à {@code nextReminderAt} (champ {@code snoozedUntil}
+     * de la liste « à confirmer »).
+     */
     @Column(name = "responded_at")
     private LocalDateTime respondedAt;
 

@@ -219,10 +219,16 @@ public class DeclarationReminderRunner {
         sendAndSchedule(d, bid, announcement, nowUtc);
     }
 
-    /** Envoie, compte la relance partie ({@code reminderCount++}) et planifie la suivante. */
+    /**
+     * Envoie, compte la relance partie ({@code reminderCount++}) et planifie la suivante. Une question reposée met fin
+     * au report d'un « Pas encore » ({@code respondedAt} effacé) : la fenêtre de l'app peut revenir.
+     */
     private void sendAndSchedule(HandoverDeclarationEntity d, BidEntity bid, AnnouncementEntity announcement,
                                  LocalDateTime nowUtc) {
         send(d, bid, announcement);
+        if (d.getStatus() == DeclarationStatus.ASKED) {
+            d.setRespondedAt(null);
+        }
         d.setReminderCount(d.getReminderCount() + 1);
         d.setNextReminderAt(nextReminder(d, announcement, nowUtc));
         declarations.save(d);

@@ -278,6 +278,32 @@ class DeclarationReminderRunnerTest {
     }
 
     @Test
+    void remind_askedQuestionAfterNotYet_endsTheSnooze_cadenceUnchanged() {
+        HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
+        d.setReminderCount(2);
+        d.setRespondedAt(NOW_UTC.minusHours(2));
+
+        runner.remind(declId, NOW);
+
+        // Question reposée : plus de report, la fenêtre de l'app peut revenir ; rythme identique.
+        assertThat(d.getRespondedAt()).isNull();
+        assertThat(d.getReminderCount()).isEqualTo(3);
+        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        verify(notificationDispatcher).notifyUser(eq(senderId), anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    void remind_pendingDeclaration_keepsItsRespondedAt() {
+        HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, DeclarationStatus.PENDING);
+        LocalDateTime responded = NOW_UTC.minusHours(3);
+        d.setRespondedAt(responded);
+
+        runner.remind(declId, NOW);
+
+        assertThat(d.getRespondedAt()).isEqualTo(responded);
+    }
+
+    @Test
     void remind_at2315Paris_nextReminderAt0700() {
         Instant late = Instant.parse("2026-12-01T22:15:00Z"); // 23:15 à Paris
         HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);

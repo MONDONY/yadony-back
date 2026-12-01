@@ -176,6 +176,8 @@ public class HandoverDeclarationService {
         d.setStatus(DeclarationStatus.PENDING);
         d.setDeclarerId(sender.getId());
         d.setDeclaredAt(now);
+        // Un « Pas encore » antérieur ne vaut pas réponse du voyageur.
+        d.setRespondedAt(null);
         d.setReminderCount(0);
         d.setNextReminderAt(ReminderSchedule.outOfQuietHours(now, zoneOf(announcement),
                 properties.quietStart(), properties.quietEnd()));
@@ -190,7 +192,10 @@ public class HandoverDeclarationService {
         return d;
     }
 
-    /** « Pas encore » : la question reste posée, prochaine relance selon le rythme (§ 5.7). */
+    /**
+     * « Pas encore » : la question reste posée, prochaine relance selon le rythme (§ 5.7). {@code respondedAt} note le
+     * report : la liste « à confirmer » rend alors {@code snoozedUntil} jusqu'à cette relance.
+     */
     public void answerNotYet(UUID declarationId, String firebaseUid) {
         requireEnabled();
         UserEntity sender = currentUser(firebaseUid);
@@ -201,7 +206,9 @@ public class HandoverDeclarationService {
         HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
         BidEntity bid = loadBid(bidId);
         AnnouncementEntity announcement = loadAnnouncement(bid);
-        d.setNextReminderAt(ReminderSchedule.nextAfter(now(), d.getReminderCount(), properties, zoneOf(announcement)));
+        LocalDateTime now = now();
+        d.setRespondedAt(now);
+        d.setNextReminderAt(ReminderSchedule.nextAfter(now, d.getReminderCount(), properties, zoneOf(announcement)));
         declarations.save(d);
         audit(d, "HANDOVER_NOT_YET", sender.getId(), Map.of());
         changed(d, sender.getId());
@@ -452,6 +459,8 @@ public class HandoverDeclarationService {
         d.setStatus(DeclarationStatus.PENDING);
         d.setDeclarerId(traveler.getId());
         d.setDeclaredAt(now);
+        // Un « Pas encore » antérieur ne vaut pas réponse de l'expéditeur.
+        d.setRespondedAt(null);
         d.setDeclarationPhotoKey(key);
         d.setAutoConfirmAt(now.plus(properties.autoConfirmAfter()));
         d.setReminderCount(0);
@@ -467,7 +476,10 @@ public class HandoverDeclarationService {
         return d;
     }
 
-    /** « Pas encore » à la question « Avez-vous livré ? » : la question reste posée, relance suivante (§ 5.7). */
+    /**
+     * « Pas encore » à la question « Avez-vous livré ? » : la question reste posée, relance suivante (§ 5.7), report
+     * noté comme pour la remise ({@link #answerNotYet}).
+     */
     public void answerDeliveryNotYet(UUID declarationId, String travelerFirebaseUid) {
         requireEnabled();
         UserEntity traveler = currentUser(travelerFirebaseUid);
@@ -477,7 +489,9 @@ public class HandoverDeclarationService {
         bidRepository.lockForUpdate(bidId);
         HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.DELIVERY, DeclarationStatus.ASKED);
         AnnouncementEntity announcement = loadAnnouncement(loadBid(bidId));
-        d.setNextReminderAt(ReminderSchedule.nextAfter(now(), d.getReminderCount(), properties,
+        LocalDateTime now = now();
+        d.setRespondedAt(now);
+        d.setNextReminderAt(ReminderSchedule.nextAfter(now, d.getReminderCount(), properties,
                 deliveryZoneOf(announcement)));
         declarations.save(d);
         audit(d, "DELIVERY_NOT_YET", traveler.getId(), Map.of());
