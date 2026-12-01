@@ -32,6 +32,28 @@ public final class DisputeTypes {
     public static final String STATUS_OPEN = "OPEN";
     public static final String STATUS_RESOLVED = "RESOLVED";
 
+    // Types de résolution ({@code resolution_type}) des litiges de déclaration.
+    /** Une partie a retiré sa position (déclaration retirée, démenti corrigé, preuve arrivée ensuite). */
+    public static final String RESOLUTION_WITHDRAWN_BY_PARTY = "WITHDRAWN_BY_PARTY";
+    /** Décision de l'admin sur le colis : remis au voyageur (aucun argent ne bouge). */
+    public static final String RESOLUTION_PARCEL_HANDED_OVER = "PARCEL_HANDED_OVER";
+    /** Décision de l'admin sur le colis : livré (versement du voyageur). */
+    public static final String RESOLUTION_PARCEL_DELIVERED = "PARCEL_DELIVERED";
+    /** Décision de l'admin sur le colis : jamais remis (annulation et remboursement). */
+    public static final String RESOLUTION_PARCEL_NOT_HANDED_OVER = "PARCEL_NOT_HANDED_OVER";
+
+    /**
+     * Résolutions qui ne décident pas de l'argent du colis : un litige ainsi résolu ne bloque pas le versement
+     * « colis non réclamé ». Toute autre résolution (livré, jamais remis, partage, remboursement, fonds de
+     * garantie…) le bloque : l'argent a été tranché par l'admin.
+     */
+    public static final Set<String> RESOLUTIONS_WITHOUT_MONEY_DECISION = Set.of(
+            RESOLUTION_WITHDRAWN_BY_PARTY, RESOLUTION_PARCEL_HANDED_OVER);
+
+    /** Résolutions issues de la décision de l'admin sur le colis ({@code /parcel-decision}). */
+    public static final Set<String> PARCEL_DECISION_RESOLUTIONS = Set.of(
+            RESOLUTION_PARCEL_HANDED_OVER, RESOLUTION_PARCEL_DELIVERED, RESOLUTION_PARCEL_NOT_HANDED_OVER);
+
     private DisputeTypes() {
     }
 

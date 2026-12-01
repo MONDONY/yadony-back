@@ -28,11 +28,25 @@ public interface DisputeRepository extends JpaRepository<DisputeEntity, UUID> {
         return findByBidIdAndType(bidId, "SENDER_NO_SHOW_CONTESTED");
     }
 
-    /**
-     * Un litige existe pour le bid, ouvert ou résolu, quel que soit son type : l'argent du colis
-     * relève alors de la décision admin et le passage « non réclamé » ne verse rien seul.
-     */
+    /** Un litige existe pour le bid, ouvert ou résolu, quel que soit son type. */
     boolean existsByBidId(UUID bidId);
+
+    /**
+     * Un litige du bid tient l'argent du colis : ouvert (tout statut autre que {@code RESOLVED}), ou résolu par une
+     * résolution hors de {@code withoutMoneyDecision} (résolution vide comprise). Le passage « non réclamé » ne verse
+     * alors rien seul : la contestation suspend tout, la décision de l'admin (partage, remboursement, livraison…)
+     * fait foi. Appelé avec {@link DisputeTypes#RESOLUTIONS_WITHOUT_MONEY_DECISION} (retrait d'une partie, colis
+     * décidé remis).
+     */
+    @Query("""
+            SELECT COUNT(d) > 0 FROM DisputeEntity d
+            WHERE d.bidId = :bidId
+              AND (d.status <> 'RESOLVED'
+                   OR d.resolutionType IS NULL
+                   OR d.resolutionType NOT IN :withoutMoneyDecision)
+            """)
+    boolean existsHoldingParcelMoney(@Param("bidId") UUID bidId,
+                                     @Param("withoutMoneyDecision") java.util.Collection<String> withoutMoneyDecision);
 
     /** Litiges d'un statut donné où ce compte est le voyageur (fiche GP Pro de l'admin). */
     long countByTravelerIdAndStatus(UUID travelerId, String status);
