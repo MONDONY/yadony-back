@@ -125,13 +125,20 @@ class CarrierAssignmentServiceTest {
         weeklyCap = new WeeklyTripCapService(announcements, users, policy,
                 new WeeklyCapProperties(true, 3, LocalDate.of(2000, 1, 1)), Clock.fixed(NOW, ZoneOffset.UTC));
         service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true), blocks, weeklyCap, storeViews);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true), blocks, weeklyCap, storeViews,
+                rules(CompanyProperties.defaults(true)));
+    }
+
+    private static StoreRules rules(CompanyProperties properties) {
+        return new StoreRules(org.mockito.Mockito.mock(CompanyMemberRepository.class),
+                org.mockito.Mockito.mock(StoreRepository.class), properties);
     }
 
     /** Magasins allumés ({@code yadony.company.stores.enabled}). */
     private void storesOn() {
         service = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true, true), blocks, weeklyCap, storeViews);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true, true), blocks, weeklyCap, storeViews,
+                rules(CompanyProperties.defaults(true, true)));
     }
 
     /** Semaine du départ de {@code trip} (jeudi 10 décembre 2026) : lundi 7 au dimanche 13. */
@@ -673,7 +680,8 @@ class CarrierAssignmentServiceTest {
     void describe_is_null_while_the_carrier_screens_are_not_in_the_app() {
         carriedBy(trip, carrier.getId());
         CarrierAssignmentService off = new CarrierAssignmentService(announcements, bids, users, policy, members, audit,
-                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(false), blocks, weeklyCap, storeViews);
+                events, Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(false), blocks, weeklyCap, storeViews,
+                rules(CompanyProperties.defaults(false)));
 
         assertThat(off.describe(trip, company, carrier)).isNull();
         assertThat(off.describe(trip, company, null)).isNull();

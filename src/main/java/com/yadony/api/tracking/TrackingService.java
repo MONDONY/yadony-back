@@ -246,13 +246,15 @@ public class TrackingService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
 
         boolean isSender = bid.getSenderId().equals(currentUser.getId());
-        TrackingActorPolicy.ReadAccess access = actorPolicy.readAccess(announcement, currentUser);
-        if (!isSender && access == TrackingActorPolicy.ReadAccess.NONE) {
+        // L'expéditeur lit tout : sa lecture ne dépend pas des droits du trajet.
+        TrackingActorPolicy.ReadAccess access = isSender ? TrackingActorPolicy.ReadAccess.FULL
+                : actorPolicy.readAccess(announcement, currentUser);
+        if (access == TrackingActorPolicy.ReadAccess.NONE) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "tracking/forbidden", "problem.tracking-forbidden");
         }
         // Porteur et magasinier (point tranché 6) : l'étape et les lieux, jamais le paiement. La réponse ne porte
         // aucun nom de personne.
-        boolean masked = !isSender && access.masked();
+        boolean masked = access.masked();
 
         java.util.Optional<PaymentEntity> paymentOpt = paymentRepository.findByBidId(bid.getId());
         Messages m = messagesResolver.forRequest();
@@ -300,9 +302,6 @@ public class TrackingService {
             boolean hasDepart = events.stream()
                     .anyMatch(e -> e.getEventType() == TrackingEventType.DEPART);
 
-            // Trajet avec magasin de départ (spec §6) : le DEPART est la réception au magasin, le TRANSIT la
-            // remise au voyageur.
-            String departureStore = actorPolicy.departureStoreName(announcement);
             if (hasArrivee) {
                 currentStep = "DELIVERED";
                 stepLabel = m.get("tracking.step.delivery-confirmed");
@@ -312,9 +311,13 @@ public class TrackingService {
                 currentStep = "IN_TRANSIT";
                 stepLabel = storeArrivalLabel(m, actorPolicy.arrivalStoreName(announcement));
             } else if (hasTransit) {
+                // Trajet avec magasin de départ (spec §6) : le TRANSIT est la remise au voyageur.
                 currentStep = "IN_TRANSIT";
-                stepLabel = m.get(departureStore != null ? "tracking.step.in-transit-store" : "tracking.step.in-transit");
+                stepLabel = m.get(actorPolicy.departureStoreName(announcement) != null
+                        ? "tracking.step.in-transit-store" : "tracking.step.in-transit");
             } else if (hasDepart) {
+                // Trajet avec magasin de départ : le DEPART est la réception au magasin.
+                String departureStore = actorPolicy.departureStoreName(announcement);
                 currentStep = "DEPARTED";
                 // Bateau : le colis est déposé à l'entrepôt, il n'est pas remis au voyageur.
                 stepLabel = departureStore != null ? m.get("tracking.step.departed-store", departureStore)
@@ -793,9 +796,12 @@ public class TrackingService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
 
         boolean isSender = currentUser.getId().equals(bid.getSenderId());
-        // Porteur et magasinier lisent les étapes : elles ne portent ni nom, ni téléphone, ni montant.
-        TrackingActorPolicy.ReadAccess access = actorPolicy.readAccess(announcement, currentUser);
-        boolean isTraveler = access != TrackingActorPolicy.ReadAccess.NONE;
+        // Porteur et magasinier lisent les étapes : elles ne portent ni nom, ni téléphone, ni montant. L'expéditeur
+        // lit tout, sans regarder les droits du trajet.
+        TrackingActorPolicy.Reading reading = isSender
+                ? new TrackingActorPolicy.Reading(TrackingActorPolicy.ReadAccess.FULL, null)
+                : actorPolicy.reading(announcement, currentUser);
+        boolean isTraveler = reading.access() != TrackingActorPolicy.ReadAccess.NONE;
         // Le destinataire qui a confirmé le colis dans l'app suit aussi ses étapes (lecture seule).
         boolean isConfirmedRecipient = !isSender && !isTraveler
                 && recipientLinkRepository.existsByBidIdAndRecipientUserIdAndStatus(
@@ -807,8 +813,7 @@ public class TrackingService {
         StepContext labels = stepContext(announcement);
         // Magasinier (revue finale, point 3) : GPS et photo des seules étapes de son magasin ; jamais ceux de la
         // remise au destinataire ni de l'autre magasin. Créateur, porteur, expéditeur et destinataire : inchangé.
-        Set<UUID> placeScope = !isSender && access.showsSenderInitials()
-                ? actorPolicy.storeReadScope(announcement, currentUser) : null;
+        Set<UUID> placeScope = reading.access().showsSenderInitials() ? reading.placeScope() : null;
         return trackingEventRepository.findByBidIdOrderByScannedAtAsc(bidId).stream()
                 .map(e -> placeScope == null || (e.getStoreId() != null && placeScope.contains(e.getStoreId()))
                         ? toEventResponse(e, resolvePhotoUrl(e.getPhotoUrl()), labels)

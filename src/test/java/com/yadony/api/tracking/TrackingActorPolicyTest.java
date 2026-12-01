@@ -81,7 +81,7 @@ class TrackingActorPolicyTest {
     // ── Aides ──────────────────────────────────────────────────────────────────
 
     private TrackingActorPolicy policy(boolean storesEnabled) {
-        return new TrackingActorPolicy(members, stores, CompanyProperties.defaults(false, storesEnabled));
+        return new TrackingActorPolicy(new com.yadony.api.company.StoreRules(members, stores, CompanyProperties.defaults(false, storesEnabled)), stores);
     }
 
     private StoreEntity store(UUID companyId, String name) {
@@ -141,7 +141,7 @@ class TrackingActorPolicyTest {
             return true;
         } catch (YadonyBusinessException e) {
             return "carrier-kyc-required".equals(e.getErrorCode())
-                    || TrackingActorPolicy.STOREKEEPER_KYC_REQUIRED.equals(e.getErrorCode());
+                    || com.yadony.api.company.StoreRules.STOREKEEPER_KYC_REQUIRED.equals(e.getErrorCode());
         }
     }
 
@@ -431,7 +431,7 @@ class TrackingActorPolicyTest {
         for (KycStatus kyc : new KycStatus[]{KycStatus.PENDING, KycStatus.REJECTED, null}) {
             assertThat(p.readAccess(a, keeperOf(departureStore, kyc))).as("%s", kyc).isEqualTo(ReadAccess.NONE);
             assertThat(p.readAccess(a, keeperOf(arrivalStore, kyc))).as("%s", kyc).isEqualTo(ReadAccess.NONE);
-            assertThat(p.storeReadScope(a, keeperOf(arrivalStore, kyc))).as("%s", kyc).isEmpty();
+            assertThat(p.reading(a, keeperOf(arrivalStore, kyc)).placeScope()).as("%s", kyc).isEmpty();
         }
         // porteur sans KYC : lecture inchangée (seul le geste exige le KYC)
         ReflectionTestUtils.setField(a, "carrierId", carrierId);
@@ -443,11 +443,11 @@ class TrackingActorPolicyTest {
         TrackingActorPolicy p = policy(true);
         AnnouncementEntity a = tripWithStores();
         ReflectionTestUtils.setField(a, "carrierId", carrierId);
-        assertThat(p.storeReadScope(a, keeperOf(departureStore))).containsExactly(departureStore.getId());
-        assertThat(p.storeReadScope(a, keeperOf(arrivalStore))).containsExactly(arrivalStore.getId());
+        assertThat(p.reading(a, keeperOf(departureStore)).placeScope()).containsExactly(departureStore.getId());
+        assertThat(p.reading(a, keeperOf(arrivalStore)).placeScope()).containsExactly(arrivalStore.getId());
         // créateur et porteur : aucune restriction
-        assertThat(p.storeReadScope(a, user(creatorId))).isNull();
-        assertThat(p.storeReadScope(a, user(carrierId))).isNull();
+        assertThat(p.reading(a, user(creatorId)).placeScope()).isNull();
+        assertThat(p.reading(a, user(carrierId)).placeScope()).isNull();
     }
 
     @Test

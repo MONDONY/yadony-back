@@ -56,8 +56,7 @@ public class StoreViews implements TripStorePort, PublicStoresPort {
         }
         users.lockForUpdate(companyId);
         StoreEntity store = stores.findByIdAndCompanyIdAndStatus(storeId, companyId, StoreStatus.ACTIVE)
-                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "store-not-found",
-                        "problem.store-not-found"));
+                .orElseThrow(StoreRules::storeNotFound);
         return new StoreAddress(store.getId(), store.getAddressLabel(), store.getLat(), store.getLng());
     }
 

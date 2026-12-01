@@ -169,8 +169,8 @@ class StoreParcelQueryTest {
                 new CompanyPolicy(users, mock(com.yadony.api.gppro.CompanyProofRepository.class)),
                 mock(AuditService.class), mock(ApplicationEventPublisher.class), clock, properties, resolver,
                 new ObjectMapper());
-        return new StoreParcelQuery(stores, members, bids, announcements, users, receptionLinks, storeService,
-                properties, resolver, audit, clock);
+        return new StoreParcelQuery(stores, new StoreRules(members, stores, properties), bids, announcements, users,
+                receptionLinks, storeService, resolver, audit, clock);
     }
 
     private void messages(AppLanguage language) {

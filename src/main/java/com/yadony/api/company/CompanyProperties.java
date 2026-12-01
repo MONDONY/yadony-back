@@ -31,43 +31,23 @@ public record CompanyProperties(@DefaultValue("48") int carrierDeadlineHours,
     }
 
     public boolean carrierUiEnabled() {
-        return carrierUi != null && carrierUi.enabled();
+        return carrierUi.enabled();
     }
 
     public boolean storesEnabled() {
-        return stores != null && stores.enabled();
-    }
-
-    /**
-     * Règles du magasin de départ (spec §6, points tranchés 2 et 5) : le DEPART est la réception au magasin, le
-     * TRANSIT la remise au voyageur, unique et qui fige le porteur. Seulement drapeau allumé ET magasin de départ sur
-     * le trajet ; sinon, règles d'avant (gel au DEPART, TRANSIT répétable, libellés d'avant). Prédicat unique partagé
-     * par le suivi ({@code TrackingActorPolicy}) et le porteur ({@code CarrierAssignmentService}).
-     */
-    public boolean usesDepartureStore(com.yadony.api.matching.AnnouncementEntity trip) {
-        return storesEnabled() && trip != null && trip.getDepartureStoreId() != null;
-    }
-
-    /**
-     * Règles du magasin d'arrivée (spec §6, passage 3) : {@code STORE_ARRIVAL} permis, « Je suis arrivé » crée une
-     * arrivée au magasin par colis, libellé « Arrivé au magasin · … ». Seulement drapeau allumé ET magasin d'arrivée
-     * sur le trajet ; sinon {@code STORE_ARRIVAL} est refusé (422 {@code no-arrival-store}) et « Je suis arrivé »
-     * retombe sur {@code mark-arrived}.
-     */
-    public boolean usesArrivalStore(com.yadony.api.matching.AnnouncementEntity trip) {
-        return storesEnabled() && trip != null && trip.getArrivalStoreId() != null;
+        return stores.enabled();
     }
 
     public int maxActiveStores() {
-        return stores != null ? stores.maxActive() : 20;
+        return stores.maxActive();
     }
 
     public int maxActiveInviteLinks() {
-        return inviteLinks != null ? inviteLinks.maxActive() : 20;
+        return inviteLinks.maxActive();
     }
 
     public int inviteLinkTtlDays() {
-        return inviteLinks != null ? inviteLinks.ttlDays() : 7;
+        return inviteLinks.ttlDays();
     }
 
     /** Pour les tests : réglages par défaut, écrans du porteur allumés ou non, magasins éteints. */

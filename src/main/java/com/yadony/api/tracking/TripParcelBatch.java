@@ -87,7 +87,7 @@ class TripParcelBatch {
     /** L'appelant d'un lot. Drapeau éteint : l'endpoint n'existe pas (404), avant toute lecture ni verrou. */
     UserEntity caller(String firebaseUid) {
         if (!actorPolicy.storesEnabled()) {
-            throw TrackingActorPolicy.storesDisabled();
+            throw com.yadony.api.company.StoreRules.storeNotFound();
         }
         return userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",

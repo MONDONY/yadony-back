@@ -79,7 +79,7 @@ public class StoreController {
 
     private void requireEnabled() {
         if (!properties.storesEnabled()) {
-            throw StoreService.disabled();
+            throw StoreRules.storeNotFound();
         }
     }
 

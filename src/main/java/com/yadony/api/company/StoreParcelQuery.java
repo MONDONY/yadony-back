@@ -1,6 +1,5 @@
 package com.yadony.api.company;
 
-import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AccentFolding;
@@ -61,7 +60,6 @@ import java.util.stream.Collectors;
 public class StoreParcelQuery {
 
     static final int MAX_PAGE_SIZE = 100;
-    private static final String WRONG_STORE = "wrong-store";
     private static final String WA_ME = "https://wa.me/";
 
     /**
@@ -77,30 +75,27 @@ public class StoreParcelQuery {
             BidStatus.ARRIVED);
 
     private final StoreRepository stores;
-    private final CompanyMemberRepository members;
+    private final StoreRules rules;
     private final BidRepository bids;
     private final AnnouncementRepository announcements;
     private final UserRepository users;
     private final BidRecipientLinkRepository receptionLinks;
     private final StoreService storeService;
-    private final CompanyProperties properties;
     private final MessagesResolver messages;
     private final AuditService audit;
     private final Clock clock;
 
-    public StoreParcelQuery(StoreRepository stores, CompanyMemberRepository members, BidRepository bids,
+    public StoreParcelQuery(StoreRepository stores, StoreRules rules, BidRepository bids,
                             AnnouncementRepository announcements, UserRepository users,
                             BidRecipientLinkRepository receptionLinks, StoreService storeService,
-                            CompanyProperties properties, MessagesResolver messages, AuditService audit,
-                            Clock clock) {
+                            MessagesResolver messages, AuditService audit, Clock clock) {
         this.stores = stores;
-        this.members = members;
+        this.rules = rules;
         this.bids = bids;
         this.announcements = announcements;
         this.users = users;
         this.receptionLinks = receptionLinks;
         this.storeService = storeService;
-        this.properties = properties;
         this.messages = messages;
         this.audit = audit;
         this.clock = clock;
@@ -174,34 +169,35 @@ public class StoreParcelQuery {
 
     /** Magasin ACTIVE lisible par l'appelant ; 404 drapeau éteint ou magasin inconnu/archivé, 403 sinon. */
     private StoreEntity readableStore(UUID callerId, UUID storeId) {
-        if (!properties.storesEnabled()) {
-            throw StoreService.disabled();
+        if (!rules.storesEnabled()) {
+            throw StoreRules.storeNotFound();
         }
         StoreEntity store = stores.findById(storeId).filter(s -> s.getStatus() == StoreStatus.ACTIVE)
-                .orElseThrow(StoreService::disabled);
+                .orElseThrow(StoreRules::storeNotFound);
         requireReader(callerId, store);
         return store;
     }
 
     private static YadonyBusinessException wrongStore() {
-        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, WRONG_STORE, "problem.wrong-store.parcels");
+        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, StoreRules.WRONG_STORE,
+                "problem.wrong-store.parcels");
     }
 
-    /** La société du magasin, ou un de ses magasiniers (lien cohérent, KYC vérifié) ; 403 {@code wrong-store} sinon. */
+    /**
+     * La société du magasin, ou un de ses magasiniers ({@link StoreRules} : lien cohérent, KYC vérifié) ; 403
+     * {@code wrong-store} sinon.
+     */
     private void requireReader(UUID callerId, StoreEntity store) {
         if (store.getCompanyId().equals(callerId)) {
             return;
         }
-        boolean keeper = members.findByMemberIdAndRoleAndStatus(callerId, CompanyMemberRole.STOREKEEPER,
-                        CompanyMemberStatus.ACCEPTED).stream()
-                .anyMatch(l -> store.getId().equals(l.getStoreId()) && store.getCompanyId().equals(l.getCompanyId()));
+        boolean keeper = rules.keeperStores(callerId).stream()
+                .anyMatch(l -> store.getId().equals(l.storeId()) && store.getCompanyId().equals(l.companyId()));
         if (!keeper) {
             throw wrongStore();
         }
-        UserEntity caller = users.findById(callerId).orElse(null);
-        if (caller == null || caller.getKycStatus() != KycStatus.VERIFIED) {
-            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "storekeeper-kyc-required",
-                    "problem.storekeeper-kyc-required");
+        if (!StoreRules.kycVerified(users.findById(callerId).orElse(null))) {
+            throw StoreRules.storekeeperKycRequired();
         }
     }
 

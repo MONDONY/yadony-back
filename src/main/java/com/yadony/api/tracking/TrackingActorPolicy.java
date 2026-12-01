@@ -3,14 +3,9 @@ package com.yadony.api.tracking;
 import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.common.YadonyBusinessException;
-import com.yadony.api.company.CompanyMemberEntity;
-import com.yadony.api.company.CompanyMemberRepository;
-import com.yadony.api.company.CompanyMemberRole;
-import com.yadony.api.company.CompanyMemberStatus;
-import com.yadony.api.company.CompanyProperties;
 import com.yadony.api.company.StoreEntity;
 import com.yadony.api.company.StoreRepository;
-import com.yadony.api.company.StoreStatus;
+import com.yadony.api.company.StoreRules;
 import com.yadony.api.matching.AnnouncementEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -36,8 +31,8 @@ import java.util.stream.Collectors;
  *       {@code yadony.company.stores.enabled} éteint : le magasinier n'existe pas ici.</li>
  * </ul>
  *
- * <p>Lit les liens d'équipe et les magasins de {@code company/} par leurs dépôts (comme {@code CompanyPolicy}), sans
- * service de {@code company/} : aucun cycle de beans.
+ * <p>La règle « magasinier de ce magasin » vient de {@code company/} par {@link StorekeeperPort} ({@code StoreRules}) ;
+ * les noms des magasins sont lus par leur dépôt. Aucun service de {@code company/} : aucun cycle de beans.
  */
 @Component
 public class TrackingActorPolicy {
@@ -81,17 +76,15 @@ public class TrackingActorPolicy {
         }
     }
 
-    static final String WRONG_STORE = "wrong-store";
-    static final String STOREKEEPER_KYC_REQUIRED = "storekeeper-kyc-required";
+    /** Lecture du suivi et magasins dont l'appelant voit les lieux ({@link #reading}). */
+    public record Reading(ReadAccess access, Set<UUID> placeScope) {}
 
-    private final CompanyMemberRepository members;
+    private final StorekeeperPort keepers;
     private final StoreRepository stores;
-    private final CompanyProperties properties;
 
-    public TrackingActorPolicy(CompanyMemberRepository members, StoreRepository stores, CompanyProperties properties) {
-        this.members = members;
+    public TrackingActorPolicy(StorekeeperPort keepers, StoreRepository stores) {
+        this.keepers = keepers;
         this.stores = stores;
-        this.properties = properties;
     }
 
     /**
@@ -111,83 +104,65 @@ public class TrackingActorPolicy {
             }
             return new ScanActor(user.getId(), sideStore, ActorKind.CARRIER);
         }
-        List<KeeperLink> keeperLinks = coherentKeeperLinks(user);
+        List<StorekeeperPort.KeeperStore> keeperLinks = keepers.keeperStores(user.getId());
         if (!keeperLinks.isEmpty() && sideStore != null) {
             if (!actingStores(keeperLinks, announcement).contains(sideStore)) {
                 throw wrongStore(sideStore);
             }
-            if (user.getKycStatus() != KycStatus.VERIFIED) {
-                throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, STOREKEEPER_KYC_REQUIRED,
-                        "problem.storekeeper-kyc-required");
+            if (!StoreRules.kycVerified(user)) {
+                throw StoreRules.storekeeperKycRequired();
             }
             return new ScanActor(user.getId(), sideStore, ActorKind.STOREKEEPER);
         }
         throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, forbiddenCode, forbiddenKey);
     }
 
-    /**
-     * Lecture du suivi : complète pour le créateur, masquée pour le porteur et le magasinier d'un des deux magasins.
-     * Le magasinier lit seulement avec un KYC VERIFIED (comme la liste de son magasin, {@code StoreParcelQuery}) ;
-     * sinon aucune lecture par ce lien.
-     */
+    /** Lecture du suivi seule ({@link #reading}). */
     public ReadAccess readAccess(AnnouncementEntity announcement, UserEntity user) {
-        if (isCreator(announcement, user)) {
-            return ReadAccess.FULL;
-        }
-        UUID departure = announcement.getDepartureStoreId();
-        UUID arrival = announcement.getArrivalStoreId();
-        if (departure != null || arrival != null) {
-            // Magasinier : la lecture de son côté ; des deux magasins du trajet, la plus large (l'arrivée).
-            Set<UUID> acting = readableStores(announcement, user);
-            if (arrival != null && acting.contains(arrival)) {
-                return ReadAccess.MASKED_ARRIVAL_STORE;
-            }
-            if (departure != null && acting.contains(departure)) {
-                return ReadAccess.MASKED_DEPARTURE_STORE;
-            }
-        }
-        return isCarrier(announcement, user) ? ReadAccess.MASKED_CARRIER : ReadAccess.NONE;
+        return reading(announcement, user).access();
     }
 
     /**
-     * Magasins dont un magasinier peut voir le GPS et les photos des étapes (revue finale, point 3) : seulement ceux
-     * du trajet qui sont les siens (KYC VERIFIED). {@code null} = aucune restriction : créateur et porteur, qui voient
-     * les lieux de toutes les étapes comme avant.
+     * Lecture du suivi : complète pour le créateur, masquée pour le porteur et le magasinier d'un des deux magasins.
+     * Le magasinier lit seulement avec un KYC VERIFIED (comme la liste de son magasin, {@code StoreParcelQuery}) ;
+     * sinon aucune lecture par ce lien. {@code placeScope} : magasins dont un magasinier voit le GPS et les photos
+     * des étapes (revue finale, point 3), seulement ceux du trajet qui sont les siens ; {@code null} = aucune
+     * restriction (créateur et porteur, qui voient les lieux de toutes les étapes comme avant). Les liens du
+     * magasinier sont lus une seule fois.
      */
-    public Set<UUID> storeReadScope(AnnouncementEntity announcement, UserEntity user) {
-        if (isCreator(announcement, user) || isCarrier(announcement, user)) {
-            return null;
+    public Reading reading(AnnouncementEntity announcement, UserEntity user) {
+        if (isCreator(announcement, user)) {
+            return new Reading(ReadAccess.FULL, null);
         }
-        return readableStores(announcement, user);
+        boolean carrier = isCarrier(announcement, user);
+        UUID departure = announcement.getDepartureStoreId();
+        UUID arrival = announcement.getArrivalStoreId();
+        Set<UUID> acting = departure != null || arrival != null ? readableStores(announcement, user) : Set.of();
+        // Magasinier : la lecture de son côté ; des deux magasins du trajet, la plus large (l'arrivée).
+        ReadAccess access = arrival != null && acting.contains(arrival) ? ReadAccess.MASKED_ARRIVAL_STORE
+                : departure != null && acting.contains(departure) ? ReadAccess.MASKED_DEPARTURE_STORE
+                : carrier ? ReadAccess.MASKED_CARRIER : ReadAccess.NONE;
+        return new Reading(access, carrier ? null : acting);
     }
 
     /** Magasins du trajet (départ ou arrivée) où ce magasinier lit, KYC VERIFIED exigé ; vide sinon. */
     private Set<UUID> readableStores(AnnouncementEntity announcement, UserEntity user) {
-        if (user.getKycStatus() != KycStatus.VERIFIED) {
+        if (!StoreRules.kycVerified(user)) {
             return Set.of();
         }
-        return actingStores(coherentKeeperLinks(user), announcement).stream()
+        return actingStores(keepers.keeperStores(user.getId()), announcement).stream()
                 .filter(id -> id.equals(announcement.getDepartureStoreId()) || id.equals(announcement.getArrivalStoreId()))
                 .collect(Collectors.toUnmodifiableSet());
     }
 
     /** Drapeau {@code yadony.company.stores.enabled}. */
     public boolean storesEnabled() {
-        return properties.storesEnabled();
+        return keepers.storesEnabled();
     }
 
-    /**
-     * 404 des gestes qui n'existent qu'avec les magasins (lots « Remettre les colis », « Je suis arrivé ») quand le
-     * drapeau est éteint : le drapeau est un vrai interrupteur (revue finale, point 13).
-     */
-    static YadonyBusinessException storesDisabled() {
-        // Même 404 que les autres endpoints des magasins drapeau éteint (StoreService#disabled).
-        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "store-not-found", "problem.store-not-found");
-    }
-
-    /** {@link CompanyProperties#usesDepartureStore}. */
+    /** {@link StorekeeperPort#usesDepartureStore}. */
     public boolean usesDepartureStore(AnnouncementEntity announcement) {
-        return properties.usesDepartureStore(announcement);
+        return keepers.usesDepartureStore(announcement);
     }
 
     /**
@@ -202,9 +177,9 @@ public class TrackingActorPolicy {
         return stores.findById(announcement.getDepartureStoreId()).map(StoreEntity::getName).orElse(null);
     }
 
-    /** {@link CompanyProperties#usesArrivalStore}. */
+    /** {@link StorekeeperPort#usesArrivalStore}. */
     public boolean usesArrivalStore(AnnouncementEntity announcement) {
-        return properties.usesArrivalStore(announcement);
+        return keepers.usesArrivalStore(announcement);
     }
 
     /**
@@ -225,46 +200,20 @@ public class TrackingActorPolicy {
         if (name != null) {
             props.put("expectedStoreName", name);
         }
-        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, WRONG_STORE, "problem.wrong-store",
+        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, StoreRules.WRONG_STORE, "problem.wrong-store",
                 Map.copyOf(props), name != null ? name : "");
     }
 
-    /** Lien de magasinier cohérent : le magasin du lien appartient à la société du lien. */
-    private record KeeperLink(UUID companyId, UUID storeId) {}
-
     /**
-     * Liens ACCEPTED de rôle STOREKEEPER de cette personne dont le magasin est ACTIVE et appartient à la société du
-     * lien ({@code store.company_id == link.company_id}) ; un lien incohérent n'ouvre rien. Vide drapeau éteint.
-     * Sert aussi à reconnaître un magasinier d'une autre société (403 {@code wrong-store}).
+     * Magasins où ces liens donnent droit sur ce trajet : lien avec la société créatrice du trajet seulement. Un
+     * magasinier d'une autre société a des liens, mais aucun ici (403 {@code wrong-store}).
      */
-    private List<KeeperLink> coherentKeeperLinks(UserEntity user) {
-        if (!properties.storesEnabled() || user.getId() == null) {
-            return List.of();
-        }
-        List<CompanyMemberEntity> links = members.findByMemberIdAndRoleAndStatus(user.getId(),
-                CompanyMemberRole.STOREKEEPER, CompanyMemberStatus.ACCEPTED).stream()
-                .filter(l -> l.getStoreId() != null && l.getCompanyId() != null).toList();
-        if (links.isEmpty()) {
-            return List.of();
-        }
-        Map<UUID, StoreEntity> active = stores.findAllById(links.stream().map(CompanyMemberEntity::getStoreId)
-                        .distinct().toList()).stream()
-                .filter(s -> s.getStatus() == StoreStatus.ACTIVE)
-                .collect(Collectors.toMap(StoreEntity::getId, s -> s, (a, b) -> a));
-        return links.stream()
-                .filter(l -> active.containsKey(l.getStoreId())
-                        && l.getCompanyId().equals(active.get(l.getStoreId()).getCompanyId()))
-                .map(l -> new KeeperLink(l.getCompanyId(), l.getStoreId()))
-                .toList();
-    }
-
-    /** Magasins où ces liens donnent droit sur ce trajet : lien avec la société créatrice du trajet seulement. */
-    private static Set<UUID> actingStores(List<KeeperLink> links, AnnouncementEntity announcement) {
+    private static Set<UUID> actingStores(List<StorekeeperPort.KeeperStore> links, AnnouncementEntity announcement) {
         UUID creator = announcement.getTravelerId();
         if (creator == null) {
             return Set.of();
         }
-        return links.stream().filter(l -> creator.equals(l.companyId())).map(KeeperLink::storeId)
+        return links.stream().filter(l -> creator.equals(l.companyId())).map(StorekeeperPort.KeeperStore::storeId)
                 .collect(Collectors.toSet());
     }
 

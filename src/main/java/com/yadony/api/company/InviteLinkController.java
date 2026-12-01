@@ -79,7 +79,7 @@ public class InviteLinkController {
 
     private void requireEnabled() {
         if (!properties.storesEnabled()) {
-            throw StoreService.disabled();
+            throw StoreRules.storeNotFound();
         }
     }
 

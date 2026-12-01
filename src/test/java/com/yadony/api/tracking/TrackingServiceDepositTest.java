@@ -82,10 +82,7 @@ class TrackingServiceDepositTest {
     void setUp() {
         service = new TrackingService(bidRepository, paymentRepository, userRepository, announcementRepository,
                 trackingEventRepository, auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(
-                org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class),
-                org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class),
-                com.yadony.api.company.CompanyProperties.defaults(false, false)));
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(new com.yadony.api.company.StoreRules(org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class), com.yadony.api.company.CompanyProperties.defaults(false, false)), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class)));
         ReflectionTestUtils.setField(service, "appBaseUrl", "https://yadony.app");
         service.setMediaUploadRepository(mediaUploads);
         lenient().when(notificationDispatcher.messagesFor(any())).thenReturn(TestMessages.fr());

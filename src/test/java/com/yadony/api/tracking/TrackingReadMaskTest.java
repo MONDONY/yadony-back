@@ -88,8 +88,7 @@ class TrackingReadMaskTest {
     void setUp() {
         service = new TrackingService(bidRepository, paymentRepository, userRepository, announcementRepository,
                 trackingEventRepository, auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(memberRepository,
-                storeRepository, CompanyProperties.defaults(false, true)));
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(new com.yadony.api.company.StoreRules(memberRepository, storeRepository, CompanyProperties.defaults(false, true)), storeRepository));
 
         AnnouncementEntity ann = new AnnouncementEntity();
         ReflectionTestUtils.setField(ann, "id", annId);

@@ -93,12 +93,14 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private final BlockVisibility blocks;
     private final WeeklyTripCapService weeklyCap;
     private final StoreViews storeViews;
+    private final StoreRules rules;
 
     public CarrierAssignmentService(AnnouncementRepository announcements, BidRepository bids, UserRepository users,
                                     CompanyPolicy policy, CompanyMemberService members,
                                     AuditService audit,
                                     ApplicationEventPublisher events, Clock clock, CompanyProperties properties,
-                                    BlockVisibility blocks, WeeklyTripCapService weeklyCap, StoreViews storeViews) {
+                                    BlockVisibility blocks, WeeklyTripCapService weeklyCap, StoreViews storeViews,
+                                    StoreRules rules) {
         this.announcements = announcements;
         this.bids = bids;
         this.users = users;
@@ -111,6 +113,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
         this.blocks = blocks;
         this.weeklyCap = weeklyCap;
         this.storeViews = storeViews;
+        this.rules = rules;
     }
 
     /**
@@ -322,7 +325,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
 
     /**
      * Un colis est-il déjà remis au porteur sur ce trajet ? Sans magasin de départ, ou drapeau des magasins éteint :
-     * au premier scan DEPART. Avec un magasin de départ (point tranché 2, {@link CompanyProperties#usesDepartureStore})
+     * au premier scan DEPART. Avec un magasin de départ (point tranché 2, {@link StoreRules#usesDepartureStore})
      * : le DEPART n'est que la réception au magasin, le colis reste chez la société ; le porteur se fige au premier
      * TRANSIT (remise au voyageur, passage 2) ou au premier DEPART qu'il a scanné lui-même, le départ du trajet le
      * figeant aussi ({@link #isStarted}). Les colis encore scannables sont verrouillés AVANT le comptage (toujours après la
@@ -331,7 +334,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
      */
     private boolean hasRemittance(AnnouncementEntity trip) {
         bids.lockByAnnouncementIdAndStatusIn(trip.getId(), SCANNABLE);
-        if (properties.usesDepartureStore(trip)) {
+        if (rules.usesDepartureStore(trip)) {
             // Décision A (relecture tour 1) : un DEPART scanné par le porteur lui-même le fige aussi, il tient le colis.
             return announcements.countBidsHandedToCarrier(trip.getId()) > 0
                     || (trip.getCarrierId() != null

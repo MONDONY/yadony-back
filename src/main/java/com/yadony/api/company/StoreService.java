@@ -131,7 +131,7 @@ public class StoreService {
     @Transactional(readOnly = true)
     public StoreEntity findActiveOwned(UUID companyId, UUID storeId) {
         return repository.findByIdAndCompanyIdAndStatus(storeId, companyId, StoreStatus.ACTIVE)
-                .orElseThrow(StoreService::notFound);
+                .orElseThrow(StoreRules::storeNotFound);
     }
 
     /**
@@ -260,13 +260,4 @@ public class StoreService {
                 "problem.store-company-required");
     }
 
-    private static YadonyBusinessException notFound() {
-        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "store-not-found",
-                "problem.store-not-found");
-    }
-
-    /** Même réponse qu'un magasin introuvable : utilisé par le contrôleur quand le drapeau est éteint. */
-    static YadonyBusinessException disabled() {
-        return notFound();
-    }
 }

@@ -133,7 +133,7 @@ public class CompanyMemberController {
 
     private void requireStoresEnabled() {
         if (!properties.storesEnabled()) {
-            throw StoreService.disabled();
+            throw StoreRules.storeNotFound();
         }
     }
 

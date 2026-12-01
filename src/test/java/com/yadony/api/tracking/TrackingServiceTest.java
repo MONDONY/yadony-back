@@ -81,10 +81,7 @@ class TrackingServiceTest {
                 bidRepository, paymentRepository, userRepository,
                 announcementRepository, trackingEventRepository,
                 auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(
-                        org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class),
-                        org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class),
-                        com.yadony.api.company.CompanyProperties.defaults(false, storesEnabled)));
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(new com.yadony.api.company.StoreRules(org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class), com.yadony.api.company.CompanyProperties.defaults(false, storesEnabled)), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class)));
         ReflectionTestUtils.setField(built, "appBaseUrl", "https://yadony.app");
         return built;
     }
