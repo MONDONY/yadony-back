@@ -12,24 +12,6 @@ import java.util.UUID;
  */
 public interface TripStorePort {
 
-    /** Aucun magasin (port absent, tests construits à la main) : identifiants ignorés, réponses sans magasin. */
-    TripStorePort NONE = new TripStorePort() {
-        @Override
-        public boolean enabled() {
-            return false;
-        }
-
-        @Override
-        public StoreAddress claim(UUID companyId, UUID storeId) {
-            throw new IllegalStateException("Magasins indisponibles");
-        }
-
-        @Override
-        public StoreView view(UUID storeId, boolean withPhone) {
-            return null;
-        }
-    };
-
     /** Drapeau {@code yadony.company.stores.enabled} : éteint, les identifiants de magasin sont ignorés sans erreur. */
     boolean enabled();
 

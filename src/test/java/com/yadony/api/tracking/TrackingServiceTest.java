@@ -71,13 +71,22 @@ class TrackingServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new TrackingService(
+        service = newService(false);
+        lenient().when(notificationDispatcher.messagesFor(any())).thenReturn(TestMessages.fr());
+    }
+
+    /** Service construit à la main ; magasins allumés ou non (dépôts des magasins vides). */
+    private TrackingService newService(boolean storesEnabled) {
+        TrackingService built = new TrackingService(
                 bidRepository, paymentRepository, userRepository,
                 announcementRepository, trackingEventRepository,
                 auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository);
-        ReflectionTestUtils.setField(service, "appBaseUrl", "https://yadony.app");
-        lenient().when(notificationDispatcher.messagesFor(any())).thenReturn(TestMessages.fr());
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(
+                        org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class),
+                        org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class),
+                        com.yadony.api.company.CompanyProperties.defaults(false, storesEnabled)));
+        ReflectionTestUtils.setField(built, "appBaseUrl", "https://yadony.app");
+        return built;
     }
 
     @AfterEach
@@ -1959,8 +1968,7 @@ class TrackingServiceTest {
     @Test
     void processScan_departAtDepartureStore_senderKeepsCodeForTheStore_andRecipientEventSaysStore() {
         // Revue finale, point 8 : DEPART d'un trajet avec magasin de départ (drapeau allumé).
-        service.setTrackingActorPolicy(new TrackingActorPolicy(null, null,
-                com.yadony.api.company.CompanyProperties.defaults(false, true)));
+        service = newService(true);
         BidEntity bid = buildBid(BidStatus.ACCEPTED, "qt");
         bid.setRecipientName("Moi");
         bid.setRecipientUserId(senderId);

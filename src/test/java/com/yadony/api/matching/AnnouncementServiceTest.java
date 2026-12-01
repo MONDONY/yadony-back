@@ -94,6 +94,7 @@ class AnnouncementServiceTest {
     @Mock private com.yadony.api.notifications.NotificationDispatcher notificationDispatcher;
     @Mock private com.yadony.api.common.BlockVisibility blockVisibility;
     @Mock private AnnouncementViewService announcementViewService;
+    @Mock private TripStorePort tripStorePort;
     @Mock private TravelerPayoutNetworksPort travelerPayoutNetworksPort;
 
     private AnnouncementService announcementService;
@@ -128,7 +129,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
     }
 
     private static final String FIREBASE_UID = "uid-traveler-001";
@@ -2182,11 +2183,10 @@ class AnnouncementServiceTest {
             // s'interbloquent.
             AnnouncementEntity a = stubUpdate(TransportMode.PLANE);
             UUID storeId = UUID.randomUUID();
-            TripStorePort port = org.mockito.Mockito.mock(TripStorePort.class);
+            TripStorePort port = tripStorePort;
             when(port.enabled()).thenReturn(true);
             when(port.claim(a.getTravelerId(), storeId)).thenReturn(new TripStorePort.StoreAddress(storeId,
                     "12 rue Marcadet", new BigDecimal("48.891200"), new BigDecimal("2.345600")));
-            announcementService.setTripStorePort(port);
 
             announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID,
                     withDepartureStore(request(TransportMode.PLANE, null, null), storeId));
@@ -4179,7 +4179,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
 
             when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
             // le nouveau count (hors DRAFT) renvoie 1 => sous la limite (2) => création OK
@@ -4736,7 +4736,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
 
             AnnouncementEntity draft = draftEntityOwnedBy(user);
             when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
@@ -5143,7 +5143,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
         }
 
         @Test

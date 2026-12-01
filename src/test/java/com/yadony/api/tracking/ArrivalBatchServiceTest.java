@@ -48,7 +48,8 @@ class ArrivalBatchServiceTest {
     private final AuditService audit = mock(AuditService.class);
     private final TripArrivalPort port = mock(TripArrivalPort.class);
     private final ArrivalBatchService service =
-            new ArrivalBatchService(announcements, bids, users, policy, tracking, audit, port);
+            new ArrivalBatchService(announcements, bids, users, policy, tracking, audit, port,
+                    mock(jakarta.persistence.EntityManager.class));
 
     private AnnouncementEntity trip;
     private UserEntity caller;

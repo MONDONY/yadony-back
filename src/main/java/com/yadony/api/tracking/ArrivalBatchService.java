@@ -56,13 +56,12 @@ public class ArrivalBatchService {
     private final TripArrivalPort tripArrivalPort;
 
     /** Relecture du trajet après le verrou des colis (le contexte garde sinon la lecture d'avant le verrou). */
-    @jakarta.persistence.PersistenceContext
-    private jakarta.persistence.EntityManager entityManager;
+    private final jakarta.persistence.EntityManager entityManager;
 
     public ArrivalBatchService(AnnouncementRepository announcementRepository, BidRepository bidRepository,
                                UserRepository userRepository, TrackingActorPolicy actorPolicy,
                                TrackingService trackingService, AuditService auditService,
-                               TripArrivalPort tripArrivalPort) {
+                               TripArrivalPort tripArrivalPort, jakarta.persistence.EntityManager entityManager) {
         this.announcementRepository = announcementRepository;
         this.bidRepository = bidRepository;
         this.userRepository = userRepository;
@@ -70,6 +69,7 @@ public class ArrivalBatchService {
         this.trackingService = trackingService;
         this.auditService = auditService;
         this.tripArrivalPort = tripArrivalPort;
+        this.entityManager = entityManager;
     }
 
     @Transactional
@@ -95,7 +95,7 @@ public class ArrivalBatchService {
         // Verrou d'abord, puis le trajet relu, puis le droit : un changement de porteur passe entièrement avant ou
         // après, un ancien porteur qui attendait est refusé sur le trajet relu. Refus avant toute écriture métier.
         bidRepository.lockByAnnouncementIdAndStatusIn(announcementId, LOCKED);
-        if (entityManager != null && entityManager.contains(trip)) {
+        if (entityManager.contains(trip)) {
             entityManager.refresh(trip);
         } else {
             trip = loadTrip(announcementId);

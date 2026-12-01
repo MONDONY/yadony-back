@@ -145,16 +145,8 @@ public class BidService {
         this.supplementSummary = supplementSummary;
     }
 
-    /**
-     * Magasins des trajets de société (company/) : fiche colis, rubrique Lieux. Aucun tant que Spring ne l'a pas
-     * injecté (tests construits à la main).
-     */
-    private TripStorePort tripStorePort = TripStorePort.NONE;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setTripStorePort(TripStorePort tripStorePort) {
-        this.tripStorePort = tripStorePort;
-    }
+    /** Magasins des trajets de société (company/) : fiche colis, rubrique Lieux. */
+    private final TripStorePort tripStorePort;
 
     /** Modifications d'un colis accepté (payments/amendment) ; aucune tant que Spring ne l'a pas injecté. */
     private BidAmendmentSummaryPort amendmentSummary = BidAmendmentSummaryPort.NONE;
@@ -193,9 +185,11 @@ public class BidService {
                       com.yadony.api.tracking.TravelerTrackingQuery travelerTrackingQuery,
                       PayoutTriggerPolicy payoutTriggerPolicy,
                       BidRecipientDesignation recipientDesignation,
-                      com.yadony.api.auth.DeclaredPhoneResolver declaredPhoneResolver) {
+                      com.yadony.api.auth.DeclaredPhoneResolver declaredPhoneResolver,
+                      TripStorePort tripStorePort) {
         this.recipientDesignation = recipientDesignation;
         this.declaredPhoneResolver = declaredPhoneResolver;
+        this.tripStorePort = tripStorePort;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.userRepository = userRepository;

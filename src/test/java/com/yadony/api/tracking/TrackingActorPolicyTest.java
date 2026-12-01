@@ -360,12 +360,6 @@ class TrackingActorPolicyTest {
             assertThat(p.assertCanScan(a, user(carrierId), side, "f", "k").storeIdOrNull()).isNull();
         }
         assertThat(p.readAccess(a, keeper)).isEqualTo(ReadAccess.NONE);
-        // sans dépôt de magasins (construction manuelle) : mêmes droits qu'avant
-        TrackingActorPolicy bare = TrackingActorPolicy.withoutStores();
-        assertThat(canScan(bare, a, user(creatorId), TrackingSide.ARRIVAL)).isTrue();
-        assertThat(canScan(bare, a, user(carrierId), TrackingSide.DEPARTURE)).isTrue();
-        assertThat(canScan(bare, a, keeper, TrackingSide.DEPARTURE)).isFalse();
-        assertThat(bare.readAccess(a, user(carrierId))).isEqualTo(ReadAccess.MASKED_CARRIER);
     }
 
     @Test
@@ -380,7 +374,6 @@ class TrackingActorPolicyTest {
         // drapeau éteint : règles d'avant, même si le trajet garde un magasin de départ
         assertThat(policy(false).usesDepartureStore(withStore)).isFalse();
         assertThat(policy(false).departureStoreName(withStore)).isNull();
-        assertThat(TrackingActorPolicy.withoutStores().usesDepartureStore(withStore)).isFalse();
     }
 
     @Test
@@ -396,7 +389,6 @@ class TrackingActorPolicyTest {
         // drapeau éteint : « Je suis arrivé » retombe sur mark-arrived, libellés d'avant
         assertThat(policy(false).usesArrivalStore(withStore)).isFalse();
         assertThat(policy(false).arrivalStoreName(withStore)).isNull();
-        assertThat(TrackingActorPolicy.withoutStores().usesArrivalStore(withStore)).isFalse();
         // passage 3 du côté de l'arrivée
         assertThat(TrackingSide.of(TrackingEventType.STORE_ARRIVAL)).isEqualTo(TrackingSide.ARRIVAL);
     }

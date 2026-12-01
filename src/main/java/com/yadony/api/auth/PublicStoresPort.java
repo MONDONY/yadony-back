@@ -11,8 +11,5 @@ import java.util.UUID;
  */
 public interface PublicStoresPort {
 
-    /** Aucun magasin (port absent). */
-    PublicStoresPort NONE = userId -> List.of();
-
     List<PublicStoreView> forProfile(UUID userId);
 }

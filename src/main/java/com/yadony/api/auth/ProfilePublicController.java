@@ -20,9 +20,11 @@ public class ProfilePublicController {
     private final UserRepository userRepository;
 
     public ProfilePublicController(ProfilePublicService profilePublicService,
-                                   UserRepository userRepository) {
+                                   UserRepository userRepository,
+                                   PublicStoresPort publicStores) {
         this.profilePublicService = profilePublicService;
         this.userRepository = userRepository;
+        this.publicStores = publicStores;
     }
 
     @GetMapping("/{userId}/profile-public")
@@ -33,13 +35,8 @@ public class ProfilePublicController {
         return ResponseEntity.ok(profile == null ? null : profile.withStores(publicStores.forProfile(userId)));
     }
 
-    /** Magasins d'une société (company/), injectés par setter ; sans port, aucune section « Magasins ». */
-    private PublicStoresPort publicStores = PublicStoresPort.NONE;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setPublicStoresPort(PublicStoresPort publicStores) {
-        this.publicStores = publicStores;
-    }
+    /** Magasins d'une société ({@code company/StoreViews}). */
+    private final PublicStoresPort publicStores;
 
     /**
      * Identifiant de l'appelant, ou {@code null} s'il n'est pas identifiable.

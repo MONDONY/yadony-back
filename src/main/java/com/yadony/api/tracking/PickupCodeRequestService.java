@@ -54,6 +54,7 @@ public class PickupCodeRequestService {
     private final AuditLogRepository auditLogRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final MessagesResolver messagesResolver;
+    private final TrackingActorPolicy actorPolicy;
     private final Clock clock;
 
     @Autowired
@@ -63,9 +64,10 @@ public class PickupCodeRequestService {
                                     AuditService auditService,
                                     AuditLogRepository auditLogRepository,
                                     ApplicationEventPublisher eventPublisher,
-                                    MessagesResolver messagesResolver) {
+                                    MessagesResolver messagesResolver,
+                                    TrackingActorPolicy actorPolicy) {
         this(bidRepository, announcementRepository, userRepository, auditService, auditLogRepository,
-                eventPublisher, messagesResolver, Clock.systemUTC());
+                eventPublisher, messagesResolver, actorPolicy, Clock.systemUTC());
     }
 
     PickupCodeRequestService(BidRepository bidRepository,
@@ -75,6 +77,7 @@ public class PickupCodeRequestService {
                              AuditLogRepository auditLogRepository,
                              ApplicationEventPublisher eventPublisher,
                              MessagesResolver messagesResolver,
+                             TrackingActorPolicy actorPolicy,
                              Clock clock) {
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
@@ -83,15 +86,8 @@ public class PickupCodeRequestService {
         this.auditLogRepository = auditLogRepository;
         this.eventPublisher = eventPublisher;
         this.messagesResolver = messagesResolver;
-        this.clock = clock;
-    }
-
-    /** Droits par côté ; sans magasins tant que Spring ne l'a pas injecté (tests construits à la main). */
-    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
-
-    @Autowired
-    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
         this.actorPolicy = actorPolicy;
+        this.clock = clock;
     }
 
     /**

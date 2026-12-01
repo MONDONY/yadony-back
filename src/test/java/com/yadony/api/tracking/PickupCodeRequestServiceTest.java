@@ -67,9 +67,10 @@ class PickupCodeRequestServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PickupCodeRequestService(bidRepository, announcementRepository, userRepository,
-                auditService, auditLogRepository, eventPublisher, TestMessages.resolver(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+        service = newService(new TrackingActorPolicy(
+                org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class),
+                org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class),
+                com.yadony.api.company.CompanyProperties.defaults(false, false)));
 
         UserEntity traveler = new UserEntity();
         ReflectionTestUtils.setField(traveler, "id", travelerId);
@@ -120,11 +121,17 @@ class PickupCodeRequestServiceTest {
         return uid;
     }
 
+    private PickupCodeRequestService newService(TrackingActorPolicy actorPolicy) {
+        return new PickupCodeRequestService(bidRepository, announcementRepository, userRepository,
+                auditService, auditLogRepository, eventPublisher, TestMessages.resolver(), actorPolicy,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
     @Test
     void arrivalStorekeeper_mayRequestNewCode_departureStorekeeperMayNot() {
         var members = org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class);
         var stores = org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class);
-        service.setTrackingActorPolicy(new TrackingActorPolicy(members, stores,
+        service = newService(new TrackingActorPolicy(members, stores,
                 com.yadony.api.company.CompanyProperties.defaults(false, true)));
         UUID departureStore = UUID.randomUUID();
         UUID arrivalStore = UUID.randomUUID();

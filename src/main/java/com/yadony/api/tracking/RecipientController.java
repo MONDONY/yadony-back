@@ -53,13 +53,8 @@ public class RecipientController {
     private final RevokedTrackingTokenRepository revokedTokenRepository;
     private final TravelerTrackingQuery travelerTrackingQuery;
 
-    /** Nom du magasin de départ pour les libellés ; sans magasins tant que Spring ne l'a pas injecté. */
-    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
-        this.actorPolicy = actorPolicy;
-    }
+    /** Nom du magasin de départ pour les libellés. */
+    private final TrackingActorPolicy actorPolicy;
 
     /** Statuts de colis pour lesquels le suivi approximatif du voyageur a un sens (colis pris en charge). */
     private static final java.util.Set<BidStatus> TRAVELER_TRACKING_STATUSES = java.util.EnumSet.of(
@@ -82,13 +77,15 @@ public class RecipientController {
                                TrackingEventRepository trackingEventRepository,
                                StorageService storageService,
                                RevokedTrackingTokenRepository revokedTokenRepository,
-                               TravelerTrackingQuery travelerTrackingQuery) {
+                               TravelerTrackingQuery travelerTrackingQuery,
+                               TrackingActorPolicy actorPolicy) {
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.trackingEventRepository = trackingEventRepository;
         this.storageService = storageService;
         this.revokedTokenRepository = revokedTokenRepository;
         this.travelerTrackingQuery = travelerTrackingQuery;
+        this.actorPolicy = actorPolicy;
     }
 
     @GetMapping("/{trackingToken}")

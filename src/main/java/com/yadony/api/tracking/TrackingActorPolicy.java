@@ -12,7 +12,6 @@ import com.yadony.api.company.StoreEntity;
 import com.yadony.api.company.StoreRepository;
 import com.yadony.api.company.StoreStatus;
 import com.yadony.api.matching.AnnouncementEntity;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -78,16 +77,10 @@ public class TrackingActorPolicy {
     private final StoreRepository stores;
     private final CompanyProperties properties;
 
-    @Autowired
     public TrackingActorPolicy(CompanyMemberRepository members, StoreRepository stores, CompanyProperties properties) {
         this.members = members;
         this.stores = stores;
         this.properties = properties;
-    }
-
-    /** Sans magasins (services construits à la main dans les tests) : créateur et porteur seulement, comme avant. */
-    public static TrackingActorPolicy withoutStores() {
-        return new TrackingActorPolicy(null, null, null);
     }
 
     /**
@@ -167,9 +160,9 @@ public class TrackingActorPolicy {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
-    /** Drapeau {@code yadony.company.stores.enabled} ; faux sans réglages (services construits à la main). */
+    /** Drapeau {@code yadony.company.stores.enabled}. */
     public boolean storesEnabled() {
-        return properties != null && properties.storesEnabled();
+        return properties.storesEnabled();
     }
 
     /**
@@ -181,9 +174,9 @@ public class TrackingActorPolicy {
         return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "store-not-found", "problem.store-not-found");
     }
 
-    /** {@link CompanyProperties#usesDepartureStore} ; faux sans réglages (services construits à la main). */
+    /** {@link CompanyProperties#usesDepartureStore}. */
     public boolean usesDepartureStore(AnnouncementEntity announcement) {
-        return properties != null && properties.usesDepartureStore(announcement);
+        return properties.usesDepartureStore(announcement);
     }
 
     /**
@@ -192,15 +185,15 @@ public class TrackingActorPolicy {
      * nom (l'étape a eu lieu chez lui).
      */
     public String departureStoreName(AnnouncementEntity announcement) {
-        if (stores == null || !usesDepartureStore(announcement)) {
+        if (!usesDepartureStore(announcement)) {
             return null;
         }
         return stores.findById(announcement.getDepartureStoreId()).map(StoreEntity::getName).orElse(null);
     }
 
-    /** {@link CompanyProperties#usesArrivalStore} ; faux sans réglages (services construits à la main). */
+    /** {@link CompanyProperties#usesArrivalStore}. */
     public boolean usesArrivalStore(AnnouncementEntity announcement) {
-        return properties != null && properties.usesArrivalStore(announcement);
+        return properties.usesArrivalStore(announcement);
     }
 
     /**
@@ -208,7 +201,7 @@ public class TrackingActorPolicy {
      * drapeau éteint ou magasin introuvable. Un magasin archivé garde son nom.
      */
     public String arrivalStoreName(AnnouncementEntity announcement) {
-        if (stores == null || !usesArrivalStore(announcement)) {
+        if (!usesArrivalStore(announcement)) {
             return null;
         }
         return stores.findById(announcement.getArrivalStoreId()).map(StoreEntity::getName).orElse(null);
@@ -230,12 +223,11 @@ public class TrackingActorPolicy {
 
     /**
      * Liens ACCEPTED de rôle STOREKEEPER de cette personne dont le magasin est ACTIVE et appartient à la société du
-     * lien ({@code store.company_id == link.company_id}) ; un lien incohérent n'ouvre rien. Vide drapeau éteint ou
-     * sans dépôts. Sert aussi à reconnaître un magasinier d'une autre société (403 {@code wrong-store}).
+     * lien ({@code store.company_id == link.company_id}) ; un lien incohérent n'ouvre rien. Vide drapeau éteint.
+     * Sert aussi à reconnaître un magasinier d'une autre société (403 {@code wrong-store}).
      */
     private List<KeeperLink> coherentKeeperLinks(UserEntity user) {
-        if (members == null || stores == null || properties == null || !properties.storesEnabled()
-                || user.getId() == null) {
+        if (!properties.storesEnabled() || user.getId() == null) {
             return List.of();
         }
         List<CompanyMemberEntity> links = members.findByMemberIdAndRoleAndStatus(user.getId(),

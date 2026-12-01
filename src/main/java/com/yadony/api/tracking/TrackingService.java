@@ -87,6 +87,8 @@ public class TrackingService {
     private final NotificationDispatcher notificationDispatcher;
     private final MessagesResolver messagesResolver;
     private final BidRecipientLinkRepository recipientLinkRepository;
+    /** Droits par côté (créateur, porteur, magasinier). */
+    private final TrackingActorPolicy actorPolicy;
 
     static final int MAX_CODE_ATTEMPTS = 3;
     static final int MAX_CODE_REFRESHES_PER_DAY = 5;
@@ -111,7 +113,8 @@ public class TrackingService {
                            com.yadony.api.common.StorageService storageService,
                            NotificationDispatcher notificationDispatcher,
                            MessagesResolver messagesResolver,
-                           BidRecipientLinkRepository recipientLinkRepository) {
+                           BidRecipientLinkRepository recipientLinkRepository,
+                           TrackingActorPolicy actorPolicy) {
         this.bidRepository = bidRepository;
         this.paymentRepository = paymentRepository;
         this.userRepository = userRepository;
@@ -123,6 +126,7 @@ public class TrackingService {
         this.notificationDispatcher = notificationDispatcher;
         this.messagesResolver = messagesResolver;
         this.recipientLinkRepository = recipientLinkRepository;
+        this.actorPolicy = actorPolicy;
     }
 
     /** Numéro de l'expéditeur pour reconnaître « destinataire = expéditeur » ; absent, seul l'identifiant compte. */
@@ -169,14 +173,6 @@ public class TrackingService {
     @org.springframework.beans.factory.annotation.Autowired
     void setRecetteMode(com.yadony.api.common.RecetteMode recetteMode) {
         this.recetteMode = recetteMode;
-    }
-
-    /** Droits par côté (créateur, porteur, magasinier) ; sans magasins tant que Spring ne l'a pas injecté. */
-    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
-        this.actorPolicy = actorPolicy;
     }
 
     private TrackingActorPolicy.ScanActor assertCanScan(AnnouncementEntity announcement, UserEntity user,

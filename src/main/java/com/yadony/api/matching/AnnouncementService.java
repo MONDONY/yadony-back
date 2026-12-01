@@ -379,7 +379,8 @@ public class AnnouncementService {
             TripScoreCalculator tripScoreCalculator,
             TravelerParcelsNetPort travelerParcelsNet,
             TransportModeGuard transportModeGuard,
-            com.yadony.api.likes.TripLikeService tripLikeService
+            com.yadony.api.likes.TripLikeService tripLikeService,
+            TripStorePort tripStorePort
     ) {
         this.announcementRepository = announcementRepository;
         this.bidRepository = bidRepository;
@@ -406,6 +407,7 @@ public class AnnouncementService {
         this.travelerParcelsNet = travelerParcelsNet;
         this.transportModeGuard = transportModeGuard;
         this.tripLikeService = tripLikeService;
+        this.tripStorePort = tripStorePort;
     }
 
     // La clé porte la taille de page en plus du numéro : l'app compte les résultats
@@ -2686,16 +2688,8 @@ public class AnnouncementService {
         this.tripCarrierPort = tripCarrierPort;
     }
 
-    /**
-     * Magasins des trajets de société, injectés par setter comme le porteur ; sans port (tests construits à la
-     * main), les identifiants de magasin sont ignorés et les réponses n'en montrent aucun.
-     */
-    private TripStorePort tripStorePort = TripStorePort.NONE;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setTripStorePort(TripStorePort tripStorePort) {
-        this.tripStorePort = tripStorePort;
-    }
+    /** Magasins des trajets de société ({@code company/StoreViews}). */
+    private final TripStorePort tripStorePort;
 
     /**
      * Fiche d'un trajet : ses magasins (nom, adresse, horaires, ouvert ou fermé), jamais le téléphone, qui ne sort

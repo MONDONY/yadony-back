@@ -88,9 +88,8 @@ class TrackingReadMaskTest {
     void setUp() {
         service = new TrackingService(bidRepository, paymentRepository, userRepository, announcementRepository,
                 trackingEventRepository, auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository);
-        service.setTrackingActorPolicy(new TrackingActorPolicy(memberRepository, storeRepository,
-                CompanyProperties.defaults(false, true)));
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(memberRepository,
+                storeRepository, CompanyProperties.defaults(false, true)));
 
         AnnouncementEntity ann = new AnnouncementEntity();
         ReflectionTestUtils.setField(ann, "id", annId);

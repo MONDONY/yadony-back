@@ -71,13 +71,8 @@ public class ParcelScanController {
     private final String storeIos;
     private final String storeAndroid;
 
-    /** Nom du magasin de départ pour les libellés ; sans magasins tant que Spring ne l'a pas injecté. */
-    private TrackingActorPolicy actorPolicy = TrackingActorPolicy.withoutStores();
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setTrackingActorPolicy(TrackingActorPolicy actorPolicy) {
-        this.actorPolicy = actorPolicy;
-    }
+    /** Nom du magasin de départ pour les libellés. */
+    private final TrackingActorPolicy actorPolicy;
 
     public ParcelScanController(BidRepository bidRepository,
                                 AnnouncementRepository announcementRepository,
@@ -88,7 +83,8 @@ public class ParcelScanController {
                                 @Value("${yadony.support.whatsapp-number:}") String whatsappNumber,
                                 @Value("${yadony.support.email:support@yadony.com}") String supportEmail,
                                 @Value("${app.store.ios:}") String storeIos,
-                                @Value("${app.store.android:}") String storeAndroid) {
+                                @Value("${app.store.android:}") String storeAndroid,
+                                TrackingActorPolicy actorPolicy) {
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.trackingEventRepository = trackingEventRepository;
@@ -99,6 +95,7 @@ public class ParcelScanController {
         this.supportEmail = supportEmail;
         this.storeIos = storeIos;
         this.storeAndroid = storeAndroid;
+        this.actorPolicy = actorPolicy;
     }
 
     @GetMapping("/{bidId}/scan")

@@ -25,23 +25,18 @@ public class StorageController {
     private final BidRepository bidRepository;
     private final AnnouncementRepository announcementRepository;
     private final UserRepository userRepository;
+    /** Droits par côté du suivi. */
+    private final com.yadony.api.tracking.TrackingActorPolicy actorPolicy;
 
     public StorageController(StorageService storageService,
                              BidRepository bidRepository,
                              AnnouncementRepository announcementRepository,
-                             UserRepository userRepository) {
+                             UserRepository userRepository,
+                             com.yadony.api.tracking.TrackingActorPolicy actorPolicy) {
         this.storageService = storageService;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.userRepository = userRepository;
-    }
-
-    /** Droits par côté du suivi ; sans magasins tant que Spring ne l'a pas injecté. */
-    private com.yadony.api.tracking.TrackingActorPolicy actorPolicy =
-            com.yadony.api.tracking.TrackingActorPolicy.withoutStores();
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setTrackingActorPolicy(com.yadony.api.tracking.TrackingActorPolicy actorPolicy) {
         this.actorPolicy = actorPolicy;
     }
 
