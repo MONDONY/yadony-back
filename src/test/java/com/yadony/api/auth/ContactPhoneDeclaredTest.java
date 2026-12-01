@@ -63,6 +63,7 @@ class ContactPhoneDeclaredTest {
     @Mock private FirebaseContactService firebaseContact;
     @Spy private DeclaredPhoneResolver resolver = new DeclaredPhoneResolver(
             new DeclaredPhoneHasher("cle-de-test"));
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
     @InjectMocks private BidService bidService;
 
     @AfterEach

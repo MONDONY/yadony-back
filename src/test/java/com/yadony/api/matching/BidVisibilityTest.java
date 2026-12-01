@@ -42,6 +42,8 @@ class BidVisibilityTest {
     // Aucun blocage par défaut : hiddenUserIdsFor renvoie un Set vide (défaut Mockito).
     @Mock private com.yadony.api.common.BlockVisibility blockVisibility;
 
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
+
     @InjectMocks private BidService bidService;
 
     private UserEntity traveler;

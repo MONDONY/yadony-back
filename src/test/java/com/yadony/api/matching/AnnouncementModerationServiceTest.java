@@ -38,6 +38,8 @@ class AnnouncementModerationServiceTest {
     @Mock private NotificationDispatcher notificationDispatcher;
     @Mock private ApplicationEventPublisher eventPublisher;
 
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
+
     @InjectMocks private AnnouncementService service;
 
     private static final UUID ANN_ID = UUID.randomUUID();

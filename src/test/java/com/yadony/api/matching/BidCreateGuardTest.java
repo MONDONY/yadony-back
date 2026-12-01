@@ -53,6 +53,8 @@ class BidCreateGuardTest {
     @Mock private BidPhotoService bidPhotoService;
     @Mock private HttpServletRequest httpRequest;
 
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
+
     @InjectMocks private BidService bidService;
 
     private static final String SENDER_UID = "uid-sender-001";

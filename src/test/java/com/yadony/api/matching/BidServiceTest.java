@@ -80,6 +80,8 @@ class BidServiceTest {
     private final com.yadony.api.common.RecipientAccountResolver recipientResolver =
             mock(com.yadony.api.common.RecipientAccountResolver.class);
 
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
+
     @InjectMocks private BidService bidService;
 
     private static final String SENDER_UID = "uid-sender-001";
