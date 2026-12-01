@@ -18,7 +18,7 @@ Les quatre passages d'un colis :
 Le code donne 3 essais, puis il est bloqué : l'expéditeur en génère un nouveau.
 Hors ligne : « Colis reçu » et « Remettre ce colis » attendent le réseau, puis partent seuls. « Colis livré » demande le réseau.
 Le voyageur transporte seulement. Un côté sans magasin marche comme avant : le voyageur scanne.
-Téléphone du magasin : l'expéditeur le voit dans la fiche de son colis, rubrique Lieux. Jamais sur le profil public.
+Téléphone du magasin : l'expéditeur le voit dans la fiche de son colis, rubrique Lieux, tant que le colis est en cours (pas après une annulation, un refus ou la livraison). Jamais sur le profil public.
 Destinataire sans compte : Yadony ne lui envoie rien. Le magasinier le prévient par WhatsApp depuis son téléphone.
 Problème au guichet : colis abîmé, ouvert, mauvais colis ou manquant. Photo facultative. La société et l'expéditeur sont prévenus. Le statut du colis ne change pas.
 L'argent va toujours à la société.

@@ -18,7 +18,7 @@ The four steps of a parcel:
 The code allows 3 tries, then it is blocked: the sender generates a new one.
 Offline: "Parcel received" and "Hand over this parcel" wait for the network, then go out by themselves. "Parcel delivered" needs the network.
 The traveler only carries. A side without a store works as before: the traveler scans.
-Store phone: the sender sees it in the parcel page, under Places. Never on the public profile.
+Store phone: the sender sees it in the parcel page, under Places, while the parcel is in progress (not after a cancellation, a refusal or the delivery). Never on the public profile.
 Recipient without an account: Yadony sends nothing to them. The storekeeper warns them on WhatsApp from their own phone.
 Problem at the counter: damaged parcel, opened, wrong parcel or missing. Photo optional. The business and the sender are told. The parcel status does not change.
 The money always goes to the business.

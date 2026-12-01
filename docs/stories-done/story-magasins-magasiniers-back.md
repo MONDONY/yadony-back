@@ -34,7 +34,7 @@ Fiches assistant : `assistant/kb/{fr,en}/magasins-magasiniers.md`.
 - `company/CarrierAssignmentService`, `CarrierController`, `CarrierDeadlineScheduler`, `CarrierKycListener` : le porteur doit être un lien `ACCEPTED` de rôle `TRAVELER` ; gel du porteur au premier TRANSIT avec magasin de départ ; détail du trajet pour le voyageur.
 - `company/CompanyProperties`, `application.yml` : drapeau `yadony.company.stores.enabled`, plafonds (20 magasins, 20 liens, 7 jours).
 - `matching/AnnouncementService`, `AnnouncementEntity`, `AnnouncementRepository`, `BidService`, DTO d'annonce et de colis : magasins du trajet (adresse copiée dans `pickup_*` / `delivery_*`), verrou après le premier passage, téléphone du magasin dans la fiche colis de l'expéditeur seulement.
-- `tracking/TrackingService`, `TrackingController`, `ParcelScanController`, `RecipientController`, `PickupCodeRequestService`, `ParcelSteps`, `TrackingEventEntity`, `TrackingEventType`, `dto/TrackingEventResponse` : droits par côté, `actor_id` / `store_id`, `STORE_ARRIVAL`, libellés « Au magasin » / « En route » / « Arrivé au magasin » / « Livré », `step` + `stepLabel`.
+- `tracking/TrackingService`, `TrackingController`, `ParcelScanController`, `RecipientController`, `PickupCodeRequestService`, `ParcelSteps`, `TrackingEventEntity`, `TrackingEventType`, `dto/TrackingEventResponse` : droits par côté, `actor_id` / `store_id`, `STORE_ARRIVAL`, libellés « Au magasin · {nom} » / « En route » / « Arrivé au magasin · {nom} » / « Livré » (le nom d'un magasin contient déjà « Magasin de … » : jamais « magasin de Magasin de … »), `step` + `stepLabel`.
 - `common/StorageController`, `common/AccentFolding` (bug de repli d'accents corrigé, code partagé), `config/SecurityConfig` (`/i/**` public).
 - `signalements/ReportReason`, `ReportController`, `ReportRepository` : quatre motifs de colis, `POST /reports/parcel-issue`.
 - `notifications/NotificationPrefsService` : nouveaux types toujours actifs.
@@ -53,8 +53,8 @@ Fiches assistant : `assistant/kb/{fr,en}/magasins-magasiniers.md`.
 3. À la création ou à la modification d'un trajet de société, `departureStoreId` et `arrivalStoreId` (facultatifs, magasins `ACTIVE` de la société) copient l'adresse du magasin dans `pickup_*` / `delivery_*`. Le nom, les horaires et le téléphone restent lus en direct.
 4. Les passages :
    - 1 : le magasinier d'un magasin de départ envoie le scan `DEPART` existant (`POST /tracking/events`). `TrackingActorPolicy` vérifie le lien `ACCEPTED`, le rôle, le magasin du côté et le KYC `VERIFIED`, à chaque geste.
-   - 2 : `TRANSIT` unitaire, ou `POST /tracking/announcements/{id}/handover-to-carrier` pour tout le trajet. Avec magasin de départ, un second TRANSIT du même colis répond 200 sans rien créer.
-   - 3 : `STORE_ARRIVAL` (`POST /tracking/events`) ou lot `POST /tracking/announcements/{id}/arrived`. Le premier du trajet fait ce que fait `markArrived` (pose `arrivedAt`, publie `TripArrivedEvent`, ferme le trajet) ; les instructions de retrait sont celles du magasin d'arrivée.
+   - 2 : `TRANSIT` unitaire, ou `POST /tracking/announcements/{id}/handover-to-carrier` pour tout le trajet (404 drapeau éteint). Avec magasin de départ, un second TRANSIT du même colis répond 200 sans rien créer.
+   - 3 : `STORE_ARRIVAL` (`POST /tracking/events`) ou lot `POST /tracking/announcements/{id}/arrived`. Le premier du trajet fait ce que fait `markArrived` (pose `arrivedAt`, publie `TripArrivedEvent`, ferme le trajet) ; les instructions de retrait vides deviennent « {nom}, {adresse}. » du magasin d'arrivée, sans horaires figés (les horaires vivants sont servis par `arrivalStore` : `openNow`, `nextChange`). Le lot `/arrived` répond 404 drapeau éteint (l'app appelle alors `mark-arrived`, ouvert au porteur seulement si `yadony.company.carrier-ui.enabled`).
    - 4 : `POST /tracking/{bidId}/confirm-delivery`, inchangé : code à 6 chiffres, 3 essais, puis code bloqué.
 5. Le magasinier lit « Colis du magasin » (`GET /company/stores/{storeId}/parcels`, onglets `À recevoir` / `À livrer`). Pour prévenir un destinataire sans compte, l'app appelle `GET .../parcels/{bidId}/notify-link` (audité) puis ouvre `wa.me` sur le téléphone du magasinier.
 6. Un problème au guichet : `POST /reports/parcel-issue` (4 motifs), signalement dans la file Signalements de l'admin, notification de la société et de l'expéditeur.
@@ -63,7 +63,7 @@ Fiches assistant : `assistant/kb/{fr,en}/magasins-magasiniers.md`.
 
 Magasins et équipe (société, `hasAnyRole('SENDER','TRAVELER')` car tout compte a SENDER + TRAVELER ; le contrôle réel est métier) :
 - `GET/POST /company/stores`, `PUT /company/stores/{id}`, `POST /company/stores/{id}/archive`.
-- `GET/POST /company/members`, `PUT /company/members/{linkId}/store`, `POST /company/members/{linkId}/confirm`, `POST /company/members/{linkId}/reject`, `DELETE /company/members/{linkId}`, `GET /me/memberships`.
+- `GET/POST /company/members`, `GET /company/members/{linkId}/activity?page=&size=` (écran 11 : étapes faites par ce membre sur les trajets de la société, `{bidId, trackingNumber, step, stepLabel, scannedAt, storeName}`, 100 par page au plus, sans nom de client, téléphone ni montant ; 404 pour une autre société et pour un lien magasinier drapeau éteint), `PUT /company/members/{linkId}/store`, `POST /company/members/{linkId}/confirm`, `POST /company/members/{linkId}/reject`, `DELETE /company/members/{linkId}`, `GET /me/memberships`.
 - `POST/GET /company/invite-links`, `POST /company/invite-links/{linkId}/revoke`, `GET /company/invite-links/by-token/{token}` (aperçu connecté), `POST /company/invite-links/by-token/{token}/accept`, `GET /i/{token}` (page publique, sans compte).
 - `GET /company/stores/{storeId}/parcels`, `GET /company/stores/{storeId}/parcels/{bidId}/notify-link` (magasinier ou société, KYC).
 - `GET /me/carrier-assignments/{announcementId}` : détail du trajet pour le voyageur, sans nom, téléphone ni montant.
@@ -85,13 +85,14 @@ Admin (lecture, droits existants) : `GET /admin/users/{id}` (champs `stores`, `m
 ### Logique métier critique
 
 - **Droits par côté.** Côté départ (passages 1 et 2) : créateur, porteur ou magasinier `ACCEPTED` + KYC `VERIFIED` du `departure_store_id`. Côté arrivée (3 et 4) : idem avec `arrival_store_id`. Un magasinier d'un autre magasin reçoit 403 `wrong-store` (avec `expectedStoreName`). Un membre retiré ou parti perd ses droits tout de suite.
-- **Qui voit quoi.** Porteur et magasinier lisent sans montant ni téléphone. Le voyageur ne voit aucun nom de personne. Le magasinier de départ voit prénom + initiale de l'expéditeur ; celui d'arrivée, prénom + initiale du destinataire. Le téléphone d'un magasin n'apparaît que dans la fiche colis de l'expéditeur.
+- **Qui voit quoi.** Porteur et magasinier lisent sans montant ni téléphone. Le magasinier ne lit le suivi qu'avec un KYC `VERIFIED` (comme la liste de son magasin), et ne reçoit le GPS et la photo que des étapes de son magasin (`store_id`), jamais ceux de la remise au destinataire ni de l'autre magasin ; créateur et porteur voient tout, comme avant. Le voyageur ne voit aucun nom de personne. Le magasinier de départ voit prénom + initiale de l'expéditeur ; celui d'arrivée, prénom + initiale du destinataire. Le téléphone d'un magasin n'apparaît que dans la fiche colis de l'expéditeur ; celui du magasin de départ seulement pour un colis encore dans la course (ACCEPTED à ARRIVED).
 - **Rétrocompatibilité.** `eventType` d'une étape renvoie `TRANSIT` pour `STORE_ARRIVAL` ; `step` porte le vrai type et `stepLabel` le libellé (FR/EN). Les anciens clients continuent de fonctionner.
 - **Gel du porteur.** Avec un magasin de départ, le porteur se fige au premier TRANSIT (ou à son propre DEPART), pas au DEPART d'un magasinier.
 - **Un côté sans magasin** se comporte exactement comme avant : le voyageur scanne.
 - **Argent.** Inchangé : `DeliveryConfirmedEvent` garde le créateur du trajet ; ni le voyageur ni le magasinier ne touchent d'argent.
 - **Hors ligne.** `offlineTimestamp` accepté pour DEPART, TRANSIT et STORE_ARRIVAL (rejeté si plus de 5 min dans le futur), jamais pour `confirm-delivery`.
-- **Archivage d'un magasin** : 409 s'il sert à un trajet non terminé ; sinon les magasiniers rattachés sont retirés et prévenus.
+- **Archivage d'un magasin** : 409 s'il sert à un trajet non terminé ; sinon les magasiniers rattachés sont retirés et prévenus. Confirmer un lien magasinier dont le magasin n'est plus actif : 409 `store-not-active`, le lien reste en attente (la société change son magasin puis confirme, ou le refuse).
+- **Pushes au magasin de départ.** Au DEPART d'un trajet avec magasin de départ (drapeau allumé), l'expéditeur qui retire lui-même reçoit « Colis reçu au magasin » / « Gardez votre code, le magasin d'arrivée vous le demandera. » (ou « … le voyageur vous le demandera. » sans magasin d'arrivée), et le destinataire suivi « Colis au magasin de départ ». Sans magasin ou drapeau éteint : textes d'avant. Mêmes types de notification (`CONFIRMATION_CODE_READY`, `RECIPIENT_PARCEL_DEPARTED`).
 - **Lien d'invitation** : même réponse pour expiré, utilisé et révoqué. Accepter son propre lien est refusé. 20 liens actifs au plus par société.
 - **Concurrence.** Verrous pessimistes pour le plafond de magasins, l'usage unique du lien (révocation atomique `revokeIfOpen`), les lots de passages (lot verrouillé avant le droit).
 
@@ -100,7 +101,7 @@ Admin (lecture, droits existants) : `GET /admin/users/{id}` (champs `stores`, `m
 - `StoreArchivedEvent` (publié à l'archivage) → `StoreArchivedListener` retire les magasiniers du magasin et les prévient.
 - `StoreArrivalRecordedEvent` (publié au premier `STORE_ARRIVAL`) → `StoreArrivalTripListener` pose `arrivedAt`, publie `TripArrivedEvent`, ferme le trajet et fixe les instructions de retrait.
 - `StoreParcelIssueReportedEvent` (publié au signalement) → `StoreParcelIssueNotificationListener` (`AFTER_COMMIT`, `REQUIRES_NEW`) prévient la société et l'expéditeur, jamais l'auteur du signalement.
-- `DeliveryConfirmedEvent`, `ParcelDepartedEvent`, `TripArrivedEvent` : inchangés, publiés aussi pour les gestes de magasinier.
+- `DeliveryConfirmedEvent`, `TripArrivedEvent` : inchangés, publiés aussi pour les gestes de magasinier. `ParcelDepartedEvent` porte maintenant `atDepartureStore` (texte du push au destinataire).
 
 ### Pièges et points d'attention
 
@@ -110,13 +111,14 @@ Admin (lecture, droits existants) : `GET /admin/users/{id}` (champs `stores`, `m
 - **`StoreHours#openAt` / `nextChange`** prennent une heure locale : seul le calcul de vue dans le fuseau du magasin doit les appeler.
 - **Lien d'invitation et journaux** : le jeton est masqué dans les journaux nginx (map `$log_request_uri` et `$log_referer`). Il reste dans le journal d'erreur nginx sur une erreur amont, dans l'URL d'un événement Sentry et dans un éventuel journal d'accès Tomcat.
 - **Fiche assistant** : `routes` ne cite que `/profile/gp-pro` et `/tracking`, déjà dans `router.dart` sur `origin/main`. Les routes des nouveaux écrans viendront avec le plan APP (mise à jour des fiches dans la PR jumelle).
-- **Verrous** : l'ordre trajet puis société (`updateAnnouncement`) est l'inverse de société puis trajet (`CarrierAssignmentService`) : un blocage rare reste possible (500 sur 40P01).
+- **Verrous** : `updateAnnouncement` qui choisit un magasin verrouille la ligne de l'appelant (la société) avant la ligne trajet, dans le même ordre que `CarrierAssignmentService`. Sans magasin demandé, rien ne change.
+- **Variables de déploiement** : `YADONY_COMPANY_CARRIER_UI_ENABLED` et `YADONY_COMPANY_STORES_ENABLED` sont transmises par `deploy-prod.yml` et `deploy-staging.yml` (défaut `false`), le compose les lit par `env_file`.
 
 ## Ce que les plans APP et ADMIN devront gérer
 
 ### APP
 
-- **Drapeau éteint** : `yadony.company.stores.enabled=false` par défaut. Tous les endpoints magasins, liens et listes du magasin répondent 404, les champs magasin sont absents. Ne pas allumer avant le déploiement du back, de l'app et de l'admin.
+- **Drapeau éteint** : `yadony.company.stores.enabled=false` par défaut. Tous les endpoints magasins, liens et listes du magasin répondent 404 (y compris `handover-to-carrier` et `/arrived`), les champs magasin sont absents. `mark-arrived` n'est ouvert au porteur que si `yadony.company.carrier-ui.enabled` est vrai. Ne pas allumer avant le déploiement du back, de l'app et de l'admin.
 - **Liste du magasin** : `GET /company/stores/{storeId}/parcels` renvoie un `PageResponse` (lire `content`, plus `page`, `size`, `totalElements`, `totalPages`, `last`). Chaque ligne porte `canNotifyRecipient`, jamais de téléphone.
 - **Prévenir par WhatsApp** : appeler `GET /company/stores/{storeId}/parcels/{bidId}/notify-link` au toucher du bouton, puis ouvrir `wa.me` avec l'URL reçue. Écran 18 : seulement pour un destinataire sans compte.
 - **Étapes** : lire `step` (vrai type, dont `STORE_ARRIVAL`) et `stepLabel` ; `eventType` reste l'ancien nom (TRANSIT pour STORE_ARRIVAL) pour les vieux clients. Les libellés sont déjà traduits par le back.
