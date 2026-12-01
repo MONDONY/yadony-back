@@ -309,7 +309,8 @@ public class TrackingService {
                 // Passage 3 : étape historique IN_TRANSIT pour les apps installées (point tranché 7), libellé du
                 // magasin d'arrivée.
                 currentStep = "IN_TRANSIT";
-                stepLabel = storeArrivalLabel(m, actorPolicy.arrivalStoreName(announcement));
+                stepLabel = StepLabels.label(TrackingEventType.STORE_ARRIVAL, announcement.getTransportMode(), null,
+                        actorPolicy.arrivalStoreName(announcement), m);
             } else if (hasTransit) {
                 // Trajet avec magasin de départ (spec §6) : le TRANSIT est la remise au voyageur.
                 currentStep = "IN_TRANSIT";
@@ -880,27 +881,13 @@ public class TrackingService {
                                Messages messages) {
 
         String label(TrackingEventType type) {
-            return switch (type) {
-                case DEPART -> departureStoreName != null
-                        ? messages.get("tracking.event.depart-store", departureStoreName)
-                        : messages.get(mode == TransportMode.BOAT ? "tracking.event.depart-boat" : "tracking.event.depart");
-                case TRANSIT -> messages.get(departureStoreName != null
-                        ? "tracking.event.transit-store" : "tracking.event.transit");
-                case ARRIVEE -> messages.get("tracking.event.arrivee");
-                case STORE_ARRIVAL -> storeArrivalLabel(messages, arrivalStoreName);
-            };
+            return StepLabels.label(type, mode, departureStoreName, arrivalStoreName, messages);
         }
     }
 
     private StepContext stepContext(AnnouncementEntity announcement) {
         return new StepContext(announcement.getTransportMode(), actorPolicy.departureStoreName(announcement),
                 actorPolicy.arrivalStoreName(announcement), messagesResolver.forRequest());
-    }
-
-    /** « Arrivé au magasin · … », ou « Arrivé au magasin » quand le nom est inconnu (drapeau éteint, magasin absent). */
-    private static String storeArrivalLabel(Messages messages, String arrivalStoreName) {
-        return arrivalStoreName != null ? messages.get("tracking.event.store-arrival", arrivalStoreName)
-                : messages.get("tracking.event.store-arrival-neutral");
     }
 
     /**

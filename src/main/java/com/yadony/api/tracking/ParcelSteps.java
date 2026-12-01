@@ -1,5 +1,8 @@
 package com.yadony.api.tracking;
 
+import com.yadony.api.common.i18n.AppLanguage;
+import com.yadony.api.common.i18n.MessageSourceFactory;
+import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.matching.TransportMode;
 
 import java.util.List;
@@ -13,32 +16,33 @@ import java.util.List;
  */
 final class ParcelSteps {
 
+    /** Les pages publiques sont en français : mêmes libellés que le suivi ({@link StepLabels}), clés françaises. */
+    private static final Messages FR = new Messages(MessageSourceFactory.create(), AppLanguage.FR);
+
     private ParcelSteps() {
     }
 
     static String label(TrackingEventType type, TransportMode mode) {
-        return switch (type) {
-            case DEPART -> mode == TransportMode.BOAT ? "Dépôt à l'entrepôt" : "Colis remis au voyageur";
-            case TRANSIT -> "En transit";
-            case ARRIVEE -> "Arrivée confirmée";
-            case STORE_ARRIVAL -> ARRIVED_AT_STORE;
-        };
+        return label(type, mode, null, null);
     }
 
     /**
      * Libellé d'une étape sur un trajet avec magasin de départ (spec §6) : le DEPART est la réception au magasin
-     * (« Au magasin · … », le nom contient déjà « Magasin de … »), le TRANSIT la remise au voyageur (« En route »). Sans magasin ({@code null}) : libellés
-     * inchangés.
+     * (« Au magasin · … », le nom contient déjà « Magasin de … »), le TRANSIT la remise au voyageur (« En route »).
+     * Sans magasin ({@code null}) : libellés inchangés.
      */
     static String label(TrackingEventType type, TransportMode mode, String departureStoreName) {
-        if (departureStoreName == null) {
-            return label(type, mode);
-        }
-        return switch (type) {
-            case DEPART -> atStore(departureStoreName);
-            case TRANSIT -> ON_ITS_WAY;
-            case ARRIVEE, STORE_ARRIVAL -> label(type, mode);
-        };
+        return label(type, mode, departureStoreName, null);
+    }
+
+    /**
+     * Libellé d'une étape avec les deux magasins du trajet (spec §6) : l'arrivée au magasin (STORE_ARRIVAL) donne
+     * « Arrivé au magasin · … » ({@code arrivalStoreName}), les autres étapes ceux de {@link #label(TrackingEventType,
+     * TransportMode, String)}. Un nom inconnu ({@code null}) donne le libellé neutre.
+     */
+    static String label(TrackingEventType type, TransportMode mode, String departureStoreName,
+                        String arrivalStoreName) {
+        return StepLabels.label(type, mode, departureStoreName, arrivalStoreName, FR);
     }
 
     /** Étape en cours, comme {@link #currentStep(List, TransportMode)}, avec les libellés du magasin de départ. */
@@ -52,20 +56,7 @@ final class ParcelSteps {
         if (hasArrivee || (!hasTransit && !hasDepart)) {
             return currentStep(events, mode);
         }
-        return hasTransit ? ON_ITS_WAY : atStore(departureStoreName);
-    }
-
-    /**
-     * Libellé d'une étape avec les deux magasins du trajet (spec §6) : l'arrivée au magasin (STORE_ARRIVAL) donne
-     * « Arrivé au magasin · … » ({@code arrivalStoreName}), les autres étapes ceux de {@link #label(TrackingEventType,
-     * TransportMode, String)}. Un nom inconnu ({@code null}) donne le libellé neutre.
-     */
-    static String label(TrackingEventType type, TransportMode mode, String departureStoreName,
-                        String arrivalStoreName) {
-        if (type == TrackingEventType.STORE_ARRIVAL) {
-            return arrivedAtStore(arrivalStoreName);
-        }
-        return label(type, mode, departureStoreName);
+        return label(hasTransit ? TrackingEventType.TRANSIT : TrackingEventType.DEPART, mode, departureStoreName);
     }
 
     /**
@@ -77,21 +68,9 @@ final class ParcelSteps {
         boolean hasArrivee = events.stream().anyMatch(e -> e.getEventType() == TrackingEventType.ARRIVEE);
         boolean hasStoreArrival = events.stream().anyMatch(e -> e.getEventType() == TrackingEventType.STORE_ARRIVAL);
         if (!hasArrivee && hasStoreArrival) {
-            return arrivedAtStore(arrivalStoreName);
+            return label(TrackingEventType.STORE_ARRIVAL, mode, null, arrivalStoreName);
         }
         return currentStep(events, mode, departureStoreName);
-    }
-
-    private static final String ARRIVED_AT_STORE = "Arrivé au magasin";
-
-    private static String arrivedAtStore(String storeName) {
-        return storeName != null ? ARRIVED_AT_STORE + " · " + storeName : ARRIVED_AT_STORE;
-    }
-
-    private static final String ON_ITS_WAY = "En route";
-
-    private static String atStore(String storeName) {
-        return "Au magasin · " + storeName;
     }
 
     static String currentStep(List<TrackingEventEntity> events, TransportMode mode) {

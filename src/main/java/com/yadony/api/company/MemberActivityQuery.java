@@ -5,7 +5,7 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.company.dto.MemberActivityResponse;
-import com.yadony.api.matching.TransportMode;
+import com.yadony.api.tracking.StepLabels;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -58,20 +58,12 @@ public class MemberActivityQuery {
                 label(r, m, storeName, stores), r.getScannedAt(), storeName);
     }
 
-    /** Mêmes libellés que le suivi du colis (clés {@code tracking.event.*}). */
+    /** Mêmes libellés que le suivi du colis ({@link StepLabels}) ; le magasin est celui où l'étape a eu lieu. */
     private static String label(CompanyMemberRepository.MemberActivityRow r, Messages m, String storeName,
                                 boolean stores) {
         boolean departureStore = stores && r.getDepartureStoreId() != null;
-        return switch (r.getStep()) {
-            case DEPART -> departureStore && storeName != null
-                    ? m.get("tracking.event.depart-store", storeName)
-                    : m.get(r.getTransportMode() == TransportMode.BOAT ? "tracking.event.depart-boat"
-                            : "tracking.event.depart");
-            case TRANSIT -> m.get(departureStore ? "tracking.event.transit-store" : "tracking.event.transit");
-            case ARRIVEE -> m.get("tracking.event.arrivee");
-            case STORE_ARRIVAL -> storeName != null ? m.get("tracking.event.store-arrival", storeName)
-                    : m.get("tracking.event.store-arrival-neutral");
-        };
+        return StepLabels.label(r.getStep(), r.getTransportMode(), departureStore,
+                departureStore ? storeName : null, storeName, m);
     }
 
     private static YadonyBusinessException notFound() {
