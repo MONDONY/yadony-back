@@ -25,6 +25,13 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
 
     List<HandoverDeclarationEntity> findByIdIn(Collection<UUID> ids);
 
+    /**
+     * Colis d'une déclaration en projection scalaire (rien dans le cache de premier niveau) : contrôle de
+     * propriété AVANT le verrou du colis, la déclaration étant relue après.
+     */
+    @Query("SELECT d.bidId FROM HandoverDeclarationEntity d WHERE d.id = :id")
+    Optional<UUID> findBidIdById(@Param("id") UUID id);
+
     /** Déclarations en cours dont la prochaine relance est échue. */
     @Query("""
             SELECT d FROM HandoverDeclarationEntity d

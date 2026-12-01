@@ -150,6 +150,23 @@ public class TrackingService {
         parcelTransitions.setHandoverBlockers(handoverBlockers);
     }
 
+    /**
+     * Déclarations de remise et de livraison, closes ({@code SUPERSEDED}) quand un scan ou un code enregistre
+     * l'étape ; absent hors Spring (rien à clore).
+     */
+    private com.yadony.api.tracking.declaration.HandoverDeclarationService handoverDeclarations;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setHandoverDeclarations(com.yadony.api.tracking.declaration.HandoverDeclarationService handoverDeclarations) {
+        this.handoverDeclarations = handoverDeclarations;
+    }
+
+    private void supersedeDeclaration(UUID bidId, com.yadony.api.tracking.declaration.DeclarationStage stage) {
+        if (handoverDeclarations != null) {
+            handoverDeclarations.supersedeIfOpen(bidId, stage);
+        }
+    }
+
     /** Retards annoncés (fin de fourchette hors bateau, lue au renouvellement du code) ; absent hors Spring. */
     private com.yadony.api.matching.TripDelayRepository tripDelayRepository;
 
@@ -408,6 +425,7 @@ public class TrackingService {
             TrackingEventEntity handed = parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(
                     bid, announcement, traveler.getId(), request.scanMethod(), photoKey,
                     request.gpsLat(), request.gpsLon(), request.gpsLabel(), request.offlineTimestamp(), null));
+            supersedeDeclaration(bid.getId(), com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
             return new ScanOutcome(toEventResponse(handed, null), true);
         }
 
@@ -901,6 +919,7 @@ public class TrackingService {
         TrackingEventEntity event = parcelTransitions.markDelivered(new ParcelTransitions.DeliveryInput(
                 bid, traveler.getId(), traveler.getId(), request.scanMethod(), photoKey,
                 request.gpsLat(), request.gpsLon(), request.gpsLabel(), "DELIVERY_CONFIRMED"));
+        supersedeDeclaration(bid.getId(), com.yadony.api.tracking.declaration.DeclarationStage.DELIVERY);
 
         return toEventResponse(event, null);
     }

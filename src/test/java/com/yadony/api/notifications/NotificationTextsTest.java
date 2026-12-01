@@ -127,6 +127,10 @@ class NotificationTextsTest {
         map.put("handoverReminder", NotificationTexts.handoverReminder(m,
                 "Aéroport Roissy Charles-de-Gaulle, terminal 2E, porte 12, devant le comptoir"));
         map.put("handoverReminder sans lieu", NotificationTexts.handoverReminder(m, " "));
+        map.put("handoverDeclared", NotificationTexts.handoverDeclared(m, NOM));
+        map.put("handoverDeclared sans nom", NotificationTexts.handoverDeclared(m, null));
+        map.put("handoverDenied", NotificationTexts.handoverDenied(m, NOM));
+        map.put("handoverDenied sans nom", NotificationTexts.handoverDenied(m, " "));
         map.put("confirmationCodeBlocked", NotificationTexts.confirmationCodeBlocked(m));
         map.put("confirmationCodeRequested", NotificationTexts.confirmationCodeRequested(m));
         map.put("deliveryConfirmed", NotificationTexts.deliveryConfirmed(m));
