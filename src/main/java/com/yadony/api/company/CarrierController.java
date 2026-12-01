@@ -1,6 +1,5 @@
 package com.yadony.api.company;
 
-import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.company.dto.AssignedTripDetailResponse;
 import com.yadony.api.company.dto.AssignedTripResponse;
@@ -24,11 +23,11 @@ import java.util.UUID;
 public class CarrierController {
 
     private final CarrierAssignmentService service;
-    private final UserRepository users;
+    private final CompanyCaller caller;
 
-    public CarrierController(CarrierAssignmentService service, UserRepository users) {
+    public CarrierController(CarrierAssignmentService service, CompanyCaller caller) {
         this.service = service;
-        this.users = users;
+        this.caller = caller;
     }
 
     /** {@code {"carrierId": "..."}} associe ou change le porteur ; {@code {"carrierId": null}} le retire. */
@@ -52,9 +51,7 @@ public class CarrierController {
     }
 
     private UUID currentId(String firebaseUid) {
-        return users.findByFirebaseUid(firebaseUid)
-                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found",
-                        "problem.user-not-found"))
-                .getId();
+        return caller.currentId(firebaseUid, () -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND,
+                "user-not-found", "problem.user-not-found"));
     }
 }

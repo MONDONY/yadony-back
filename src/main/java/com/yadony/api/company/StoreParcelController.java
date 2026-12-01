@@ -1,8 +1,6 @@
 package com.yadony.api.company;
 
-import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.PageResponse;
-import com.yadony.api.common.YadonyNotFoundException;
 import com.yadony.api.company.dto.StoreParcelResponse;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,11 +22,11 @@ import java.util.UUID;
 public class StoreParcelController {
 
     private final StoreParcelQuery query;
-    private final UserRepository users;
+    private final CompanyCaller caller;
 
-    public StoreParcelController(StoreParcelQuery query, UserRepository users) {
+    public StoreParcelController(StoreParcelQuery query, CompanyCaller caller) {
         this.query = query;
-        this.users = users;
+        this.caller = caller;
     }
 
     @GetMapping("/company/stores/{storeId}/parcels")
@@ -38,7 +36,7 @@ public class StoreParcelController {
                                                      @RequestParam(required = false) String q,
                                                      @RequestParam(defaultValue = "0") int page,
                                                      @RequestParam(defaultValue = "50") int size) {
-        return query.list(currentId(firebaseUid), storeId, tab, q, page, size);
+        return query.list(caller.currentId(firebaseUid), storeId, tab, q, page, size);
     }
 
     /**
@@ -48,11 +46,6 @@ public class StoreParcelController {
     @GetMapping("/company/stores/{storeId}/parcels/{bidId}/notify-link")
     public StoreParcelQuery.NotifyLink notifyLink(@AuthenticationPrincipal String firebaseUid,
                                                   @PathVariable UUID storeId, @PathVariable UUID bidId) {
-        return query.notifyLink(currentId(firebaseUid), storeId, bidId);
-    }
-
-    private UUID currentId(String firebaseUid) {
-        return users.findByFirebaseUid(firebaseUid)
-                .orElseThrow(() -> YadonyNotFoundException.localized("problem.kyc.user-not-found")).getId();
+        return query.notifyLink(caller.currentId(firebaseUid), storeId, bidId);
     }
 }

@@ -1,7 +1,5 @@
 package com.yadony.api.company;
 
-import com.yadony.api.auth.UserRepository;
-import com.yadony.api.common.YadonyNotFoundException;
 import com.yadony.api.company.dto.ActiveInviteLinkResponse;
 import com.yadony.api.company.dto.InviteLinkPreview;
 import com.yadony.api.company.dto.InviteLinkRequest;
@@ -32,59 +30,46 @@ import java.util.UUID;
 public class InviteLinkController {
 
     private final InviteLinkService service;
-    private final UserRepository users;
-    private final CompanyProperties properties;
+    private final CompanyCaller caller;
 
-    public InviteLinkController(InviteLinkService service, UserRepository users, CompanyProperties properties) {
+    public InviteLinkController(InviteLinkService service, CompanyCaller caller) {
         this.service = service;
-        this.users = users;
-        this.properties = properties;
+        this.caller = caller;
     }
 
     @PostMapping("/company/invite-links")
     @ResponseStatus(HttpStatus.CREATED)
     public InviteLinkResponse create(@AuthenticationPrincipal String firebaseUid,
                                      @RequestBody(required = false) InviteLinkRequest request) {
-        requireEnabled();
+        caller.requireStoresEnabled();
         InviteLinkRequest body = request == null ? new InviteLinkRequest(null, null) : request;
-        return service.create(currentId(firebaseUid), body.role(), body.storeId());
+        return service.create(caller.currentId(firebaseUid), body.role(), body.storeId());
     }
 
     @GetMapping("/company/invite-links")
     public List<ActiveInviteLinkResponse> list(@AuthenticationPrincipal String firebaseUid) {
-        requireEnabled();
-        return service.listActive(currentId(firebaseUid));
+        caller.requireStoresEnabled();
+        return service.listActive(caller.currentId(firebaseUid));
     }
 
     @PostMapping("/company/invite-links/{linkId}/revoke")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revoke(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId) {
-        requireEnabled();
-        service.revoke(currentId(firebaseUid), linkId);
+        caller.requireStoresEnabled();
+        service.revoke(caller.currentId(firebaseUid), linkId);
     }
 
     @GetMapping("/company/invite-links/by-token/{token}")
     public InviteLinkPreview preview(@AuthenticationPrincipal String firebaseUid, @PathVariable String token) {
-        requireEnabled();
-        currentId(firebaseUid);
+        caller.requireStoresEnabled();
+        caller.currentId(firebaseUid);
         return service.preview(token);
     }
 
     @PostMapping("/company/invite-links/by-token/{token}/accept")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void accept(@AuthenticationPrincipal String firebaseUid, @PathVariable String token) {
-        requireEnabled();
-        service.accept(currentId(firebaseUid), token);
-    }
-
-    private void requireEnabled() {
-        if (!properties.storesEnabled()) {
-            throw StoreRules.storeNotFound();
-        }
-    }
-
-    private UUID currentId(String firebaseUid) {
-        return users.findByFirebaseUid(firebaseUid)
-                .orElseThrow(() -> YadonyNotFoundException.localized("problem.kyc.user-not-found")).getId();
+        caller.requireStoresEnabled();
+        service.accept(caller.currentId(firebaseUid), token);
     }
 }

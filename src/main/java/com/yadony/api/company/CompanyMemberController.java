@@ -1,8 +1,6 @@
 package com.yadony.api.company;
 
-import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.PageResponse;
-import com.yadony.api.common.YadonyNotFoundException;
 import com.yadony.api.company.dto.ChangeStoreRequest;
 import com.yadony.api.company.dto.CompanyMemberResponse;
 import com.yadony.api.company.dto.InvitationResponse;
@@ -38,21 +36,19 @@ import java.util.UUID;
 public class CompanyMemberController {
 
     private final CompanyMemberService service;
-    private final UserRepository users;
-    private final CompanyProperties properties;
+    private final CompanyCaller caller;
     private final MemberActivityQuery activity;
 
-    public CompanyMemberController(CompanyMemberService service, UserRepository users,
-                                   CompanyProperties properties, MemberActivityQuery activity) {
+    public CompanyMemberController(CompanyMemberService service, CompanyCaller caller,
+                                   MemberActivityQuery activity) {
         this.service = service;
-        this.users = users;
-        this.properties = properties;
+        this.caller = caller;
         this.activity = activity;
     }
 
     @GetMapping("/company/members")
     public List<CompanyMemberResponse> members(@AuthenticationPrincipal String firebaseUid) {
-        return service.listForCompany(currentId(firebaseUid));
+        return service.listForCompany(caller.currentId(firebaseUid));
     }
 
     @PostMapping("/company/members")
@@ -60,16 +56,16 @@ public class CompanyMemberController {
     public CompanyMemberResponse invite(@AuthenticationPrincipal String firebaseUid,
                                         @Valid @RequestBody InviteRequest request) {
         if (request.role() == CompanyMemberRole.STOREKEEPER) {
-            requireStoresEnabled();
+            caller.requireStoresEnabled();
         }
-        return service.invite(currentId(firebaseUid), request.username(), request.role(), request.storeId());
+        return service.invite(caller.currentId(firebaseUid), request.username(), request.role(), request.storeId());
     }
 
     @PutMapping("/company/members/{linkId}/store")
     public CompanyMemberResponse changeStore(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId,
                                              @RequestBody ChangeStoreRequest request) {
-        requireStoresEnabled();
-        return service.changeStore(currentId(firebaseUid), linkId, request.storeId());
+        caller.requireStoresEnabled();
+        return service.changeStore(caller.currentId(firebaseUid), linkId, request.storeId());
     }
 
     /**
@@ -82,63 +78,52 @@ public class CompanyMemberController {
                                                          @PathVariable UUID linkId,
                                                          @RequestParam(defaultValue = "0") int page,
                                                          @RequestParam(defaultValue = "50") int size) {
-        return activity.activity(currentId(firebaseUid), linkId, page, size);
+        return activity.activity(caller.currentId(firebaseUid), linkId, page, size);
     }
 
     @PostMapping("/company/members/{linkId}/confirm")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void confirm(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId) {
-        service.confirm(currentId(firebaseUid), linkId);
+        service.confirm(caller.currentId(firebaseUid), linkId);
     }
 
     @PostMapping("/company/members/{linkId}/reject")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reject(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId) {
-        service.reject(currentId(firebaseUid), linkId);
+        service.reject(caller.currentId(firebaseUid), linkId);
     }
 
     @GetMapping("/me/memberships")
     public List<MembershipResponse> memberships(@AuthenticationPrincipal String firebaseUid) {
-        return service.membershipsOf(currentId(firebaseUid));
+        return service.membershipsOf(caller.currentId(firebaseUid));
     }
 
     @DeleteMapping("/company/members/{linkId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void remove(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId) {
-        service.remove(currentId(firebaseUid), linkId);
+        service.remove(caller.currentId(firebaseUid), linkId);
     }
 
     @GetMapping("/company/invitations")
     public List<InvitationResponse> invitations(@AuthenticationPrincipal String firebaseUid) {
-        return service.invitationsFor(currentId(firebaseUid));
+        return service.invitationsFor(caller.currentId(firebaseUid));
     }
 
     @PostMapping("/company/invitations/{linkId}/accept")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void accept(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId) {
-        service.respond(currentId(firebaseUid), linkId, true);
+        service.respond(caller.currentId(firebaseUid), linkId, true);
     }
 
     @PostMapping("/company/invitations/{linkId}/refuse")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void refuse(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId) {
-        service.respond(currentId(firebaseUid), linkId, false);
+        service.respond(caller.currentId(firebaseUid), linkId, false);
     }
 
     @PostMapping("/company/memberships/{linkId}/leave")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void leave(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID linkId) {
-        service.leave(currentId(firebaseUid), linkId);
-    }
-
-    private void requireStoresEnabled() {
-        if (!properties.storesEnabled()) {
-            throw StoreRules.storeNotFound();
-        }
-    }
-
-    private UUID currentId(String firebaseUid) {
-        return users.findByFirebaseUid(firebaseUid)
-                .orElseThrow(() -> YadonyNotFoundException.localized("problem.kyc.user-not-found")).getId();
+        service.leave(caller.currentId(firebaseUid), linkId);
     }
 }
