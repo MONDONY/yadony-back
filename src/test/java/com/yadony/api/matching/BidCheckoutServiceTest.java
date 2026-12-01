@@ -46,6 +46,10 @@ class BidCheckoutServiceTest {
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @Spy private BidRecipientDesignation recipientDesignation = new BidRecipientDesignation(null, null);
+    /** Vraie règle douane (seuil 500 €) : les trajets carte de ces tests sont en euros, aucun taux n'est lu. */
+    @Spy private com.yadony.api.common.customs.CustomsValuePolicy customsValuePolicy =
+        new com.yadony.api.common.customs.CustomsValuePolicy(new com.yadony.api.payments.currency.ExchangeRateService(
+            mock(com.yadony.api.payments.currency.ExchangeRateLookup.class)));
     @InjectMocks private BidCheckoutService service;
 
     private UserEntity sender;
@@ -912,6 +916,128 @@ class BidCheckoutServiceTest {
                 .isEqualTo("card-not-accepted"));
         verify(bidRepository, never()).save(any());
         verifyNoInteractions(paymentService);
+    }
+
+    // ── Valeur estimée du colis (signature du risque de saisie douanière) ────────
+
+    private BidCheckoutRequest withParcelValue(String parcelValue, Boolean acknowledged) {
+        return new BidCheckoutRequest(announcement.getId(), new BigDecimal("2.00"), "test", "OTHER",
+            "Recipient", "+221771234567", true, null, null, null, null, null, null, null, null,
+            parcelValue == null ? null : new BigDecimal(parcelValue), acknowledged);
+    }
+
+    private ArgumentCaptor<BidEntity> stubNewBidAndEscrow() {
+        ArgumentCaptor<BidEntity> savedBid = ArgumentCaptor.forClass(BidEntity.class);
+        when(bidRepository.save(savedBid.capture())).thenAnswer(inv -> {
+            BidEntity b = inv.getArgument(0);
+            if (b.getId() == null) ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+            return b;
+        });
+        when(paymentService.createEscrow(any(CreatePaymentRequest.class), eq("uid-sender")))
+            .thenReturn(stubPaymentResponse());
+        return savedBid;
+    }
+
+    private BidEntity awaitingPaymentBidToResume() {
+        BidEntity existing = new BidEntity();
+        ReflectionTestUtils.setField(existing, "id", UUID.randomUUID());
+        existing.setStatus(BidStatus.AWAITING_PAYMENT);
+        existing.setCurrency("EUR");
+        existing.setAwaitingPaymentExpiresAt(java.time.LocalDateTime.now().plusMinutes(10));
+        existing.setParcelValueAmount(new BigDecimal("100"));
+        existing.setParcelValueCurrency("EUR");
+        existing.setParcelValueEur(new BigDecimal("100.0000"));
+        // lenient : un refus douane tombe avant même la relecture du colis à reprendre.
+        lenient().when(bidRepository.findBySenderIdAndAnnouncementIdAndStatus(
+                sender.getId(), announcement.getId(), BidStatus.AWAITING_PAYMENT))
+            .thenReturn(Optional.of(existing));
+        return existing;
+    }
+
+    @Test
+    void checkout_highValueWithoutAck_throws422CustomsRiskNotAcknowledged() {
+        for (Boolean acknowledged : java.util.Arrays.asList(null, Boolean.FALSE)) {
+            assertThatThrownBy(() -> service.checkout("uid-sender", withParcelValue("500.01", acknowledged), httpRequest))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(ex.getErrorCode()).isEqualTo("customs-risk-not-acknowledged");
+                });
+        }
+        // Refus avant tout colis et tout appel Stripe.
+        verify(bidRepository, never()).save(any());
+        verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    void checkout_highValueWithAck_savesParcelValueAndAckTimestamp() {
+        ArgumentCaptor<BidEntity> savedBid = stubNewBidAndEscrow();
+        java.time.LocalDateTime before = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+
+        service.checkout("uid-sender", withParcelValue("1200.50", true), httpRequest);
+
+        BidEntity bid = savedBid.getAllValues().get(0);
+        assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("1200.50");
+        assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR").isEqualTo(announcement.getCurrency());
+        assertThat(bid.getParcelValueEur()).isEqualByComparingTo("1200.5000");
+        assertThat(bid.getCustomsRiskAcknowledgedAt())
+            .isBetween(before, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
+    }
+
+    @Test
+    void checkout_lowValue_savesValueAndNoAckTimestamp() {
+        ArgumentCaptor<BidEntity> savedBid = stubNewBidAndEscrow();
+
+        service.checkout("uid-sender", withParcelValue("80", true), httpRequest);
+
+        BidEntity bid = savedBid.getAllValues().get(0);
+        assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("80");
+        assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR");
+        assertThat(bid.getParcelValueEur()).isEqualByComparingTo("80.0000");
+        assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+    }
+
+    @Test
+    void checkout_noParcelValue_legacyAccepted_fieldsNull() {
+        ArgumentCaptor<BidEntity> savedBid = stubNewBidAndEscrow();
+
+        BidCheckoutResponse resp = service.checkout("uid-sender", req, httpRequest);
+
+        assertThat(resp.clientSecret()).isEqualTo("secret_xyz");
+        BidEntity bid = savedBid.getAllValues().get(0);
+        assertThat(bid.getParcelValueAmount()).isNull();
+        assertThat(bid.getParcelValueCurrency()).isNull();
+        assertThat(bid.getParcelValueEur()).isNull();
+        assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+    }
+
+    @Test
+    void checkout_reusedAwaitingPaymentBid_updatesParcelValue() {
+        BidEntity existing = awaitingPaymentBidToResume();
+        when(paymentService.createEscrow(any(), eq("uid-sender"))).thenReturn(stubPaymentResponse());
+
+        BidCheckoutResponse resp = service.checkout("uid-sender", withParcelValue("900", true), httpRequest);
+
+        assertThat(resp.bidId()).isEqualTo(existing.getId());
+        // Le colis repris porte la nouvelle déclaration (entité gérée : écrite au commit, sans save).
+        assertThat(existing.getParcelValueAmount()).isEqualByComparingTo("900");
+        assertThat(existing.getParcelValueCurrency()).isEqualTo("EUR");
+        assertThat(existing.getParcelValueEur()).isEqualByComparingTo("900.0000");
+        assertThat(existing.getCustomsRiskAcknowledgedAt()).isNotNull();
+        verify(bidRepository, never()).save(any());
+    }
+
+    @Test
+    void checkout_reusedAwaitingPaymentBid_highValueWithoutAck_isRefusedBeforeAnyStripeCall() {
+        BidEntity existing = awaitingPaymentBidToResume();
+        existing.setPaymentIntentId("pi_existing");
+
+        assertThatThrownBy(() -> service.checkout("uid-sender", withParcelValue("900", null), httpRequest))
+            .isInstanceOfSatisfying(YadonyBusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("customs-risk-not-acknowledged"));
+        // Ni rattrapage Stripe (confirmBidPaymentWithinCaller) ni escrow, et l'ancienne valeur reste en place.
+        verifyNoInteractions(paymentService);
+        assertThat(existing.getParcelValueAmount()).isEqualByComparingTo("100");
+        assertThat(existing.getCustomsRiskAcknowledgedAt()).isNull();
     }
 
     @Test

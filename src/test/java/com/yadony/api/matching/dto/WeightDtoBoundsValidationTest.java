@@ -138,6 +138,57 @@ class WeightDtoBoundsValidationTest {
         assertThat(violatesWeight(negotiationWithSize("huge"), "itemSize")).isTrue();
     }
 
+    // Valeur estimée du colis : 0,01 à 100 000 000 (NUMERIC(14,2), V404), facultative (ancienne app).
+
+    @Test
+    void bid_parcelValueBounds() {
+        assertThat(violatesWeight(bidWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(bidWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(bidWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(bidWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(bidWithValue("-5"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(bidWithValue("100000000.01"), "parcelValue")).isTrue();
+    }
+
+    @Test
+    void bidCheckout_parcelValueBounds() {
+        assertThat(violatesWeight(checkoutWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(checkoutWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(checkoutWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(checkoutWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(checkoutWithValue("100000000.01"), "parcelValue")).isTrue();
+    }
+
+    @Test
+    void bidNegotiationStart_parcelValueBounds() {
+        assertThat(violatesWeight(negotiationWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(negotiationWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(negotiationWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(negotiationWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(negotiationWithValue("100000000.01"), "parcelValue")).isTrue();
+    }
+
+    private static BigDecimal amount(String value) {
+        return value == null ? null : new BigDecimal(value);
+    }
+
+    private static BidRequest bidWithValue(String value) {
+        return new BidRequest(BigDecimal.TEN, "Vêtements", "CLOTHING", "Aminata Diallo", "+221701234567", true,
+                null, null, null, null, null, null, null, null, null, null, null, amount(value), true);
+    }
+
+    private static BidCheckoutRequest checkoutWithValue(String value) {
+        return new BidCheckoutRequest(UUID.randomUUID(), BigDecimal.TEN, "Vêtements", "CLOTHING",
+                "Aminata Diallo", "+221701234567", true, null, null, null, null, null, null, null, null,
+                amount(value), true);
+    }
+
+    private static BidNegotiationStartRequest negotiationWithValue(String value) {
+        return new BidNegotiationStartRequest(BigDecimal.TEN, "Vêtements", "CLOTHING",
+                "Aminata Diallo", "+221701234567", true, "CASH", null, null, null, new BigDecimal("45.00"),
+                null, null, null, null, null, null, null, amount(value), true);
+    }
+
     private static CreateAmendmentRequest amendment(BigDecimal kg) {
         return new CreateAmendmentRequest(kg, null, PaymentMethod.CASH);
     }

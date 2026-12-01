@@ -18,6 +18,7 @@ import com.yadony.api.common.commission.CommissionGridService;
 import com.yadony.api.common.commission.CommissionPromoLabel;
 import com.yadony.api.common.commission.CommissionReductions;
 import com.yadony.api.common.commission.CommissionResult;
+import com.yadony.api.common.customs.CustomsValuePolicy;
 import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.config.ContentCategoryNormalizer;
 import com.yadony.api.matching.dto.AddressDto;
@@ -159,6 +160,8 @@ public class BidService {
 
     private final BidRecipientDesignation recipientDesignation;
     private final com.yadony.api.auth.DeclaredPhoneResolver declaredPhoneResolver;
+    /** Valeur estimée du colis : au-delà de 500 €, signature du risque de saisie douanière exigée. */
+    private final CustomsValuePolicy customsValuePolicy;
 
     public BidService(BidRepository bidRepository, AnnouncementRepository announcementRepository,
                       UserRepository userRepository, AuditService auditService,
@@ -182,9 +185,11 @@ public class BidService {
                       com.yadony.api.tracking.TravelerTrackingQuery travelerTrackingQuery,
                       PayoutTriggerPolicy payoutTriggerPolicy,
                       BidRecipientDesignation recipientDesignation,
-                      com.yadony.api.auth.DeclaredPhoneResolver declaredPhoneResolver) {
+                      com.yadony.api.auth.DeclaredPhoneResolver declaredPhoneResolver,
+                      CustomsValuePolicy customsValuePolicy) {
         this.recipientDesignation = recipientDesignation;
         this.declaredPhoneResolver = declaredPhoneResolver;
+        this.customsValuePolicy = customsValuePolicy;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.userRepository = userRepository;
@@ -377,6 +382,12 @@ public class BidService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "disclaimer-not-signed", "problem.disclaimer-not-signed");
         }
 
+        // Valeur estimée du colis, lue dans la devise du trajet (celle que le bid recopie) : au-delà de
+        // 500 €, 422 customs-risk-not-acknowledged sans la case cochée, AVANT toute écriture.
+        CustomsValuePolicy.Assessment parcelValue =
+                customsValuePolicy.assess(request.parcelValue(), announcement.getCurrency());
+        customsValuePolicy.requireAcknowledgement(parcelValue, request.customsRiskAcknowledged());
+
         List<BidGridItemRequest> gridItems = request.gridItems() != null ? request.gridItems() : List.of();
         boolean hasGrid = !gridItems.isEmpty();
         boolean hasKg   = request.weightKg() != null && request.weightKg().compareTo(BigDecimal.ZERO) > 0;
@@ -414,6 +425,8 @@ public class BidService {
                 request.recipientName(), request.recipientPhone(), request.recipientUsername());
         bid.setDisclaimerSignedAt(LocalDateTime.now(ZoneOffset.UTC));
         bid.setDisclaimerSignedIp(clientIp);
+        // Signature douane horodatée avec l'avertissement, au-delà de 500 € seulement.
+        BidParcelValue.apply(bid, parcelValue, bid.getDisclaimerSignedAt());
         bid.setPaymentMethod(pm);
         if (pm == PaymentMethod.MOBILE_MONEY) {
             applyMobileMoneyPayer(bid, request.phoneNumber(), request.countryCode());
@@ -440,7 +453,11 @@ public class BidService {
                         "volumeM3", String.valueOf(saved.getVolumeM3()),
                         "contentCategory", String.valueOf(saved.getContentCategory()),
                         "disclaimerSignedAt", saved.getDisclaimerSignedAt().toString(),
-                        "disclaimerSignedIp", clientIp
+                        "disclaimerSignedIp", clientIp,
+                        "parcelValue", saved.getParcelValueAmount() != null
+                                ? saved.getParcelValueAmount().toPlainString() + " " + saved.getParcelValueCurrency()
+                                : "null",
+                        "customsRiskAcknowledgedAt", String.valueOf(saved.getCustomsRiskAcknowledgedAt())
                 ));
 
         if (hasGrid) {
@@ -1998,7 +2015,12 @@ public class BidService {
                 depositedAt(bid, prefetch),
                 callerIsSender && bid.getRecipientUserId() != null,
                 designatedUsername(bid, recipientLink, callerIsSender),
-                recipientIsSender(bid, sender, callerIsSender, prefetch)
+                recipientIsSender(bid, sender, callerIsSender, prefetch),
+                bid.getParcelValueAmount(),
+                bid.getParcelValueCurrency(),
+                // Pastille lue sur l'équivalent euros figé à la création, jamais reconverti au taux du jour.
+                bid.getParcelValueEur() != null
+                        && bid.getParcelValueEur().compareTo(CustomsValuePolicy.THRESHOLD_EUR) > 0
         );
     }
 

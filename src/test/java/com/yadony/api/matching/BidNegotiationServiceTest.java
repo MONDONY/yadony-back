@@ -92,6 +92,10 @@ class BidNegotiationServiceTest {
     private final com.yadony.api.common.RecipientAccountResolver recipientResolver =
             org.mockito.Mockito.mock(com.yadony.api.common.RecipientAccountResolver.class);
 
+    /** Taux de change de la vraie règle douane : l'euro se convertit sans lecture. */
+    private final com.yadony.api.payments.currency.ExchangeRateLookup exchangeRateLookup =
+            org.mockito.Mockito.mock(com.yadony.api.payments.currency.ExchangeRateLookup.class);
+
     @BeforeEach
     void setUp() {
         service = new BidNegotiationService(
@@ -99,7 +103,9 @@ class BidNegotiationServiceTest {
                 customItemRepository, bidGridItemRepository, annGridItemRepository,
                 bidPhotoService, commissionRateResolver, auditService, eventPublisher,
                 config, bidService, mobileMoneyPort, commissionGridService,
-                new BidRecipientDesignation(recipientResolver, auditService));
+                new BidRecipientDesignation(recipientResolver, auditService),
+                new com.yadony.api.common.customs.CustomsValuePolicy(
+                        new com.yadony.api.payments.currency.ExchangeRateService(exchangeRateLookup)));
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -313,6 +319,82 @@ class BidNegotiationServiceTest {
                     .isInstanceOfSatisfying(YadonyBusinessException.class,
                             ex -> assertThat(ex.getErrorCode()).isEqualTo("parcel-too-big"));
             verify(bidRepository, never()).save(any(BidEntity.class));
+        }
+
+        private BidNegotiationStartRequest withParcelValue(String parcelValue, Boolean acknowledged) {
+            return new BidNegotiationStartRequest(
+                    new BigDecimal("5.0"), "Vêtements", "CLOTHING",
+                    "Fatou Sarr", "+221701234567", true,
+                    "CASH", null, null, null,
+                    new BigDecimal("45.00"), null, null, null, null, null, null, null,
+                    parcelValue == null ? null : new BigDecimal(parcelValue), acknowledged);
+        }
+
+        private BidEntity savedThreadBid() {
+            ArgumentCaptor<BidEntity> captor = ArgumentCaptor.forClass(BidEntity.class);
+            verify(bidRepository).save(captor.capture());
+            return captor.getValue();
+        }
+
+        @Test
+        @DisplayName("valeur > 500 € sans case cochée → 422 customs-risk-not-acknowledged, aucun fil ouvert")
+        void propose_highValueWithoutAck_throws422CustomsRiskNotAcknowledged() {
+            stubSizedTrip(null, null);
+
+            for (Boolean acknowledged : java.util.Arrays.asList(null, Boolean.FALSE)) {
+                assertThatThrownBy(() -> service.propose(ANNOUNCEMENT_ID, SENDER_UID,
+                        withParcelValue("650", acknowledged), httpRequest))
+                        .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+                            assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                            assertThat(ex.getErrorCode()).isEqualTo("customs-risk-not-acknowledged");
+                        });
+            }
+            verify(bidRepository, never()).save(any(BidEntity.class));
+            verifyNoInteractions(auditService);
+        }
+
+        @Test
+        @DisplayName("valeur > 500 € cochée → montant, devise du trajet, équivalent euros et heure de signature sur le fil")
+        void propose_highValueWithAck_savesParcelValueAndAckTimestamp() {
+            AnnouncementEntity announcement = stubSizedTrip(null, null);
+            LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
+
+            service.propose(ANNOUNCEMENT_ID, SENDER_UID, withParcelValue("650", true), httpRequest);
+
+            BidEntity bid = savedThreadBid();
+            assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("650");
+            assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR").isEqualTo(announcement.getCurrency());
+            assertThat(bid.getParcelValueEur()).isEqualByComparingTo("650.0000");
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isBetween(before, LocalDateTime.now(ZoneOffset.UTC));
+        }
+
+        @Test
+        @DisplayName("valeur ≤ 500 € cochée → valeur enregistrée, signature ignorée")
+        void propose_lowValue_savesValueAndNoAckTimestamp() {
+            stubSizedTrip(null, null);
+
+            service.propose(ANNOUNCEMENT_ID, SENDER_UID, withParcelValue("499.99", true), httpRequest);
+
+            BidEntity bid = savedThreadBid();
+            assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("499.99");
+            assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR");
+            assertThat(bid.getParcelValueEur()).isEqualByComparingTo("499.9900");
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+        }
+
+        @Test
+        @DisplayName("ancienne app sans valeur → fil ouvert, quatre champs nuls")
+        void propose_noParcelValue_legacyAccepted_fieldsNull() {
+            stubSizedTrip(null, null);
+
+            service.propose(ANNOUNCEMENT_ID, SENDER_UID, buildStartRequest(new BigDecimal("45.00")), httpRequest);
+
+            BidEntity bid = savedThreadBid();
+            assertThat(bid.getParcelValueAmount()).isNull();
+            assertThat(bid.getParcelValueCurrency()).isNull();
+            assertThat(bid.getParcelValueEur()).isNull();
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+            verifyNoInteractions(exchangeRateLookup);
         }
 
         @Test

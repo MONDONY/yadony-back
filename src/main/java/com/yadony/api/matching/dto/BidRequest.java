@@ -64,15 +64,37 @@ public record BidRequest(
         /**
          * Dimensions du colis (cm, 1 à 400), obligatoires sur un trajet bateau vendu au m³ : le volume est
          * calculé par le serveur ({@code ParcelFitRules.resolveBidVolume}), jamais envoyé. Ignorées ailleurs.
-         * Doivent rester en DERNIER.
          */
         @Min(1) @Max(400) Integer lengthCm,
         @Min(1) @Max(400) Integer widthCm,
         @Min(1) @Max(400) Integer heightCm,
 
-        /** Identifiant d'un compte Yadony destinataire : exclusif avec nom et numéro. Doit rester en DERNIER. */
-        @Size(max = 64) String recipientUsername
+        /** Identifiant d'un compte Yadony destinataire : exclusif avec nom et numéro. */
+        @Size(max = 64) String recipientUsername,
+
+        /**
+         * Valeur estimée du colis, dans la devise du trajet ; facultative (une ancienne app n'en envoie pas, la
+         * réservation est acceptée comme avant). Au-delà de 500 € (équivalent euros), la case
+         * {@code customsRiskAcknowledged} est exigée ({@code CustomsValuePolicy}). Ces deux champs doivent rester
+         * en DERNIER.
+         */
+        @DecimalMin(value = "0.01", message = "{validation.amount.min-cent}") @DecimalMax("100000000")
+        BigDecimal parcelValue,
+
+        /** Case « risque de saisie douanière » cochée ; sans effet à 500 € et moins. */
+        Boolean customsRiskAcknowledged
 ) {
+    /** Constructeur de compatibilité (sans valeur du colis) : la forme d'avant la signature douane. */
+    public BidRequest(BigDecimal weightKg, String description, String contentCategory,
+                      String recipientName, String recipientPhone, Boolean disclaimerSigned,
+                      String paymentMethod, String phoneNumber, String countryCode, String promoCode,
+                      List<String> photoKeys, List<BidGridItemRequest> gridItems, String itemSize,
+                      Integer lengthCm, Integer widthCm, Integer heightCm, String recipientUsername) {
+        this(weightKg, description, contentCategory, recipientName, recipientPhone, disclaimerSigned,
+                paymentMethod, phoneNumber, countryCode, promoCode, photoKeys, gridItems, itemSize,
+                lengthCm, widthCm, heightCm, recipientUsername, null, null);
+    }
+
     /** Constructeur de compatibilité (sans identifiant destinataire). */
     public BidRequest(BigDecimal weightKg, String description, String contentCategory,
                       String recipientName, String recipientPhone, Boolean disclaimerSigned,

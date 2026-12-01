@@ -9,6 +9,7 @@ import com.yadony.api.common.commission.CommissionCalculator;
 import com.yadony.api.common.commission.CommissionGrid;
 import com.yadony.api.common.commission.CommissionGridService;
 import com.yadony.api.common.commission.CommissionReductions;
+import com.yadony.api.common.customs.CustomsValuePolicy;
 import com.yadony.api.matching.dto.BidCustomItemRequest;
 import com.yadony.api.matching.dto.BidCustomItemResponse;
 import com.yadony.api.matching.dto.BidGridItemLine;
@@ -83,6 +84,8 @@ public class BidNegotiationService {
     private final BidNegotiationMobileMoneyPort mobileMoneyPort;
     private final CommissionGridService commissionGridService;
     private final BidRecipientDesignation recipientDesignation;
+    /** Valeur estimée du colis : au-delà de 500 €, signature du risque de saisie douanière exigée. */
+    private final CustomsValuePolicy customsValuePolicy;
 
     public BidNegotiationService(BidRepository bidRepository,
                                  AnnouncementRepository announcementRepository,
@@ -99,8 +102,10 @@ public class BidNegotiationService {
                                  BidService bidService,
                                  BidNegotiationMobileMoneyPort mobileMoneyPort,
                                  CommissionGridService commissionGridService,
-                                 BidRecipientDesignation recipientDesignation) {
+                                 BidRecipientDesignation recipientDesignation,
+                                 CustomsValuePolicy customsValuePolicy) {
         this.recipientDesignation = recipientDesignation;
+        this.customsValuePolicy = customsValuePolicy;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.userRepository = userRepository;
@@ -151,6 +156,12 @@ public class BidNegotiationService {
         if (Boolean.FALSE.equals(request.disclaimerSigned())) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "disclaimer-not-signed", "problem.disclaimer-not-signed");
         }
+
+        // Valeur estimée du colis, lue dans la devise du trajet (celle du bid) : même règle que l'offre
+        // ferme, 422 customs-risk-not-acknowledged au-delà de 500 € sans la case cochée, avant tout fil.
+        CustomsValuePolicy.Assessment parcelValue =
+                customsValuePolicy.assess(request.parcelValue(), announcement.getCurrency());
+        customsValuePolicy.requireAcknowledgement(parcelValue, request.customsRiskAcknowledged());
 
         List<BidGridItemRequest> gridItems =
                 request.gridItems() != null ? request.gridItems() : List.of();
@@ -214,6 +225,7 @@ public class BidNegotiationService {
                 request.recipientName(), request.recipientPhone(), request.recipientUsername());
         bid.setDisclaimerSignedAt(LocalDateTime.now(ZoneOffset.UTC));
         bid.setDisclaimerSignedIp(bidService.resolveClientIp(httpRequest));
+        BidParcelValue.apply(bid, parcelValue, bid.getDisclaimerSignedAt());
         if (paymentMethod != null) {
             bid.setPaymentMethod(paymentMethod);
         }

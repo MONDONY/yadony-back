@@ -6,6 +6,7 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.commission.CommissionGridService;
+import com.yadony.api.common.customs.CustomsValuePolicy;
 import com.yadony.api.config.ContentCategoryNormalizer;
 import com.yadony.api.matching.dto.BidCheckoutRequest;
 import com.yadony.api.matching.dto.BidCheckoutResponse;
@@ -47,6 +48,8 @@ public class BidCheckoutService {
     private final CommissionGridService commissionGridService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final BidRecipientDesignation recipientDesignation;
+    /** Valeur estimée du colis : au-delà de 500 €, signature du risque de saisie douanière exigée. */
+    private final CustomsValuePolicy customsValuePolicy;
 
     public BidCheckoutService(BidRepository bidRepository,
                               AnnouncementRepository announcementRepository,
@@ -59,8 +62,10 @@ public class BidCheckoutService {
                               BidPhotoService bidPhotoService,
                               CommissionGridService commissionGridService,
                               org.springframework.context.ApplicationEventPublisher eventPublisher,
-                              BidRecipientDesignation recipientDesignation) {
+                              BidRecipientDesignation recipientDesignation,
+                              CustomsValuePolicy customsValuePolicy) {
         this.recipientDesignation = recipientDesignation;
+        this.customsValuePolicy = customsValuePolicy;
         this.eventPublisher = eventPublisher;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
@@ -143,6 +148,13 @@ public class BidCheckoutService {
         String normalizedContentCategory = ContentCategoryNormalizer.normalizeJoined(req.contentCategory());
         BidContentRules.assertNotRefused(announcement, normalizedContentCategory);
 
+        // Valeur estimée du colis, lue dans la devise du trajet (celle du bid) : au-delà de 500 €, 422
+        // customs-risk-not-acknowledged sans la case cochée, AVANT tout colis et tout appel Stripe,
+        // reprise d'un paiement en attente comprise.
+        CustomsValuePolicy.Assessment parcelValue =
+                customsValuePolicy.assess(req.parcelValue(), announcement.getCurrency());
+        customsValuePolicy.requireAcknowledgement(parcelValue, req.customsRiskAcknowledged());
+
         // Idempotency: if an AWAITING_PAYMENT bid exists (e.g. payment sheet crashed),
         // resume it instead of creating a new one. Relu ICI, sous le verrou de l'annonce : deux
         // checkouts simultanés sans colis préalable ne créent jamais de doublon.
@@ -160,6 +172,8 @@ public class BidCheckoutService {
             // payment-already-completed — l'expéditeur ne peut alors ni payer ni
             // reposter sur ce trajet. Voir settleIfAlreadyEscrowed.
             settleIfAlreadyEscrowed(existing);
+            // Le colis repris porte la déclaration de CETTE demande (entité gérée : écrite au commit).
+            BidParcelValue.apply(existing, parcelValue, LocalDateTime.now(ZoneOffset.UTC));
 
             CreatePaymentRequest resumeReq = new CreatePaymentRequest();
             resumeReq.setBidId(existing.getId());
@@ -239,6 +253,7 @@ public class BidCheckoutService {
                 req.recipientName(), req.recipientPhone(), req.recipientUsername());
         bid.setDisclaimerSignedAt(now);
         bid.setDisclaimerSignedIp(ip);
+        BidParcelValue.apply(bid, parcelValue, now);
         bid.setStatus(BidStatus.AWAITING_PAYMENT);
         bid.setAwaitingPaymentExpiresAt(now.plusMinutes(AWAITING_PAYMENT_GRACE_MINUTES));
         // Grille figée à la création (un bid repris plus haut garde celle qu'il porte déjà).
