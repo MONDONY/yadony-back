@@ -1,5 +1,7 @@
 package com.yadony.api.disputes;
 
+import java.util.Set;
+
 /**
  * Source de vérité unique pour reconnaître le litige "départ" historique
  * (scope HANDOVER) parmi les types de litige. Utilisée par
@@ -12,6 +14,17 @@ package com.yadony.api.disputes;
 public final class DisputeTypes {
 
     public static final String SENDER_NO_SHOW_CONTESTED = "SENDER_NO_SHOW_CONTESTED";
+
+    // Litiges issus des déclarations de remise et de livraison (tracking/declaration).
+    public static final String HANDOVER_DENIED = "HANDOVER_DENIED";
+    public static final String DELIVERY_DENIED_CONTESTED = "DELIVERY_DENIED_CONTESTED";
+    public static final String HANDOVER_UNCONFIRMED = "HANDOVER_UNCONFIRMED";
+    public static final String DELIVERY_UNCONFIRMED = "DELIVERY_UNCONFIRMED";
+    public static final String SENDER_NO_SHOW_UNCONTESTED = "SENDER_NO_SHOW_UNCONTESTED";
+
+    private static final Set<String> DECLARATION_TYPES = Set.of(
+            HANDOVER_DENIED, DELIVERY_DENIED_CONTESTED, HANDOVER_UNCONFIRMED,
+            DELIVERY_UNCONFIRMED, SENDER_NO_SHOW_UNCONTESTED);
 
     /** Préfixe des litiges ouverts par l'administration ({@code ADMIN_<motif>}). */
     public static final String ADMIN_PREFIX = "ADMIN_";
@@ -29,5 +42,18 @@ public final class DisputeTypes {
 
     public static boolean isHandover(String type) {
         return SENDER_NO_SHOW_CONTESTED.equals(type);
+    }
+
+    /** Litige ouvert par une déclaration de remise ou de livraison (les cinq types ci-dessus). */
+    public static boolean isDeclarationType(String type) {
+        return type != null && DECLARATION_TYPES.contains(type);
+    }
+
+    /**
+     * Le litige permet à l'admin de décider du colis (livré, remis, rendu à l'expéditeur) : vrai
+     * pour les cinq types de déclaration, dont l'objet est justement de savoir où est le colis.
+     */
+    public static boolean allowsParcelDecision(String type) {
+        return isDeclarationType(type);
     }
 }
