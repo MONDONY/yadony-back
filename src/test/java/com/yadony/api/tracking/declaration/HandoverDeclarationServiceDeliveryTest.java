@@ -452,6 +452,19 @@ class HandoverDeclarationServiceDeliveryTest {
     }
 
     @Test
+    void withdrawDelivery_datesTheWithdrawalNotTheDenial() {
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        HandoverDeclarationEntity denied = declaration(DeclarationStatus.DENIED);
+        denied.setRespondedAt(NOW_UTC.minusDays(3));
+        when(declarations.findById(declId)).thenReturn(Optional.of(denied));
+
+        service.withdrawDelivery(declId, "uid-traveler");
+
+        assertThat(denied.getStatus()).isEqualTo(DeclarationStatus.WITHDRAWN);
+        assertThat(denied.getRespondedAt()).isEqualTo(NOW_UTC);
+    }
+
+    @Test
     void contestDeliveryDenial_onPendingDeclaration_isConflict() {
         when(declarations.findById(declId)).thenReturn(Optional.of(declaration(DeclarationStatus.PENDING)));
 

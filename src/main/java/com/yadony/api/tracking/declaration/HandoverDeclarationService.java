@@ -122,7 +122,13 @@ public class HandoverDeclarationService {
     /**
      * Question « Avez-vous remis votre colis ? » posée par la tâche des relances : déclaration {@code ASKED}
      * relancée tout de suite (hors pause de nuit). Une déclaration déjà ouverte est rendue telle quelle.
+     *
+     * <p>{@code noRollbackFor} : la tâche des relances appelle cette méthode dans sa transaction {@code REQUIRES_NEW}
+     * et attrape l'erreur métier attendue (colis plus accepté, signalement d'absence ouvert). Tous ces refus sont levés
+     * AVANT la première écriture : sans cette exception, l'intercepteur marquait la transaction partagée
+     * rollback-only et son commit levait {@code UnexpectedRollbackException}, journalisée en ERROR à chaque passage.
      */
+    @Transactional(noRollbackFor = YadonyBusinessException.class)
     public HandoverDeclarationEntity askSender(UUID bidId) {
         requireEnabled();
         bidRepository.lockForUpdate(bidId);
@@ -215,6 +221,7 @@ public class HandoverDeclarationService {
         bidRepository.lockForUpdate(bidId);
         HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.HANDOVER, DeclarationStatus.DENIED);
         d.setStatus(DeclarationStatus.WITHDRAWN);
+        d.setRespondedAt(now());
         d.setNextReminderAt(null);
         declarations.save(d);
         audit(d, "HANDOVER_WITHDRAWN", sender.getId(), Map.of());
@@ -549,6 +556,7 @@ public class HandoverDeclarationService {
         bidRepository.lockForUpdate(bidId);
         HandoverDeclarationEntity d = loadOpen(declarationId, DeclarationStage.DELIVERY, DeclarationStatus.DENIED);
         d.setStatus(DeclarationStatus.WITHDRAWN);
+        d.setRespondedAt(now());
         d.setNextReminderAt(null);
         declarations.save(d);
         audit(d, "DELIVERY_WITHDRAWN", traveler.getId(), Map.of());
@@ -604,8 +612,10 @@ public class HandoverDeclarationService {
      * passée (fin de journée dans le fuseau de la ville d'arrivée) : déclaration {@code DELIVERY} {@code ASKED}
      * relancée tout de suite (hors pause de nuit). Vide quand la journée d'arrivée n'est pas finie ou qu'un litige
      * de livraison est déjà ouvert ; une déclaration déjà ouverte est rendue telle quelle. Colis hors parcours de
-     * livraison ou signalement d'absence du destinataire ouvert : 4xx, que la tâche ignore.
+     * livraison ou signalement d'absence du destinataire ouvert : 4xx, que la tâche ignore ; {@code noRollbackFor} pour
+     * la même raison que {@link #askSender} (refus levés avant toute écriture).
      */
+    @Transactional(noRollbackFor = YadonyBusinessException.class)
     public Optional<HandoverDeclarationEntity> askTraveler(UUID bidId, Instant now) {
         requireEnabled();
         bidRepository.lockForUpdate(bidId);

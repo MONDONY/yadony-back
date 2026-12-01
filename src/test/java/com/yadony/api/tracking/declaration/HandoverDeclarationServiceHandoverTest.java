@@ -455,6 +455,17 @@ class HandoverDeclarationServiceHandoverTest {
     }
 
     @Test
+    void withdrawHandover_datesTheWithdrawalNotTheDenial() {
+        HandoverDeclarationEntity denied = declaration(DeclarationStatus.DENIED);
+        denied.setRespondedAt(NOW_UTC.minusDays(3));
+        when(declarations.findById(declId)).thenReturn(Optional.of(denied));
+
+        service.withdrawHandover(declId, "uid-sender");
+
+        assertThat(denied.getRespondedAt()).isEqualTo(NOW_UTC);
+    }
+
+    @Test
     void withdrawHandover_fromPending_isConflict() {
         when(declarations.findById(declId)).thenReturn(Optional.of(declaration(DeclarationStatus.PENDING)));
         YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,

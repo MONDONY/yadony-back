@@ -207,7 +207,8 @@ class HandoverDeclarationPostgresIT {
         jdbc.update("UPDATE handover_declarations SET status = 'WITHDRAWN', responded_at = ? WHERE bid_id = ?",
                 now.minusHours(2), bid);
         assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).doesNotContain(bid);
-        jdbc.update("UPDATE handover_declarations SET responded_at = NULL WHERE bid_id = ?", bid);
+        // Refusée il y a 3 jours, retirée il y a 1 h : le retrait date `responded_at`, pas la nouvelle question.
+        jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(1), bid);
         assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).doesNotContain(bid);
         jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(25), bid);
         assertThat(repository.findHandoverAskCandidates(now.plusHours(2), cooldown)).contains(bid);
@@ -250,7 +251,7 @@ class HandoverDeclarationPostgresIT {
         insertDeclaration("DELIVERY", "WITHDRAWN");
         jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(2), bid);
         assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid);
-        jdbc.update("UPDATE handover_declarations SET responded_at = NULL WHERE bid_id = ?", bid);
+        jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(1), bid);
         assertThat(repository.findDeliveryAskCandidates(today, cooldown)).doesNotContain(bid);
         jdbc.update("UPDATE handover_declarations SET responded_at = ? WHERE bid_id = ?", now.minusHours(25), bid);
         assertThat(repository.findDeliveryAskCandidates(today, cooldown)).contains(bid);

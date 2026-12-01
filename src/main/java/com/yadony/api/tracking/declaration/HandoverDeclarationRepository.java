@@ -60,7 +60,8 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
      * Colis à qui poser la première question « Avez-vous remis votre colis ? » : {@code ACCEPTED}, remise non
      * scannée, date limite de dépôt connue et échue à {@code deadlineBefore} (instant courant + délai de la première
      * question), et aucune déclaration de remise qui bloque : toute déclaration bloque (question posée, déclarée,
-     * contestée…), sauf une déclaration retirée dont la réponse date d'avant {@code withdrawnBefore} (24 h). Trajet
+     * contestée…), sauf une déclaration retirée avant {@code withdrawnBefore} (24 h ; le retrait
+     * date {@code respondedAt}). Trajet
      * non parti et exactitude de l'échéance : revérifiés par la tâche, colis par colis.
      */
     @Query("""
@@ -73,8 +74,8 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
                               AND t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART)
               AND NOT EXISTS (SELECT d.id FROM HandoverDeclarationEntity d WHERE d.bidId = b.id
                               AND d.stage = com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER
-                              AND NOT (d.status = com.yadony.api.tracking.declaration.DeclarationStatus.WITHDRAWN
-                                       AND d.respondedAt IS NOT NULL AND d.respondedAt <= :withdrawnBefore))
+                              AND (d.status <> com.yadony.api.tracking.declaration.DeclarationStatus.WITHDRAWN
+                                   OR d.respondedAt > :withdrawnBefore))
             """)
     List<UUID> findHandoverAskCandidates(@Param("deadlineBefore") LocalDateTime deadlineBefore,
                                          @Param("withdrawnBefore") LocalDateTime withdrawnBefore);
@@ -102,8 +103,8 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
     /**
      * Colis en route dont le jour d'arrivée est passé au plus tard {@code arrivedOnOrBefore} (date UTC du jour,
      * fuseaux revérifiés sous verrou) et sans déclaration de livraison qui bloque : toute déclaration bloque
-     * (question posée, livraison déclarée, démentie, contestée…), sauf une déclaration retirée dont la réponse date
-     * d'avant {@code withdrawnBefore} (24 h).
+     * (question posée, livraison déclarée, démentie, contestée…), sauf une déclaration retirée avant {@code withdrawnBefore}
+     * (24 h ; le retrait date {@code respondedAt}).
      */
     @Query("""
             SELECT b.id FROM BidEntity b JOIN AnnouncementEntity a ON b.announcementId = a.id
@@ -114,8 +115,8 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
               AND COALESCE(a.arrivalDateMax, a.arrivalDate, a.departureDate) <= :arrivedOnOrBefore
               AND NOT EXISTS (SELECT d.id FROM HandoverDeclarationEntity d WHERE d.bidId = b.id
                               AND d.stage = com.yadony.api.tracking.declaration.DeclarationStage.DELIVERY
-                              AND NOT (d.status = com.yadony.api.tracking.declaration.DeclarationStatus.WITHDRAWN
-                                       AND d.respondedAt IS NOT NULL AND d.respondedAt <= :withdrawnBefore))
+                              AND (d.status <> com.yadony.api.tracking.declaration.DeclarationStatus.WITHDRAWN
+                                   OR d.respondedAt > :withdrawnBefore))
             """)
     List<UUID> findDeliveryAskCandidates(@Param("arrivedOnOrBefore") LocalDate arrivedOnOrBefore,
                                          @Param("withdrawnBefore") LocalDateTime withdrawnBefore);

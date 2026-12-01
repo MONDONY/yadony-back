@@ -53,7 +53,7 @@ public class DeclarationReminderRunner {
     private static final Logger log = LoggerFactory.getLogger(DeclarationReminderRunner.class);
 
     /**
-     * Une déclaration retirée depuis plus longtemps que cela (mesuré sur {@code respondedAt}) ne bloque plus une
+     * Une déclaration retirée depuis plus longtemps que cela (le retrait date {@code respondedAt}) ne bloque plus une
      * nouvelle question : sans cela, un colis dont la déclaration a été retirée tomberait dans l'oubli.
      */
     static final Duration WITHDRAWN_COOLDOWN = Duration.ofHours(24);
