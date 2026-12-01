@@ -202,7 +202,7 @@ class DisputeServiceDeclarationTypesTest {
         ArgumentCaptor<DisputeResolvedEvent> published = ArgumentCaptor.forClass(DisputeResolvedEvent.class);
         verify(eventPublisher).publishEvent(published.capture());
         assertThat(published.getValue()).isEqualTo(new DisputeResolvedEvent(
-                open.getId(), BID_ID, SENDER_ID, TRAVELER_ID, "WITHDRAWN_BY_PARTY"));
+                open.getId(), BID_ID, SENDER_ID, TRAVELER_ID, "WITHDRAWN_BY_PARTY", "HANDOVER_DENIED"));
     }
 
     /**

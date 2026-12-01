@@ -174,6 +174,24 @@ class HandoverDeclarationPostgresIT {
                 .doesNotContain(escalated.getId());
     }
 
+    @Test
+    @DisplayName("déclarations closes par la résolution d'un litige : même type de litige, CONTESTED ou DENIED")
+    void findByBidIdAndDisputeTypeAndStatusIn_filtersOnTypeAndStatus() {
+        HandoverDeclarationEntity escalated = saved(DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED,
+                "HANDOVER_UNCONFIRMED");
+        HandoverDeclarationEntity denied = saved(DeclarationStage.HANDOVER, DeclarationStatus.DENIED,
+                "HANDOVER_DENIED");
+        saved(DeclarationStage.HANDOVER, DeclarationStatus.SUPERSEDED, "HANDOVER_UNCONFIRMED");
+        java.util.List<DeclarationStatus> statuses = java.util.List.of(DeclarationStatus.CONTESTED,
+                DeclarationStatus.DENIED);
+
+        assertThat(repository.findByBidIdAndDisputeTypeAndStatusIn(bid, "HANDOVER_UNCONFIRMED", statuses))
+                .extracting(HandoverDeclarationEntity::getId).containsExactly(escalated.getId());
+        assertThat(repository.findByBidIdAndDisputeTypeAndStatusIn(bid, "HANDOVER_DENIED", statuses))
+                .extracting(HandoverDeclarationEntity::getId).containsExactly(denied.getId());
+        assertThat(repository.findByBidIdAndDisputeTypeAndStatusIn(bid, "DELIVERY_UNCONFIRMED", statuses)).isEmpty();
+    }
+
     private HandoverDeclarationEntity saved(DeclarationStage stage, DeclarationStatus status, String disputeType) {
         HandoverDeclarationEntity e = new HandoverDeclarationEntity();
         e.setBidId(bid);

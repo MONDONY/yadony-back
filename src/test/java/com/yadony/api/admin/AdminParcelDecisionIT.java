@@ -213,6 +213,34 @@ class AdminParcelDecisionIT {
                 .filter(e -> e.bidId().equals(bid.getId()))).isEmpty();
     }
 
+    /**
+     * Revue finale, Mineur 3 : un litige de livraison tranché par {@code /resolve} (sans décision sur le colis) clôt
+     * la déclaration CONTESTED qui l'avait ouvert, sans « retirer » le litige : sinon {@code declareDelivered}
+     * renvoyait {@code delivery-dispute-open} à vie.
+     */
+    @Test
+    void resolve_onDeliveryDeniedContested_closesTheContestedDeclaration() throws Exception {
+        BidEntity bid = bid(departedTrip(), BidStatus.ARRIVED);
+        HandoverDeclarationEntity declaration = declaration(bid, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED,
+                DisputeTypes.DELIVERY_DENIED_CONTESTED);
+        DisputeEntity dispute = dispute(bid, DisputeTypes.DELIVERY_DENIED_CONTESTED);
+
+        mockMvc.perform(post("/admin/disputes/{id}/resolve", dispute.getId())
+                        .with(authentication(admin("ROLE_ADMIN", "DISPUTE_RESOLVE")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resolution\":\"DISMISSED\",\"note\":\"tranché\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(declarations.findById(declaration.getId()).orElseThrow().getStatus())
+                .isEqualTo(DeclarationStatus.SUPERSEDED);
+        assertThat(auditCount(declaration.getId(), "DECLARATION_CLOSED_BY_DISPUTE_RESOLUTION")).isEqualTo(1);
+        assertThat(events.stream(DeclarationDisputeWithdrawnEvent.class)
+                .filter(e -> e.bidId().equals(bid.getId()))).isEmpty();
+        DisputeEntity resolved = disputeRepository.findById(dispute.getId()).orElseThrow();
+        assertThat(resolved.getResolutionType()).isEqualTo("DISMISSED");
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.ARRIVED);
+    }
+
     @Test
     void decisionOnSenderNoShowContested_isNotAllowed() throws Exception {
         BidEntity bid = bid(departedTrip(), BidStatus.ACCEPTED);

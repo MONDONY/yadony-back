@@ -226,9 +226,9 @@ public class AdminDisputesController {
 
     /** Type de résolution enregistré pour chaque décision sur le colis. */
     private static final Map<String, String> PARCEL_RESOLUTIONS = Map.of(
-            AdminParcelDecisionEvent.HANDED_OVER, "PARCEL_HANDED_OVER",
-            AdminParcelDecisionEvent.DELIVERED, "PARCEL_DELIVERED",
-            AdminParcelDecisionEvent.NOT_HANDED_OVER, "PARCEL_NOT_HANDED_OVER");
+            AdminParcelDecisionEvent.HANDED_OVER, DisputeTypes.RESOLUTION_PARCEL_HANDED_OVER,
+            AdminParcelDecisionEvent.DELIVERED, DisputeTypes.RESOLUTION_PARCEL_DELIVERED,
+            AdminParcelDecisionEvent.NOT_HANDED_OVER, DisputeTypes.RESOLUTION_PARCEL_NOT_HANDED_OVER);
 
     /**
      * Note de l'annulation d'un colis jamais remis. Motif {@code OTHER} : aucun motif existant ne dit « jamais remis »
@@ -255,7 +255,7 @@ public class AdminDisputesController {
                                   Map<String, Object> payload) {
         auditService.log("DISPUTE", d.getId(), auditAction, adminId, payload);
         eventPublisher.publishEvent(new DisputeResolvedEvent(
-                disputeId, d.getBidId(), d.getSenderId(), d.getTravelerId(), d.getResolutionType()));
+                disputeId, d.getBidId(), d.getSenderId(), d.getTravelerId(), d.getResolutionType(), d.getType()));
     }
 
     /** Montants répartissables du colis d'un litige (formulaire de partage). */
@@ -365,7 +365,7 @@ public class AdminDisputesController {
                        "reason", Objects.toString(request.reason(), "")));
         eventPublisher.publishEvent(new DisputeResolvedEvent(
                 id, entity.getBidId(), entity.getSenderId(), entity.getTravelerId(),
-                "GUARANTEE_PAID"));
+                "GUARANTEE_PAID", entity.getType()));
 
         Set<UUID> gfIds = new HashSet<>();
         if (entity.getSenderId() != null) gfIds.add(entity.getSenderId());

@@ -63,6 +63,13 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
             """)
     List<HandoverDeclarationEntity> findPendingFor(@Param("userId") UUID userId);
 
+    /**
+     * Déclarations du colis dans l'un de ces statuts qui avaient ouvert un litige de ce type (colonne
+     * {@code dispute_type}) : celles qu'une résolution du litige par l'admin rend sans objet.
+     */
+    List<HandoverDeclarationEntity> findByBidIdAndDisputeTypeAndStatusIn(UUID bidId, String disputeType,
+                                                                          Collection<DeclarationStatus> statuses);
+
     /** Déclarations en cours dont la prochaine relance est échue. */
     @Query("""
             SELECT d FROM HandoverDeclarationEntity d

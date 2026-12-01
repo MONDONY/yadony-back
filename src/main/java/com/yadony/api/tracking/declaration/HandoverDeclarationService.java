@@ -736,6 +736,29 @@ public class HandoverDeclarationService {
         }
     }
 
+    /**
+     * Litige de déclaration tranché par l'admin sans décision sur le colis ({@code /resolve}, fonds de garantie) : les
+     * déclarations {@code CONTESTED} ou {@code DENIED} du colis qui l'avaient ouvert ({@code disputeType} égal au type
+     * du litige) passent {@code SUPERSEDED}. Sinon une livraison resterait refusée à vie
+     * ({@code delivery-dispute-open}) et l'avis de démenti de remise resterait affiché. Aucun
+     * {@link DeclarationDisputeWithdrawnEvent} : le litige est déjà résolu. Verrou du colis pris ici (appel depuis un
+     * écouteur après commit) ; actif drapeau éteint (un litige ouvert drapeau allumé se tranche toujours).
+     */
+    public void closeAfterDisputeResolved(UUID bidId, String disputeType, UUID disputeId) {
+        bidRepository.lockForUpdate(bidId);
+        List<HandoverDeclarationEntity> toClose = declarations.findByBidIdAndDisputeTypeAndStatusIn(bidId, disputeType,
+                List.of(DeclarationStatus.CONTESTED, DeclarationStatus.DENIED));
+        for (HandoverDeclarationEntity d : toClose) {
+            DeclarationStatus previous = d.getStatus();
+            d.setStatus(DeclarationStatus.SUPERSEDED);
+            d.setNextReminderAt(null);
+            declarations.save(d);
+            audit(d, "DECLARATION_CLOSED_BY_DISPUTE_RESOLUTION", null, Map.of("previousStatus", previous.name(),
+                    "disputeType", disputeType, "disputeId", String.valueOf(disputeId)));
+            changed(d, null);
+        }
+    }
+
     /** Déclaration que la tâche des relances trouve sans objet (colis annulé, etc.) : close sans litige ni message. */
     public void closeObsolete(HandoverDeclarationEntity d) {
         supersede(d);

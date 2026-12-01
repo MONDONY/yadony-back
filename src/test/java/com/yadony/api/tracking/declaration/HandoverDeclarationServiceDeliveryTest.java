@@ -734,6 +734,32 @@ class HandoverDeclarationServiceDeliveryTest {
         verify(eventPublisher, never()).publishEvent(any(DisputeOpenedEvent.class));
     }
 
+    /**
+     * Revue finale, Mineur 3 : litige de déclaration tranché par {@code /resolve} ; ses déclarations CONTESTED ou
+     * DENIED sont closes sans « retirer » un litige déjà résolu, sinon {@code delivery-dispute-open} à vie.
+     */
+    @Test
+    void closeAfterDisputeResolved_closesTheDeclarationsOfThatDispute_withoutWithdrawingIt() {
+        HandoverDeclarationEntity contested = contested(DisputeTypes.DELIVERY_DENIED_CONTESTED);
+        contested.setNextReminderAt(NOW_UTC.plusHours(1));
+        when(declarations.findByBidIdAndDisputeTypeAndStatusIn(bidId, DisputeTypes.DELIVERY_DENIED_CONTESTED,
+                List.of(DeclarationStatus.CONTESTED, DeclarationStatus.DENIED))).thenReturn(List.of(contested));
+        UUID disputeId = UUID.randomUUID();
+
+        service.closeAfterDisputeResolved(bidId, DisputeTypes.DELIVERY_DENIED_CONTESTED, disputeId);
+
+        InOrder order = inOrder(bidRepository, declarations);
+        order.verify(bidRepository).lockForUpdate(bidId);
+        order.verify(declarations).save(contested);
+        assertThat(contested.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        assertThat(contested.getNextReminderAt()).isNull();
+        verify(eventPublisher, never()).publishEvent(any(DeclarationDisputeWithdrawnEvent.class));
+        verify(eventPublisher).publishEvent(new DeclarationChangedEvent(contested.getId(), bidId,
+                DeclarationStage.DELIVERY, DeclarationStatus.SUPERSEDED, null));
+        verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(contested.getId()),
+                eq("DECLARATION_CLOSED_BY_DISPUTE_RESOLUTION"), eq(null), anyMap());
+    }
+
     @Test
     void autoConfirm_onCancelledParcel_closesOnlyThisDeclaration_notOlderDisputes() {
         HandoverDeclarationEntity pending = duePending();

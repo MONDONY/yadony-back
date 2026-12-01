@@ -60,6 +60,6 @@ public class DeclarationDisputeWithdrawnListener {
                 Map.of("bidId", event.bidId().toString(), "type", event.disputeType()));
         eventPublisher.publishEvent(new DisputeResolvedEvent(
                 dispute.getId(), dispute.getBidId(), dispute.getSenderId(), dispute.getTravelerId(),
-                RESOLUTION_WITHDRAWN));
+                RESOLUTION_WITHDRAWN, dispute.getType()));
     }
 }
