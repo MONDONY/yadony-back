@@ -172,7 +172,7 @@ class MarkArrivedCarrierTest {
                 .andExpect(status().isOk());
 
         assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getArrivalInstructions())
-                .isEqualTo("Abidjan Cocody, Rue des Jardins, Cocody. Fermé aujourd'hui.");
+                .isEqualTo("Abidjan Cocody, Rue des Jardins, Cocody.");
     }
 
     // ── Aides ────────────────────────────────────────────────────────────────

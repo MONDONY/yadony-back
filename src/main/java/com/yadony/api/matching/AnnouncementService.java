@@ -2590,16 +2590,15 @@ public class AnnouncementService {
     }
 
     /**
-     * Instructions de retrait tirées du magasin d'arrivée (« {nom}, {adresse}. {horaires du jour} ») ; {@code null}
-     * sans magasin d'arrivée, drapeau éteint ou magasin introuvable. Horaires lus par la vue du magasin
-     * ({@code StoreService#view}, fuseau du magasin), jamais en UTC.
+     * Instructions de retrait tirées du magasin d'arrivée (« {nom}, {adresse}. ») ; {@code null} sans magasin
+     * d'arrivée, drapeau éteint ou magasin introuvable. Jamais d'horaires figés : la vue du magasin les sert vivants.
      */
     private String arrivalStoreInstructions(AnnouncementEntity announcement) {
         if (announcement.getArrivalStoreId() == null) {
             return null;
         }
         com.yadony.api.company.dto.StoreView view = tripStorePort.view(announcement.getArrivalStoreId(), false);
-        return view != null ? StoreArrivalInstructions.of(view, Instant.now()) : null;
+        return view != null ? StoreArrivalInstructions.of(view) : null;
     }
 
     /**

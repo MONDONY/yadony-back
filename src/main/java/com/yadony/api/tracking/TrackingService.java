@@ -860,7 +860,7 @@ public class TrackingService {
                 actorPolicy.arrivalStoreName(announcement), messagesResolver.forRequest());
     }
 
-    /** « Arrivé au magasin de … », ou « Arrivé au magasin » quand le nom est inconnu (drapeau éteint, magasin absent). */
+    /** « Arrivé au magasin · … », ou « Arrivé au magasin » quand le nom est inconnu (drapeau éteint, magasin absent). */
     private static String storeArrivalLabel(Messages messages, String arrivalStoreName) {
         return arrivalStoreName != null ? messages.get("tracking.event.store-arrival", arrivalStoreName)
                 : messages.get("tracking.event.store-arrival-neutral");

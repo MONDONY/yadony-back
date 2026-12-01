@@ -80,7 +80,7 @@ class StoreArrivalIT {
             + "\"saturday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}],"
             + "\"sunday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}]}";
     private static final String ABIDJAN_INSTRUCTIONS =
-            "Abidjan Cocody, Rue des Jardins, Cocody. Ouvert aujourd'hui de 08:00 à 18:00.";
+            "Abidjan Cocody, Rue des Jardins, Cocody.";
 
     private static EmbeddedPostgres postgres;
 
@@ -150,7 +150,7 @@ class StoreArrivalIT {
                         .contentType(MediaType.APPLICATION_JSON).content(scanBody(bid.getId(), "STORE_ARRIVAL", null)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.step").value("STORE_ARRIVAL"))
-                .andExpect(jsonPath("$.stepLabel").value("Arrivé au magasin de Abidjan Cocody"))
+                .andExpect(jsonPath("$.stepLabel").value("Arrivé au magasin · Abidjan Cocody"))
                 .andExpect(jsonPath("$.actorName").value("Awa D."));
 
         BidEntity after = bidRepository.findById(bid.getId()).orElseThrow();
@@ -459,7 +459,7 @@ class StoreArrivalIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[1].eventType").value("TRANSIT"))
                 .andExpect(jsonPath("$[1].step").value("STORE_ARRIVAL"))
-                .andExpect(jsonPath("$[1].stepLabel").value("Arrived at Abidjan Cocody store"));
+                .andExpect(jsonPath("$[1].stepLabel").value("Arrived at the store · Abidjan Cocody"));
         // historique du trajet : même repli
         mockMvc.perform(get("/tracking/announcements/" + bid.getAnnouncementId() + "/events").with(both(company)))
                 .andExpect(status().isOk())
@@ -469,7 +469,7 @@ class StoreArrivalIT {
                         .header(HttpHeaders.ACCEPT_LANGUAGE, "fr"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.currentStep").value("IN_TRANSIT"))
-                .andExpect(jsonPath("$.stepLabel").value("Arrivé au magasin de Abidjan Cocody"));
+                .andExpect(jsonPath("$.stepLabel").value("Arrivé au magasin · Abidjan Cocody"));
     }
 
     @Test

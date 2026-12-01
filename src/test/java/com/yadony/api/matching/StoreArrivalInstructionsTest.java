@@ -5,10 +5,14 @@ import com.yadony.api.company.dto.StoreView;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/**
+ * Instructions de retrait par défaut : « {nom}, {adresse}. » seulement. Les horaires du jour ne sont jamais figés dans
+ * le texte (revue finale, point 2) : ils sont servis vivants par la vue du magasin d'arrivée ({@code openNow},
+ * {@code nextChange}).
+ */
 class StoreArrivalInstructionsTest {
 
     private static StoreView store(String hoursJson, String timezone) throws Exception {
@@ -17,28 +21,18 @@ class StoreArrivalInstructionsTest {
     }
 
     @Test
-    void plusieurs_plages_du_jour_du_magasin() throws Exception {
-        // lundi 30 novembre 2026, 10:00 UTC = lundi à Abidjan
+    void nom_et_adresse_seulement_sans_horaires_du_jour() throws Exception {
         StoreView v = store("{\"monday\":[{\"open\":\"08:00\",\"close\":\"12:00\"},"
-                + "{\"open\":\"14:00\",\"close\":\"16:00\"},{\"open\":\"17:00\",\"close\":\"19:00\"}]}",
-                "Africa/Abidjan");
-        assertThat(StoreArrivalInstructions.of(v, Instant.parse("2026-11-30T10:00:00Z"))).isEqualTo(
-                "Abidjan Cocody, Rue des Jardins. Ouvert aujourd'hui de 08:00 à 12:00, de 14:00 à 16:00 et de"
-                        + " 17:00 à 19:00.");
+                + "{\"open\":\"14:00\",\"close\":\"16:00\"}]}", "Africa/Abidjan");
+        assertThat(StoreArrivalInstructions.of(v)).isEqualTo("Abidjan Cocody, Rue des Jardins.");
     }
 
     @Test
-    void le_jour_est_celui_du_fuseau_du_magasin_pas_utc() throws Exception {
-        // dimanche 29 novembre 2026, 23:30 UTC = lundi 00:30 à Paris
-        StoreView v = store("{\"monday\":[{\"open\":\"09:00\",\"close\":\"18:00\"}]}", "Europe/Paris");
-        assertThat(StoreArrivalInstructions.of(v, Instant.parse("2026-11-29T23:30:00Z")))
-                .endsWith("Ouvert aujourd'hui de 09:00 à 18:00.");
-    }
-
-    @Test
-    void jour_sans_plage_ferme() throws Exception {
-        StoreView v = store("{\"monday\":[]}", "Africa/Abidjan");
-        assertThat(StoreArrivalInstructions.of(v, Instant.parse("2026-11-30T10:00:00Z")))
-                .isEqualTo("Abidjan Cocody, Rue des Jardins. Fermé aujourd'hui.");
+    void magasin_ferme_ou_sans_fuseau_meme_texte() throws Exception {
+        assertThat(StoreArrivalInstructions.of(store("{\"monday\":[]}", "Africa/Abidjan")))
+                .isEqualTo("Abidjan Cocody, Rue des Jardins.");
+        assertThat(StoreArrivalInstructions.of(store("{}", null)))
+                .isEqualTo("Abidjan Cocody, Rue des Jardins.")
+                .doesNotContain("aujourd'hui").doesNotContain("Fermé").doesNotContain("Ouvert");
     }
 }

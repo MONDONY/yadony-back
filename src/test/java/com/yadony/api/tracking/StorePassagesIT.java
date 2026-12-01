@@ -64,7 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Passages 1 et 2 (spec §6, points tranchés 2 et 5), de bout en bout (MockMvc, vrai Postgres, migrations Flyway) :
- * le colis reçu au magasin de départ (DEPART du magasinier, libellé « Au magasin de … »), puis remis au voyageur
+ * le colis reçu au magasin de départ (DEPART du magasinier, libellé « Au magasin · … »), puis remis au voyageur
  * (TRANSIT, seul ou en lot), idempotent seulement sur un trajet avec magasin de départ.
  */
 @SpringBootTest
@@ -136,7 +136,7 @@ class StorePassagesIT {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.eventType").value("DEPART"))
                 .andExpect(jsonPath("$.step").value("DEPART"))
-                .andExpect(jsonPath("$.stepLabel").value("Au magasin de Paris 18e"));
+                .andExpect(jsonPath("$.stepLabel").value("Au magasin · Paris 18e"));
 
         BidEntity after = bidRepository.findById(bid.getId()).orElseThrow();
         assertThat(after.getStatus()).isEqualTo(BidStatus.HANDED_OVER);
@@ -149,12 +149,12 @@ class StorePassagesIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].eventType").value("DEPART"))
                 .andExpect(jsonPath("$[0].step").value("DEPART"))
-                .andExpect(jsonPath("$[0].stepLabel").value("At Paris 18e store"));
+                .andExpect(jsonPath("$[0].stepLabel").value("At the store · Paris 18e"));
         mockMvc.perform(get("/tracking/search").param("number", after.getTrackingNumber()).with(senderOnly(sender))
                         .header(HttpHeaders.ACCEPT_LANGUAGE, "fr"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.currentStep").value("DEPARTED"))
-                .andExpect(jsonPath("$.stepLabel").value("Au magasin de Paris 18e"));
+                .andExpect(jsonPath("$.stepLabel").value("Au magasin · Paris 18e"));
     }
 
     @Test

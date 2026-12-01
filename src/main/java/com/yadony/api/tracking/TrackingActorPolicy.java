@@ -156,7 +156,7 @@ public class TrackingActorPolicy {
     }
 
     /**
-     * Nom du magasin de départ du trajet, pour les libellés des étapes (« Au magasin de … », spec §6) ; {@code null}
+     * Nom du magasin de départ du trajet, pour les libellés des étapes (« Au magasin · … », spec §6) ; {@code null}
      * sans magasin de départ, drapeau éteint ou magasin introuvable : libellés d'avant. Un magasin archivé garde son
      * nom (l'étape a eu lieu chez lui).
      */
@@ -173,7 +173,7 @@ public class TrackingActorPolicy {
     }
 
     /**
-     * Nom du magasin d'arrivée, pour le libellé « Arrivé au magasin de … » ; {@code null} sans magasin d'arrivée,
+     * Nom du magasin d'arrivée, pour le libellé « Arrivé au magasin · … » ; {@code null} sans magasin d'arrivée,
      * drapeau éteint ou magasin introuvable. Un magasin archivé garde son nom.
      */
     public String arrivalStoreName(AnnouncementEntity announcement) {

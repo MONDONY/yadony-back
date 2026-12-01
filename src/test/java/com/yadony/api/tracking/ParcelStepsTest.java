@@ -59,13 +59,13 @@ class ParcelStepsTest {
     @Test
     void trajetAvecMagasinDeDepart_auMagasinPuisEnRoute() {
         assertThat(ParcelSteps.label(TrackingEventType.DEPART, TransportMode.PLANE, "Paris 18e"))
-                .isEqualTo("Au magasin de Paris 18e");
+                .isEqualTo("Au magasin · Paris 18e");
         assertThat(ParcelSteps.label(TrackingEventType.TRANSIT, TransportMode.PLANE, "Paris 18e"))
                 .isEqualTo("En route");
         assertThat(ParcelSteps.label(TrackingEventType.ARRIVEE, TransportMode.PLANE, "Paris 18e"))
                 .isEqualTo("Arrivée confirmée");
         assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART)), TransportMode.PLANE, "Paris 18e"))
-                .isEqualTo("Au magasin de Paris 18e");
+                .isEqualTo("Au magasin · Paris 18e");
         assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART), event(TrackingEventType.TRANSIT)),
                 TransportMode.PLANE, "Paris 18e")).isEqualTo("En route");
         assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.ARRIVEE)), TransportMode.PLANE, "Paris 18e"))
@@ -75,31 +75,31 @@ class ParcelStepsTest {
     @Test
     void arriveeAuMagasin_libelleEtEtapeEnCours() {
         assertThat(ParcelSteps.label(TrackingEventType.STORE_ARRIVAL, TransportMode.PLANE, "Paris 18e",
-                "Abidjan Cocody")).isEqualTo("Arrivé au magasin de Abidjan Cocody");
+                "Abidjan Cocody")).isEqualTo("Arrivé au magasin · Abidjan Cocody");
         // nom du magasin inconnu (drapeau éteint, magasin introuvable) : libellé neutre
         assertThat(ParcelSteps.label(TrackingEventType.STORE_ARRIVAL, null)).isEqualTo("Arrivé au magasin");
         assertThat(ParcelSteps.label(TrackingEventType.STORE_ARRIVAL, TransportMode.PLANE, null, null))
                 .isEqualTo("Arrivé au magasin");
         // les autres étapes gardent leurs libellés
         assertThat(ParcelSteps.label(TrackingEventType.DEPART, TransportMode.PLANE, "Paris 18e", "Abidjan Cocody"))
-                .isEqualTo("Au magasin de Paris 18e");
+                .isEqualTo("Au magasin · Paris 18e");
         assertThat(ParcelSteps.label(TrackingEventType.DEPART, TransportMode.PLANE, null, "Abidjan Cocody"))
                 .isEqualTo("Colis remis au voyageur");
 
         List<TrackingEventEntity> received = List.of(event(TrackingEventType.DEPART),
                 event(TrackingEventType.TRANSIT), event(TrackingEventType.STORE_ARRIVAL));
         assertThat(ParcelSteps.currentStep(received, TransportMode.PLANE, "Paris 18e", "Abidjan Cocody"))
-                .isEqualTo("Arrivé au magasin de Abidjan Cocody");
+                .isEqualTo("Arrivé au magasin · Abidjan Cocody");
         assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART),
                 event(TrackingEventType.STORE_ARRIVAL)), TransportMode.PLANE, null, "Abidjan Cocody"))
-                .isEqualTo("Arrivé au magasin de Abidjan Cocody");
+                .isEqualTo("Arrivé au magasin · Abidjan Cocody");
         // la livraison l'emporte
         assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.STORE_ARRIVAL),
                 event(TrackingEventType.ARRIVEE)), TransportMode.PLANE, "Paris 18e", "Abidjan Cocody"))
                 .isEqualTo("Livraison confirmée");
         // sans arrivée au magasin, rien ne change
         assertThat(ParcelSteps.currentStep(List.of(event(TrackingEventType.DEPART)), TransportMode.PLANE,
-                "Paris 18e", "Abidjan Cocody")).isEqualTo("Au magasin de Paris 18e");
+                "Paris 18e", "Abidjan Cocody")).isEqualTo("Au magasin · Paris 18e");
     }
 
     @Test

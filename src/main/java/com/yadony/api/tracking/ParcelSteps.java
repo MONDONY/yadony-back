@@ -27,7 +27,7 @@ final class ParcelSteps {
 
     /**
      * Libellé d'une étape sur un trajet avec magasin de départ (spec §6) : le DEPART est la réception au magasin
-     * (« Au magasin de … »), le TRANSIT la remise au voyageur (« En route »). Sans magasin ({@code null}) : libellés
+     * (« Au magasin · … », le nom contient déjà « Magasin de … »), le TRANSIT la remise au voyageur (« En route »). Sans magasin ({@code null}) : libellés
      * inchangés.
      */
     static String label(TrackingEventType type, TransportMode mode, String departureStoreName) {
@@ -57,7 +57,7 @@ final class ParcelSteps {
 
     /**
      * Libellé d'une étape avec les deux magasins du trajet (spec §6) : l'arrivée au magasin (STORE_ARRIVAL) donne
-     * « Arrivé au magasin de … » ({@code arrivalStoreName}), les autres étapes ceux de {@link #label(TrackingEventType,
+     * « Arrivé au magasin · … » ({@code arrivalStoreName}), les autres étapes ceux de {@link #label(TrackingEventType,
      * TransportMode, String)}. Un nom inconnu ({@code null}) donne le libellé neutre.
      */
     static String label(TrackingEventType type, TransportMode mode, String departureStoreName,
@@ -85,13 +85,13 @@ final class ParcelSteps {
     private static final String ARRIVED_AT_STORE = "Arrivé au magasin";
 
     private static String arrivedAtStore(String storeName) {
-        return storeName != null ? ARRIVED_AT_STORE + " de " + storeName : ARRIVED_AT_STORE;
+        return storeName != null ? ARRIVED_AT_STORE + " · " + storeName : ARRIVED_AT_STORE;
     }
 
     private static final String ON_ITS_WAY = "En route";
 
     private static String atStore(String storeName) {
-        return "Au magasin de " + storeName;
+        return "Au magasin · " + storeName;
     }
 
     static String currentStep(List<TrackingEventEntity> events, TransportMode mode) {
