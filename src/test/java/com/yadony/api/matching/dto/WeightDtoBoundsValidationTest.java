@@ -168,6 +168,29 @@ class WeightDtoBoundsValidationTest {
         assertThat(violatesWeight(negotiationWithValue("100000000.01"), "parcelValue")).isTrue();
     }
 
+    // Deux décimales au plus : la colonne NUMERIC(14,2) arrondirait 500,004 à 500,00 alors que la règle
+    // douane l'aurait jugé au-dessus de 500 € (signature exigée pour une valeur enregistrée à 500 € pile).
+
+    @Test
+    void parcelValue_moreThanTwoDecimals_rejected() {
+        for (String value : List.of("500.004", "1.999", "99999999.999")) {
+            assertThat(violatesWeight(bidWithValue(value), "parcelValue")).as("bid %s", value).isTrue();
+            assertThat(violatesWeight(checkoutWithValue(value), "parcelValue")).as("checkout %s", value).isTrue();
+            assertThat(violatesWeight(negotiationWithValue(value), "parcelValue")).as("negotiation %s", value)
+                    .isTrue();
+        }
+    }
+
+    @Test
+    void parcelValue_atMostTwoDecimals_accepted() {
+        for (String value : List.of("500.00", "500.5", "500")) {
+            assertThat(violatesWeight(bidWithValue(value), "parcelValue")).as("bid %s", value).isFalse();
+            assertThat(violatesWeight(checkoutWithValue(value), "parcelValue")).as("checkout %s", value).isFalse();
+            assertThat(violatesWeight(negotiationWithValue(value), "parcelValue")).as("negotiation %s", value)
+                    .isFalse();
+        }
+    }
+
     private static BigDecimal amount(String value) {
         return value == null ? null : new BigDecimal(value);
     }

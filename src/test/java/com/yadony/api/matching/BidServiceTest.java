@@ -1501,6 +1501,21 @@ class BidServiceTest {
         }
 
         @Test
+        @DisplayName("500 € exactement sans case cochée → accepté (seuil strict), aucune signature enregistrée")
+        void createBid_exactly500WithoutAck_accepted() {
+            stubCreatable(buildAnnouncement());
+
+            BidResponse response = bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
+                    withParcelValue(null, "500.00", null), httpRequest);
+
+            BidEntity bid = savedBid();
+            assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("500");
+            assertThat(bid.getParcelValueEur()).isEqualByComparingTo("500.0000");
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(response.highValueParcel()).isFalse();
+        }
+
+        @Test
         @DisplayName("ancienne app sans valeur → colis créé, quatre champs nuls, highValueParcel=false")
         void createBid_noParcelValue_legacyAccepted_fieldsNull() {
             stubCreatable(buildAnnouncement());

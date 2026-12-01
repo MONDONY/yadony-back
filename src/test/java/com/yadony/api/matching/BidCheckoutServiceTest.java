@@ -997,6 +997,19 @@ class BidCheckoutServiceTest {
     }
 
     @Test
+    void checkout_exactly500WithoutAck_accepted() {
+        ArgumentCaptor<BidEntity> savedBid = stubNewBidAndEscrow();
+
+        service.checkout("uid-sender", withParcelValue("500.00", null), httpRequest);
+
+        // Seuil strict : 500 € pile ne demande pas la case, et aucune signature n'est enregistrée.
+        BidEntity bid = savedBid.getAllValues().get(0);
+        assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("500");
+        assertThat(bid.getParcelValueEur()).isEqualByComparingTo("500.0000");
+        assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+    }
+
+    @Test
     void checkout_noParcelValue_legacyAccepted_fieldsNull() {
         ArgumentCaptor<BidEntity> savedBid = stubNewBidAndEscrow();
 

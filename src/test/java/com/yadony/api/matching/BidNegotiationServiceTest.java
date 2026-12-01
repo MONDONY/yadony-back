@@ -383,6 +383,19 @@ class BidNegotiationServiceTest {
         }
 
         @Test
+        @DisplayName("500 € exactement sans case cochée → fil ouvert (seuil strict), aucune signature")
+        void propose_exactly500WithoutAck_accepted() {
+            stubSizedTrip(null, null);
+
+            service.propose(ANNOUNCEMENT_ID, SENDER_UID, withParcelValue("500.00", null), httpRequest);
+
+            BidEntity bid = savedThreadBid();
+            assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("500");
+            assertThat(bid.getParcelValueEur()).isEqualByComparingTo("500.0000");
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+        }
+
+        @Test
         @DisplayName("ancienne app sans valeur → fil ouvert, quatre champs nuls")
         void propose_noParcelValue_legacyAccepted_fieldsNull() {
             stubSizedTrip(null, null);
