@@ -87,12 +87,6 @@ public class CompanyMemberService {
         this.storeRepository = storeRepository;
     }
 
-    /** Invite un voyageur. */
-    @Transactional
-    public CompanyMemberResponse invite(UUID companyId, String username) {
-        return invite(companyId, username, CompanyMemberRole.TRAVELER, null);
-    }
-
     /**
      * Invite par identifiant, avec le rôle ({@code null} : voyageur). Un magasinier porte le magasin ACTIVE de la
      * société (404 {@code store-not-found} sinon) ; un voyageur n'en porte pas.
@@ -327,18 +321,6 @@ public class CompanyMemberService {
     public boolean isAcceptedMember(UUID companyId, UUID memberId, CompanyMemberRole role) {
         return repository.existsByCompanyIdAndMemberIdAndRoleAndStatus(companyId, memberId, role,
                 CompanyMemberStatus.ACCEPTED);
-    }
-
-    /** Magasins ACTIVE où cette personne est magasinier accepté (un archivé ne compte plus). */
-    @Transactional(readOnly = true)
-    public Set<UUID> acceptedStorekeeperStoreIds(UUID memberId) {
-        List<UUID> ids = repository.findByMemberIdAndRoleAndStatus(memberId, CompanyMemberRole.STOREKEEPER,
-                CompanyMemberStatus.ACCEPTED).stream().map(CompanyMemberEntity::getStoreId).toList();
-        if (ids.isEmpty()) {
-            return Set.of();
-        }
-        return storeRepository.findAllById(ids).stream().filter(s -> s.getStatus() == StoreStatus.ACTIVE)
-                .map(StoreEntity::getId).collect(Collectors.toSet());
     }
 
     /** Appartenances acceptées de cette personne : société, rôle et, pour un magasinier, son magasin actif. */

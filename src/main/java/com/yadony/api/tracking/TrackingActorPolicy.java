@@ -90,15 +90,6 @@ public class TrackingActorPolicy {
         return new TrackingActorPolicy(null, null, null);
     }
 
-    /** Droit de geste, sans le contrôle du KYC (comme l'ancien {@code TrackingActors.canScan}). */
-    public boolean canScan(AnnouncementEntity announcement, UserEntity user, TrackingSide side) {
-        if (isCreator(announcement, user) || isCarrier(announcement, user)) {
-            return true;
-        }
-        UUID expected = sideStore(announcement, side);
-        return expected != null && actingStores(coherentKeeperLinks(user), announcement).contains(expected);
-    }
-
     /**
      * Contrôle partagé de tout geste physique sur le colis (scan, photo, nouveau code, livraison), du côté
      * {@code side}. Refus ordinaire : 403 ({@code forbiddenCode}, {@code forbiddenKey}).

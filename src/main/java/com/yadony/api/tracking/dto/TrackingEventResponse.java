@@ -31,11 +31,4 @@ public record TrackingEventResponse(
         String stepLabel,
         String actorName
 ) {
-    /** Contrat antérieur à {@code step} et {@code stepLabel}. */
-    public TrackingEventResponse(UUID id, UUID bidId, String eventType, LocalDateTime scannedAt, BigDecimal gpsLat,
-                                 BigDecimal gpsLon, String gpsLabel, String photoUrl, LocalDateTime offlineTimestamp,
-                                 LocalDateTime createdAt, String scanMethod, boolean photoPurged) {
-        this(id, bidId, eventType, scannedAt, gpsLat, gpsLon, gpsLabel, photoUrl, offlineTimestamp, createdAt,
-                scanMethod, photoPurged, eventType, null, null);
-    }
 }

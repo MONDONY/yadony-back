@@ -131,6 +131,20 @@ class TrackingActorPolicyTest {
         return keeperOf(store, KycStatus.VERIFIED);
     }
 
+    /**
+     * Droit de geste sans le contrôle du KYC (l'ancien {@code canScan}, supprimé faute d'appelant) : le geste passe, ou
+     * n'est refusé que pour le KYC.
+     */
+    private static boolean canScan(TrackingActorPolicy p, AnnouncementEntity a, UserEntity user, TrackingSide side) {
+        try {
+            p.assertCanScan(a, user, side, "forbidden", "problem.not-bid-traveler");
+            return true;
+        } catch (YadonyBusinessException e) {
+            return "carrier-kyc-required".equals(e.getErrorCode())
+                    || TrackingActorPolicy.STOREKEEPER_KYC_REQUIRED.equals(e.getErrorCode());
+        }
+    }
+
     private static YadonyBusinessException denied(Runnable call) {
         Throwable thrown = catchThrowable(call::run);
         assertThat(thrown).isInstanceOf(YadonyBusinessException.class);
@@ -147,7 +161,7 @@ class TrackingActorPolicyTest {
                 for (TrackingSide side : TrackingSide.values()) {
                     // le créateur n'a besoin d'aucun KYC, même porteur assigné
                     UserEntity creator = user(creatorId, KycStatus.NOT_STARTED);
-                    assertThat(p.canScan(a, creator, side)).isTrue();
+                    assertThat(canScan(p, a, creator, side)).isTrue();
                     ScanActor actor = p.assertCanScan(a, creator, side, "forbidden", "problem.not-bid-traveler");
                     assertThat(actor.kind()).isEqualTo(ActorKind.CREATOR);
                     assertThat(actor.actorId()).isEqualTo(creatorId);
@@ -168,7 +182,7 @@ class TrackingActorPolicyTest {
         TrackingActorPolicy p = policy(true);
         AnnouncementEntity a = announcement(carrierId);
         for (TrackingSide side : TrackingSide.values()) {
-            assertThat(p.canScan(a, user(carrierId), side)).isTrue();
+            assertThat(canScan(p, a, user(carrierId), side)).isTrue();
             ScanActor actor = p.assertCanScan(a, user(carrierId), side, "forbidden", "problem.not-bid-traveler");
             assertThat(actor.kind()).isEqualTo(ActorKind.CARRIER);
             assertThat(actor.actorId()).isEqualTo(carrierId);
@@ -194,7 +208,7 @@ class TrackingActorPolicyTest {
     void stranger_cannot_scan_nor_read() {
         TrackingActorPolicy p = policy(true);
         UserEntity stranger = user(UUID.randomUUID());
-        assertThat(p.canScan(announcement(carrierId), stranger, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(canScan(p, announcement(carrierId), stranger, TrackingSide.DEPARTURE)).isFalse();
         assertThat(p.readAccess(announcement(null), stranger)).isEqualTo(ReadAccess.NONE);
         YadonyBusinessException e = denied(() -> p.assertCanScan(announcement(carrierId), stranger,
                 TrackingSide.DEPARTURE, "not-bid-traveler", "problem.not-bid-traveler"));
@@ -210,11 +224,11 @@ class TrackingActorPolicyTest {
         AnnouncementEntity a = tripWithStores();
         UserEntity keeper = keeperOf(departureStore);
 
-        assertThat(p.canScan(a, keeper, TrackingSide.DEPARTURE)).isTrue();
+        assertThat(canScan(p, a, keeper, TrackingSide.DEPARTURE)).isTrue();
         ScanActor actor = p.assertCanScan(a, keeper, TrackingSide.DEPARTURE, "forbidden", "problem.not-bid-traveler");
         assertThat(actor).isEqualTo(new ScanActor(keeper.getId(), departureStore.getId(), ActorKind.STOREKEEPER));
 
-        assertThat(p.canScan(a, keeper, TrackingSide.ARRIVAL)).isFalse();
+        assertThat(canScan(p, a, keeper, TrackingSide.ARRIVAL)).isFalse();
         YadonyBusinessException e = denied(() -> p.assertCanScan(a, keeper, TrackingSide.ARRIVAL, "forbidden",
                 "problem.not-bid-traveler"));
         assertThat(e.getErrorCode()).isEqualTo("wrong-store");
@@ -242,7 +256,7 @@ class TrackingActorPolicyTest {
         TrackingActorPolicy p = policy(true);
         UserEntity keeper = keeperOf(otherStoreSameCompany);
         for (TrackingSide side : TrackingSide.values()) {
-            assertThat(p.canScan(tripWithStores(), keeper, side)).isFalse();
+            assertThat(canScan(p, tripWithStores(), keeper, side)).isFalse();
             YadonyBusinessException e = denied(() -> p.assertCanScan(tripWithStores(), keeper, side, "forbidden",
                     "problem.not-bid-traveler"));
             assertThat(e.getErrorCode()).isEqualTo("wrong-store");
@@ -270,11 +284,11 @@ class TrackingActorPolicyTest {
         TrackingActorPolicy p = policy(true);
         AnnouncementEntity a = tripWithStores();
         UserEntity keeper = keeperOf(departureStore);
-        assertThat(p.canScan(a, keeper, TrackingSide.DEPARTURE)).isTrue();
+        assertThat(canScan(p, a, keeper, TrackingSide.DEPARTURE)).isTrue();
 
         links.get(0).moveTo(CompanyMemberStatus.REMOVED, OffsetDateTime.now());
 
-        assertThat(p.canScan(a, keeper, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(canScan(p, a, keeper, TrackingSide.DEPARTURE)).isFalse();
         assertThat(p.readAccess(a, keeper)).isEqualTo(ReadAccess.NONE);
         YadonyBusinessException e = denied(() -> p.assertCanScan(a, keeper, TrackingSide.DEPARTURE, "forbidden",
                 "problem.not-bid-traveler"));
@@ -283,7 +297,7 @@ class TrackingActorPolicyTest {
         // magasin archivé : plus aucun droit non plus
         UserEntity other = keeperOf(arrivalStore);
         ReflectionTestUtils.setField(arrivalStore, "status", StoreStatus.ARCHIVED);
-        assertThat(p.canScan(a, other, TrackingSide.ARRIVAL)).isFalse();
+        assertThat(canScan(p, a, other, TrackingSide.ARRIVAL)).isFalse();
     }
 
     @Test
@@ -295,7 +309,7 @@ class TrackingActorPolicyTest {
         links.get(links.size() - 1).moveTo(CompanyMemberStatus.PENDING_CONFIRMATION, OffsetDateTime.now());
 
         for (TrackingSide side : TrackingSide.values()) {
-            assertThat(p.canScan(a, keeper, side)).isFalse();
+            assertThat(canScan(p, a, keeper, side)).isFalse();
             assertThat(denied(() -> p.assertCanScan(a, keeper, side, "forbidden", "problem.not-bid-traveler"))
                     .getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
         }
@@ -320,7 +334,7 @@ class TrackingActorPolicyTest {
         TrackingActorPolicy p = policy(false);
         AnnouncementEntity a = tripWithStores();
         UserEntity keeper = keeperOf(departureStore);
-        assertThat(p.canScan(a, keeper, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(canScan(p, a, keeper, TrackingSide.DEPARTURE)).isFalse();
         assertThat(p.readAccess(a, keeper)).isEqualTo(ReadAccess.NONE);
         YadonyBusinessException e = denied(() -> p.assertCanScan(a, keeper, TrackingSide.DEPARTURE, "forbidden",
                 "problem.not-bid-traveler"));
@@ -337,9 +351,9 @@ class TrackingActorPolicyTest {
         AnnouncementEntity a = announcement(carrierId);
         UserEntity keeper = keeperOf(departureStore);
         for (TrackingSide side : TrackingSide.values()) {
-            assertThat(p.canScan(a, user(creatorId), side)).isTrue();
-            assertThat(p.canScan(a, user(carrierId), side)).isTrue();
-            assertThat(p.canScan(a, keeper, side)).isFalse();
+            assertThat(canScan(p, a, user(creatorId), side)).isTrue();
+            assertThat(canScan(p, a, user(carrierId), side)).isTrue();
+            assertThat(canScan(p, a, keeper, side)).isFalse();
             // aucun magasin attendu : refus ordinaire, pas wrong-store
             assertThat(denied(() -> p.assertCanScan(a, keeper, side, "forbidden", "problem.not-bid-traveler"))
                     .getErrorCode()).isEqualTo("forbidden");
@@ -348,9 +362,9 @@ class TrackingActorPolicyTest {
         assertThat(p.readAccess(a, keeper)).isEqualTo(ReadAccess.NONE);
         // sans dépôt de magasins (construction manuelle) : mêmes droits qu'avant
         TrackingActorPolicy bare = TrackingActorPolicy.withoutStores();
-        assertThat(bare.canScan(a, user(creatorId), TrackingSide.ARRIVAL)).isTrue();
-        assertThat(bare.canScan(a, user(carrierId), TrackingSide.DEPARTURE)).isTrue();
-        assertThat(bare.canScan(a, keeper, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(canScan(bare, a, user(creatorId), TrackingSide.ARRIVAL)).isTrue();
+        assertThat(canScan(bare, a, user(carrierId), TrackingSide.DEPARTURE)).isTrue();
+        assertThat(canScan(bare, a, keeper, TrackingSide.DEPARTURE)).isFalse();
         assertThat(bare.readAccess(a, user(carrierId))).isEqualTo(ReadAccess.MASKED_CARRIER);
     }
 
@@ -455,7 +469,7 @@ class TrackingActorPolicyTest {
         link.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
         links.add(link);
 
-        assertThat(p.canScan(a, keeper, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(canScan(p, a, keeper, TrackingSide.DEPARTURE)).isFalse();
         assertThat(p.readAccess(a, keeper)).isEqualTo(ReadAccess.NONE);
         YadonyBusinessException e = denied(() -> p.assertCanScan(a, keeper, TrackingSide.DEPARTURE, "forbidden",
                 "problem.not-bid-traveler"));
@@ -469,7 +483,7 @@ class TrackingActorPolicyTest {
                 CompanyMemberRole.STOREKEEPER, otherCompanyStore.getId());
         crossed.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
         links.add(crossed);
-        assertThat(p.canScan(foreignStoreTrip, other, TrackingSide.DEPARTURE)).isFalse();
+        assertThat(canScan(p, foreignStoreTrip, other, TrackingSide.DEPARTURE)).isFalse();
         assertThat(p.readAccess(foreignStoreTrip, other)).isEqualTo(ReadAccess.NONE);
         assertThat(denied(() -> p.assertCanScan(foreignStoreTrip, other, TrackingSide.DEPARTURE, "forbidden",
                 "problem.not-bid-traveler")).getErrorCode()).isEqualTo("forbidden");

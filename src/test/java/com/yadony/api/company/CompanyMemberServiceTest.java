@@ -149,7 +149,7 @@ class CompanyMemberServiceTest {
     }
 
     private UUID invited() {
-        return service.invite(company.getId(), "moussa").id();
+        return service.invite(company.getId(), "moussa", null, null).id();
     }
 
     private void assertRefused(Runnable call, HttpStatus status, String code) {
@@ -161,7 +161,7 @@ class CompanyMemberServiceTest {
 
     @Test
     void invite_by_username_creates_invited_link_and_notifies_member() {
-        var response = service.invite(company.getId(), "Moussa");
+        var response = service.invite(company.getId(), "Moussa", null, null);
 
         assertThat(response.status()).isEqualTo("INVITED");
         assertThat(response.username()).isEqualTo("moussa");
@@ -171,24 +171,24 @@ class CompanyMemberServiceTest {
 
     @Test
     void invite_self_is_rejected_422() {
-        assertRefused(() -> service.invite(company.getId(), "acme"),
+        assertRefused(() -> service.invite(company.getId(), "acme", null, null),
                 HttpStatus.UNPROCESSABLE_ENTITY, "company-member-self");
     }
 
     @Test
     void invite_by_non_company_is_403() {
-        assertRefused(() -> service.invite(traveler.getId(), "acme"), HttpStatus.FORBIDDEN, "company-required");
+        assertRefused(() -> service.invite(traveler.getId(), "acme", null, null), HttpStatus.FORBIDDEN, "company-required");
     }
 
     @Test
     void invite_unknown_username_is_404_generic() {
-        assertRefused(() -> service.invite(company.getId(), "personne"), HttpStatus.NOT_FOUND, "user-not-found");
+        assertRefused(() -> service.invite(company.getId(), "personne", null, null), HttpStatus.NOT_FOUND, "user-not-found");
     }
 
     @Test
     void invite_twice_is_409_company_member_exists() {
         invited();
-        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.CONFLICT, "company-member-exists");
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null), HttpStatus.CONFLICT, "company-member-exists");
     }
 
     @Test
@@ -197,7 +197,7 @@ class CompanyMemberServiceTest {
         service.respond(traveler.getId(), first, false);
         now = now.plus(java.time.Duration.ofDays(8));
 
-        UUID second = service.invite(company.getId(), "moussa").id();
+        UUID second = service.invite(company.getId(), "moussa", null, null).id();
 
         assertThat(second).isNotEqualTo(first);
         assertThat(store).hasSize(2);
@@ -251,7 +251,7 @@ class CompanyMemberServiceTest {
         UserEntity other = user("globex", true);
         when(users.findById(other.getId())).thenReturn(Optional.of(other));
         UUID first = invited();
-        UUID second = service.invite(other.getId(), "moussa").id();
+        UUID second = service.invite(other.getId(), "moussa", null, null).id();
         service.respond(traveler.getId(), first, true);
         service.respond(traveler.getId(), second, true);
 
@@ -262,14 +262,14 @@ class CompanyMemberServiceTest {
     @Test
     void invite_over_hourly_quota_is_429() {
         when(limiter.tryAcquire(company.getId())).thenReturn(false);
-        assertRefused(() -> service.invite(company.getId(), "moussa"),
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null),
                 HttpStatus.TOO_MANY_REQUESTS, "recipient-lookup-quota");
     }
 
     @Test
     void invite_blocked_user_is_same_404_as_unknown_in_both_directions() {
         when(blocks.isHidden(company.getId(), traveler.getId())).thenReturn(true);
-        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.NOT_FOUND, "user-not-found");
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null), HttpStatus.NOT_FOUND, "user-not-found");
         // Blocage symétrique : le contrat BlockVisibility masque dans les deux sens, ici l'appel est fait
         // avec la société comme observateur, comme pour toute recherche par identifiant.
         verify(blocks).isHidden(company.getId(), traveler.getId());
@@ -277,7 +277,7 @@ class CompanyMemberServiceTest {
 
     @Test
     void invite_malformed_username_is_404_without_db_lookup() {
-        assertRefused(() -> service.invite(company.getId(), "a b!"), HttpStatus.NOT_FOUND, "user-not-found");
+        assertRefused(() -> service.invite(company.getId(), "a b!", null, null), HttpStatus.NOT_FOUND, "user-not-found");
         Mockito.verify(users, Mockito.never()).findByUsernameIgnoreCase(any());
     }
 
@@ -285,29 +285,29 @@ class CompanyMemberServiceTest {
     void concurrent_invite_unique_violation_is_409_not_500() {
         Mockito.doThrow(new DataIntegrityViolationException("uq_company_members_live"))
                 .when(repository).saveAndFlush(any());
-        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.CONFLICT, "company-member-exists");
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null), HttpStatus.CONFLICT, "company-member-exists");
     }
 
     @Test
     void reinvite_during_cooldown_is_409_after_refusal_departure_and_removal() {
         UUID refused = invited();
         service.respond(traveler.getId(), refused, false);
-        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.CONFLICT, "company-invitation-cooldown");
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null), HttpStatus.CONFLICT, "company-invitation-cooldown");
 
         now = now.plus(java.time.Duration.ofDays(8));
         UUID second = invited();
         service.respond(traveler.getId(), second, true);
         service.leave(traveler.getId(), second);
-        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.CONFLICT, "company-invitation-cooldown");
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null), HttpStatus.CONFLICT, "company-invitation-cooldown");
 
         now = now.plus(java.time.Duration.ofDays(8));
         UUID third = invited();
         service.respond(traveler.getId(), third, true);
         service.remove(company.getId(), third);
-        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.CONFLICT, "company-invitation-cooldown");
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null), HttpStatus.CONFLICT, "company-invitation-cooldown");
 
         now = now.plus(java.time.Duration.ofDays(7)).plusSeconds(1);
-        assertThat(service.invite(company.getId(), "moussa").status()).isEqualTo("INVITED");
+        assertThat(service.invite(company.getId(), "moussa", null, null).status()).isEqualTo("INVITED");
     }
 
     @Test
@@ -315,14 +315,14 @@ class CompanyMemberServiceTest {
         for (int i = 0; i < 50; i++) {
             store.add(new CompanyMemberEntity(company.getId(), UUID.randomUUID(), OffsetDateTime.now(clock)));
         }
-        assertRefused(() -> service.invite(company.getId(), "moussa"),
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null),
                 HttpStatus.UNPROCESSABLE_ENTITY, "company-invitation-limit");
     }
 
     @Test
     void invitation_response_hides_first_name_until_accepted() {
         traveler.setFirstName("Moussa");
-        var invitation = service.invite(company.getId(), "moussa");
+        var invitation = service.invite(company.getId(), "moussa", null, null);
         assertThat(invitation.firstName()).isNull();
         assertThat(service.listForCompany(company.getId()).get(0).firstName()).isNull();
 
@@ -454,7 +454,7 @@ class CompanyMemberServiceTest {
     void a_refusal_as_traveler_does_not_start_a_cooldown_for_the_storekeeper_role() {
         StoreEntity st = storeOf(company, "Paris 18e");
         service.respond(traveler.getId(), invited(), false);
-        assertRefused(() -> service.invite(company.getId(), "moussa"), HttpStatus.CONFLICT,
+        assertRefused(() -> service.invite(company.getId(), "moussa", null, null), HttpStatus.CONFLICT,
                 "company-invitation-cooldown");
 
         assertThat(service.invite(company.getId(), "moussa", CompanyMemberRole.STOREKEEPER, st.getId()).status())
@@ -588,7 +588,7 @@ class CompanyMemberServiceTest {
         CompanyMemberEntity inArchived = inviteStorekeeper(archived);
         service.respond(traveler.getId(), inArchived.getId(), true);
         UUID otherLink = service.invite(company.getId(), "awa", CompanyMemberRole.STOREKEEPER, kept.getId()).id();
-        UUID travelerLink = service.invite(company.getId(), "awa").id();
+        UUID travelerLink = service.invite(company.getId(), "awa", null, null).id();
         service.respond(other.getId(), otherLink, true);
         service.respond(other.getId(), travelerLink, true);
         Mockito.clearInvocations(events, notifications, audit);
@@ -704,23 +704,6 @@ class CompanyMemberServiceTest {
         ReflectionTestUtils.setField(st, "status", StoreStatus.ACTIVE);
         when(blocks.isHidden(company.getId(), traveler.getId())).thenReturn(true);
         assertThat(service.membershipsOf(traveler.getId())).isEmpty();
-    }
-
-    @Test
-    void accepted_storekeeper_store_ids_are_the_active_stores_of_accepted_links() {
-        StoreEntity active = storeOf(company, "Paris 18e");
-        StoreEntity archived = storeOf(company, "Paris 11e");
-        CompanyMemberEntity a = inviteStorekeeper(active);
-        service.respond(traveler.getId(), a.getId(), true);
-        CompanyMemberEntity b = new CompanyMemberEntity(UUID.randomUUID(), traveler.getId(), OffsetDateTime.now(clock),
-                CompanyMemberRole.STOREKEEPER, archived.getId());
-        b.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now(clock));
-        ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
-        store.add(b);
-        ReflectionTestUtils.setField(archived, "status", StoreStatus.ARCHIVED);
-
-        assertThat(service.acceptedStorekeeperStoreIds(traveler.getId())).containsExactly(active.getId());
-        assertThat(service.acceptedStorekeeperStoreIds(company.getId())).isEmpty();
     }
 
     @Test

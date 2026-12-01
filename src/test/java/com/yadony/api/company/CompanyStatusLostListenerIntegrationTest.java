@@ -220,7 +220,7 @@ class CompanyStatusLostListenerIntegrationTest {
     void inviting_or_assigning_is_refused_after_loss() {
         loseStatus();
 
-        assertThatThrownBy(() -> members.invite(company.getId(), "cslcarrierc"))
+        assertThatThrownBy(() -> members.invite(company.getId(), "cslcarrierc", null, null))
                 .isInstanceOfSatisfying(YadonyBusinessException.class,
                         e -> {
                             assertThat(e.getStatus().value()).isEqualTo(403);
