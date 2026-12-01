@@ -90,12 +90,24 @@ class ReceptionNotificationListenerTest {
     void noCodeReadyAtHandover_departedKeepsTypeAndPayloadWithRewrittenText() {
         when(linkRepository.findByBidId(bidId)).thenReturn(Optional.of(link(ReceptionLinkStatus.CONFIRMED)));
 
-        listener.onParcelDeparted(new ParcelDepartedEvent(bidId));
+        listener.onParcelDeparted(new ParcelDepartedEvent(bidId, false));
 
         verify(notificationDispatcher).notifyUser(eq(recipientId), eq("Votre colis est en route"),
                 eq("Votre code de retrait est prêt : gardez-le pour l'arrivée."),
                 eq(Map.of("type", "RECIPIENT_PARCEL_DEPARTED", "bidId", bidId.toString())));
         verify(notificationDispatcher, never()).notifyUser(any(), anyString(), anyString(), eq(codeReadyData()));
+    }
+
+    @Test
+    void departedAtDepartureStore_saysParcelIsAtTheStoreNotOnItsWay() {
+        when(linkRepository.findByBidId(bidId)).thenReturn(Optional.of(link(ReceptionLinkStatus.CONFIRMED)));
+
+        listener.onParcelDeparted(new ParcelDepartedEvent(bidId, true));
+
+        verify(notificationDispatcher).notifyUser(eq(recipientId), eq("Colis au magasin de départ"),
+                eq("Votre code de retrait est prêt : gardez-le pour l'arrivée."),
+                eq(Map.of("type", "RECIPIENT_PARCEL_DEPARTED", "bidId", bidId.toString())));
+        verify(notificationDispatcher, never()).notifyUser(any(), eq("Votre colis est en route"), anyString(), any());
     }
 
     @Test
@@ -278,7 +290,7 @@ class ReceptionNotificationListenerTest {
     void departed_confirmedRecipient_getsPickupCodePush() {
         when(linkRepository.findByBidId(bidId)).thenReturn(Optional.of(link(ReceptionLinkStatus.CONFIRMED)));
 
-        listener.onParcelDeparted(new ParcelDepartedEvent(bidId));
+        listener.onParcelDeparted(new ParcelDepartedEvent(bidId, false));
 
         verify(notificationDispatcher).notifyUser(eq(recipientId), eq("Votre colis est en route"),
                 eq("Votre code de retrait est prêt : gardez-le pour l'arrivée."),
@@ -288,14 +300,14 @@ class ReceptionNotificationListenerTest {
     @Test
     void departed_pendingRecipient_getsNothing() {
         when(linkRepository.findByBidId(bidId)).thenReturn(Optional.of(link(ReceptionLinkStatus.PENDING)));
-        listener.onParcelDeparted(new ParcelDepartedEvent(bidId));
+        listener.onParcelDeparted(new ParcelDepartedEvent(bidId, false));
         verify(notificationDispatcher, never()).notifyUser(any(), anyString(), anyString(), any());
     }
 
     @Test
     void departed_noLink_getsNothing() {
         when(linkRepository.findByBidId(bidId)).thenReturn(Optional.empty());
-        listener.onParcelDeparted(new ParcelDepartedEvent(bidId));
+        listener.onParcelDeparted(new ParcelDepartedEvent(bidId, false));
         verify(notificationDispatcher, never()).notifyUser(any(), anyString(), anyString(), any());
     }
 
@@ -352,7 +364,7 @@ class ReceptionNotificationListenerTest {
     @Test
     void failure_isSwallowed() {
         when(linkRepository.findByBidId(bidId)).thenThrow(new IllegalStateException("db down"));
-        assertThatCode(() -> listener.onParcelDeparted(new ParcelDepartedEvent(bidId))).doesNotThrowAnyException();
+        assertThatCode(() -> listener.onParcelDeparted(new ParcelDepartedEvent(bidId, false))).doesNotThrowAnyException();
     }
 
     // ── Annulation ──────────────────────────────────────────────────────────

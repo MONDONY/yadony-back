@@ -1908,7 +1908,7 @@ class TrackingServiceTest {
 
         verify(notificationDispatcher).notifyUser(eq(senderId), contains("Envoyez le code"), any(), argThat(d -> "CONFIRMATION_CODE_READY".equals(d.get("type"))));
         // Le destinataire qui suit le colis dans l'app est prévenu par événement.
-        verify(eventPublisher).publishEvent(new com.yadony.api.tracking.events.ParcelDepartedEvent(bidId));
+        verify(eventPublisher).publishEvent(new com.yadony.api.tracking.events.ParcelDepartedEvent(bidId, false));
     }
 
     /** Scan de départ prêt à l'emploi : renvoie le corps du push CONFIRMATION_CODE_READY. */
@@ -1954,6 +1954,37 @@ class TrackingServiceTest {
         bid.setRecipientUserId(senderId);
         String body = departScanCodeReadyBody(bid, buildUser(senderId, "uid-sender"));
         assertThat(body).isEqualTo("C'est vous qui retirez. Le voyageur vous demandera ce code.");
+    }
+
+    @Test
+    void processScan_departAtDepartureStore_senderKeepsCodeForTheStore_andRecipientEventSaysStore() {
+        // Revue finale, point 8 : DEPART d'un trajet avec magasin de départ (drapeau allumé).
+        service.setTrackingActorPolicy(new TrackingActorPolicy(null, null,
+                com.yadony.api.company.CompanyProperties.defaults(false, true)));
+        BidEntity bid = buildBid(BidStatus.ACCEPTED, "qt");
+        bid.setRecipientName("Moi");
+        bid.setRecipientUserId(senderId);
+        AnnouncementEntity ann = buildAnnouncement();
+        ann.setDepartureStoreId(UUID.randomUUID());
+        ann.setArrivalStoreId(UUID.randomUUID());
+        UserEntity traveler = buildUser(travelerId, "uid-traveler");
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid("uid-traveler")).thenReturn(Optional.of(traveler));
+        when(userRepository.findById(senderId)).thenReturn(Optional.of(buildUser(senderId, "uid-sender")));
+        when(trackingEventRepository.save(any())).thenAnswer(inv -> {
+            TrackingEventEntity e = inv.getArgument(0);
+            setId(e, UUID.randomUUID());
+            return e;
+        });
+
+        service.processScan(new QrScanRequest(bidId, TrackingEventType.DEPART, null, null, null, null, null),
+                "uid-traveler");
+
+        verify(notificationDispatcher).notifyUser(eq(senderId), eq("Colis reçu au magasin"),
+                eq("Gardez votre code, le magasin d'arrivée vous le demandera."),
+                argThat(d -> "CONFIRMATION_CODE_READY".equals(d.get("type"))));
+        verify(eventPublisher).publishEvent(new com.yadony.api.tracking.events.ParcelDepartedEvent(bidId, true));
     }
 
     @Test

@@ -564,8 +564,14 @@ public class TrackingService {
                 // Variante selon le destinataire : nom saisi, sans nom, ou l'expéditeur lui-même.
                 boolean recipientIsSender = com.yadony.api.matching.RecipientIsSender.resolve(
                         bid, userRepository.findById(bid.getSenderId()).orElse(null), firebaseContact);
-                var text = com.yadony.api.notifications.NotificationTexts.confirmationCodeReady(
-                        notificationDispatcher.messagesFor(bid.getSenderId()), bid.getRecipientName(), recipientIsSender);
+                // Trajet avec magasin de départ : ce DEPART est la réception au magasin, pas la remise au voyageur.
+                boolean atDepartureStore = actorPolicy.usesDepartureStore(announcement);
+                var senderMessages = notificationDispatcher.messagesFor(bid.getSenderId());
+                var text = atDepartureStore
+                        ? com.yadony.api.notifications.NotificationTexts.confirmationCodeReadyAtStore(senderMessages,
+                                bid.getRecipientName(), recipientIsSender, actorPolicy.usesArrivalStore(announcement))
+                        : com.yadony.api.notifications.NotificationTexts.confirmationCodeReady(senderMessages,
+                                bid.getRecipientName(), recipientIsSender);
                 notificationDispatcher.notifyUser(
                         bid.getSenderId(),
                         text.title(),
@@ -574,7 +580,7 @@ public class TrackingService {
                 auditService.log("TRACKING_CONFIRMATION_CODE", bid.getId(), "CODE_GENERATED",
                         traveler.getId(), Map.of("bidId", bid.getId().toString()));
                 // Le destinataire qui suit le colis dans l'app voit désormais son code.
-                eventPublisher.publishEvent(new ParcelDepartedEvent(bid.getId()));
+                eventPublisher.publishEvent(new ParcelDepartedEvent(bid.getId(), atDepartureStore));
             }
             // Colis payé au dépôt : DEPART créé + passage HANDED_OVER = dépôt chez le transporteur, une
             // seule fois (un rejeu est renvoyé plus haut sans arriver ici). Hors du bloc du code de
