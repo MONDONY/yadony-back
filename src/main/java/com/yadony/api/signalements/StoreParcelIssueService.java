@@ -19,7 +19,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -121,14 +120,10 @@ public class StoreParcelIssueService {
         ReportEntity report = reports.createReport(firebaseUid, ReportTargetType.BID, bidId, reason, null, photoKeys);
 
         // Ni téléphone ni nom : l'audit ne garde que des identifiants et le motif.
-        Map<String, Object> details = new HashMap<>();
+        Map<String, Object> details = actor.auditFields();
         details.put("reportId", report.getId().toString());
         details.put("reason", reason.name());
         details.put("side", effectiveSide.name());
-        details.put("actorKind", actor.kind().name());
-        if (actor.storeIdOrNull() != null) {
-            details.put("storeId", actor.storeIdOrNull().toString());
-        }
         audit.log("BID", bidId, "STORE_PARCEL_ISSUE_REPORTED", user.getId(), Map.copyOf(details));
 
         if (!alreadyNotified) {

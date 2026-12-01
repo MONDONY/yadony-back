@@ -396,6 +396,12 @@ class StoreArrivalIT {
                 carrier.getId())).isEqualTo(2);
         assertThat(count("SELECT COUNT(*) FROM audit_log WHERE action = 'STORE_ARRIVAL_BATCH' AND entity_id = ?",
                 trip.getId())).isEqualTo(1);
+        // un seul TripArrivedEvent (un push par expéditeur) et une seule clôture du trajet pour le lot
+        List<TripArrivedEvent> tripArrived = events.stream(TripArrivedEvent.class).toList();
+        assertThat(tripArrived).hasSize(1);
+        assertThat(tripArrived.get(0).getTargets()).extracting(TripArrivedEvent.BidTarget::bidId)
+                .containsExactlyInAnyOrder(first.getId(), second.getId());
+        assertThat(events.stream(com.yadony.api.tracking.events.StoreArrivalRecordedEvent.class)).hasSize(1);
 
         // rejeu : rien de nouveau
         mockMvc.perform(post("/tracking/announcements/" + trip.getId() + "/arrived").with(both(carrier)))

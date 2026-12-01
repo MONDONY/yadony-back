@@ -68,7 +68,18 @@ public class TrackingActorPolicy {
     }
 
     /** Auteur d'un geste et magasin où il a lieu : celui du magasinier, sinon celui du côté s'il existe, sinon null. */
-    public record ScanActor(UUID actorId, UUID storeIdOrNull, ActorKind kind) {}
+    public record ScanActor(UUID actorId, UUID storeIdOrNull, ActorKind kind) {
+
+        /** Champs d'audit de l'auteur d'un geste : {@code actorKind}, et {@code storeId} s'il y en a un (modifiable). */
+        public Map<String, Object> auditFields() {
+            Map<String, Object> fields = new HashMap<>();
+            fields.put("actorKind", kind.name());
+            if (storeIdOrNull != null) {
+                fields.put("storeId", storeIdOrNull.toString());
+            }
+            return fields;
+        }
+    }
 
     static final String WRONG_STORE = "wrong-store";
     static final String STOREKEEPER_KYC_REQUIRED = "storekeeper-kyc-required";

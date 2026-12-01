@@ -1966,6 +1966,48 @@ class TrackingServiceTest {
     }
 
     @Test
+    void publishBatchArrivals_oneTripArrivedEventForAllParcels_andOneStoreArrivalForTheTrip() {
+        // « Je suis arrivé » en lot : un seul TripArrivedEvent (un push par expéditeur, comme markArrived), un seul
+        // StoreArrivalRecordedEvent pour le trajet, expéditeurs lus en une requête.
+        AnnouncementEntity ann = buildAnnouncement();
+        BidEntity named = buildBid(BidStatus.ARRIVED, "qt");
+        named.setRecipientName("Awa Diallo");
+        BidEntity self = new BidEntity();
+        setId(self, UUID.randomUUID());
+        self.setAnnouncementId(annId);
+        self.setSenderId(senderId);
+        self.setRecipientName("Moi");
+        self.setRecipientUserId(senderId);
+        when(userRepository.findAllById(List.of(senderId))).thenReturn(List.of(buildUser(senderId, "uid-sender")));
+        UUID storeId = UUID.randomUUID();
+
+        service.publishBatchArrivals(ann, new TrackingActorPolicy.ScanActor(travelerId, storeId,
+                TrackingActorPolicy.ActorKind.CARRIER), List.of(named, self));
+
+        ArgumentCaptor<Object> published = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, times(2)).publishEvent(published.capture());
+        com.yadony.api.matching.events.TripArrivedEvent arrived =
+                (com.yadony.api.matching.events.TripArrivedEvent) published.getAllValues().get(0);
+        assertThat(arrived.getAnnouncementId()).isEqualTo(annId);
+        assertThat(arrived.getTargets()).containsExactly(
+                new com.yadony.api.matching.events.TripArrivedEvent.BidTarget(named.getId(), senderId, "Awa Diallo",
+                        false),
+                new com.yadony.api.matching.events.TripArrivedEvent.BidTarget(self.getId(), senderId, "Moi", true));
+        assertThat(published.getAllValues().get(1)).isEqualTo(
+                new com.yadony.api.tracking.events.StoreArrivalRecordedEvent(annId, named.getId(), storeId,
+                        travelerId));
+        verify(userRepository, never()).findById(any());
+    }
+
+    @Test
+    void publishBatchArrivals_withoutArrivedParcel_publishesNothing() {
+        service.publishBatchArrivals(buildAnnouncement(), new TrackingActorPolicy.ScanActor(travelerId, null,
+                TrackingActorPolicy.ActorKind.CREATOR), List.of());
+
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
     void processScan_departAtDepartureStore_senderKeepsCodeForTheStore_andRecipientEventSaysStore() {
         // Revue finale, point 8 : DEPART d'un trajet avec magasin de départ (drapeau allumé).
         service = newService(true);

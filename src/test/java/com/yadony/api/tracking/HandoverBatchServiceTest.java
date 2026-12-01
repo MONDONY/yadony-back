@@ -48,7 +48,8 @@ class HandoverBatchServiceTest {
     private final TrackingService tracking = mock(TrackingService.class);
     private final AuditService audit = mock(AuditService.class);
     private final HandoverBatchService service =
-            new HandoverBatchService(announcements, bids, users, policy, tracking, audit);
+            new HandoverBatchService(new TripParcelBatch(announcements, bids, users, policy, tracking, audit,
+                    mock(jakarta.persistence.EntityManager.class)), tracking);
 
     private AnnouncementEntity trip;
     private UserEntity caller;
@@ -91,7 +92,7 @@ class HandoverBatchServiceTest {
         when(policy.assertCanScan(eq(trip), eq(caller), eq(TrackingSide.DEPARTURE), anyString(), anyString()))
                 .thenReturn(actor);
         when(tracking.handOverToCarrier(handed, trip, caller, actor, null))
-                .thenReturn(TrackingService.HandoverOutcome.HANDED_OVER);
+                .thenReturn(BatchOutcome.DONE);
 
         assertThat(service.handOver(trip.getId(), null, "uid").handedOver()).isEqualTo(1);
 

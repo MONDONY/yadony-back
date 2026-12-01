@@ -375,36 +375,29 @@ public class TrackingService {
         TrackingActorPolicy.ScanActor actor = assertCanScan(announcement, traveler, TrackingSide.of(request.eventType()),
                 "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner");
 
-        return applyScan(bid, announcement, traveler, actor, request);
+        return applyScan(bid, announcement, traveler, actor, request, null);
     }
-
-    /** Issue de la remise d'un colis au voyageur dans un lot ({@link #handOverToCarrier}). */
-    public enum HandoverOutcome { HANDED_OVER, ALREADY_DONE, SKIPPED }
 
     /**
      * Passage 2 en lot (spec §6), un colis du trajet : le TRANSIT de {@link #recordScan}, mêmes contrôles et mêmes
      * effets (étape, audit SCAN_TRANSIT, passage IN_TRANSIT, {@link ParcelInTransitEvent}). L'appelant
-     * ({@link HandoverBatchService}) a vérifié le droit de l'auteur du côté du départ et verrouillé les colis du
-     * trajet AVANT de les charger. Un colis déjà en route ne reçoit rien ({@code ALREADY_DONE}, même sans magasin de
-     * départ : le lot ne crée pas d'escale) ; un colis pas encore reçu ou déjà arrivé est laissé ({@code SKIPPED}).
-     * Réservé au paquet : il fait confiance au {@code actor} reçu, déjà contrôlé par l'appelant.
+     * ({@link TripParcelBatch}, dans sa transaction) a vérifié le droit de l'auteur du côté du départ et verrouillé
+     * les colis du trajet AVANT de les charger. Un colis déjà en route ne reçoit rien ({@code ALREADY_DONE}, même sans
+     * magasin de départ : le lot ne crée pas d'escale) ; un colis pas encore reçu ou déjà arrivé est laissé
+     * ({@code SKIPPED}). Réservé au paquet : il fait confiance au {@code actor} reçu, déjà contrôlé par l'appelant.
      */
-    @Transactional
-    HandoverOutcome handOverToCarrier(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
-                                             TrackingActorPolicy.ScanActor actor, LocalDateTime offlineTimestamp) {
-        if (!announcement.getId().equals(bid.getAnnouncementId())) {
-            return HandoverOutcome.SKIPPED;
-        }
+    BatchOutcome handOverToCarrier(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
+                                   TrackingActorPolicy.ScanActor actor, LocalDateTime offlineTimestamp) {
         if (bid.getStatus() == BidStatus.IN_TRANSIT) {
-            return HandoverOutcome.ALREADY_DONE;
+            return BatchOutcome.ALREADY_DONE;
         }
         if (bid.getStatus() != BidStatus.HANDED_OVER) {
-            return HandoverOutcome.SKIPPED;
+            return BatchOutcome.SKIPPED;
         }
         QrScanRequest transit = new QrScanRequest(bid.getId(), TrackingEventType.TRANSIT, null, null, null, null,
                 offlineTimestamp, null, null, null);
-        return applyScan(bid, announcement, actorUser, actor, transit).created()
-                ? HandoverOutcome.HANDED_OVER : HandoverOutcome.ALREADY_DONE;
+        return applyScan(bid, announcement, actorUser, actor, transit, null).created()
+                ? BatchOutcome.DONE : BatchOutcome.ALREADY_DONE;
     }
 
     /**
@@ -422,9 +415,14 @@ public class TrackingService {
         }
     }
 
-    /** Le scan, colis verrouillé et droit de l'auteur vérifiés ({@code actor}). */
+    /**
+     * Le scan, colis verrouillé et droit de l'auteur vérifiés ({@code actor}). {@code batchArrivals} : colis passés
+     * ARRIVED par un lot « Je suis arrivé », dont les événements partent une fois pour le trajet
+     * ({@link #publishBatchArrivals}) ; {@code null} pour un scan unitaire.
+     */
     private ScanOutcome applyScan(BidEntity bid, AnnouncementEntity announcement, UserEntity traveler,
-                                  TrackingActorPolicy.ScanActor actor, QrScanRequest request) {
+                                  TrackingActorPolicy.ScanActor actor, QrScanRequest request,
+                                  List<BidEntity> batchArrivals) {
         StepContext labels = stepContext(announcement);
 
         // Un DEPART ne s'enregistre qu'une fois par colis (index unique V48). Le rejeu du
@@ -600,7 +598,7 @@ public class TrackingService {
         }
 
         if (storeArrival) {
-            recordStoreArrivalEffects(bid, announcement, event, arrivedWithoutStoreScan);
+            recordStoreArrivalEffects(bid, announcement, event, arrivedWithoutStoreScan, batchArrivals);
             return new ScanOutcome(toEventResponse(event, null, labels, storeArrivalActorName(event, actor)), true);
         }
 
@@ -612,14 +610,19 @@ public class TrackingService {
      * {@code arrivedAt} (départ du délai d'absence du destinataire) et son expéditeur reçoit le push d'arrivée
      * existant ({@link TripArrivedEvent} avec ce seul colis). Le trajet, lui, est traité une fois par {@code matching/}
      * ({@link StoreArrivalRecordedEvent} : instructions du magasin si vides, fermeture aux nouveaux colis). Un colis
-     * déjà ARRIVED (« mark-arrived ») ne reçoit ni nouveau statut ni second push.
+     * déjà ARRIVED (« mark-arrived ») ne reçoit ni nouveau statut ni second push. Dans un lot ({@code batchArrivals}
+     * non nul), les événements attendent la fin du lot ({@link #publishBatchArrivals}).
      */
     private void recordStoreArrivalEffects(BidEntity bid, AnnouncementEntity announcement, TrackingEventEntity event,
-                                           boolean alreadyArrived) {
+                                           boolean alreadyArrived, List<BidEntity> batchArrivals) {
         if (!alreadyArrived) {
             bid.setStatus(BidStatus.ARRIVED);
             bid.setArrivedAt(event.getScannedAt());
             bidRepository.save(bid);
+            if (batchArrivals != null) {
+                batchArrivals.add(bid);
+                return;
+            }
             boolean recipientIsSender = com.yadony.api.matching.RecipientIsSender.resolve(
                     bid, userRepository.findById(bid.getSenderId()).orElse(null), firebaseContact);
             eventPublisher.publishEvent(new TripArrivedEvent(announcement.getId(), List.of(
@@ -641,31 +644,50 @@ public class TrackingService {
         return userRepository.findById(event.getActorId()).map(UserEntity::publicDisplayName).orElse(null);
     }
 
-    /** Issue de l'arrivée d'un colis au magasin dans « Je suis arrivé » ({@link #receiveAtArrivalStore}). */
-    public enum ArrivalOutcome { ARRIVED, ALREADY_DONE, SKIPPED }
-
     /**
      * « Je suis arrivé » avec magasin d'arrivée, un colis du trajet : le {@code STORE_ARRIVAL} de {@link #recordScan},
-     * mêmes contrôles et mêmes effets. L'appelant ({@link ArrivalBatchService}) a verrouillé les colis du trajet et
-     * vérifié le droit de l'auteur du côté de l'arrivée. Un colis déjà arrivé ne reçoit rien ({@code ALREADY_DONE}) ;
-     * un colis pas encore parti ou déjà livré est laissé ({@code SKIPPED}). Réservé au paquet.
+     * mêmes contrôles et mêmes effets, sauf les événements, regroupés dans {@code batchArrivals} puis publiés une fois
+     * pour le lot ({@link #publishBatchArrivals}). L'appelant ({@link TripParcelBatch}, dans sa transaction) a
+     * verrouillé les colis du trajet et vérifié le droit de l'auteur du côté de l'arrivée. Un colis déjà arrivé ne
+     * reçoit rien ({@code ALREADY_DONE}) ; un colis pas encore parti ou déjà livré est laissé ({@code SKIPPED}).
+     * Réservé au paquet.
      */
-    @Transactional
-    ArrivalOutcome receiveAtArrivalStore(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
-                                         TrackingActorPolicy.ScanActor actor, LocalDateTime offlineTimestamp) {
-        if (!announcement.getId().equals(bid.getAnnouncementId())) {
-            return ArrivalOutcome.SKIPPED;
-        }
+    BatchOutcome receiveAtArrivalStore(BidEntity bid, AnnouncementEntity announcement, UserEntity actorUser,
+                                       TrackingActorPolicy.ScanActor actor, LocalDateTime offlineTimestamp,
+                                       List<BidEntity> batchArrivals) {
         if (bid.getStatus() == BidStatus.ARRIVED) {
-            return ArrivalOutcome.ALREADY_DONE;
+            return BatchOutcome.ALREADY_DONE;
         }
         if (bid.getStatus() != BidStatus.HANDED_OVER && bid.getStatus() != BidStatus.IN_TRANSIT) {
-            return ArrivalOutcome.SKIPPED;
+            return BatchOutcome.SKIPPED;
         }
         QrScanRequest arrival = new QrScanRequest(bid.getId(), TrackingEventType.STORE_ARRIVAL, null, null, null,
                 null, offlineTimestamp, null, null, null);
-        return applyScan(bid, announcement, actorUser, actor, arrival).created()
-                ? ArrivalOutcome.ARRIVED : ArrivalOutcome.ALREADY_DONE;
+        return applyScan(bid, announcement, actorUser, actor, arrival, batchArrivals).created()
+                ? BatchOutcome.DONE : BatchOutcome.ALREADY_DONE;
+    }
+
+    /**
+     * Événements d'un lot « Je suis arrivé » : UN {@link TripArrivedEvent} avec tous les colis passés ARRIVED (comme
+     * {@code markArrived} : chaque expéditeur reçoit le même push que pour un scan unitaire) et UN
+     * {@link StoreArrivalRecordedEvent} pour le trajet (premier colis du lot). Expéditeurs lus en une requête.
+     */
+    void publishBatchArrivals(AnnouncementEntity announcement, TrackingActorPolicy.ScanActor actor,
+                              List<BidEntity> arrived) {
+        if (arrived.isEmpty()) {
+            return;
+        }
+        Map<UUID, UserEntity> senders = userRepository.findAllById(arrived.stream().map(BidEntity::getSenderId)
+                        .distinct().toList()).stream()
+                .collect(Collectors.toMap(UserEntity::getId, u -> u, (a, b) -> a));
+        List<TripArrivedEvent.BidTarget> targets = arrived.stream()
+                .map(b -> new TripArrivedEvent.BidTarget(b.getId(), b.getSenderId(), b.getRecipientName(),
+                        com.yadony.api.matching.RecipientIsSender.resolve(b, senders.get(b.getSenderId()),
+                                firebaseContact)))
+                .toList();
+        eventPublisher.publishEvent(new TripArrivedEvent(announcement.getId(), targets));
+        eventPublisher.publishEvent(new StoreArrivalRecordedEvent(announcement.getId(), arrived.get(0).getId(),
+                actor.storeIdOrNull(), actor.actorId()));
     }
 
     /**

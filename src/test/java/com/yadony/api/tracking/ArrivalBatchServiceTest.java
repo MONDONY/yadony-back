@@ -48,8 +48,8 @@ class ArrivalBatchServiceTest {
     private final AuditService audit = mock(AuditService.class);
     private final TripArrivalPort port = mock(TripArrivalPort.class);
     private final ArrivalBatchService service =
-            new ArrivalBatchService(announcements, bids, users, policy, tracking, audit, port,
-                    mock(jakarta.persistence.EntityManager.class));
+            new ArrivalBatchService(new TripParcelBatch(announcements, bids, users, policy, tracking, audit,
+                    mock(jakarta.persistence.EntityManager.class)), policy, tracking, port);
 
     private AnnouncementEntity trip;
     private UserEntity caller;
@@ -92,8 +92,8 @@ class ArrivalBatchServiceTest {
                 new TrackingActorPolicy.ScanActor(caller.getId(), null, TrackingActorPolicy.ActorKind.CARRIER);
         when(policy.assertCanScan(eq(trip), eq(caller), eq(TrackingSide.ARRIVAL), anyString(), anyString()))
                 .thenReturn(actor);
-        when(tracking.receiveAtArrivalStore(inTransit, trip, caller, actor, null))
-                .thenReturn(TrackingService.ArrivalOutcome.ARRIVED);
+        when(tracking.receiveAtArrivalStore(eq(inTransit), eq(trip), eq(caller), eq(actor), eq(null), any()))
+                .thenReturn(BatchOutcome.DONE);
 
         var response = service.arrive(trip.getId(), null, null, "uid");
 
@@ -105,10 +105,12 @@ class ArrivalBatchServiceTest {
         order.verify(policy).assertCanScan(eq(trip), eq(caller), eq(TrackingSide.ARRIVAL), anyString(), anyString());
         order.verify(tracking).assertOfflineTimestampNotFuture(null, trip.getId(), caller.getId());
         order.verify(bids).findByAnnouncementId(trip.getId());
-        order.verify(tracking).receiveAtArrivalStore(inTransit, trip, caller, actor, null);
+        order.verify(tracking).receiveAtArrivalStore(eq(inTransit), eq(trip), eq(caller), eq(actor), eq(null), any());
         verify(port, never()).markTripArrived(any(), any(), any());
         verify(audit).log(eq("ANNOUNCEMENT"), eq(trip.getId()), eq("STORE_ARRIVAL_BATCH"), eq(caller.getId()),
                 anyMap());
+        // un seul push d'arrivée groupé et une seule clôture du trajet pour le lot
+        verify(tracking).publishBatchArrivals(eq(trip), eq(actor), any());
     }
 
     @Test
@@ -125,7 +127,7 @@ class ArrivalBatchServiceTest {
 
         // l'heure n'est jamais contrôlée : ni 422, ni audit FRAUD_FUTURE_TIMESTAMP
         verify(tracking, never()).assertOfflineTimestampNotFuture(any(), any(), any());
-        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any());
+        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any(), any());
         verify(audit, never()).log(anyString(), any(), anyString(), any(), anyMap());
     }
 
@@ -140,7 +142,7 @@ class ArrivalBatchServiceTest {
                 .isInstanceOf(YadonyBusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", "forbidden");
 
-        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any());
+        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any(), any());
         verify(audit, never()).log(anyString(), any(), anyString(), any(), anyMap());
     }
 
@@ -154,6 +156,6 @@ class ArrivalBatchServiceTest {
         assertThat(response.arrived()).isEqualTo(2);
         assertThat(response.viaStore()).isFalse();
         verify(bids, never()).lockByAnnouncementIdAndStatusIn(any(), any());
-        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any());
+        verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any(), any());
     }
 }
