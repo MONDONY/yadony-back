@@ -17,6 +17,7 @@ import com.yadony.api.tracking.AbsenceReportLookup;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
+import com.yadony.api.tracking.declaration.events.DeclarationDisputeWithdrawnEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -562,6 +563,76 @@ class HandoverDeclarationServiceDeliveryTest {
         off.autoConfirmOrEscalate(declId, NOW);
 
         verifyNoInteractions(bidRepository, declarations, parcelTransitions, eventPublisher);
+    }
+
+    // ── Code saisi après une contestation ou une escalade ────────────────────
+
+    @Test
+    void supersedeIfOpen_onContestedDelivery_publishesWithdrawnEvent() {
+        HandoverDeclarationEntity contested = declaration(DeclarationStatus.CONTESTED);
+        contested.setRespondedAt(NOW_UTC.minusHours(2)); // démenti de l'expéditeur, puis contestation
+        when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
+                .thenReturn(List.of(contested));
+
+        service.supersedeIfOpen(bidId, DeclarationStage.DELIVERY);
+
+        assertThat(contested.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(declarations).save(contested);
+        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
+                DisputeTypes.DELIVERY_DENIED_CONTESTED, travelerId));
+        verify(eventPublisher).publishEvent(new DeclarationChangedEvent(declId, bidId, DeclarationStage.DELIVERY,
+                DeclarationStatus.SUPERSEDED, null));
+        verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("DECLARATION_SUPERSEDED"), eq(null),
+                anyMap());
+    }
+
+    @Test
+    void supersedeIfOpen_onEscalatedUnconfirmedDelivery_publishesWithdrawnEventWithDeliveryUnconfirmedType() {
+        // Escalade à 48 h : l'expéditeur n'a jamais répondu, aucune date de réponse.
+        HandoverDeclarationEntity escalated = declaration(DeclarationStatus.CONTESTED);
+        when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
+                .thenReturn(List.of(escalated));
+
+        service.supersedeIfOpen(bidId, DeclarationStage.DELIVERY);
+
+        assertThat(escalated.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
+                DisputeTypes.DELIVERY_UNCONFIRMED, travelerId));
+    }
+
+    @Test
+    void autoConfirm_escalation_leavesRespondedAtEmpty_soSupersedeWithdrawsDeliveryUnconfirmed() {
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
+        assertThat(pending.getRespondedAt()).as("escalade : pas de réponse de l'expéditeur").isNull();
+    }
+
+    @Test
+    void supersedeIfOpen_onContestedHandover_withdrawsHandoverUnconfirmed() {
+        HandoverDeclarationEntity contested = declaration(DeclarationStatus.CONTESTED);
+        contested.setStage(DeclarationStage.HANDOVER);
+        when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED))
+                .thenReturn(List.of(contested));
+
+        service.supersedeIfOpen(bidId, DeclarationStage.HANDOVER);
+
+        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
+                DisputeTypes.HANDOVER_UNCONFIRMED, travelerId));
+    }
+
+    @Test
+    void supersedeIfOpen_onPendingDelivery_withdrawsNothing() {
+        HandoverDeclarationEntity pending = declaration(DeclarationStatus.PENDING);
+        when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY)).thenReturn(Optional.of(pending));
+
+        service.supersedeIfOpen(bidId, DeclarationStage.DELIVERY);
+
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(eventPublisher, never()).publishEvent(any(DeclarationDisputeWithdrawnEvent.class));
     }
 
     // ── Outils ───────────────────────────────────────────────────────────────

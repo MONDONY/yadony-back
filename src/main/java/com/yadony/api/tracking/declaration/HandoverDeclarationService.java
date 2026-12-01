@@ -588,29 +588,50 @@ public class HandoverDeclarationService {
     /**
      * Un scan DEPART ou un code de retrait vient d'enregistrer l'étape : la déclaration ouverte de cette étape
      * n'a plus d'objet ({@code SUPERSEDED}) ; démentie, son litige est retiré
-     * ({@link DeclarationDisputeWithdrawnEvent}). Appelé sous le verrou du colis tenu par
-     * l'appelant ; actif même drapeau éteint (une déclaration faite avant l'extinction se clôt quand même).
+     * ({@link DeclarationDisputeWithdrawnEvent}). Une déclaration déjà {@code CONTESTED} (litige ouvert par une
+     * contestation ou une escalade) est close de même et son litige retiré : le code du destinataire est la
+     * preuve. Appelé sous le verrou du colis tenu par l'appelant ; actif même drapeau éteint (une déclaration
+     * faite avant l'extinction se clôt quand même).
      */
     public void supersedeIfOpen(UUID bidId, DeclarationStage stage) {
         Optional<HandoverDeclarationEntity> open = declarations.findOpenByBidIdAndStage(bidId, stage);
-        if (open.isEmpty()) {
-            return;
+        open.ifPresent(d -> supersede(d,
+                d.getStatus() == DeclarationStatus.DENIED ? deniedDisputeType(stage) : null));
+        for (HandoverDeclarationEntity d : declarations.findByBidIdAndStageAndStatus(bidId, stage,
+                DeclarationStatus.CONTESTED)) {
+            supersede(d, contestedDisputeType(d));
         }
-        HandoverDeclarationEntity d = open.get();
+    }
+
+    /** Déclaration close par la preuve qui vient d'arriver ; son litige {@code disputeType}, s'il existe, est retiré. */
+    private void supersede(HandoverDeclarationEntity d, String disputeType) {
         DeclarationStatus previous = d.getStatus();
         d.setStatus(DeclarationStatus.SUPERSEDED);
         d.setNextReminderAt(null);
         declarations.save(d);
         audit(d, "DECLARATION_SUPERSEDED", null, Map.of("previousStatus", previous.name()));
-        if (previous == DeclarationStatus.DENIED) {
-            // Le démenti avait ouvert un litige : le scan, le code ou la décision qui vient d'enregistrer
-            // l'étape le prive d'objet. Le voyageur est l'auteur de cette preuve.
-            UUID travelerId = bidRepository.findPartiesById(bidId)
+        if (disputeType != null) {
+            // Le scan, le code ou la décision qui vient d'enregistrer l'étape prive le litige d'objet. Le
+            // voyageur est l'auteur de cette preuve.
+            UUID travelerId = bidRepository.findPartiesById(d.getBidId())
                     .map(BidRepository.BidParties::getTravelerId).orElse(null);
-            eventPublisher.publishEvent(new DeclarationDisputeWithdrawnEvent(bidId, deniedDisputeType(stage),
-                    travelerId));
+            eventPublisher.publishEvent(new DeclarationDisputeWithdrawnEvent(d.getBidId(), disputeType, travelerId));
         }
         changed(d, null);
+    }
+
+    /**
+     * Type du litige d'une déclaration {@code CONTESTED}. Livraison : contestation d'un démenti (réponse de
+     * l'expéditeur enregistrée, {@code respondedAt} posé par {@link #denyDelivery}) ou escalade d'une livraison
+     * restée sans réponse ({@code respondedAt} vide). Remise : seule l'escalade d'une remise non confirmée y mène.
+     */
+    private static String contestedDisputeType(HandoverDeclarationEntity d) {
+        if (d.getStage() == DeclarationStage.HANDOVER) {
+            return DisputeTypes.HANDOVER_UNCONFIRMED;
+        }
+        return d.getRespondedAt() != null
+                ? DisputeTypes.DELIVERY_DENIED_CONTESTED
+                : DisputeTypes.DELIVERY_UNCONFIRMED;
     }
 
     /** Type du litige ouvert par le démenti d'une déclaration de cette étape. */

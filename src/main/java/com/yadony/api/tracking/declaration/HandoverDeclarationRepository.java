@@ -25,6 +25,10 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
 
     List<HandoverDeclarationEntity> findByIdIn(Collection<UUID> ids);
 
+    /** Déclarations du colis pour l'étape dans ce statut (plusieurs possibles hors statuts ouverts). */
+    List<HandoverDeclarationEntity> findByBidIdAndStageAndStatus(UUID bidId, DeclarationStage stage,
+                                                                 DeclarationStatus status);
+
     /**
      * Colis d'une déclaration en projection scalaire (rien dans le cache de premier niveau) : contrôle de
      * propriété AVANT le verrou du colis, la déclaration étant relue après.
