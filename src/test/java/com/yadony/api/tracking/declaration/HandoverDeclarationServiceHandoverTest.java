@@ -420,6 +420,7 @@ class HandoverDeclarationServiceHandoverTest {
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.DENIED);
         assertThat(d.getRespondedAt()).isEqualTo(NOW_UTC);
         assertThat(d.getNextReminderAt()).isNull();
+        assertThat(d.getDisputeType()).isEqualTo(DisputeTypes.HANDOVER_DENIED);
         ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
         verify(eventPublisher, org.mockito.Mockito.times(2)).publishEvent(events.capture());
         DisputeOpenedEvent dispute = events.getAllValues().stream()
@@ -501,6 +502,7 @@ class HandoverDeclarationServiceHandoverTest {
     @Test
     void supersedeIfOpen_onDenied_publishesWithdrawnEvent() {
         HandoverDeclarationEntity denied = declaration(DeclarationStatus.DENIED);
+        denied.setDisputeType(DisputeTypes.HANDOVER_DENIED);
         when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.HANDOVER)).thenReturn(Optional.of(denied));
 
         service.supersedeIfOpen(bidId, DeclarationStage.HANDOVER);
@@ -514,7 +516,8 @@ class HandoverDeclarationServiceHandoverTest {
     }
 
     @Test
-    void supersedeIfOpen_onDeniedDelivery_withdrawsDeliveryDispute() {
+    void supersedeIfOpen_onDeniedDelivery_withdrawsNothing_noDisputeBeforeContest() {
+        // Un démenti de livraison n'ouvre pas de litige (c'est la contestation du voyageur qui le fait).
         HandoverDeclarationEntity denied = declaration(DeclarationStatus.DENIED);
         denied.setStage(DeclarationStage.DELIVERY);
         denied.setDeclaredBy(DeclarationParty.TRAVELER);
@@ -522,8 +525,8 @@ class HandoverDeclarationServiceHandoverTest {
 
         service.supersedeIfOpen(bidId, DeclarationStage.DELIVERY);
 
-        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
-                DisputeTypes.DELIVERY_DENIED_CONTESTED, travelerId));
+        assertThat(denied.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(eventPublisher, never()).publishEvent(any(DeclarationDisputeWithdrawnEvent.class));
     }
 
     @Test

@@ -422,10 +422,12 @@ class HandoverDeclarationServiceDeliveryTest {
                 anyMap());
         // Le démenti seul n'ouvre pas de litige : c'est la contestation du voyageur qui le fait.
         verify(eventPublisher, never()).publishEvent(any(DisputeOpenedEvent.class));
+        assertThat(pending.getDisputeType()).isNull();
 
         service.contestDeliveryDenial(declId, "uid-traveler");
 
         assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
+        assertThat(pending.getDisputeType()).isEqualTo(DisputeTypes.DELIVERY_DENIED_CONTESTED);
         assertDisputeOpened(DisputeTypes.DELIVERY_DENIED_CONTESTED);
         verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("DELIVERY_DENIAL_CONTESTED"),
                 eq(travelerId), anyMap());
@@ -543,7 +545,6 @@ class HandoverDeclarationServiceDeliveryTest {
         sender.setPendingConfirmationsSeenAt(NOW_UTC.minusDays(3));
         HandoverDeclarationEntity pending = duePending();
         when(declarations.findById(declId)).thenReturn(Optional.of(pending));
-        when(declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY)).thenReturn(Optional.of(pending));
         bid.setStatus(BidStatus.COMPLETED);
 
         service.autoConfirmOrEscalate(declId, NOW);
@@ -570,7 +571,7 @@ class HandoverDeclarationServiceDeliveryTest {
     @Test
     void supersedeIfOpen_onContestedDelivery_publishesWithdrawnEvent() {
         HandoverDeclarationEntity contested = declaration(DeclarationStatus.CONTESTED);
-        contested.setRespondedAt(NOW_UTC.minusHours(2)); // démenti de l'expéditeur, puis contestation
+        contested.setDisputeType(DisputeTypes.DELIVERY_DENIED_CONTESTED);
         when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
                 .thenReturn(List.of(contested));
 
@@ -588,8 +589,8 @@ class HandoverDeclarationServiceDeliveryTest {
 
     @Test
     void supersedeIfOpen_onEscalatedUnconfirmedDelivery_publishesWithdrawnEventWithDeliveryUnconfirmedType() {
-        // Escalade à 48 h : l'expéditeur n'a jamais répondu, aucune date de réponse.
         HandoverDeclarationEntity escalated = declaration(DeclarationStatus.CONTESTED);
+        escalated.setDisputeType(DisputeTypes.DELIVERY_UNCONFIRMED);
         when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
                 .thenReturn(List.of(escalated));
 
@@ -601,20 +602,21 @@ class HandoverDeclarationServiceDeliveryTest {
     }
 
     @Test
-    void autoConfirm_escalation_leavesRespondedAtEmpty_soSupersedeWithdrawsDeliveryUnconfirmed() {
+    void autoConfirm_escalation_storesTheDeliveryUnconfirmedDisputeType() {
         HandoverDeclarationEntity pending = duePending();
         when(declarations.findById(declId)).thenReturn(Optional.of(pending));
 
         service.autoConfirmOrEscalate(declId, NOW);
 
         assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
-        assertThat(pending.getRespondedAt()).as("escalade : pas de réponse de l'expéditeur").isNull();
+        assertThat(pending.getDisputeType()).isEqualTo(DisputeTypes.DELIVERY_UNCONFIRMED);
     }
 
     @Test
     void supersedeIfOpen_onContestedHandover_withdrawsHandoverUnconfirmed() {
         HandoverDeclarationEntity contested = declaration(DeclarationStatus.CONTESTED);
         contested.setStage(DeclarationStage.HANDOVER);
+        contested.setDisputeType(DisputeTypes.HANDOVER_UNCONFIRMED);
         when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED))
                 .thenReturn(List.of(contested));
 
@@ -635,7 +637,95 @@ class HandoverDeclarationServiceDeliveryTest {
         verify(eventPublisher, never()).publishEvent(any(DeclarationDisputeWithdrawnEvent.class));
     }
 
+    // ── Litige de livraison ouvert (CONTESTED) ───────────────────────────────
+
+    @Test
+    void declareDelivered_whileDeliveryDisputeContested_isConflict() {
+        HandoverDeclarationEntity contested = contested(DisputeTypes.DELIVERY_DENIED_CONTESTED);
+        when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
+                .thenReturn(List.of(contested));
+
+        YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                () -> service.declareDelivered(bidId, "uid-traveler", null));
+
+        assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(ex.getErrorCode()).isEqualTo("delivery-dispute-open");
+        verify(declarations, never()).save(any());
+        verifyNoInteractions(notificationDispatcher);
+    }
+
+    @Test
+    void senderReceived_withContestedDelivery_closesTheDispute() {
+        HandoverDeclarationEntity contested = contested(DisputeTypes.DELIVERY_DENIED_CONTESTED);
+        when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
+                .thenReturn(List.of(contested));
+
+        service.senderReceived(bidId, "uid-sender");
+
+        verify(parcelTransitions).markDelivered(any());
+        assertThat(contested.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
+                DisputeTypes.DELIVERY_DENIED_CONTESTED, travelerId));
+    }
+
+    @Test
+    void autoConfirm_whileDeliveryDisputeContested_doesNotPay() {
+        sender.setPendingConfirmationsSeenAt(NOW_UTC.minusDays(3));
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+        when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED))
+                .thenReturn(List.of(contested(DisputeTypes.DELIVERY_DENIED_CONTESTED)));
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        verify(parcelTransitions, never()).markDelivered(any());
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
+        assertDisputeOpened(DisputeTypes.DELIVERY_UNCONFIRMED);
+    }
+
+    @Test
+    void autoConfirm_absenceReportOpenedDuring48h_doesNotPay() {
+        sender.setPendingConfirmationsSeenAt(NOW_UTC.minusDays(3));
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+        when(absenceReportLookup.hasOpenAbsenceReport(bidId, DeclarationStage.DELIVERY)).thenReturn(true);
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        verify(parcelTransitions, never()).markDelivered(any());
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
+        assertThat(pending.getDisputeType()).isEqualTo(DisputeTypes.DELIVERY_UNCONFIRMED);
+        assertDisputeOpened(DisputeTypes.DELIVERY_UNCONFIRMED);
+    }
+
+    @Test
+    void autoConfirm_onCancelledParcel_closesOnlyThisDeclaration_notOlderDisputes() {
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+        bid.setStatus(BidStatus.CANCELLED);
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(declarations, never()).findByBidIdAndStageAndStatus(any(), any(), any());
+        verify(eventPublisher, never()).publishEvent(any(DeclarationDisputeWithdrawnEvent.class));
+        verify(parcelTransitions, never()).markDelivered(any());
+    }
+
     // ── Outils ───────────────────────────────────────────────────────────────
+
+    private HandoverDeclarationEntity contested(String disputeType) {
+        HandoverDeclarationEntity d = new HandoverDeclarationEntity();
+        ReflectionTestUtils.setField(d, "id", UUID.randomUUID());
+        d.setBidId(bidId);
+        d.setAnnouncementId(annId);
+        d.setStage(DeclarationStage.DELIVERY);
+        d.setDeclaredBy(DeclarationParty.TRAVELER);
+        d.setDeclarerId(travelerId);
+        d.setStatus(DeclarationStatus.CONTESTED);
+        d.setDisputeType(disputeType);
+        return d;
+    }
 
     private void assertDisputeOpened(String type) {
         ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);

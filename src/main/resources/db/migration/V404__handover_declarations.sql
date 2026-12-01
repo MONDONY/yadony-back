@@ -18,6 +18,8 @@ CREATE TABLE handover_declarations (
     reminder_count        INTEGER      NOT NULL DEFAULT 0,
     next_reminder_at      TIMESTAMP,
     dispute_id            UUID,
+    -- Type du litige ouvert par cette déclaration (démenti, contestation, escalade) : retiré si une preuve arrive.
+    dispute_type          VARCHAR(50),
     -- Le destinataire du colis a vu l'avis « pas reçu » : il ne s'affiche qu'une fois.
     notice_acknowledged_at TIMESTAMP,
     created_at            TIMESTAMP    NOT NULL,

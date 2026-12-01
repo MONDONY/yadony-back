@@ -347,6 +347,7 @@ public class HandoverDeclarationService {
         d.setStatus(DeclarationStatus.DENIED);
         d.setRespondedAt(now());
         d.setNextReminderAt(null);
+        d.setDisputeType(DisputeTypes.HANDOVER_DENIED);
         declarations.save(d);
         // Le litige lui-même est créé et journalisé par disputes/ après le commit.
         audit(d, "HANDOVER_DENIED", traveler.getId(), Map.of("disputeType", DisputeTypes.HANDOVER_DENIED));
@@ -398,6 +399,12 @@ public class HandoverDeclarationService {
             return open.get();
         }
         requireDeliverable(bid);
+        if (hasContested(bidId, DeclarationStage.DELIVERY)) {
+            // Un litige de livraison est ouvert : l'admin tranche, une nouvelle déclaration ne doit pas pouvoir
+            // être validée d'office à 48 h par-dessus.
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "delivery-dispute-open",
+                    "problem.delivery-dispute-open");
+        }
         AnnouncementEntity announcement = loadAnnouncement(bid);
         parcelTransitions.assertTripDeparted(bid, announcement, traveler);
         requireNoAbsenceReport(bidId, DeclarationStage.DELIVERY);
@@ -571,12 +578,17 @@ public class HandoverDeclarationService {
         }
         BidEntity bid = loadBid(d.getBidId());
         if (!BidStatus.EN_ROUTE.contains(bid.getStatus())) {
-            supersedeIfOpen(bid.getId(), DeclarationStage.DELIVERY);
+            // Seule cette déclaration est close : un litige d'une autre déclaration reste à l'admin.
+            supersede(d);
             return;
         }
         boolean senderAppSeen = userRepository.findById(bid.getSenderId())
                 .map(UserEntity::getPendingConfirmationsSeenAt).isPresent();
-        if (senderAppSeen) {
+        // Signalement d'absence du destinataire ou litige de livraison ouverts pendant les 48 h : jamais de
+        // versement d'office, l'admin tranche.
+        boolean contested = hasAbsenceReport(bid.getId(), DeclarationStage.DELIVERY)
+                || hasContested(bid.getId(), DeclarationStage.DELIVERY);
+        if (senderAppSeen && !contested) {
             applyDelivered(d, bid, null, DeclarationStatus.AUTO_CONFIRMED, "DELIVERY_AUTO_CONFIRMED");
         } else {
             escalate(d, bid, null, "DELIVERY_UNCONFIRMED", DisputeTypes.DELIVERY_UNCONFIRMED);
@@ -594,51 +606,39 @@ public class HandoverDeclarationService {
      * faite avant l'extinction se clôt quand même).
      */
     public void supersedeIfOpen(UUID bidId, DeclarationStage stage) {
-        Optional<HandoverDeclarationEntity> open = declarations.findOpenByBidIdAndStage(bidId, stage);
-        open.ifPresent(d -> supersede(d,
-                d.getStatus() == DeclarationStatus.DENIED ? deniedDisputeType(stage) : null));
-        for (HandoverDeclarationEntity d : declarations.findByBidIdAndStageAndStatus(bidId, stage,
-                DeclarationStatus.CONTESTED)) {
-            supersede(d, contestedDisputeType(d));
-        }
+        declarations.findOpenByBidIdAndStage(bidId, stage).ifPresent(this::supersede);
+        closeContested(bidId, stage);
     }
 
-    /** Déclaration close par la preuve qui vient d'arriver ; son litige {@code disputeType}, s'il existe, est retiré. */
-    private void supersede(HandoverDeclarationEntity d, String disputeType) {
+    /** Déclarations {@code CONTESTED} de l'étape closes par la preuve qui vient d'arriver, litiges retirés. */
+    private void closeContested(UUID bidId, DeclarationStage stage) {
+        declarations.findByBidIdAndStageAndStatus(bidId, stage, DeclarationStatus.CONTESTED)
+                .forEach(this::supersede);
+    }
+
+    private boolean hasContested(UUID bidId, DeclarationStage stage) {
+        return !declarations.findByBidIdAndStageAndStatus(bidId, stage, DeclarationStatus.CONTESTED).isEmpty();
+    }
+
+    /**
+     * Déclaration close par la preuve qui vient d'arriver ; le litige qu'elle avait ouvert (type enregistré à
+     * l'ouverture, {@code disputeType}), s'il existe, est retiré.
+     */
+    private void supersede(HandoverDeclarationEntity d) {
         DeclarationStatus previous = d.getStatus();
         d.setStatus(DeclarationStatus.SUPERSEDED);
         d.setNextReminderAt(null);
         declarations.save(d);
         audit(d, "DECLARATION_SUPERSEDED", null, Map.of("previousStatus", previous.name()));
-        if (disputeType != null) {
+        if (d.getDisputeType() != null) {
             // Le scan, le code ou la décision qui vient d'enregistrer l'étape prive le litige d'objet. Le
             // voyageur est l'auteur de cette preuve.
             UUID travelerId = bidRepository.findPartiesById(d.getBidId())
                     .map(BidRepository.BidParties::getTravelerId).orElse(null);
-            eventPublisher.publishEvent(new DeclarationDisputeWithdrawnEvent(d.getBidId(), disputeType, travelerId));
+            eventPublisher.publishEvent(new DeclarationDisputeWithdrawnEvent(d.getBidId(), d.getDisputeType(),
+                    travelerId));
         }
         changed(d, null);
-    }
-
-    /**
-     * Type du litige d'une déclaration {@code CONTESTED}. Livraison : contestation d'un démenti (réponse de
-     * l'expéditeur enregistrée, {@code respondedAt} posé par {@link #denyDelivery}) ou escalade d'une livraison
-     * restée sans réponse ({@code respondedAt} vide). Remise : seule l'escalade d'une remise non confirmée y mène.
-     */
-    private static String contestedDisputeType(HandoverDeclarationEntity d) {
-        if (d.getStage() == DeclarationStage.HANDOVER) {
-            return DisputeTypes.HANDOVER_UNCONFIRMED;
-        }
-        return d.getRespondedAt() != null
-                ? DisputeTypes.DELIVERY_DENIED_CONTESTED
-                : DisputeTypes.DELIVERY_UNCONFIRMED;
-    }
-
-    /** Type du litige ouvert par le démenti d'une déclaration de cette étape. */
-    private static String deniedDisputeType(DeclarationStage stage) {
-        return stage == DeclarationStage.HANDOVER
-                ? DisputeTypes.HANDOVER_DENIED
-                : DisputeTypes.DELIVERY_DENIED_CONTESTED;
     }
 
     // ── Interne ──────────────────────────────────────────────────────────────
@@ -682,6 +682,8 @@ public class HandoverDeclarationService {
         UUID travelerId = loadAnnouncement(bid).getTravelerId();
         parcelTransitions.markDelivered(new ParcelTransitions.DeliveryInput(bid, travelerId, actorId,
                 ScanMethod.DECLARATION, d.getDeclarationPhotoKey(), null, null, null, auditAction));
+        // « Reçu » de l'expéditeur : un litige de livraison encore ouvert n'a plus d'objet.
+        closeContested(bid.getId(), DeclarationStage.DELIVERY);
 
         d.setStatus(status);
         d.setRespondedAt(now());
@@ -696,6 +698,7 @@ public class HandoverDeclarationService {
                           String disputeType) {
         d.setStatus(DeclarationStatus.CONTESTED);
         d.setNextReminderAt(null);
+        d.setDisputeType(disputeType);
         declarations.save(d);
         // Le litige lui-même est créé et journalisé par disputes/ après le commit.
         audit(d, auditAction, actorId, Map.of("disputeType", disputeType));
@@ -819,12 +822,14 @@ public class HandoverDeclarationService {
     }
 
     private void requireNoAbsenceReport(UUID bidId, DeclarationStage stage) {
-        for (AbsenceReportLookup lookup : absenceReportLookups) {
-            if (lookup.hasOpenAbsenceReport(bidId, stage)) {
-                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "absence-report-open",
-                        "problem.absence-report-open");
-            }
+        if (hasAbsenceReport(bidId, stage)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "absence-report-open",
+                    "problem.absence-report-open");
         }
+    }
+
+    private boolean hasAbsenceReport(UUID bidId, DeclarationStage stage) {
+        return absenceReportLookups.stream().anyMatch(l -> l.hasOpenAbsenceReport(bidId, stage));
     }
 
     private static ZoneId zoneOf(AnnouncementEntity announcement) {

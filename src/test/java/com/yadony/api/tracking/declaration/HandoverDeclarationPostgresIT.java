@@ -145,6 +145,15 @@ class HandoverDeclarationPostgresIT {
                 .doesNotContain(e.getId());
         assertThat(repository.findDueAutoConfirm(now)).extracting(HandoverDeclarationEntity::getId)
                 .doesNotContain(e.getId());
+
+        e.setStatus(DeclarationStatus.CONTESTED);
+        e.setDisputeType("DELIVERY_UNCONFIRMED");
+        repository.saveAndFlush(e);
+        assertThat(repository.findByBidIdAndStageAndStatus(bid, DeclarationStage.DELIVERY,
+                DeclarationStatus.CONTESTED)).singleElement()
+                .extracting(HandoverDeclarationEntity::getDisputeType).isEqualTo("DELIVERY_UNCONFIRMED");
+        assertThat(repository.findByBidIdAndStageAndStatus(bid, DeclarationStage.HANDOVER,
+                DeclarationStatus.CONTESTED)).isEmpty();
     }
 
     @Test

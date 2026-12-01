@@ -66,6 +66,10 @@ public class HandoverDeclarationEntity extends BaseEntity {
     @Column(name = "dispute_id")
     private UUID disputeId;
 
+    /** Type du litige ouvert par cette déclaration ({@code DisputeTypes}), vide sans litige. */
+    @Column(name = "dispute_type", length = 50)
+    private String disputeType;
+
     @Column(name = "notice_acknowledged_at")
     private LocalDateTime noticeAcknowledgedAt;
 
@@ -97,6 +101,8 @@ public class HandoverDeclarationEntity extends BaseEntity {
     public void setNextReminderAt(LocalDateTime nextReminderAt) { this.nextReminderAt = nextReminderAt; }
     public UUID getDisputeId() { return disputeId; }
     public void setDisputeId(UUID disputeId) { this.disputeId = disputeId; }
+    public String getDisputeType() { return disputeType; }
+    public void setDisputeType(String disputeType) { this.disputeType = disputeType; }
     public LocalDateTime getNoticeAcknowledgedAt() { return noticeAcknowledgedAt; }
     public void setNoticeAcknowledgedAt(LocalDateTime noticeAcknowledgedAt) { this.noticeAcknowledgedAt = noticeAcknowledgedAt; }
 }
