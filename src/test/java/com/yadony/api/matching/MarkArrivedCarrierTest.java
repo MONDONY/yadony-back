@@ -81,6 +81,8 @@ class MarkArrivedCarrierTest {
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.flyway.enabled", () -> true);
         registry.add("yadony.company.stores.enabled", () -> true);
+        // Le porteur n'agit (mark-arrived) que l'écran du porteur allumé (revue finale, point 13).
+        registry.add("yadony.company.carrier-ui.enabled", () -> true);
     }
 
     @Autowired MockMvc mockMvc;

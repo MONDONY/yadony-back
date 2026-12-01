@@ -126,6 +126,7 @@ public class TrackingController {
      * Passage 2 en lot (spec §6) : remet au voyageur tous les colis du trajet reçus au départ, un TRANSIT par colis.
      * Magasinier du magasin de départ (« Remettre les N colis »), porteur (« J'ai pris les colis ») ou créateur. Corps
      * facultatif ({@code offlineTimestamp}). Rejouable : les colis déjà en route comptent dans {@code alreadyDone}.
+     * Drapeau {@code yadony.company.stores.enabled} éteint : 404.
      */
     @PostMapping("/announcements/{announcementId}/handover-to-carrier")
     @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")
@@ -140,7 +141,8 @@ public class TrackingController {
     /**
      * « Je suis arrivé » (spec §6, passage 3), créateur ou porteur. Avec magasin d'arrivée (drapeau allumé) : un
      * {@code STORE_ARRIVAL} par colis parti, rejouable ({@code alreadyDone}). Sans : l'arrivée de {@code mark-arrived}.
-     * Corps facultatif ({@code offlineTimestamp}, {@code arrivalInstructions} sans magasin).
+     * Corps facultatif ({@code offlineTimestamp}, {@code arrivalInstructions} sans magasin). Drapeau
+     * {@code yadony.company.stores.enabled} éteint : 404 (l'app appelle {@code mark-arrived}).
      */
     @PostMapping("/announcements/{announcementId}/arrived")
     @PreAuthorize("hasAnyRole('SENDER','TRAVELER')")

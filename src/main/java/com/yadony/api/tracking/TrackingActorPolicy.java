@@ -167,6 +167,20 @@ public class TrackingActorPolicy {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /** Drapeau {@code yadony.company.stores.enabled} ; faux sans réglages (services construits à la main). */
+    public boolean storesEnabled() {
+        return properties != null && properties.storesEnabled();
+    }
+
+    /**
+     * 404 des gestes qui n'existent qu'avec les magasins (lots « Remettre les colis », « Je suis arrivé ») quand le
+     * drapeau est éteint : le drapeau est un vrai interrupteur (revue finale, point 13).
+     */
+    static YadonyBusinessException storesDisabled() {
+        // Même 404 que les autres endpoints des magasins drapeau éteint (StoreService#disabled).
+        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "store-not-found", "problem.store-not-found");
+    }
+
     /** {@link CompanyProperties#usesDepartureStore} ; faux sans réglages (services construits à la main). */
     public boolean usesDepartureStore(AnnouncementEntity announcement) {
         return properties != null && properties.usesDepartureStore(announcement);

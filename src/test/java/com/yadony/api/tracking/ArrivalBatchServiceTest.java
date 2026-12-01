@@ -67,6 +67,21 @@ class ArrivalBatchServiceTest {
         when(users.findByFirebaseUid("uid")).thenReturn(Optional.of(caller));
         when(announcements.findById(trip.getId())).thenReturn(Optional.of(trip));
         when(bids.findByAnnouncementId(trip.getId())).thenReturn(List.of(inTransit));
+        // Drapeau des magasins allumé : sinon l'endpoint n'existe pas (revue finale, point 13).
+        when(policy.storesEnabled()).thenReturn(true);
+    }
+
+    @Test
+    void flag_off_is_404_before_any_lock_or_read() {
+        // Revue finale, point 13 : le drapeau est un vrai interrupteur, l'endpoint répond 404 drapeau éteint.
+        when(policy.storesEnabled()).thenReturn(false);
+
+        assertThatThrownBy(() -> service.arrive(trip.getId(), null, null, "uid"))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(bids, never()).lockByAnnouncementIdAndStatusIn(any(), any());
+        verify(announcements, never()).findById(any());
+        verify(tracking, never()).assertOfflineTimestampNotFuture(any(), any(), any());
     }
 
     @Test

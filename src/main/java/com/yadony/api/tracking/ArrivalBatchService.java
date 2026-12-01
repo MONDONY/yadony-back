@@ -75,6 +75,10 @@ public class ArrivalBatchService {
     @Transactional
     public ArrivalBatchResponse arrive(UUID announcementId, LocalDateTime offlineTimestamp,
                                        String arrivalInstructions, String firebaseUid) {
+        // Drapeau éteint : l'endpoint n'existe pas (404), avant toute lecture ni verrou.
+        if (!actorPolicy.storesEnabled()) {
+            throw TrackingActorPolicy.storesDisabled();
+        }
         UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",
                         "problem.user-not-found"));

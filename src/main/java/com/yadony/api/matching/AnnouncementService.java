@@ -2470,7 +2470,8 @@ public class AnnouncementService {
 
     /**
      * Comme {@link #loadOwnedAnnouncementForUpdate}, en acceptant aussi le porteur du trajet de société (spec §6,
-     * passage 3 : « Je suis arrivé » sans magasin d'arrivée appelle {@code mark-arrived}). Le porteur doit avoir
+     * passage 3 : « Je suis arrivé » sans magasin d'arrivée appelle {@code mark-arrived}), l'écran du porteur allumé
+     * seulement ({@link TripCarrierPort#carrierUiEnabled}). Le porteur doit avoir
      * vérifié son identité, comme pour scanner (403 {@code carrier-kyc-required}). Un magasinier n'y a pas droit : il
      * reçoit chaque colis par son scan. Réservé à {@link #markArrived} ; les instructions restent au créateur.
      */
@@ -2484,7 +2485,9 @@ public class AnnouncementService {
         if (announcement.getTravelerId().equals(user.getId())) {
             return new OwnedAnnouncement(user, announcement);
         }
-        if (announcement.getCarrierId() != null && announcement.getCarrierId().equals(user.getId())) {
+        // Porteur : seulement l'écran du porteur allumé (revue finale, point 13) ; sinon créateur seul, comme avant.
+        if (tripCarrierPort.carrierUiEnabled()
+                && announcement.getCarrierId() != null && announcement.getCarrierId().equals(user.getId())) {
             if (user.getKycStatus() != KycStatus.VERIFIED) {
                 throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "carrier-kyc-required",
                         "problem.carrier-kyc-required.arrival");

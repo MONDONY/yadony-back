@@ -434,4 +434,9 @@ public class CarrierAssignmentService implements TripCarrierPort {
     private static YadonyBusinessException userNotFound() {
         return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found");
     }
+
+    @Override
+    public boolean carrierUiEnabled() {
+        return properties.carrierUiEnabled();
+    }
 }

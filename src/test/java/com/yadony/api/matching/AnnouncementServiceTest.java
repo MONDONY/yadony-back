@@ -5377,6 +5377,52 @@ class AnnouncementServiceTest {
     @DisplayName("markArrived()")
     class MarkArrivedTests {
 
+        /** Porteur VERIFIED d'un trajet de société, appelant de mark-arrived. */
+        private AnnouncementEntity carrierTrip(UserEntity carrier) {
+            UserEntity creator = buildTraveler();
+            AnnouncementEntity announcement = buildAnnouncement(creator);
+            org.springframework.test.util.ReflectionTestUtils.setField(announcement, "carrierId", carrier.getId());
+            carrier.setKycStatus(KycStatus.VERIFIED);
+            when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(carrier));
+            when(announcementRepository.findByIdForUpdate(announcement.getId())).thenReturn(Optional.of(announcement));
+            return announcement;
+        }
+
+        @Test
+        @DisplayName("markArrived — porteur refusé tant que l'écran du porteur est éteint (revue finale, point 13)")
+        void markArrived_carrierRefusedWhenCarrierUiOff() {
+            UserEntity carrier = new UserEntity();
+            org.springframework.test.util.ReflectionTestUtils.setField(carrier, "id", UUID.randomUUID());
+            AnnouncementEntity announcement = carrierTrip(carrier);
+            announcementService.setTripCarrierPort(mock(TripCarrierPort.class)); // carrierUiEnabled() faux
+
+            assertThatThrownBy(() -> announcementService.markArrivedAndCount(announcement.getId(), "uid-carrier", null))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                        assertThat(ex.getErrorCode()).isEqualTo("forbidden");
+                    });
+            verify(bidRepository, never()).saveAll(any());
+        }
+
+        @Test
+        @DisplayName("markArrived — porteur accepté quand l'écran du porteur est allumé")
+        void markArrived_carrierAllowedWhenCarrierUiOn() {
+            UserEntity carrier = new UserEntity();
+            org.springframework.test.util.ReflectionTestUtils.setField(carrier, "id", UUID.randomUUID());
+            AnnouncementEntity announcement = carrierTrip(carrier);
+            TripCarrierPort port = mock(TripCarrierPort.class);
+            when(port.carrierUiEnabled()).thenReturn(true);
+            announcementService.setTripCarrierPort(port);
+            BidEntity bidInTransit = buildBid(BidStatus.IN_TRANSIT, announcement.getId());
+            when(bidRepository.findByAnnouncementIdAndStatusNotIn(eq(announcement.getId()), anyCollection()))
+                    .thenReturn(List.of(bidInTransit));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            assertThat(announcementService.markArrivedAndCount(announcement.getId(), "uid-carrier", null))
+                    .isEqualTo(1);
+            assertThat(bidInTransit.getStatus()).isEqualTo(BidStatus.ARRIVED);
+        }
+
         @Test
         @DisplayName("markArrived — transitionne tous les bids IN_TRANSIT vers ARRIVED et publie TripArrivedEvent")
         void markArrived_success() {
