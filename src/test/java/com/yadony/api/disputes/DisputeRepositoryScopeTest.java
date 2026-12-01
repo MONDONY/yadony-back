@@ -82,6 +82,21 @@ class DisputeRepositoryScopeTest {
         }
     }
 
+    /**
+     * Verrou du litige par colis et type (retrait d'un litige de déclaration) : UPDATE neutre exécutable sous H2, qui
+     * ne touche que la ligne de ce type et n'en change rien.
+     */
+    @Test
+    void lockByBidIdAndType_locksOnlyThatDispute_andChangesNothing() {
+        UUID bidId = UUID.randomUUID();
+        save(bidId, "HANDOVER_DENIED", "OPEN", null);
+
+        assertThat(disputeRepository.lockByBidIdAndType(bidId, "HANDOVER_DENIED")).isEqualTo(1);
+        assertThat(disputeRepository.lockByBidIdAndType(bidId, "DELIVERY_UNCONFIRMED")).isZero();
+        assertThat(disputeRepository.findByBidIdAndType(bidId, "HANDOVER_DENIED")).get()
+                .extracting(DisputeEntity::getStatus).isEqualTo("OPEN");
+    }
+
     private boolean holdsMoney(UUID bidId) {
         return disputeRepository.existsHoldingParcelMoney(bidId, DisputeTypes.RESOLUTIONS_WITHOUT_MONEY_DECISION);
     }

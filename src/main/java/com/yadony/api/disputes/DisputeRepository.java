@@ -56,6 +56,19 @@ public interface DisputeRepository extends JpaRepository<DisputeEntity, UUID> {
     // Nouveau — idempotence par type pour les litiges d'arrivée.
     Optional<DisputeEntity> findByBidIdAndType(UUID bidId, String type);
 
+    /**
+     * Verrou de ligne du litige de ce colis et de ce type, tenu jusqu'à la fin de la transaction, par un UPDATE neutre
+     * (exécutable sous H2, comme {@code BidRepository.lockForUpdate} ; {@code FOR NO KEY UPDATE} y est refusé). Sous
+     * PostgreSQL il entre en conflit avec {@link #findByIdForUpdate} des décisions admin : les deux se sérialisent. À
+     * appeler AVANT de charger le litige, dans une transaction dont le contexte de persistance ne le contient pas
+     * encore : la lecture qui suit rend alors l'état commité.
+     *
+     * @return 1 si le litige existe, 0 sinon
+     */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE DisputeEntity d SET d.status = d.status WHERE d.bidId = :bidId AND d.type = :type")
+    int lockByBidIdAndType(@Param("bidId") UUID bidId, @Param("type") String type);
+
     /** Litiges d'une page de bids en une requête (file admin des no-shows). */
     List<DisputeEntity> findByBidIdIn(java.util.Collection<UUID> bidIds);
 

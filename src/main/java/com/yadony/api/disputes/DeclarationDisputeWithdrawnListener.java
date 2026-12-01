@@ -17,12 +17,14 @@ import java.util.Map;
 /**
  * Une partie a retiré sa position sur une déclaration de remise ou de livraison : le litige de ce
  * type, s'il est encore {@code OPEN}, passe {@code RESOLVED} ({@code WITHDRAWN_BY_PARTY}). Un litige
- * déjà tranché par l'administration n'est jamais rouvert ni modifié.
+ * déjà tranché par l'administration n'est jamais rouvert ni modifié : le litige est lu sous verrou de
+ * ligne, puis son statut revérifié, pour qu'une décision admin concurrente ({@code /resolve},
+ * {@code /parcel-decision}, qui verrouillent la même ligne) ne soit jamais écrasée.
  */
 @Component
 public class DeclarationDisputeWithdrawnListener {
 
-    static final String RESOLUTION_WITHDRAWN = "WITHDRAWN_BY_PARTY";
+    static final String RESOLUTION_WITHDRAWN = DisputeTypes.RESOLUTION_WITHDRAWN_BY_PARTY;
 
     private final DisputeRepository disputeRepository;
     private final AuditService auditService;
@@ -39,6 +41,11 @@ public class DeclarationDisputeWithdrawnListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onWithdrawn(DeclarationDisputeWithdrawnEvent event) {
+        // Verrou d'abord, lecture ensuite : la transaction est neuve, la lecture rend l'état commité après toute
+        // décision admin concurrente.
+        if (disputeRepository.lockByBidIdAndType(event.bidId(), event.disputeType()) == 0) {
+            return;
+        }
         disputeRepository.findByBidIdAndType(event.bidId(), event.disputeType())
                 .filter(d -> DisputeTypes.STATUS_OPEN.equals(d.getStatus()))
                 .ifPresent(d -> resolve(d, event));

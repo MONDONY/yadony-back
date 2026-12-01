@@ -187,6 +187,7 @@ class DisputeServiceDeclarationTypesTest {
                 disputeRepository, auditService, eventPublisher);
         UUID actorId = SENDER_ID;
         DisputeEntity open = dispute("HANDOVER_DENIED", "OPEN");
+        when(disputeRepository.lockByBidIdAndType(BID_ID, "HANDOVER_DENIED")).thenReturn(1);
         when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
                 .thenReturn(Optional.of(open));
 
@@ -204,12 +205,37 @@ class DisputeServiceDeclarationTypesTest {
                 open.getId(), BID_ID, SENDER_ID, TRAVELER_ID, "WITHDRAWN_BY_PARTY"));
     }
 
+    /**
+     * Revue finale, Mineur 1 : la ligne du litige est verrouillée AVANT d'être lue (même verrou que les décisions
+     * admin), puis son statut revérifié. Une décision admin commitée juste avant n'est jamais écrasée par le retrait.
+     */
+    @Test
+    void withdrawnEvent_locksTheDisputeRowBeforeReading_andRechecksOpen() {
+        DeclarationDisputeWithdrawnListener listener = new DeclarationDisputeWithdrawnListener(
+                disputeRepository, auditService, eventPublisher);
+        DisputeEntity decidedMeanwhile = dispute("DELIVERY_UNCONFIRMED", "RESOLVED");
+        decidedMeanwhile.setResolutionType("PARCEL_DELIVERED");
+        when(disputeRepository.lockByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED")).thenReturn(1);
+        when(disputeRepository.findByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED"))
+                .thenReturn(Optional.of(decidedMeanwhile));
+
+        listener.onWithdrawn(new DeclarationDisputeWithdrawnEvent(BID_ID, "DELIVERY_UNCONFIRMED", TRAVELER_ID));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(disputeRepository);
+        order.verify(disputeRepository).lockByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED");
+        order.verify(disputeRepository).findByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED");
+        assertThat(decidedMeanwhile.getResolutionType()).isEqualTo("PARCEL_DELIVERED");
+        verify(disputeRepository, never()).save(any());
+        verifyNoInteractions(auditService, eventPublisher);
+    }
+
     @Test
     void withdrawnEvent_alreadyResolvedDispute_isLeftUntouched() {
         DeclarationDisputeWithdrawnListener listener = new DeclarationDisputeWithdrawnListener(
                 disputeRepository, auditService, eventPublisher);
         DisputeEntity resolved = dispute("HANDOVER_DENIED", "RESOLVED");
         resolved.setResolutionType("SPLIT");
+        when(disputeRepository.lockByBidIdAndType(BID_ID, "HANDOVER_DENIED")).thenReturn(1);
         when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
                 .thenReturn(Optional.of(resolved));
 
@@ -224,11 +250,12 @@ class DisputeServiceDeclarationTypesTest {
     void withdrawnEvent_noDisputeOfThatType_doesNothing() {
         DeclarationDisputeWithdrawnListener listener = new DeclarationDisputeWithdrawnListener(
                 disputeRepository, auditService, eventPublisher);
-        when(disputeRepository.findByBidIdAndType(BID_ID, "DELIVERY_DENIED_CONTESTED"))
-                .thenReturn(Optional.empty());
+        when(disputeRepository.lockByBidIdAndType(BID_ID, "DELIVERY_DENIED_CONTESTED")).thenReturn(0);
 
         listener.onWithdrawn(new DeclarationDisputeWithdrawnEvent(
                 BID_ID, "DELIVERY_DENIED_CONTESTED", SENDER_ID));
+
+        verify(disputeRepository, never()).findByBidIdAndType(any(), any());
 
         verify(disputeRepository, never()).save(any());
         verifyNoInteractions(auditService, eventPublisher);
