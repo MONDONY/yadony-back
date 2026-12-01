@@ -804,11 +804,17 @@ public class HandoverDeclarationService {
         parcelTransitions.assertHandoverNotBlocked(bid);
     }
 
-    /** Effets d'un « Reçu » une fois les contrôles passés : remise du colis puis déclaration {@code CONFIRMED}. */
+    /**
+     * Effets d'un « Reçu » une fois les contrôles passés : remise du colis puis déclaration {@code CONFIRMED}. Une
+     * remise déjà escaladée ({@code CONTESTED}, litige {@code HANDOVER_UNCONFIRMED}) est close et son litige retiré :
+     * l'accord des deux parties (déclaration de l'expéditeur, confirmation du voyageur) est la preuve, comme le code
+     * pour la livraison ({@link #applyDelivered}).
+     */
     private void applyReceived(HandoverDeclarationEntity d, BidEntity bid, AnnouncementEntity announcement,
                                UserEntity traveler, String key, String auditAction) {
         parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(bid, announcement, traveler.getId(),
                 ScanMethod.DECLARATION, key, null, null, null, null, "DECLARATION"));
+        closeContested(bid.getId(), DeclarationStage.HANDOVER);
 
         d.setStatus(DeclarationStatus.CONFIRMED);
         d.setRespondedAt(now());

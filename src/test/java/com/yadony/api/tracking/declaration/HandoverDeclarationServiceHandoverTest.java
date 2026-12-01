@@ -346,6 +346,33 @@ class HandoverDeclarationServiceHandoverTest {
                 anyMap());
     }
 
+    /**
+     * Revue finale, Important 2 : après une escalade {@code HANDOVER_UNCONFIRMED} (déclaration CONTESTED, litige
+     * ouvert), l'expéditeur déclare et le voyageur confirme. L'accord des deux parties est la preuve : la déclaration
+     * escaladée est close et son litige retiré, sans quoi le colis passait HANDED_OVER avec un litige ouvert.
+     */
+    @Test
+    void confirmHandover_afterUnconfirmedEscalation_closesTheContestedDeclarationAndWithdrawsItsDispute() {
+        HandoverDeclarationEntity pending = declaration(DeclarationStatus.PENDING);
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+        HandoverDeclarationEntity escalated = declaration(DeclarationStatus.CONTESTED);
+        UUID escalatedId = UUID.randomUUID();
+        ReflectionTestUtils.setField(escalated, "id", escalatedId);
+        escalated.setDisputeType(DisputeTypes.HANDOVER_UNCONFIRMED);
+        when(declarations.findByBidIdAndStageAndStatus(bidId, DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED))
+                .thenReturn(List.of(escalated));
+
+        service.confirmHandover(declId, "uid-traveler", null);
+
+        verify(parcelTransitions).markHandedOver(any());
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONFIRMED);
+        assertThat(escalated.getStatus()).isEqualTo(DeclarationStatus.SUPERSEDED);
+        verify(eventPublisher).publishEvent(new DeclarationDisputeWithdrawnEvent(bidId,
+                DisputeTypes.HANDOVER_UNCONFIRMED, travelerId));
+        verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(escalatedId), eq("DECLARATION_SUPERSEDED"), eq(null),
+                anyMap());
+    }
+
     @Test
     void confirmHandover_withoutPhoto_isAccepted() {
         when(declarations.findById(declId)).thenReturn(Optional.of(declaration(DeclarationStatus.PENDING)));
