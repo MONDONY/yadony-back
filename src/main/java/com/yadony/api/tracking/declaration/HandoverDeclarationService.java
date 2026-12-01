@@ -11,6 +11,7 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.DepartureRules;
 import com.yadony.api.matching.TripTimezones;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.notifications.NotificationText;
@@ -31,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -595,6 +597,89 @@ public class HandoverDeclarationService {
         }
     }
 
+    // ── Tâche des relances ───────────────────────────────────────────────────
+
+    /**
+     * Question « Avez-vous livré ? » posée au voyageur par la tâche des relances, une fois la journée d'arrivée
+     * passée (fin de journée dans le fuseau de la ville d'arrivée) : déclaration {@code DELIVERY} {@code ASKED}
+     * relancée tout de suite (hors pause de nuit). Vide quand la journée d'arrivée n'est pas finie ou qu'un litige
+     * de livraison est déjà ouvert ; une déclaration déjà ouverte est rendue telle quelle. Colis hors parcours de
+     * livraison ou signalement d'absence du destinataire ouvert : 4xx, que la tâche ignore.
+     */
+    public Optional<HandoverDeclarationEntity> askTraveler(UUID bidId, Instant now) {
+        requireEnabled();
+        bidRepository.lockForUpdate(bidId);
+        BidEntity bid = loadBid(bidId);
+        Optional<HandoverDeclarationEntity> open = declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.DELIVERY);
+        if (open.isPresent()) {
+            return open;
+        }
+        requireDeliverable(bid);
+        AnnouncementEntity announcement = loadAnnouncement(bid);
+        ZoneId zone = deliveryZoneOf(announcement);
+        if (!arrivalDayOver(announcement, zone, now) || hasContested(bidId, DeclarationStage.DELIVERY)) {
+            return Optional.empty();
+        }
+        requireNoAbsenceReport(bidId, DeclarationStage.DELIVERY);
+
+        HandoverDeclarationEntity d = newDeclaration(bid, DeclarationStage.DELIVERY, DeclarationParty.TRAVELER);
+        d.setStatus(DeclarationStatus.ASKED);
+        d.setNextReminderAt(ReminderSchedule.outOfQuietHours(now(), zone, properties.quietStart(),
+                properties.quietEnd()));
+        d = declarations.save(d);
+        audit(d, "DELIVERY_ASKED", null, Map.of());
+        changed(d, null);
+        return Optional.of(d);
+    }
+
+    /**
+     * Remise non confirmée {@code unconfirmedHandoverAfterDeparture} (24 h) après le départ du trajet : litige
+     * {@code HANDOVER_UNCONFIRMED} pour l'admin, jamais d'annulation automatique (espèces comprises). La déclaration
+     * ouverte ({@code ASKED} ou {@code PENDING}) passe {@code CONTESTED}, avec le type du litige pour qu'un scan
+     * ultérieur le retire ; sans déclaration, une déclaration {@code CONTESTED} est créée pour suivre le litige.
+     * Idempotent : rien si le colis n'est plus {@code ACCEPTED}, si la remise est scannée, si le trajet n'est pas
+     * parti depuis assez longtemps, si un signalement d'absence est ouvert (le chemin d'absence tranche), si un litige
+     * de remise existe déjà ou si le voyageur a déjà démenti ({@code HANDOVER_DENIED}). Sans effet drapeau éteint.
+     */
+    public void escalateUnconfirmedHandover(UUID bidId, Instant now) {
+        if (!properties.enabled()) {
+            return;
+        }
+        bidRepository.lockForUpdate(bidId);
+        BidEntity bid = bidRepository.findById(bidId).orElse(null);
+        if (bid == null || bid.getStatus() != BidStatus.ACCEPTED
+                || trackingEvents.existsByBidIdAndEventType(bidId, TrackingEventType.DEPART)) {
+            return;
+        }
+        AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
+        if (announcement == null
+                || !DepartureRules.hasDeparted(announcement, now.minus(properties.unconfirmedHandoverAfterDeparture()))
+                || hasAbsenceReport(bidId, DeclarationStage.HANDOVER)
+                || hasContested(bidId, DeclarationStage.HANDOVER)) {
+            return;
+        }
+        Optional<HandoverDeclarationEntity> open = declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.HANDOVER);
+        if (open.isPresent() && open.get().getStatus() == DeclarationStatus.DENIED) {
+            return;
+        }
+        HandoverDeclarationEntity d = open.orElseGet(
+                () -> newDeclaration(bid, DeclarationStage.HANDOVER, DeclarationParty.SENDER));
+        escalate(d, bid, null, "HANDOVER_UNCONFIRMED_ESCALATED", DisputeTypes.HANDOVER_UNCONFIRMED);
+    }
+
+    /** Déclaration que la tâche des relances trouve sans objet (colis annulé, etc.) : close sans litige ni message. */
+    public void closeObsolete(HandoverDeclarationEntity d) {
+        supersede(d);
+    }
+
+    /** Dernier jour d'arrivée : date d'arrivée max (bateau), sinon d'arrivée, sinon celle du départ. */
+    private static boolean arrivalDayOver(AnnouncementEntity announcement, ZoneId zone, Instant now) {
+        LocalDate day = announcement.getArrivalDateMax() != null ? announcement.getArrivalDateMax()
+                : announcement.getArrivalDate() != null ? announcement.getArrivalDate()
+                : announcement.getDepartureDate();
+        return day != null && !day.plusDays(1).atStartOfDay(zone).toInstant().isAfter(now);
+    }
+
     // ── Scan ou code arrivé entre-temps ──────────────────────────────────────
 
     /**
@@ -726,7 +811,7 @@ public class HandoverDeclarationService {
      * Fuseau de la livraison : celui de la ville d'arrivée (référentiel des villes, puis pays), celui du trajet
      * quand l'arrivée n'est pas renseignée.
      */
-    private ZoneId deliveryZoneOf(AnnouncementEntity announcement) {
+    public ZoneId deliveryZoneOf(AnnouncementEntity announcement) {
         String city = announcement.getArrivalCity();
         String country = announcement.getArrivalCountryCode();
         boolean known = (city != null && !city.isBlank()) || (country != null && !country.isBlank());

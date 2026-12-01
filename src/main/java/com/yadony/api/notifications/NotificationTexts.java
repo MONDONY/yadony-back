@@ -299,6 +299,24 @@ public final class NotificationTexts {
                 m.get("notification.handover-declared.body", who));
     }
 
+    /** À l'expéditeur, relance de la tâche : a-t-il remis son colis au voyageur ? */
+    public static NotificationText handoverQuestion(Messages m, String travelerName) {
+        String who = travelerName == null || travelerName.isBlank()
+                ? m.get("notification.fallback.traveler")
+                : shortDisplayName(travelerName);
+        return new NotificationText(m.get("notification.handover-question.title"),
+                m.get("notification.handover-question.body", who));
+    }
+
+    /** Au voyageur, relance de la tâche : a-t-il livré le colis une fois le jour d'arrivée passé ? */
+    public static NotificationText deliveryQuestion(Messages m, String senderName) {
+        String who = senderName == null || senderName.isBlank()
+                ? m.get("notification.fallback.sender")
+                : shortDisplayName(senderName);
+        return new NotificationText(m.get("notification.delivery-question.title"),
+                m.get("notification.delivery-question.body", who));
+    }
+
     /** À l'expéditeur : le voyageur dit ne pas avoir reçu le colis déclaré donné, un litige est ouvert. */
     public static NotificationText handoverDenied(Messages m, String travelerName) {
         String who = travelerName == null || travelerName.isBlank()

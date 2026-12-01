@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -54,4 +55,60 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
               AND d.autoConfirmAt <= :now
             """)
     List<HandoverDeclarationEntity> findDueAutoConfirm(@Param("now") LocalDateTime now);
+
+    /**
+     * Colis à qui poser la première question « Avez-vous remis votre colis ? » : {@code ACCEPTED}, remise non
+     * scannée, date limite de dépôt connue et échue à {@code deadlineBefore} (instant courant + délai de la première
+     * question), et aucune déclaration de remise (une question posée, retirée ou contestée ne se repose pas). Trajet
+     * non parti et exactitude de l'échéance : revérifiés par la tâche, colis par colis.
+     */
+    @Query("""
+            SELECT b.id FROM BidEntity b
+            WHERE b.status = com.yadony.api.matching.BidStatus.ACCEPTED
+              AND b.deletedAt IS NULL
+              AND b.handoverDeadline IS NOT NULL
+              AND b.handoverDeadline <= :deadlineBefore
+              AND NOT EXISTS (SELECT t.id FROM TrackingEventEntity t WHERE t.bidId = b.id
+                              AND t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART)
+              AND NOT EXISTS (SELECT d.id FROM HandoverDeclarationEntity d WHERE d.bidId = b.id
+                              AND d.stage = com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER)
+            """)
+    List<UUID> findHandoverAskCandidates(@Param("deadlineBefore") LocalDateTime deadlineBefore);
+
+    /**
+     * Colis {@code ACCEPTED} sans scan DEPART dont le trajet part au plus tard {@code departedOnOrBefore} (dates en
+     * UTC, marge d'un jour sur les fuseaux : l'instant exact est revérifié sous verrou), sans litige de remise déjà
+     * ouvert ({@code CONTESTED} ou {@code DENIED}).
+     */
+    @Query("""
+            SELECT b.id FROM BidEntity b JOIN AnnouncementEntity a ON b.announcementId = a.id
+            WHERE b.status = com.yadony.api.matching.BidStatus.ACCEPTED
+              AND b.deletedAt IS NULL
+              AND a.departureDate IS NOT NULL
+              AND a.departureDate <= :departedOnOrBefore
+              AND NOT EXISTS (SELECT t.id FROM TrackingEventEntity t WHERE t.bidId = b.id
+                              AND t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART)
+              AND NOT EXISTS (SELECT d.id FROM HandoverDeclarationEntity d WHERE d.bidId = b.id
+                              AND d.stage = com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER
+                              AND d.status IN (com.yadony.api.tracking.declaration.DeclarationStatus.CONTESTED,
+                                               com.yadony.api.tracking.declaration.DeclarationStatus.DENIED))
+            """)
+    List<UUID> findHandoverEscalationCandidates(@Param("departedOnOrBefore") LocalDate departedOnOrBefore);
+
+    /**
+     * Colis en route dont le jour d'arrivée est passé au plus tard {@code arrivedOnOrBefore} (date UTC du jour,
+     * fuseaux revérifiés sous verrou) et sans aucune déclaration de livraison (une question posée, une livraison
+     * déclarée, démentie, retirée ou contestée ne se repose pas).
+     */
+    @Query("""
+            SELECT b.id FROM BidEntity b JOIN AnnouncementEntity a ON b.announcementId = a.id
+            WHERE b.status IN (com.yadony.api.matching.BidStatus.HANDED_OVER,
+                               com.yadony.api.matching.BidStatus.IN_TRANSIT,
+                               com.yadony.api.matching.BidStatus.ARRIVED)
+              AND b.deletedAt IS NULL
+              AND COALESCE(a.arrivalDateMax, a.arrivalDate, a.departureDate) <= :arrivedOnOrBefore
+              AND NOT EXISTS (SELECT d.id FROM HandoverDeclarationEntity d WHERE d.bidId = b.id
+                              AND d.stage = com.yadony.api.tracking.declaration.DeclarationStage.DELIVERY)
+            """)
+    List<UUID> findDeliveryAskCandidates(@Param("arrivedOnOrBefore") LocalDate arrivedOnOrBefore);
 }
