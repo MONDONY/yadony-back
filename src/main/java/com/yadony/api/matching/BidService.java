@@ -153,6 +153,14 @@ public class BidService {
         this.amendmentSummary = amendmentSummary;
     }
 
+    /** Déclarations de remise et de livraison (tracking/declaration) ; aucune tant que Spring ne l'a pas injecté. */
+    private BidDeclarationsPort declarationsPort = BidDeclarationsPort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDeclarationsPort(BidDeclarationsPort declarationsPort) {
+        this.declarationsPort = declarationsPort;
+    }
+
     /** Jours de contact après livraison : même clé que la fenêtre d'appel in-app (calls/). */
     @org.springframework.beans.factory.annotation.Value("${yadony.calls.delivery-grace-days:3}")
     private int contactGraceDays = 3;
@@ -1890,6 +1898,14 @@ public class BidService {
                         ? travelerTrackingQuery.forSender(bid, java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC))
                         : null;
 
+        // Déclarations : fiche d'un colis isolé, à ses deux parties seulement. Les listes ne les portent pas.
+        boolean callerIsTraveler = callerId != null && announcement != null
+                && callerId.equals(announcement.getTravelerId());
+        List<com.yadony.api.matching.dto.BidDeclarationResponse> declarations =
+                (prefetch == null && (callerIsSender || callerIsTraveler))
+                        ? declarationsPort.declarationsOf(bid.getId())
+                        : null;
+
         return new BidResponse(
                 bid.getId(),
                 bid.getAnnouncementId(),
@@ -1998,7 +2014,8 @@ public class BidService {
                 depositedAt(bid, prefetch),
                 callerIsSender && bid.getRecipientUserId() != null,
                 designatedUsername(bid, recipientLink, callerIsSender),
-                recipientIsSender(bid, sender, callerIsSender, prefetch)
+                recipientIsSender(bid, sender, callerIsSender, prefetch),
+                declarations
         );
     }
 

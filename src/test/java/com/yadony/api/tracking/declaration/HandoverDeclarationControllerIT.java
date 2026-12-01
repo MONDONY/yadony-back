@@ -44,6 +44,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -381,16 +384,70 @@ class HandoverDeclarationControllerIT {
         pending(sender)
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].declarationId").value(asked.getId().toString()))
-                .andExpect(jsonPath("$[0].kind").value("ASK_SENDER_HANDOVER"));
+                .andExpect(jsonPath("$[0].kind").value("ASK_SENDER_HANDOVER"))
+                .andExpect(jsonPath("$[0].snoozedUntil").doesNotExist());
         pending(traveler)
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].declarationId").value(deliveryAsked.getId().toString()))
                 .andExpect(jsonPath("$[0].kind").value("ASK_TRAVELER_DELIVERY"));
         pending(stranger).andExpect(jsonPath("$.length()").value(0));
 
-        // « Pas encore » garde la question posée.
+        // « Pas encore » garde la question posée, reportée jusqu'à la prochaine relance.
         respond(sender, asked.getId(), "NOT_YET").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ASKED"));
-        pending(sender).andExpect(jsonPath("$.length()").value(1));
+        JsonNode afterNotYet = body(pending(sender).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].kind").value("ASK_SENDER_HANDOVER")));
+        HandoverDeclarationEntity snoozed = declarations.findById(asked.getId()).orElseThrow();
+        assertThat(snoozed.getStatus()).isEqualTo(DeclarationStatus.ASKED);
+        assertThat(OffsetDateTime.parse(afterNotYet.get(0).get("snoozedUntil").asText()))
+                .isEqualTo(snoozed.getNextReminderAt().atOffset(ZoneOffset.UTC))
+                .isAfter(OffsetDateTime.now(ZoneOffset.UTC));
+        // Le voyageur n'a rien reporté : sa question reste sans report.
+        pending(traveler).andExpect(jsonPath("$[0].snoozedUntil").doesNotExist());
+    }
+
+    // ── Fiche du colis : déclarations (GET /bids/{id}) ───────────────────────
+
+    @Test
+    void bidDetail_listsItsDeclarations_toBothParties_withoutPhotoOrPerson() throws Exception {
+        BidEntity handover = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        bidDetail(sender, handover).andExpect(status().isOk()).andExpect(jsonPath("$.declarations.length()").value(0));
+
+        UUID deniedId = UUID.fromString(body(declare(sender, handover, "HANDED_OVER")).get("id").asText());
+        respond(traveler, deniedId, "DENY").andExpect(status().isOk());
+
+        for (UserEntity party : List.of(sender, traveler)) {
+            JsonNode detail = body(bidDetail(party, handover)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.declarations.length()").value(1))
+                    .andExpect(jsonPath("$.declarations[0].id").value(deniedId.toString()))
+                    .andExpect(jsonPath("$.declarations[0].stage").value("HANDOVER"))
+                    .andExpect(jsonPath("$.declarations[0].status").value("DENIED"))
+                    .andExpect(jsonPath("$.declarations[0].declaredBy").value("SENDER")));
+            List<String> keys = new ArrayList<>();
+            detail.get("declarations").get(0).fieldNames().forEachRemaining(keys::add);
+            assertThat(keys).containsExactlyInAnyOrder("id", "stage", "status", "declaredBy");
+        }
+
+        // Livraison déclarée : l'échéance de la validation d'office est servie.
+        BidEntity delivery = bid(announcement(LocalDate.now().minusDays(3)), BidStatus.IN_TRANSIT);
+        UUID deliveryId = UUID.fromString(body(declare(traveler, delivery, "DELIVERED")).get("id").asText());
+        bidDetail(traveler, delivery)
+                .andExpect(jsonPath("$.declarations.length()").value(1))
+                .andExpect(jsonPath("$.declarations[0].id").value(deliveryId.toString()))
+                .andExpect(jsonPath("$.declarations[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.declarations[0].declaredBy").value("TRAVELER"))
+                .andExpect(jsonPath("$.declarations[0].autoConfirmAt").isNotEmpty());
+    }
+
+    @Test
+    void bidDetail_ofAnotherUser_is403_andRevealsNoDeclaration() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        declare(sender, bid, "HANDED_OVER").andExpect(status().isOk());
+
+        bidDetail(stranger, bid)
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.declarations").doesNotExist());
     }
 
     @Test
@@ -500,12 +557,27 @@ class HandoverDeclarationControllerIT {
                         .andExpect(jsonPath("$.code").value("feature-disabled"));
             }
         }
+
+        @Test
+        void flagOff_bidDetailStillAnswers_withAnEmptyDeclarationList() throws Exception {
+            BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+            seedDeclaration(bid, DeclarationStage.HANDOVER, DeclarationStatus.PENDING, DeclarationParty.SENDER);
+
+            offMvc.perform(get("/bids/{bidId}", bid.getId()).with(authentication(auth(sender))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(bid.getId().toString()))
+                    .andExpect(jsonPath("$.declarations.length()").value(0));
+        }
     }
 
     // ── Aides ────────────────────────────────────────────────────────────────
 
     private ResultActions pending(UserEntity who) throws Exception {
         return mockMvc.perform(get("/me/pending-confirmations").with(authentication(auth(who))));
+    }
+
+    private ResultActions bidDetail(UserEntity who, BidEntity bid) throws Exception {
+        return mockMvc.perform(get("/bids/{bidId}", bid.getId()).with(authentication(auth(who))));
     }
 
     private ResultActions declare(UserEntity who, BidEntity bid, String action) throws Exception {
