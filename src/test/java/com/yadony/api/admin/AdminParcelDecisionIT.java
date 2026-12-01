@@ -65,6 +65,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -520,5 +521,62 @@ class AdminParcelDecisionIT {
         d.setType(type);
         d.setStatus(DisputeTypes.STATUS_OPEN);
         return disputeRepository.save(d);
+    }
+
+    // ── Fiche litige : aide à la décision ────────────────────────────────────
+
+    private ResultActions detail(DisputeEntity dispute) throws Exception {
+        return mockMvc.perform(get("/admin/disputes/{id}", dispute.getId())
+                .with(authentication(admin("ROLE_ADMIN", "DISPUTE_VIEW"))));
+    }
+
+    @Test
+    void detail_acceptedBid_exposesStatusAllowedDecisionsAndDeclarations() throws Exception {
+        BidEntity bid = bid(departedTrip(), BidStatus.ACCEPTED);
+        declaration(bid, DeclarationStage.HANDOVER, DeclarationStatus.SUPERSEDED, null);
+        HandoverDeclarationEntity recent = declaration(bid, DeclarationStage.HANDOVER, DeclarationStatus.CONTESTED,
+                DisputeTypes.HANDOVER_UNCONFIRMED);
+        DisputeEntity dispute = dispute(bid, DisputeTypes.HANDOVER_UNCONFIRMED);
+
+        detail(dispute)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bidStatus").value("ACCEPTED"))
+                .andExpect(jsonPath("$.parcelDecisionAllowed").value(true))
+                .andExpect(jsonPath("$.allowedParcelDecisions[0]").value("HANDED_OVER"))
+                .andExpect(jsonPath("$.allowedParcelDecisions[1]").value("NOT_HANDED_OVER"))
+                .andExpect(jsonPath("$.allowedParcelDecisions.length()").value(2))
+                .andExpect(jsonPath("$.declarations.length()").value(2))
+                .andExpect(jsonPath("$.declarations[0].id").value(recent.getId().toString()))
+                .andExpect(jsonPath("$.declarations[0].stage").value("HANDOVER"))
+                .andExpect(jsonPath("$.declarations[0].status").value("CONTESTED"))
+                .andExpect(jsonPath("$.declarations[0].disputeType").value("HANDOVER_UNCONFIRMED"))
+                .andExpect(jsonPath("$.declarations[0].declarationPhotoKey").doesNotExist());
+    }
+
+    @Test
+    void detail_pickedUpBid_onlyDeliveredAllowed_andEveryAdvertisedDecisionIsAccepted() throws Exception {
+        BidEntity bid = bid(departedTrip(), BidStatus.HANDED_OVER);
+        declaration(bid, DeclarationStage.DELIVERY, DeclarationStatus.CONTESTED, DisputeTypes.DELIVERY_UNCONFIRMED);
+        DisputeEntity dispute = dispute(bid, DisputeTypes.DELIVERY_UNCONFIRMED);
+
+        detail(dispute)
+                .andExpect(jsonPath("$.bidStatus").value("HANDED_OVER"))
+                .andExpect(jsonPath("$.allowedParcelDecisions.length()").value(1))
+                .andExpect(jsonPath("$.allowedParcelDecisions[0]").value("DELIVERED"));
+        // Une décision refusée par la fiche l'est aussi par l'endpoint (même règle).
+        decide(dispute, "HANDED_OVER").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("parcel-decision-incompatible"));
+    }
+
+    @Test
+    void detail_resolvedDispute_parcelDecisionNotAllowed() throws Exception {
+        BidEntity bid = bid(departedTrip(), BidStatus.ACCEPTED);
+        DisputeEntity dispute = dispute(bid, DisputeTypes.HANDOVER_UNCONFIRMED);
+        dispute.setStatus(DisputeTypes.STATUS_RESOLVED);
+        disputeRepository.save(dispute);
+
+        detail(dispute)
+                .andExpect(jsonPath("$.parcelDecisionAllowed").value(false))
+                .andExpect(jsonPath("$.allowedParcelDecisions.length()").value(0));
     }
 }

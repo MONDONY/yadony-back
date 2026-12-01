@@ -6,7 +6,6 @@ import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
-import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.DepartureRules;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
@@ -68,7 +67,7 @@ public class AdminParcelDecisionListener {
     }
 
     private void handedOver(BidEntity bid, AdminParcelDecisionEvent event) {
-        requireStatus(bid.getStatus() == BidStatus.ACCEPTED);
+        requireStatus(AdminParcelDecisionEvent.isCompatible(AdminParcelDecisionEvent.HANDED_OVER, bid.getStatus()));
         parcelTransitions.assertHandoverNotBlocked(bid);
         AnnouncementEntity announcement = loadAnnouncement(bid);
         parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(bid, announcement,
@@ -78,7 +77,7 @@ public class AdminParcelDecisionListener {
     }
 
     private void delivered(BidEntity bid, AdminParcelDecisionEvent event) {
-        requireStatus(BidStatus.EN_ROUTE.contains(bid.getStatus()));
+        requireStatus(AdminParcelDecisionEvent.isCompatible(AdminParcelDecisionEvent.DELIVERED, bid.getStatus()));
         AnnouncementEntity announcement = loadAnnouncement(bid);
         // Même règle que le code de retrait (FLUTTER-CB) : jamais de versement avant le départ du trajet.
         if (!DepartureRules.hasDeparted(announcement, Instant.now())) {
@@ -92,7 +91,7 @@ public class AdminParcelDecisionListener {
     }
 
     private void notHandedOver(BidEntity bid, AdminParcelDecisionEvent event) {
-        requireStatus(bid.getStatus() == BidStatus.ACCEPTED);
+        requireStatus(AdminParcelDecisionEvent.isCompatible(AdminParcelDecisionEvent.NOT_HANDED_OVER, bid.getStatus()));
         declarations.closeByAdminDecision(bid.getId(), DeclarationStage.HANDOVER, DeclarationStatus.SUPERSEDED,
                 event.adminId());
     }

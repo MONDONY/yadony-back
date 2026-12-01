@@ -41,6 +41,7 @@ import com.yadony.api.auth.UserEntity;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -63,6 +64,7 @@ public class AdminDisputesController {
     private final com.yadony.api.payments.split.PaymentSplitService splitService;
     private final org.springframework.transaction.support.TransactionTemplate decisionTransaction;
     private final AdminBidCancellationService bidCancellation;
+    private final com.yadony.api.tracking.declaration.HandoverDeclarationRepository declarationRepo;
 
     public AdminDisputesController(DisputeRepository disputeRepo,
                                    CancellationRepository cancellationRepo,
@@ -73,7 +75,8 @@ public class AdminDisputesController {
                                    PaymentRepository paymentRepo,
                                    com.yadony.api.payments.split.PaymentSplitService splitService,
                                    org.springframework.transaction.PlatformTransactionManager transactionManager,
-                                   AdminBidCancellationService bidCancellation) {
+                                   AdminBidCancellationService bidCancellation,
+                                   com.yadony.api.tracking.declaration.HandoverDeclarationRepository declarationRepo) {
         this.disputeRepo = disputeRepo;
         this.cancellationRepo = cancellationRepo;
         this.auditService = auditService;
@@ -84,6 +87,7 @@ public class AdminDisputesController {
         this.splitService = splitService;
         this.decisionTransaction = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         this.bidCancellation = bidCancellation;
+        this.declarationRepo = declarationRepo;
     }
 
     // -------------------------------------------------------------------------
@@ -200,7 +204,7 @@ public class AdminDisputesController {
         DisputeEntity entity = decisionTransaction.execute(status -> {
             DisputeEntity d = lockDisputeOrThrow(id);
             requireOpen(d);
-            if (!DisputeTypes.allowsParcelDecision(d.getType()) || d.getBidId() == null) {
+            if (!isParcelDecidable(d)) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "parcel-decision-not-allowed",
                         "problem.admin.parcel-decision-not-allowed");
             }
@@ -509,7 +513,16 @@ public class AdminDisputesController {
                 money != null ? money.currency() : null);
     }
 
+    /** Type éligible et colis lié : la règle de {@code parcel-decision-not-allowed}, partagée avec la fiche. */
+    private static boolean isParcelDecidable(DisputeEntity d) {
+        return DisputeTypes.allowsParcelDecision(d.getType()) && d.getBidId() != null;
+    }
+
     private AdminDisputeDetailResponse toDisputeDetail(DisputeEntity d, Map<UUID, UserEntity> users) {
+        Optional<com.yadony.api.matching.BidEntity> bid = d.getBidId() == null
+                ? Optional.empty() : bidRepo.findById(d.getBidId());
+        com.yadony.api.matching.BidStatus bidStatus = bid.map(com.yadony.api.matching.BidEntity::getStatus).orElse(null);
+        boolean decidable = isParcelDecidable(d) && DisputeTypes.STATUS_OPEN.equals(d.getStatus());
         return new AdminDisputeDetailResponse(
                 d.getId(),
                 d.getBidId(),
@@ -527,12 +540,25 @@ public class AdminDisputesController {
                 d.getGuaranteeCurrency(),
                 d.getSenderId(),
                 d.getTravelerId(),
-                bidCurrencyOf(d),
+                bid.map(b -> b.getCurrency() != null ? b.getCurrency().toUpperCase(java.util.Locale.ROOT) : null).orElse(null),
                 d.getSenderRefundAmount(),
                 d.getTravelerPayoutAmount(),
                 d.getSplitCurrency(),
                 splitOf(d),
-                amountOf(d));
+                amountOf(d),
+                bidStatus != null ? bidStatus.name() : null,
+                decidable,
+                decidable ? AdminParcelDecisionEvent.compatibleWith(bidStatus) : List.of(),
+                declarationsOf(d));
+    }
+
+    private List<com.yadony.api.admin.dto.AdminDisputeDeclarationResponse> declarationsOf(DisputeEntity d) {
+        if (d.getBidId() == null) return List.of();
+        return declarationRepo.findByBidIdOrderByCreatedAtDesc(d.getBidId()).stream()
+                .map(x -> new com.yadony.api.admin.dto.AdminDisputeDeclarationResponse(
+                        x.getId(), x.getStage().name(), x.getDeclaredBy().name(), x.getStatus().name(),
+                        x.getDisputeType(), x.getCreatedAt(), x.getRespondedAt(), x.getAutoConfirmAt()))
+                .toList();
     }
 
     private com.yadony.api.admin.dto.AdminDisputeSplitResponse splitOf(DisputeEntity d) {
@@ -550,13 +576,5 @@ public class AdminDisputesController {
         return money != null ? money.amount() : null;
     }
 
-    private String bidCurrencyOf(DisputeEntity d) {
-        if (d.getBidId() == null) {
-            return null;
-        }
-        return bidRepo.findById(d.getBidId())
-                .map(b -> b.getCurrency() != null ? b.getCurrency().toUpperCase(java.util.Locale.ROOT) : null)
-                .orElse(null);
-    }
 
 }

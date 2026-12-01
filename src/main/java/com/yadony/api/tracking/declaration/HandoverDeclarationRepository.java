@@ -24,6 +24,9 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
     Optional<HandoverDeclarationEntity> findOpenByBidIdAndStage(@Param("bidId") UUID bidId,
                                                                 @Param("stage") DeclarationStage stage);
 
+    /** Toutes les déclarations du colis, les plus récentes d'abord (fiche litige de l'admin). */
+    List<HandoverDeclarationEntity> findByBidIdOrderByCreatedAtDesc(UUID bidId);
+
     List<HandoverDeclarationEntity> findByIdIn(Collection<UUID> ids);
 
     /** Déclarations du colis pour l'étape dans ce statut (plusieurs possibles hors statuts ouverts). */
