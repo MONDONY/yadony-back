@@ -235,6 +235,29 @@ class HandoverDeclarationControllerIT {
         }
     }
 
+    /** Recette du 01/12 (D-7) : demande jamais acceptée, le refus le dit (et plus « n'est plus en attente »). */
+    @Test
+    void declareHandedOver_onARequestNeverAccepted_is422_withTheRealReason() throws Exception {
+        BidEntity pendingRequest = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.PENDING);
+
+        mockMvc.perform(post("/tracking/{bidId}/declarations", pendingRequest.getId())
+                        .with(authentication(auth(sender)))
+                        .header("Accept-Language", "fr")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"HANDED_OVER\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("bid-not-accepted"))
+                .andExpect(jsonPath("$.title").value("Demande non acceptée"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("pas été acceptée")));
+        mockMvc.perform(post("/tracking/{bidId}/declarations", pendingRequest.getId())
+                        .with(authentication(auth(sender)))
+                        .header("Accept-Language", "en")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"HANDED_OVER\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.title").value("Request not accepted"));
+    }
+
     @Test
     void travelerDenies_disputeOpened_senderSeesNoticeOnce_thenAcknowledges() throws Exception {
         BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);

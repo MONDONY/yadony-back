@@ -1045,11 +1045,23 @@ public class HandoverDeclarationService {
         return d;
     }
 
+    /**
+     * Remise déclarable seulement sur un colis {@code ACCEPTED}. Le message dit pourquoi : une demande jamais acceptée
+     * (en attente, refusée, expirée…) n'a jamais été « en attente de remise » (recette du 01/12, D-7) ; un colis déjà
+     * remis ou annulé ne l'est plus. Même code {@code bid-not-accepted} dans les deux cas.
+     */
     private static void requireAccepted(BidEntity bid) {
         if (bid.getStatus() != BidStatus.ACCEPTED) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-accepted",
-                    "problem.bid-not-accepted.declaration");
+            String messageKey = neverAccepted(bid.getStatus())
+                    ? "problem.bid-not-accepted.declaration-never-accepted"
+                    : "problem.bid-not-accepted.declaration";
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-accepted", messageKey);
         }
+    }
+
+    /** Demande que le voyageur n'a jamais acceptée ; une annulation peut venir avant ou après l'acceptation. */
+    private static boolean neverAccepted(BidStatus status) {
+        return status != BidStatus.CANCELLED && !BidStatus.ACCEPTED_OR_BEYOND.contains(status);
     }
 
     private void requireNoAbsenceReport(UUID bidId, DeclarationStage stage) {
