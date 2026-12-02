@@ -308,7 +308,7 @@ class InviteLinkControllerIntegrationTest {
     void refuse_needs_an_account() throws Exception {
         JsonNode created = createLink("{}");
         mockMvc.perform(post("/company/invite-links/by-token/" + tokenOf(created) + "/refuse"))
-                .andExpect(status().is4xxClientError());
+                .andExpect(status().isUnauthorized());
         assertThat(linkRepository.findById(UUID.fromString(created.get("linkId").asText())).orElseThrow()
                 .getRevokedAt()).isNull();
     }

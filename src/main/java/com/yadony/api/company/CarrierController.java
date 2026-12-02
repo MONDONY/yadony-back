@@ -39,12 +39,13 @@ public class CarrierController {
     }
 
     /**
-     * « Mes trajets assignés ». Même drapeau que le détail (correctifs app, point g) : magasins éteints, 404
-     * {@code announcement-not-found} comme le détail, jamais une liste dont chaque ligne mènerait à un détail absent.
+     * « Mes trajets assignés ». Servie dès que les magasins OU les écrans du porteur sont allumés (correctifs app,
+     * point g) : la liste des porteurs (#805) ne dépend pas des magasins, l'app masque la ligne quand le détail répond
+     * 404. Les deux éteints : 404 {@code announcement-not-found}, comme le détail.
      */
     @GetMapping("/me/carrier-assignments")
     public List<AssignedTripResponse> mine(@AuthenticationPrincipal String firebaseUid) {
-        if (!service.storesEnabled()) {
+        if (!service.storesEnabled() && !service.carrierUiEnabled()) {
             throw CarrierAssignmentService.tripNotFound();
         }
         return service.assignedTrips(currentId(firebaseUid));

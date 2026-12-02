@@ -86,15 +86,15 @@ class StoreControllerFlagOffIntegrationTest {
     }
 
     @Test
-    void drapeau_eteint_liste_des_trajets_confies_repond_comme_le_detail() throws Exception {
-        // Correctifs app, point g : la liste suit le drapeau du détail (même 404), jamais une liste sans détail.
+    void magasins_eteints_ecrans_du_porteur_allumes_la_liste_des_trajets_confies_reste_servie() throws Exception {
+        // Correctifs app, point g (reprise) : profil test = carrier-ui allumé. Le détail, qui montre les magasins,
+        // répond 404 ; la liste des porteurs (#805) reste servie.
         mockMvc.perform(get("/me/carrier-assignments/" + UUID.randomUUID()).with(company()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("announcement-not-found"));
         mockMvc.perform(get("/me/carrier-assignments").with(company()))
-                .andExpect(status().isNotFound())
-                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
-                .andExpect(jsonPath("$.code").value("announcement-not-found"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test

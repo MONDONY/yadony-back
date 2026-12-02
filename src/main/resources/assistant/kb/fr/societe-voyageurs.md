@@ -11,9 +11,9 @@ routes:
     label: Mes trajets à faire
 ---
 Une société est un GP Pro validé qui a une raison sociale et un pays. Le numéro d'entreprise (SIRET, NINEA, RCCM ou autre) est facultatif pour publier des trajets.
-Justificatif : si la société n'a ni numéro d'entreprise déjà validé ni justificatif accepté, ses versements sont retenus jusqu'à ce que l'équipe Yadony en accepte un. Il suffit d'un numéro d'entreprise, d'un document, ou des deux, où que soit l'entreprise dans le monde. Après un refus, la société peut en déposer un nouveau tout de suite. L'équipe libère les paiements retenus après l'acceptation. Un paiement en espèces ne passe pas par Yadony, donc rien n'est retenu pour lui.
+Justificatif : si la société n'a ni numéro d'entreprise déjà validé ni justificatif accepté, ses versements sont retenus jusqu'à ce que l'équipe Yadony en accepte un. Un numéro d'entreprise ou un document suffit, où que soit l'entreprise. Après un refus, la société peut en déposer un nouveau tout de suite. L'équipe libère les paiements retenus après l'acceptation. Un paiement en espèces n'est jamais retenu.
 Mon équipe : la société invite par pseudo, avec un rôle : voyageur ou magasinier (rattaché à un magasin). La personne doit accepter. Elle peut quitter l'équipe, et la société peut la retirer. La société voit les activités de chaque membre : colis scannés, étape, heure et magasin, sans nom de client ni montant.
-Lien WhatsApp : la société peut aussi envoyer un lien, valable une fois et 7 jours. La personne doit avoir son identité vérifiée. Puis la société confirme ou refuse : sans confirmation, la personne ne peut rien faire.
+Lien WhatsApp : la société peut aussi envoyer un lien, valable une fois et 7 jours. Sa page propose « Ouvrir dans Yadony ». La personne doit avoir son identité vérifiée ; si elle refuse, le lien ne sert plus. Puis la société confirme ou refuse : sans confirmation, la personne ne peut rien faire.
 Seul un voyageur peut être porteur d'un trajet, pas un magasinier (voir la fiche sur les magasins).
 Porteur d'un trajet : à la création du trajet, ou plus tard tant qu'il n'a pas commencé, la société peut associer un voyageur accepté dont l'identité est vérifiée. Elle peut aussi n'associer personne.
 Sans porteur 48 h avant le départ, la société est elle-même le voyageur. Rien n'est annulé ni remboursé. Elle reçoit un rappel avant l'échéance.
