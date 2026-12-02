@@ -217,7 +217,7 @@ public class TrackingService {
 
     /**
      * Un scan fait par le porteur ou par un magasinier, et non par le créateur, laisse en plus une trace à son nom
-     * ({@code tracking_events.actor_id} et {@code store_id} portent aussi l'auteur et le magasin depuis V411).
+     * ({@code tracking_events.actor_id} et {@code store_id} portent aussi l'auteur et le magasin depuis V416).
      */
     private void auditDelegatedScan(AnnouncementEntity announcement, TrackingActorPolicy.ScanActor actor,
                                     BidEntity bid, TrackingEventType eventType) {
@@ -493,7 +493,7 @@ public class TrackingService {
             }
         }
 
-        // Passage 3 (spec §6, point tranché 3) : une arrivée au magasin par colis (index unique V412). Un second scan
+        // Passage 3 (spec §6, point tranché 3) : une arrivée au magasin par colis (index unique V417). Un second scan
         // renvoie l'étape existante, avec son auteur et son heure (écran 28 « Colis déjà reçu »), sans rien créer.
         boolean storeArrival = request.eventType() == TrackingEventType.STORE_ARRIVAL;
         if (storeArrival) {

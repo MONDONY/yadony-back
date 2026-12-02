@@ -232,7 +232,7 @@ class AdminCompanyStoresIntegrationTest {
         LocalDateTime t0 = LocalDateTime.of(2026, 11, 20, 9, 0);
         scan(bid, TrackingEventType.DEPART, t0, keeper.getId(), paris.getId());
         scan(bid, TrackingEventType.STORE_ARRIVAL, t0.plusDays(3), keeper.getId(), paris.getId());
-        // Étape antérieure à V411 : ni auteur ni magasin, aucun champ ajouté.
+        // Étape antérieure à V416 : ni auteur ni magasin, aucun champ ajouté.
         scan(bid, TrackingEventType.ARRIVEE, t0.plusDays(4), null, null);
 
         var result = mockMvc.perform(get("/admin/bids/{id}/timeline", bid.getId()).with(admin(AdminRole.ADMIN)))

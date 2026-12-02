@@ -1,4 +1,4 @@
--- V414 : problèmes signalés au guichet d'un magasin (spec magasins-magasiniers §9).
+-- V419 : problèmes signalés au guichet d'un magasin (spec magasins-magasiniers §9).
 --
 -- Quatre nouveaux motifs de signalement, cible BID : colis abîmé, ouvert, mauvais colis, manquant. Le CHECK
 -- chk_reports_reason (V263) énumère le catalogue : il faut l'étendre, sans toucher aux motifs existants.

@@ -58,7 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Magasinier sur le suivi, de bout en bout (MockMvc, vrai Postgres, migrations Flyway jusqu'à V411) : rôle SENDER
+ * Magasinier sur le suivi, de bout en bout (MockMvc, vrai Postgres, migrations Flyway jusqu'à V416) : rôle SENDER
  * seul suffit, chaque étape garde son auteur et son magasin, un rejeu hors ligne au mauvais magasin n'écrit rien.
  */
 @SpringBootTest

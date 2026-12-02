@@ -23,7 +23,7 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
 
     /**
      * Le magasin est-il le magasin de départ ou d'arrivée d'un trajet non terminé ? SQL natif sur les colonnes
-     * {@code departure_store_id} et {@code arrival_store_id} de {@code announcements} (V410). « Terminé » :
+     * {@code departure_store_id} et {@code arrival_store_id} de {@code announcements} (V415). « Terminé » :
      * {@code AnnouncementStatus.OUT_OF_MARKET} (COMPLETED, CANCELLED, REMOVED_BY_ADMIN) ; un brouillon compte.
      */
     @Query(value = """

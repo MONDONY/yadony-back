@@ -65,7 +65,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Signaler un problème au guichet, de bout en bout (MockMvc, vrai Postgres, migrations Flyway jusqu'à V414) :
+ * Signaler un problème au guichet, de bout en bout (MockMvc, vrai Postgres, migrations Flyway jusqu'à V419) :
  * {@code POST /reports/parcel-issue} crée un signalement BID par {@code ReportService#createReport}, sans changer le
  * statut du colis, avec audit, et prévient la société et l'expéditeur après le commit (spec §9).
  */

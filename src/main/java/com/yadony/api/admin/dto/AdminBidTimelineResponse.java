@@ -20,8 +20,8 @@ public record AdminBidTimelineResponse(
      * @param step       scans seulement : le vrai type de l'étape ({@code DEPART}, {@code TRANSIT},
      *                   {@code STORE_ARRIVAL}, {@code ARRIVEE}), sans la traduction pour les anciennes apps
      * @param storeName  scans seulement : magasin où le geste a eu lieu ; {@code null} sans magasin (étape antérieure
-     *                   à V411 ou hors magasin). Jamais son téléphone.
-     * @param actorId    scans seulement : auteur du geste (créateur, porteur ou magasinier) ; {@code null} avant V411
+     *                   à V416 ou hors magasin). Jamais son téléphone.
+     * @param actorId    scans seulement : auteur du geste (créateur, porteur ou magasinier) ; {@code null} avant V416
      * @param actorDisplayName scans seulement : nom complet de l'auteur, la même règle que {@code actorLabel}
      */
     public record Entry(

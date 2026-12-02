@@ -16,8 +16,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** V414 : le CHECK {@code chk_reports_reason} accepte les quatre motifs du guichet et refuse toujours un inconnu. */
-class V414ReportsParcelIssueReasonsMigrationTest {
+/** V419 : le CHECK {@code chk_reports_reason} accepte les quatre motifs du guichet et refuse toujours un inconnu. */
+class V419ReportsParcelIssueReasonsMigrationTest {
 
     private static EmbeddedPostgres postgres;
     private static DataSource dataSource;
@@ -43,13 +43,13 @@ class V414ReportsParcelIssueReasonsMigrationTest {
 
     @Test
     void v414_accepts_the_four_parcel_issue_reasons_and_keeps_the_old_ones() throws Exception {
-        Flyway baseline = flywayUpTo("413");
+        Flyway baseline = flywayUpTo("418");
         baseline.clean();
         baseline.migrate();
         assertThatThrownBy(() -> seed("PARCEL_DAMAGED"))
                 .isInstanceOf(SQLException.class).hasMessageContaining("chk_reports_reason");
 
-        flywayUpTo("414").migrate();
+        flywayUpTo("419").migrate();
 
         for (String reason : new String[] {"PARCEL_DAMAGED", "PARCEL_OPENED", "WRONG_PARCEL", "PARCEL_MISSING",
                 "OTHER", "SCREEN_BUG", "PAYMENT_ISSUE"}) {

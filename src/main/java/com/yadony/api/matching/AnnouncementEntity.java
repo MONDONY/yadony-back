@@ -73,13 +73,13 @@ public class AnnouncementEntity extends BaseEntity {
     private short carrierReminderStage = 0;
 
     /**
-     * Magasin de départ d'un trajet de société (V410), facultatif. Son adresse est copiée dans {@code pickup_*} au
+     * Magasin de départ d'un trajet de société (V415), facultatif. Son adresse est copiée dans {@code pickup_*} au
      * choix ({@link TripStoreSelection}) ; le nom, les horaires et le téléphone sont lus en direct.
      */
     @Column(name = "departure_store_id")
     private UUID departureStoreId;
 
-    /** Magasin d'arrivée d'un trajet de société (V410), facultatif ; adresse copiée dans {@code delivery_*}. */
+    /** Magasin d'arrivée d'un trajet de société (V415), facultatif ; adresse copiée dans {@code delivery_*}. */
     @Column(name = "arrival_store_id")
     private UUID arrivalStoreId;
 

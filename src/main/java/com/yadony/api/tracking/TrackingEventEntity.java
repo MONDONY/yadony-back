@@ -57,7 +57,7 @@ public class TrackingEventEntity {
     @Column(name = "offline_timestamp")
     private LocalDateTime offlineTimestamp;
 
-    /** Auteur du geste (créateur, porteur ou magasinier) ; null pour les étapes antérieures à V411. */
+    /** Auteur du geste (créateur, porteur ou magasinier) ; null pour les étapes antérieures à V416. */
     @Column(name = "actor_id")
     private UUID actorId;
 

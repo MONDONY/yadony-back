@@ -139,7 +139,7 @@ class StoreControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Magasin de Paris 19e"));
 
-        // vraie requête « magasin utilisé » (colonnes de V410) : aucun trajet, archivage accepté
+        // vraie requête « magasin utilisé » (colonnes de V415) : aucun trajet, archivage accepté
         mockMvc.perform(post("/company/stores/" + id + "/archive").with(as(COMPANY_UID)))
                 .andExpect(status().isNoContent());
         mockMvc.perform(get("/company/stores").with(as(COMPANY_UID)))

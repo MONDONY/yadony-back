@@ -79,7 +79,7 @@ public class TrackingController {
             // Filet de la course que le verrou du colis empêche déjà : l'insert concurrent a
             // perdu sur uq_tracking_one_depart_per_bid. Sa transaction est annulée, l'étape
             // gagnante est relue dans une transaction neuve et renvoyée comme un rejeu.
-            // Même filet pour l'arrivée au magasin (uq_tracking_one_store_arrival_per_bid, V412).
+            // Même filet pour l'arrivée au magasin (uq_tracking_one_store_arrival_per_bid, V417).
             if (request.eventType() == TrackingEventType.STORE_ARRIVAL
                     && hasConstraint(e, DUPLICATE_STORE_ARRIVAL_CONSTRAINT)) {
                 return ResponseEntity.ok(trackingService.findRecordedStep(request.bidId(),

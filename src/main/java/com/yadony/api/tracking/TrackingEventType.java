@@ -5,7 +5,7 @@ public enum TrackingEventType {
     TRANSIT,
     ARRIVEE,
     /**
-     * Passage 3 (spec §6) : colis reçu au magasin d'arrivée, un par colis (index unique V412). Les apps installées ne
+     * Passage 3 (spec §6) : colis reçu au magasin d'arrivée, un par colis (index unique V417). Les apps installées ne
      * le connaissent pas : il leur est servi en {@link #legacyName()} {@code TRANSIT}.
      */
     STORE_ARRIVAL;

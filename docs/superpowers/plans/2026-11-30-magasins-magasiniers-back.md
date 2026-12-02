@@ -25,7 +25,7 @@
 - Porteur et magasinier lisent **sans montant ni téléphone**, personnes en **prénom + initiale** seulement.
 - Anciens clients : le champ `eventType` d'une étape renvoie `TRANSIT` pour `STORE_ARRIVAL` ; nouveau champ `step` = vrai type.
 - Drapeau éteint : endpoints magasins, liens et listes du magasin en **404**, champs magasin absents (null) des réponses, `TrackingActors` se comporte comme aujourd'hui. `actor_id`/`store_id` des scans se remplissent quand même.
-- Règles du dépôt : migrations Flyway V(n+1) seulement (**V408 est le prochain numéro sur cette branche** ; avant la PR, revérifier le dernier numéro sur `origin/main` et sur #805, et renuméroter si collision), soft delete, RFC 7807 via `YadonyBusinessException.localized(HttpStatus, code, messageKey, args...)` avec clés dans les deux bundles de messages, `audit_log` pour toute action significative, paquets couplés par événements (lecture d'un repository d'un autre paquet tolérée, comme `CompanyPolicy`), fiches assistant FR+EN dans la même PR.
+- Règles du dépôt : migrations Flyway V(n+1) seulement (**V413 est le prochain numéro sur cette branche** ; avant la PR, revérifier le dernier numéro sur `origin/main` et sur #805, et renuméroter si collision), soft delete, RFC 7807 via `YadonyBusinessException.localized(HttpStatus, code, messageKey, args...)` avec clés dans les deux bundles de messages, `audit_log` pour toute action significative, paquets couplés par événements (lecture d'un repository d'un autre paquet tolérée, comme `CompanyPolicy`), fiches assistant FR+EN dans la même PR.
 - Aucun `Co-Authored-By`, jamais de commit sur `main`, pas de `-DskipTests`, couverture ≥ 90 %, un seul `mvnw` à la fois (`./mvnw test -Dtest=<Classe>` par tâche, suite complète avant la PR).
 
 ## Review Focus
@@ -70,7 +70,7 @@ Chaque ligne a son test dans la tâche indiquée.
 ### Task 1: Magasins (table, horaires, CRUD)
 
 **Files:**
-- Create: `V408__company_stores.sql`, `company/StoreEntity`, `StoreStatus`, `StoreRepository`, `StoreHours`, `StoreService`, `StoreController`, `dto/StoreRequest`, `dto/StoreResponse`, `events/StoreArchivedEvent`
+- Create: `V413__company_stores.sql`, `company/StoreEntity`, `StoreStatus`, `StoreRepository`, `StoreHours`, `StoreService`, `StoreController`, `dto/StoreRequest`, `dto/StoreResponse`, `events/StoreArchivedEvent`
 - Test: `company/StoreHoursTest`, `company/StoreServiceTest`, `company/StoreControllerIntegrationTest`
 
 **Interfaces:**
@@ -95,7 +95,7 @@ Chaque ligne a son test dans la tâche indiquée.
 ### Task 2: Rôle et magasin sur l'équipe
 
 **Files:**
-- Create: `V409__company_member_role.sql`, `company/CompanyMemberRole`, `dto/MembershipResponse`
+- Create: `V414__company_member_role.sql`, `company/CompanyMemberRole`, `dto/MembershipResponse`
 - Modify: `CompanyMemberEntity` (`role`, `storeId`), `CompanyMemberStatus` (+ `PENDING_CONFIRMATION`), `CompanyMemberRepository`, `CompanyMemberService`, `CompanyMemberController`, `dto/InviteRequest`, `dto/CompanyMemberResponse`, `CarrierAssignmentService` (porteur = lien TRAVELER)
 - Test: `CompanyMemberServiceTest`, `CompanyMemberControllerIntegrationTest`, `CarrierAssignmentServiceTest`
 
@@ -119,7 +119,7 @@ Chaque ligne a son test dans la tâche indiquée.
 ### Task 3: Magasins sur le trajet, profil public, fiche colis
 
 **Files:**
-- Create: `V410__announcement_stores.sql`, `company/dto/PublicStoreView`
+- Create: `V415__announcement_stores.sql`, `company/dto/PublicStoreView`
 - Modify: `matching/AnnouncementEntity` (`departureStoreId`, `arrivalStoreId`), requête de création et de modification d'annonce + `AnnouncementService` (validation, copie d'adresse, verrou), DTO de détail d'annonce et de fiche colis expéditeur, `auth/dto/ProfilePublicResponse` + `ProfilePublicController`
 - Test: `matching/AnnouncementStoresTest` (unit), `matching/AnnouncementStoresIntegrationTest`, `auth/ProfilePublicStoresIntegrationTest`
 
@@ -144,7 +144,7 @@ Chaque ligne a son test dans la tâche indiquée.
 ### Task 4: Droits par côté, auteur et magasin de chaque scan
 
 **Files:**
-- Create: `tracking/TrackingActorPolicy`, `tracking/TrackingSide`, `V411__tracking_event_actor_store.sql`
+- Create: `tracking/TrackingActorPolicy`, `tracking/TrackingSide`, `V416__tracking_event_actor_store.sql`
 - Delete: `tracking/TrackingActors.java` (et son test, remplacé)
 - Modify: `TrackingService` (l.165-176, 227, 570, 592 et tous les scans), `PickupCodeRequestService` (l.103), `common/StorageController` (l.60), `TrackingController` + `PickupCodeRequestController` (rôles), `TrackingEventEntity` (`actorId`, `storeId`), DTO de lecture (masquage)
 - Test: `tracking/TrackingActorPolicyTest`, `tracking/TrackingStorekeeperIT`, `tracking/TrackingReadMaskTest`
@@ -194,7 +194,7 @@ Chaque ligne a son test dans la tâche indiquée.
 ### Task 6: Passage 3 (`STORE_ARRIVAL`) et « Je suis arrivé »
 
 **Files:**
-- Create: `V412__tracking_store_arrival_unique.sql`, `tracking/events/StoreArrivalRecordedEvent`, `matching/StoreArrivalTripListener`
+- Create: `V417__tracking_store_arrival_unique.sql`, `tracking/events/StoreArrivalRecordedEvent`, `matching/StoreArrivalTripListener`
 - Modify: `TrackingEventType` (+ `STORE_ARRIVAL`, et chaque `switch` sur ce type), `TrackingService#recordScan`, `ParcelSteps`, `dto/TrackingEventResponse` (repli `eventType`), `matching/AnnouncementService#markArrived` (ouvert au porteur), `TrackingController` (endpoint d'arrivée groupée)
 - Test: `tracking/StoreArrivalIT`, `matching/MarkArrivedCarrierTest`, `tracking/ParcelStepsTest`
 
@@ -244,7 +244,7 @@ Chaque ligne a son test dans la tâche indiquée.
 ### Task 8: Invitation par lien WhatsApp
 
 **Files:**
-- Create: `V413__company_invite_links.sql`, `company/InviteLinkEntity`, `InviteLinkRepository`, `InviteLinkService`, `InviteLinkController`, `InviteLinkPageController`, `dto/InviteLinkResponse`, `dto/InviteLinkPreview`, template HTML de la page publique
+- Create: `V418__company_invite_links.sql`, `company/InviteLinkEntity`, `InviteLinkRepository`, `InviteLinkService`, `InviteLinkController`, `InviteLinkPageController`, `dto/InviteLinkResponse`, `dto/InviteLinkPreview`, template HTML de la page publique
 - Modify: `config/SecurityConfig` (route publique de la page), `CompanyMemberService` (création du lien PENDING_CONFIRMATION)
 - Test: `company/InviteLinkServiceTest`, `company/InviteLinkConcurrencyIT`, `company/InviteLinkControllerIntegrationTest`, `company/InviteLinkPageControllerTest`
 

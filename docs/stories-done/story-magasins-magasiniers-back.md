@@ -11,14 +11,14 @@ Une société GP Pro peut créer des magasins (lieu, horaires, téléphone facul
 
 ## Fichiers créés
 
-Migrations (V408 à V414) :
-- `V408__company_stores.sql` : table `company_stores` (horaires JSONB, statut, coordonnées, fuseau).
-- `V409__company_member_role.sql` : `role` et `store_id` sur `company_members`, statut `PENDING_CONFIRMATION`, index unique vivant par `(company_id, member_id, role)`.
-- `V410__announcement_stores.sql` : `departure_store_id` et `arrival_store_id` sur `announcements`.
-- `V411__tracking_event_actor_store.sql` : `actor_id` et `store_id` sur `tracking_events`.
-- `V412__tracking_store_arrival_unique.sql` : un seul `STORE_ARRIVAL` par colis.
-- `V413__company_invite_links.sql` : table `company_invite_links` (hash du jeton, jamais le jeton).
-- `V414__reports_parcel_issue_reasons.sql` : le CHECK `chk_reports_reason` accepte les quatre motifs de problème au guichet.
+Migrations (V413 à V419) :
+- `V413__company_stores.sql` : table `company_stores` (horaires JSONB, statut, coordonnées, fuseau).
+- `V414__company_member_role.sql` : `role` et `store_id` sur `company_members`, statut `PENDING_CONFIRMATION`, index unique vivant par `(company_id, member_id, role)`.
+- `V415__announcement_stores.sql` : `departure_store_id` et `arrival_store_id` sur `announcements`.
+- `V416__tracking_event_actor_store.sql` : `actor_id` et `store_id` sur `tracking_events`.
+- `V417__tracking_store_arrival_unique.sql` : un seul `STORE_ARRIVAL` par colis.
+- `V418__company_invite_links.sql` : table `company_invite_links` (hash du jeton, jamais le jeton).
+- `V419__reports_parcel_issue_reasons.sql` : le CHECK `chk_reports_reason` accepte les quatre motifs de problème au guichet.
 
 Paquet `company/` : `StoreEntity`, `StoreRepository`, `StoreService`, `StoreController`, `StoreHours` (horaires, ouvert/fermé, prochain changement), `StoreViews`, `StoreStatus`, `StoreArchivedListener` + `events/StoreArchivedEvent` (retire les magasiniers d'un magasin archivé), `CompanyMemberRole`, `InviteLinkEntity` / `Repository` / `Service` / `Controller`, `InviteLinkPageController` (page publique `/i/{token}`, gabarit `templates/invite/link.html`), `StoreParcelController` + `StoreParcelQuery` + `StoreParcelTab` (colis du magasin, lien WhatsApp), DTO (`StoreRequest`, `StoreResponse`, `StoreView`, `PublicStoreView`, `InviteLink*`, `MembershipResponse`, `StoreParcelResponse`, `AssignedTripDetailResponse`, `ChangeStoreRequest`, `ActiveInviteLinkResponse`).
 
@@ -108,7 +108,7 @@ Admin (lecture, droits existants) : `GET /admin/users/{id}` (champs `stores`, `m
 
 ### Pièges et points d'attention
 
-- **Numéros Flyway** : V408 à V414. Dernière sur `origin/main` : V403 ; sur #805 : V407. Pas de collision à ce jour. Revérifier avant la PR, et avant de fusionner si la PR « Section mobile /m de l'admin » (V401/V402 en local) ou une autre arrive.
+- **Numéros Flyway** : V413 à V419 (numérotées V408 à V414 à l'origine, renumérotées le 02/12). Collisions évitées : `origin/main` a pris V404 (`handover_declarations`) et V408 (`disputes_declaration_types_new_dispute_each_time`) ; #805 a été renumérotée V409 à V412 ; #810 utilise V415 et devra se renuméroter si elle fusionne après celle-ci (ordre de fusion prévu : main, #805, #814). Revérifier `git ls-tree origin/main src/main/resources/db/migration` avant chaque fusion.
 - **`COMPANY_INVITE_LINK_ACCEPTED`** et `STORE_PARCEL_ISSUE` sont dans `NotificationPrefsService.ALWAYS_ON` : un test de classification exige que tout type émis y soit classé.
 - **`TrackingActors` n'existe plus** : c'est `TrackingActorPolicy`, un composant injecté qui lit `CompanyMemberRepository` et `StoreRepository` (lecture de repository entre paquets, comme `CompanyPolicy`).
 - **`StoreHours#openAt` / `nextChange`** prennent une heure locale : seul le calcul de vue dans le fuseau du magasin doit les appeler.
@@ -174,7 +174,7 @@ Admin (lecture, droits existants) : `GET /admin/users/{id}` (champs `stores`, `m
 - Intermittents vus lors des passages précédents (`V378Dac7CollecteCibleeMigrationTest`, `PaymentRepositoryMobileMoneyCommissionsTest.ventilationMensuelle_neRetientQueLesCommissionsAcquises`, `TripSpaceAlertControllerIntegrationTest.subscribe_refusals`) : cause non établie, verts au rejeu, fichiers non touchés par la branche. Ils ne sont pas retombés au passage final.
 - Deux vrais échecs trouvés au premier passage et corrigés (commit `1f348b922`) : `PublicDisplayNameCallersTest` refusait `StoreParcelQuery` (composait prénom + nom à la main : remplacé par `UserEntity#publicDisplayName()`) et `InviteLinkPageController` (libellé de rôle « Voyageur » en dur : remplacé par les clés `invite.page.role.*` des deux bundles).
 - Couverture JaCoCo (`target/site/jacoco/index.html`, suite complète après la revue finale) : **96,3 %** des instructions au global (384 402 sur 399 196), 87,6 % des branches. Paquet `company/` : **98,3 %** des instructions, 89,8 % des branches (`company.dto` 100 %, `company.events` 100 %). Autres paquets touchés : `tracking` 94,6 %, `matching` 96,4 %, `signalements` 97 %, `admin` 96 %. Le seuil de 90 % se lit sur les instructions.
-- Tests ajoutés ou modifiés : voir les rapports de tâches `.superpowers/sdd/2026-11-30-magasins-magasiniers-back/task-*-report.md` (36 classes de test créées, dont `StoreControllerIntegrationTest`, `TrackingStorekeeperIT`, `AdminCompanyStoresIntegrationTest`, `StoreParcelIssueIntegrationTest`, `V414ReportsParcelIssueReasonsMigrationTest`). `TrackingActors` et son test sont supprimés, remplacés par `TrackingActorPolicy`.
+- Tests ajoutés ou modifiés : voir les rapports de tâches `.superpowers/sdd/2026-11-30-magasins-magasiniers-back/task-*-report.md` (36 classes de test créées, dont `StoreControllerIntegrationTest`, `TrackingStorekeeperIT`, `AdminCompanyStoresIntegrationTest`, `StoreParcelIssueIntegrationTest`, `V419ReportsParcelIssueReasonsMigrationTest`). `TrackingActors` et son test sont supprimés, remplacés par `TrackingActorPolicy`.
 
 ## Décisions techniques
 

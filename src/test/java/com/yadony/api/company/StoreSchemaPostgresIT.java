@@ -23,14 +23,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * {@code company_stores} (V408) sur PostgreSQL embarqué, toutes migrations Flyway sur base vide et
+ * {@code company_stores} (V413) sur PostgreSQL embarqué, toutes migrations Flyway sur base vide et
  * {@code ddl-auto=validate} : le démarrage prouve que la migration s'applique et que le mapping colle ; puis un
  * aller-retour relit le jsonb des horaires comme un objet (et non une chaîne enveloppée, comme le fait H2), le soft
  * delete masque la ligne et les contraintes refusent un statut ou une latitude hors bornes.
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
-@DisplayName("Magasins (V408, Postgres, validate)")
+@DisplayName("Magasins (V413, Postgres, validate)")
 class StoreSchemaPostgresIT {
 
     private static EmbeddedPostgres postgres;

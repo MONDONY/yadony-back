@@ -526,7 +526,7 @@ class AnnouncementStoresIntegrationTest {
         UUID paris = createStore(COMPANY_UID, "Paris 18e", "12 rue Marcadet", "48.8912", "2.3456");
         UUID tripId = createTrip(COMPANY_UID, null, paris);
 
-        // Vraie requête SQL (StoreRepository#isUsedByUnfinishedTrip) sur les colonnes de V410.
+        // Vraie requête SQL (StoreRepository#isUsedByUnfinishedTrip) sur les colonnes de V415.
         mockMvc.perform(post("/company/stores/" + paris + "/archive").with(as(COMPANY_UID)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("store-in-use"));

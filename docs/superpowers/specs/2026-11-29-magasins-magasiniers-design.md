@@ -50,7 +50,7 @@ Les utilisateurs lisent peu. Chaque écran a une action principale, des mots cou
 ## Contraintes tirées du code (`feature/societe-porteurs`)
 
 - **Pas d'entité société** : une société est un `UserEntity` GP Pro avec raison sociale et pays (`CompanyPolicy.isCompany`). Les magasins appartiennent donc à un `users.id`.
-- **Équipe** : `company_members` (V405), statuts INVITED, ACCEPTED, REFUSED, REMOVED, LEFT, **sans rôle**, index unique partiel `uq_company_members_live (company_id, member_id)`. Invitation par pseudo seulement, délai de 7 jours avant réinvitation, 50 invitations en attente au plus.
+- **Équipe** : `company_members` (V410), statuts INVITED, ACCEPTED, REFUSED, REMOVED, LEFT, **sans rôle**, index unique partiel `uq_company_members_live (company_id, member_id)`. Invitation par pseudo seulement, délai de 7 jours avant réinvitation, 50 invitations en attente au plus.
 - **Scans** : `TrackingEventType` = DEPART, TRANSIT, ARRIVEE. ARRIVEE n'est créé que par `confirm-delivery` (code à 6 chiffres, **3 essais** puis code bloqué, l'expéditeur régénère). `TrackingActors.canScan` = créateur OU porteur (KYC VERIFIED pour le porteur). Endpoints sous `@PreAuthorize hasRole('TRAVELER')`.
 - **`tracking_events` n'a ni auteur ni lieu.** L'auteur n'est que dans `audit_log`.
 - **DEPART** : un seul par colis (index V48), passe le colis ACCEPTED → HANDED_OVER, génère le code destinataire, publie `ParcelDepartedEvent` (et `ParcelDepositedEvent` en mode `DEPOSIT`). **TRANSIT** : HANDED_OVER → IN_TRANSIT, pas d'index unique.
@@ -60,7 +60,7 @@ Les utilisateurs lisent peu. Chaque écran a une action principale, des mots cou
 - **Destinataire sans compte** : rien n'est envoyé par le back. Les liens `wa.me` existent déjà côté app (`recipient_notified`).
 - **Profil public** : `GET /users/{id}/profile-public` → `ProfilePublicResponse`, sans adresse ni magasin.
 - **Porteur** : `PUT /announcements/{id}/carrier`, figé dès qu'un colis a un DEPART ; drapeau `yadony.company.carrier-ui.enabled`.
-- Règles du dépôt : soft delete, Flyway V(n+1) (dernière : V407), audit_log immuable, événements entre paquets, RFC 7807, fiches assistant FR+EN, PR jumelles back puis app.
+- Règles du dépôt : soft delete, Flyway V(n+1) (dernière : V412 après renumérotation de #805), audit_log immuable, événements entre paquets, RFC 7807, fiches assistant FR+EN, PR jumelles back puis app.
 
 ## Approches envisagées
 

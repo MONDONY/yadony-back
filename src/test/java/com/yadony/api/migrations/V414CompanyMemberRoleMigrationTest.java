@@ -17,9 +17,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** V409 : rôle et magasin sur company_members, statut PENDING_CONFIRMATION, index vivant par rôle. */
-@DisplayName("V409 : rôle et magasin de l'équipe (company_members)")
-class V409CompanyMemberRoleMigrationTest {
+/** V414 : rôle et magasin sur company_members, statut PENDING_CONFIRMATION, index vivant par rôle. */
+@DisplayName("V414 : rôle et magasin de l'équipe (company_members)")
+class V414CompanyMemberRoleMigrationTest {
 
     private static EmbeddedPostgres postgres;
     private static DataSource dataSource;
@@ -37,7 +37,7 @@ class V409CompanyMemberRoleMigrationTest {
             s.execute("CREATE SCHEMA IF NOT EXISTS kyc_schema");
         }
         jdbc = new JdbcTemplate(dataSource);
-        flywayUpTo("408").migrate();
+        flywayUpTo("413").migrate();
         // Un lien écrit avant la migration, sans rôle ni magasin.
         user(COMPANY, "v409company");
         user(MEMBER, "v409member");
@@ -45,7 +45,7 @@ class V409CompanyMemberRoleMigrationTest {
                 INSERT INTO company_members (id, company_id, member_id, status, invited_at, created_at, updated_at)
                 VALUES (?, ?, ?, 'ACCEPTED', now(), now(), now())
                 """, LEGACY_LINK, COMPANY, MEMBER);
-        flywayUpTo("409").migrate();
+        flywayUpTo("414").migrate();
         jdbc.update("""
                 INSERT INTO company_stores (id, company_id, name, address_label, city, country, lat, lng, timezone,
                     opening_hours, status, created_at, updated_at)
