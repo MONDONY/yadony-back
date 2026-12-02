@@ -91,6 +91,8 @@ class AnnouncementSearchRankingTest {
     @Mock private com.yadony.api.notifications.NotificationDispatcher notificationDispatcher;
 
     private AnnouncementService service;
+    /** Interrupteur du regroupement : allumé par défaut dans ces tests, un test l'éteint avant init. */
+    private boolean groupByCorridor = true;
     private TripScoreCalculator scoreCalculator;
     private com.yadony.api.likes.TripLikeService tripLikeService;
     private final Map<UUID, UserEntity> users = new HashMap<>();
@@ -115,12 +117,17 @@ class AnnouncementSearchRankingTest {
             return StreamSupport.stream(ids.spliterator(), false)
                     .map(users::get).filter(java.util.Objects::nonNull).toList();
         });
+        buildService();
+    }
+
+    /** Construit le service (réglages du classement compris) : repris tel quel pour changer l'interrupteur. */
+    private void buildService() {
         YadonyConfigProperties config = new YadonyConfigProperties(null, null,
                 new YadonyConfigProperties.Urgency(3), null);
         AnnouncementSearchMapper realMapper = new AnnouncementSearchMapper(
                 userRepository, bidRepository, priceGridService, storageService,
                 com.yadony.api.config.PlatformSettingsTestFactory.withUrgencyThresholdDays(3));
-        TripRankingProperties props = new TripRankingProperties(null, 0, 0, 0, 0);
+        TripRankingProperties props = new TripRankingProperties(null, 0, 0, 0, 0, groupByCorridor);
         scoreCalculator = org.mockito.Mockito.spy(new TripScoreCalculator(props));
         tripLikeService = org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class);
         service = new AnnouncementService(
@@ -1200,5 +1207,89 @@ class AnnouncementSearchRankingTest {
         assertThat(card.withUniqueViewerCount(4L).otherDates()).isEqualTo(card.otherDates());
         assertThat(card.withConvertedPrice(BigDecimal.ONE, "EUR", BigDecimal.ONE).otherDates())
                 .isEqualTo(card.otherDates());
+    }
+
+    // ─── Interrupteur du regroupement (éteint en production) ──────────────────
+
+    /** Reconstruit le service avec l'interrupteur donné (les stubs de base sont reposés). */
+    private void withGrouping(boolean on) {
+        groupByCorridor = on;
+        buildService();
+    }
+
+    @Test
+    @DisplayName("interrupteur éteint : une ligne par annonce, pas d'autres dates, comptage classique")
+    void groupingOff_oneRowPerAnnouncement() {
+        withGrouping(false);
+        UserEntity t = traveler();
+        AnnouncementEntity a = trip(t, 5);
+        AnnouncementEntity b = trip(t, 9);
+        AnnouncementEntity c = trip(t, 12);
+        stubFindAll(List.of(a, b, c));
+
+        TripSearchPage<AnnouncementSearchResponse> page = new Q().run();
+
+        assertThat(page.getContent()).hasSize(3);
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        assertThat(page.getContent()).allSatisfy(r -> assertThat(r.otherDates()).isNull());
+        verify(announcementRepository, never()).countSeriesGroups(
+                ArgumentMatchers.<Specification<AnnouncementEntity>>any());
+    }
+
+    @Test
+    @DisplayName("interrupteur éteint : includeFull compte les réservables avec count(), pas par groupe")
+    void groupingOff_includeFullUsesPlainCount() {
+        withGrouping(false);
+        UserEntity t = traveler();
+        AnnouncementEntity a = trip(t, 5);
+        AnnouncementEntity b = trip(t, 9);
+        stubFindAll(List.of(a, b));
+        when(announcementRepository.count(ArgumentMatchers.<Specification<AnnouncementEntity>>any())).thenReturn(2L);
+        Q q = new Q();
+        q.includeFull = true;
+
+        TripSearchPage<AnnouncementSearchResponse> page = q.run();
+
+        assertThat(page.bookableElements()).isEqualTo(2L);
+        verify(announcementRepository, never()).countSeriesGroups(
+                ArgumentMatchers.<Specification<AnnouncementEntity>>any());
+    }
+
+    @Test
+    @DisplayName("interrupteur éteint : le compteur size=1 lit le total de la page SQL")
+    void groupingOff_counterCallReadsPageTotal() {
+        withGrouping(false);
+        AnnouncementEntity e1 = trip(traveler(), 11);
+        when(announcementRepository.findAll(
+                ArgumentMatchers.<Specification<AnnouncementEntity>>any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(e1), PageRequest.of(0, 1), 31));
+        Q q = new Q();
+        q.pageable = PageRequest.of(0, 1);
+
+        assertThat(q.run().getTotalElements()).isEqualTo(31);
+        verify(announcementRepository, never()).countSeriesGroups(
+                ArgumentMatchers.<Specification<AnnouncementEntity>>any());
+    }
+
+    @Test
+    @DisplayName("interrupteur éteint : le bloc 2 garde une ligne par annonce")
+    void groupingOff_similarBlockOneRowPerAnnouncement() {
+        withGrouping(false);
+        List<AnnouncementEntity> exact = tripsOfDistinctTravelers(3, 11);
+        UserEntity serial = traveler();
+        AnnouncementEntity s1 = trip(serial, 20);
+        AnnouncementEntity s2 = trip(serial, 27);
+        List<AnnouncementEntity> pool = new ArrayList<>(exact);
+        pool.add(s1);
+        pool.add(s2);
+        stubFindAll(exact, pool);
+        Q q = new Q();
+        q.from = TODAY.plusDays(10);
+        q.to = TODAY.plusDays(12);
+
+        TripSearchPage<AnnouncementSearchResponse> page = q.run();
+
+        assertThat(similarIds(page)).containsExactlyInAnyOrder(s1.getId(), s2.getId());
+        assertThat(page.similarAnnouncements()).allSatisfy(x -> assertThat(x.announcement().otherDates()).isNull());
     }
 }

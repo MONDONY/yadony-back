@@ -52,6 +52,10 @@ stripe:
     billing-secret: whsec_test_billing
 
 yadony:
+  # Regroupement de la recherche allumé : les tests d'intégration de la recherche l'exercent (il est
+  # éteint par défaut, donc en production, et l'interrupteur éteint a ses propres tests unitaires).
+  ranking:
+    group-by-corridor: true
   # Aucun push admin ni Firebase pendant les tests : le répartiteur est testé directement.
   admin-push:
     enabled: false

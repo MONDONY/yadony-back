@@ -620,9 +620,10 @@ public class AnnouncementService {
         // Appel compteur (size <= 1) : chemin SQL simple, sans score ni bloc 2.
         boolean counterCall = pageable.getPageSize() <= 1;
         String mode = rankingMode(sortBy);
-        // Tri par score : une carte par voyageur, corridor et mode de transport (les tris manuels date
-        // et prix gardent une ligne par annonce). Le total et le compteur comptent alors des groupes.
-        final boolean groupSeries = SORT_SCORE.equals(mode);
+        // Tri par score et interrupteur allumé (yadony.ranking.group-by-corridor) : une carte par voyageur,
+        // corridor et mode de transport (les tris manuels date et prix gardent une ligne par annonce).
+        // Le total et le compteur comptent alors des groupes. Éteint : une ligne par annonce, comme avant.
+        final boolean groupSeries = SORT_SCORE.equals(mode) && rankingProperties.groupByCorridor();
         // Autres trajets du groupe de chaque annonce montrée (page puis bloc 2).
         Map<UUID, List<SeriesDateResponse>> seriesOthers = new HashMap<>();
         if (counterCall && SORT_SCORE.equals(mode)) {
@@ -653,11 +654,16 @@ public class AnnouncementService {
             // Une carte par groupe (même voyageur, même corridor, même mode), à la place de la meilleure
             // annonce du groupe ; ses autres trajets voyagent avec elle. Même total qu'une page Spring :
             // COUNT seulement quand le plafond est atteint (alors compté par groupe, comme la liste).
-            List<SeriesGroup> groups = groupBySeries(ranked);
-            List<RankingRow> heads = groups.stream().map(SeriesGroup::head).toList();
-            total = candidates.size() < max ? heads.size() : announcementRepository.countSeriesGroups(exactSpec);
-            pageRows = slice(heads, pageable);
-            rememberOtherDates(groups, pageRows, seriesOthers);
+            if (groupSeries) {
+                List<SeriesGroup> groups = groupBySeries(ranked);
+                List<RankingRow> heads = groups.stream().map(SeriesGroup::head).toList();
+                total = candidates.size() < max ? heads.size() : announcementRepository.countSeriesGroups(exactSpec);
+                pageRows = slice(heads, pageable);
+                rememberOtherDates(groups, pageRows, seriesOthers);
+            } else {
+                total = candidates.size() < max ? candidates.size() : announcementRepository.count(exactSpec);
+                pageRows = slice(ranked, pageable);
+            }
             pageEntities = null;
             exactRows = ranked;
         } else {

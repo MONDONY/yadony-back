@@ -14,11 +14,22 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param maxCandidatesWithoutCity plafond de candidats d'une recherche sans ville de départ ni
  *                        d'arrivée, triée par score (300 par défaut) : le fil entier n'est pas
  *                        borné par un trajet, on en lit moins.
+ * @param groupByCorridor interrupteur du regroupement de la recherche : allumé, le tri par score montre
+ *                        une seule carte par voyageur, corridor et mode de transport, avec ses autres
+ *                        trajets en {@code otherDates}. Éteint par défaut : l'app en production n'a pas
+ *                        encore le bandeau de dates, sans lui les autres trajets seraient inaccessibles.
  */
 @ConfigurationProperties(prefix = "yadony.ranking")
 public record TripRankingProperties(@DefaultValue Weights weights, int exactThreshold, int similarMax, int maxCandidates,
-                                    int maxCandidatesWithoutCity) {
+                                    int maxCandidatesWithoutCity, boolean groupByCorridor) {
 
+    /** Arité d'avant l'interrupteur : regroupement éteint, comme en production. */
+    public TripRankingProperties(Weights weights, int exactThreshold, int similarMax, int maxCandidates,
+                                 int maxCandidatesWithoutCity) {
+        this(weights, exactThreshold, similarMax, maxCandidates, maxCandidatesWithoutCity, false);
+    }
+
+    @ConstructorBinding
     public TripRankingProperties {
         if (weights == null) weights = new Weights(30, 25, 20, 15, 10, 10);
         if (exactThreshold <= 0) exactThreshold = 7;

@@ -49,6 +49,9 @@ spring:
 yadony:
   declared-phone:
     hash-key: ${DECLARED_PHONE_HASH_KEY:}
+  ranking:
+    # Regroupement de la recherche allumé en staging (éteint en production, voir application.yml).
+    group-by-corridor: ${YADONY_SEARCH_GROUP_BY_CORRIDOR:true}
   # Diagnostic de la recherche de vols : une ligne WARN [FlightSearchDiag] par recherche aller-retour
   # à jours précis qui rend moins de 5 offres (Sentry Logs ne garde que warn/error).
   flights:
