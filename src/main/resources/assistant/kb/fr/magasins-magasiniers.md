@@ -11,11 +11,11 @@ routes:
     label: Ouvrir Activités
 ---
 Société : dans Moi, GP Pro, « Mes magasins » puis « Ajouter un magasin » (nom, adresse, horaires, téléphone facultatif). Maximum 20 magasins actifs. Archiver un magasin le retire des trajets et ses magasiniers quittent l'équipe ; impossible s'il sert à un trajet en cours.
-Magasinier : une personne de « Mon équipe », rattachée à un magasin, invitée par lien WhatsApp (valable une fois et 7 jours) ou par pseudo (voir la fiche sur la société). Son identité doit être vérifiée. Il ne voit jamais un prix, un téléphone de client ni un nom complet.
+Magasinier : une personne de « Mon équipe », rattachée à un magasin, invitée par lien WhatsApp (valable une fois et 7 jours) ou par pseudo (voir la fiche sur la société). Refuser l'invitation rend le lien inutilisable. Son identité doit être vérifiée. Il ne voit jamais un prix, un téléphone de client ni un nom complet.
 Son travail est dans Activités, bloc « Je travaille pour » : « Colis à recevoir », « Colis à livrer », « Scanner un colis ». Il scanne dans l'onglet Suivi.
 Les passages d'un colis :
 1. « Colis reçu » au magasin de départ. Le suivi dit « Au magasin ».
-2. « Remettre ce colis » (ou « Remettre les N colis ») au voyageur. Le suivi dit « En route ».
+2. « Remettre ce colis » (ou « Remettre les N colis ») au voyageur. Le suivi dit « En route ». Tant qu'il n'est pas remis, le colis reste dans « Colis à recevoir » du magasin de départ.
 3. « Colis reçu » au magasin d'arrivée. Le suivi dit « Arrivé au magasin ».
 4. « Colis livré » : le magasinier saisit le code à 6 chiffres du destinataire. Après 3 essais, le code est bloqué : l'expéditeur en crée un nouveau.
 Chaque geste des passages 1 à 3 se défait avec « Annuler » pendant 10 secondes. La livraison ne se défait pas.

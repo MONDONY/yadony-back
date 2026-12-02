@@ -11,11 +11,11 @@ routes:
     label: Open Activities
 ---
 In Me, GP Pro, "My stores": the big button at the bottom creates a store (name, address, opening hours, optional phone). Up to 20 active stores. Archiving a store removes it from trips and its storekeepers leave the team; it is impossible while a trip in progress uses it.
-Storekeeper: a person of "My team", linked to one store, invited by WhatsApp link (valid once and for 7 days) or by username (see the article on the business). Their identity must be verified. They never see a price, a customer phone number or a full name.
+Storekeeper: a person of "My team", linked to one store, invited by WhatsApp link (valid once and for 7 days) or by username (see the article on the business). Declining the invitation makes the link unusable. Their identity must be verified. They never see a price, a customer phone number or a full name.
 Their work is in Activities, in the block "I work for": "Parcels to receive", "Parcels to deliver", "Scan a parcel". They scan in the Tracking tab.
 The steps of a parcel:
 1. "Parcel received" at the departure store. Tracking says "At the store".
-2. "Hand over this parcel" (or "Hand over all N") to the traveler. Tracking says "On its way".
+2. "Hand over this parcel" (or "Hand over all N") to the traveler. Tracking says "On its way". Until it is handed over, the parcel stays in "Parcels to receive" of the departure store.
 3. "Parcel received" at the arrival store. Tracking says "Arrived at the store".
 4. "Parcel delivered": the storekeeper enters the recipient's 6-digit code. After 3 tries the code is blocked: the sender creates a new one.
 Each gesture of steps 1 to 3 can be undone with "Undo" for 10 seconds. A delivery cannot be undone.
