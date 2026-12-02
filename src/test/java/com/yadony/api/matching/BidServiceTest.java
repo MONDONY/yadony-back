@@ -3465,6 +3465,68 @@ class BidServiceTest {
                         .isEqualTo(HttpStatus.FORBIDDEN));
     }
 
+    // ─── Déclarations de remise et de livraison (fiche du colis) ──────────────
+
+    @Test
+    @DisplayName("declarations : servies à l'expéditeur et au voyageur sur la fiche, telles que le port les rend")
+    void getBidById_declarations_servedToBothParties() {
+        BidDeclarationsPort port = org.mockito.Mockito.mock(BidDeclarationsPort.class);
+        bidService.setDeclarationsPort(port);
+        List<com.yadony.api.matching.dto.BidDeclarationResponse> declarations = List.of(
+                new com.yadony.api.matching.dto.BidDeclarationResponse(UUID.randomUUID(), "DELIVERY", "PENDING",
+                        "TRAVELER", java.time.LocalDateTime.of(2026, 12, 3, 10, 0)));
+        when(port.declarationsOf(BID_ID)).thenReturn(declarations);
+        BidEntity bid = buildBid();
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(buildAnnouncement()));
+        when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(buildSender()));
+        when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(buildTraveler()));
+        when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(buildSender()));
+
+        assertThat(bidService.getBidById(BID_ID, SENDER_UID).declarations()).isEqualTo(declarations);
+        assertThat(bidService.getBidById(BID_ID, TRAVELER_UID).declarations()).isEqualTo(declarations);
+        verify(port, times(2)).declarationsOf(BID_ID);
+    }
+
+    @Test
+    @DisplayName("declarations : sans déclaration (ou port absent), liste vide sur la fiche, jamais null")
+    void getBidById_declarations_emptyListWithoutPort() {
+        when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(buildBid()));
+        when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(buildAnnouncement()));
+        when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(buildSender()));
+        when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(buildSender()));
+
+        assertThat(bidService.getBidById(BID_ID, SENDER_UID).declarations()).isNotNull().isEmpty();
+    }
+
+    @Test
+    @DisplayName("declarations : jamais lues pour un tiers (403), une liste de colis ou une réponse sans appelant")
+    void declarations_notReadOutsideTheDetailOfAParty() {
+        BidDeclarationsPort port = org.mockito.Mockito.mock(BidDeclarationsPort.class);
+        bidService.setDeclarationsPort(port);
+        UserEntity sender = buildSender();
+        UserEntity stranger = new UserEntity();
+        setId(stranger, UUID.randomUUID());
+        stranger.setFirebaseUid("uid-stranger");
+        BidEntity bid = buildBid();
+        when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(buildAnnouncement()));
+        when(userRepository.findByFirebaseUid("uid-stranger")).thenReturn(Optional.of(stranger));
+        when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+        when(bidRepository.findBySenderId(SENDER_ID)).thenReturn(List.of(bid));
+
+        assertThatThrownBy(() -> bidService.getBidById(BID_ID, "uid-stranger"))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> assertThat(((YadonyBusinessException) e).getStatus())
+                        .isEqualTo(HttpStatus.FORBIDDEN));
+        assertThat(bidService.getMyBids(SENDER_UID)).singleElement()
+                .extracting(BidResponse::declarations).isNull();
+        assertThat(bidService.toResponse(bid, sender).declarations()).isNull();
+        assertThat(bidService.toResponse(bid, sender, stranger.getId()).declarations()).isNull();
+        verifyNoInteractions(port);
+    }
+
     // ─── getBidsForAnnouncement ────────────────────────────────────────────────
 
     @Test

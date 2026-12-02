@@ -22,7 +22,7 @@ Main (`src/main/java/com/yadony/api/`), tous avec leurs tests dans `src/test` :
 - `matching/TripCarrierPort` — frontière matching vers company (pas d'injection croisée).
 - `tracking/TrackingActors` — qui peut scanner (`canScan`) ou lire (`canRead`) : créateur ou porteur.
 - `travelerstatus/WeeklyTripCapService`, `WeeklyCapProperties` (`yadony.weekly-cap.*`).
-- Migrations `V404__users_professional_number_optional.sql`, `V405__company_members.sql`, `V406__announcement_carrier.sql`, `V407__company_proofs.sql`.
+- Migrations `V409__users_professional_number_optional.sql`, `V410__company_members.sql`, `V411__announcement_carrier.sql`, `V412__company_proofs.sql`.
 - `assistant/kb/{fr,en}/societe-voyageurs.md` — fiches de l'assistant (sans route : les écrans n'existent pas encore).
 
 ## Fichiers modifiés
@@ -60,12 +60,12 @@ Main (`src/main/java/com/yadony/api/`), tous avec leurs tests dans `src/test` :
 - `CompanyProofEntity` → `company_proofs` — numéro chiffré, statut, `decided_at` ; index unique partiel sur PENDING ; soft delete.
 - `CompanyProofReminderEntity` → `company_proof_reminders` — marqueurs de rappel hebdomadaire.
 - `AnnouncementEntity` → `announcements.carrier_id`, `carrier_reminder_stage` ; `effectiveCarrierId()` = porteur ou créateur.
-- `GpProDocumentEntity` → `gp_pro_documents.company_proof_id` ; `UserEntity` : contrainte `chk_users_traveler_status_pro_fields` assouplie (V404 : PROFESSIONAL exige nom + pays, le numéro est libre).
+- `GpProDocumentEntity` → `gp_pro_documents.company_proof_id` ; `UserEntity` : contrainte `chk_users_traveler_status_pro_fields` assouplie (V409 : PROFESSIONAL exige nom + pays, le numéro est libre).
 
 ### Logique métier critique
 - **Numéro facultatif mais DAC7.** Le numéro n'est plus requis pour publier, mais `Dac7IdentityResolver` continue de signaler `REGISTRATION_NUMBER` manquant : voulu. Les DTO publics tolèrent un numéro nul.
 - **Justificatif au moins un des deux** (numéro ou document), partout dans le monde. Le numéro n'apparaît jamais dans l'audit, les journaux, les erreurs ni les notifications.
-- **V407 : rattrapage sans effet en prod.** Il prévoyait de geler les sociétés déjà validées sans numéro, mais V368 imposait le numéro pour tout PROFESSIONAL : le rattrapage gèle 0 ligne en prod. Seules les validations faites après le déploiement sont gelées.
+- **V412 : rattrapage sans effet en prod.** Il prévoyait de geler les sociétés déjà validées sans numéro, mais V368 imposait le numéro pour tout PROFESSIONAL : le rattrapage gèle 0 ligne en prod. Seules les validations faites après le déploiement sont gelées.
 - **Qui reçoit l'argent.** Toujours la société : le porteur est un acteur de terrain, jamais un bénéficiaire. Le spec fait foi sur les scans : créateur ET porteur.
 - **Porteur figé** sous verrou société/colis une fois un colis remis ; paire bloquée société/membre non associable.
 - **Plafond hebdomadaire.** Une étape d'un voyage compte pour un trajet ; la semaine est celle de `departure_date` (date locale, sans fuseau) ; « aujourd'hui » à l'heure de Paris. Contrôlé à la création, à la publication d'un brouillon, à l'association d'un porteur et au changement de semaine d'un trajet publié (garde dans `updateAnnouncement`). Un trajet annulé garde sa place.
@@ -82,11 +82,11 @@ Main (`src/main/java/com/yadony/api/`), tous avec leurs tests dans `src/test` :
 - `CarrierNotificationListener` doit rester en transaction d'écriture (`REQUIRES_NEW`, pas `readOnly`) : sinon les notifications sont perdues en silence.
 - Le seuil BM25 de l'assistant monte avec le nombre de fiches (IDF) : voir décision 12.
 - Le champ `starts-on` du plafond (et non `effective-from`) : `CancellationFeePropertiesTest` interdit ce dernier nom dans les profils de test.
-- Ne jamais modifier V404 à V407 ; la suite est V(n+1).
+- Ne jamais modifier V409 à V412 ; la suite est V(n+1). Numérotées V404 à V407 à l'origine, renumérotées V409 à V412 le 02/12 : main avait pris V404 (déclarations de remise) et V408 (types de litige renouvelables).
 - Cycles de paquets `company` <-> `gppro` et `matching` -> `company.dto.CarrierView` tolérés, à surveiller.
 
 ## Critères d'acceptation couverts
-- [x] Une société sans numéro peut publier — V404, `validateBusiness` (numéro optionnel, mal formé refusé 422).
+- [x] Une société sans numéro peut publier — V409, `validateBusiness` (numéro optionnel, mal formé refusé 422).
 - [x] Un voyageur est ajouté par pseudo et doit accepter — `CompanyMemberService`.
 - [x] Association d'un porteur accepté et vérifié, à la création ou jusqu'au départ, ou aucun — `CarrierAssignmentService`.
 - [x] Sans porteur 48 h avant le départ, la société est le voyageur — `CarrierDeadlineScheduler`, `CarrierStates`.
@@ -107,7 +107,7 @@ Main (`src/main/java/com/yadony/api/`), tous avec leurs tests dans `src/test` :
 2. **`carrierState` calculé en entier dès T3** (ASSIGNED, PENDING, COMPANY_FALLBACK) par un helper unique ; T5 ne fait que rappels et notifications.
 3. **Deux classes de configuration** distinctes : `yadony.weekly-cap` et `yadony.company`, plutôt qu'un préfixe `yadony` ambigu.
 4. **Notifications supplémentaires hors plan** : porteur à l'annulation, société au détachement, expéditeurs au changement de porteur (première association comprise, société vers membre).
-5. **V404** assouplit `chk_users_traveler_status_pro_fields` (PROFESSIONAL exige nom + pays, numéro libre) ; le plan avait oublié cette contrainte.
+5. **V409** assouplit `chk_users_traveler_status_pro_fields` (PROFESSIONAL exige nom + pays, numéro libre) ; le plan avait oublié cette contrainte.
 6. **Plafond : propriété `starts-on`** plutôt que `effective-from`, pour ne pas affaiblir `CancellationFeePropertiesTest`.
 7. **Garde du plafond à la modification de date** (changement de lundi d'un trajet publié), pour créateur et porteur ; `TripRescheduleService` (report d'un trajet réservé) reste sans contrôle au titre de « réservés intacts ».
 8. **Gel levé seulement par `CompanyStatusLostEvent`**, publié uniquement quand l'identité est effacée ; la demande de suppression de compte ne lève plus le gel ; accepter un justificatif refuse (409 `company-proof-not-required`) si l'utilisateur n'est plus société ; revoke/resign retirent les justificatifs.

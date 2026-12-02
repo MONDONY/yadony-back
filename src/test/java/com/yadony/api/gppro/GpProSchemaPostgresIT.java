@@ -184,7 +184,7 @@ class GpProSchemaPostgresIT {
     }
 
     @Test
-    @DisplayName("V404 : un professionnel sans numéro d'entreprise s'enregistre, sans nom ou sans pays il est refusé")
+    @DisplayName("V409 : un professionnel sans numéro d'entreprise s'enregistre, sans nom ou sans pays il est refusé")
     void professionalWithoutNumberIsAccepted() {
         UserEntity ok = persistUser(false);
         ok.becomeProfessional("Acme Express", null, "FR", "v1");
@@ -198,7 +198,7 @@ class GpProSchemaPostgresIT {
     }
 
     @Test
-    @DisplayName("V407 : justificatifs de société, rappels, documents rattachés et nouveau motif de gel")
+    @DisplayName("V412 : justificatifs de société, rappels, documents rattachés et nouveau motif de gel")
     void companyProofSchema() {
         UserEntity company = persistUser(false);
         company.setGpPro(true);
@@ -219,7 +219,7 @@ class GpProSchemaPostgresIT {
     }
 
     @Test
-    @DisplayName("V407 : le retrait logique des justificatifs libère l'index « en attente »")
+    @DisplayName("V412 : le retrait logique des justificatifs libère l'index « en attente »")
     void softDeleteFreesThePendingIndex() {
         UserEntity owner = persistUser(false);
         CompanyProofEntity stale = proofRepository.saveAndFlush(new CompanyProofEntity(owner.getId(), null));
@@ -235,7 +235,7 @@ class GpProSchemaPostgresIT {
     }
 
     @Test
-    @DisplayName("V407 : decide() ne touche qu'un justificatif en attente, les documents décidés sont purgeables")
+    @DisplayName("V412 : decide() ne touche qu'un justificatif en attente, les documents décidés sont purgeables")
     void companyProofDecisionAndDocuments() {
         UserEntity owner = persistUser(false);
         CompanyProofEntity proof = proofRepository.saveAndFlush(new CompanyProofEntity(owner.getId(), null));
@@ -268,7 +268,7 @@ class GpProSchemaPostgresIT {
     }
 
     @Test
-    @DisplayName("V407 : payout_holds accepte COMPANY_PROOF_MISSING et refuse un motif inconnu")
+    @DisplayName("V412 : payout_holds accepte COMPANY_PROOF_MISSING et refuse un motif inconnu")
     void payoutHoldAcceptsCompanyProofMissing() {
         UserEntity owner = persistUser(false);
         jdbcTemplate.update("INSERT INTO payout_holds (user_id, reason, held_since) VALUES (?, ?, NOW())",
@@ -279,7 +279,7 @@ class GpProSchemaPostgresIT {
     }
 
     @Test
-    @DisplayName("V407 : un seul marqueur de rappel par société, requête des sociétés à relancer valide")
+    @DisplayName("V412 : un seul marqueur de rappel par société, requête des sociétés à relancer valide")
     void reminderMarkerIsUniquePerCompany() {
         UserEntity owner = persistUser(false);
         owner.setGpPro(true);

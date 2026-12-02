@@ -2,13 +2,14 @@ package com.yadony.api.payments;
 
 import com.stripe.exception.StripeException;
 import com.stripe.param.v2.core.AccountCreateParams;
-import com.stripe.param.v2.core.AccountTokenCreateParams;
+import com.stripe.Stripe;
 import com.yadony.api.auth.FirebaseContactService;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.config.StripeConnectProperties;
 import com.yadony.api.kyc.KycVerifiedIdentityService;
 import com.yadony.api.kyc.VerifiedIdentitySnapshot;
+import com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -33,7 +34,9 @@ import org.springframework.stereotype.Component;
  *       {@link StripeConnectCountries#requiresMerchantConfiguration}) : Stripe y refuse
  *       {@code stripe_transfers} sans {@code merchant.card_payments}. La création passe
  *       par un account token v2 ({@code account_token_required} pour une plateforme
- *       française) — voir {@link #provisionMerchantAndRecipient}.</li>
+ *       française), <b>émis par l'application avec la clé publiable</b> — en live, Stripe
+ *       refuse un token créé côté serveur ({@code token_must_be_created_with_publishable_key}).
+ *       Voir {@link #tokenDraft} et {@link #provisionMerchantAndRecipient}.</li>
  * </ul>
  *
  * <p>Correspondances avec l'ancienne implémentation v1 : {@code type: express} devient
@@ -63,8 +66,12 @@ public class StripeV2AccountProvisioner implements ConnectAccountProvisioner {
         this.verifiedIdentity = verifiedIdentity;
     }
 
-    @Override
-    public String provision(UserEntity user) throws StripeException {
+    /**
+     * Gardes communes à la création du compte et à la préparation du token : pays renseigné et
+     * couvert par Stripe, e-mail de contact présent. Ordre voulu : le pays d'abord (un refus de
+     * pays n'a rien à voir avec l'e-mail), l'e-mail ensuite.
+     */
+    private Prerequisites requirePrerequisites(UserEntity user) {
         String country = user.getCountry();
 
         // Le pays d'un compte Connect est immuable apres creation : mieux vaut refuser
@@ -86,19 +93,15 @@ public class StripeV2AccountProvisioner implements ConnectAccountProvisioner {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "country-not-supported-by-stripe", "problem.country-not-supported-by-stripe");
         }
 
-        // US / Canada : Stripe refuse stripe_transfers sans merchant.card_payments dans
-        // ces pays. Le compte porte alors merchant + recipient, et la creation passe par
-        // un account token (exigence account_token_required pour une plateforme FR).
-        // Les 22 pays recipient-only gardent le chemin simple ci-dessous, inchange.
         // Stripe exige un email de contact des qu'un compte porte `configuration.recipient`
-        // ({@code configuration.recipient: ... the Account must have a contact email}), ce
-        // que font les DEUX chemins ci-dessous. Or l'authentification de yadony est Firebase
-        // Phone : un compte inscrit par telephone n'a aucun email, et FirebaseContactService
-        // rend alors Contact.EMPTY — comme sur une panne Firebase. Sans cette garde, Stripe
-        // refusait la creation en 400, remonte en 500 opaque au voyageur
+        // ({@code configuration.recipient: ... the Account must have a contact email}), sur les
+        // DEUX chemins (recipient seul, et merchant + recipient via token). Or l'authentification
+        // de yadony est Firebase Phone : un compte inscrit par telephone n'a aucun email, et
+        // FirebaseContactService rend alors Contact.EMPTY — comme sur une panne Firebase. Sans
+        // cette garde, Stripe refusait la creation en 400, remonte en 500 opaque au voyageur
         // (Sentry YADONY-BACK-STAGING-C, 6 echecs en staging les 26 et 27/09).
         //
-        // L'email est lu ICI, une seule fois, et transmis aux deux chemins : relire plus bas
+        // L'email est lu ICI, une seule fois, et transmis a la suite : relire plus bas
         // rouvrirait la fenetre que cette garde ferme, le cache de FirebaseContactService
         // pouvant expirer entre les deux lectures. Lecture FRAICHE (hors cache) : un email
         // ajoute juste apres ce refus doit debloquer le reessai immediatement (FLUTTER-BX).
@@ -107,8 +110,57 @@ public class StripeV2AccountProvisioner implements ConnectAccountProvisioner {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "contact-email-required", "problem.contact-email-required");
         }
 
+        return new Prerequisites(country, contactEmail);
+    }
+
+    /**
+     * Ce que l'application doit mettre dans l'account token (US / Canada), sans rien créer chez
+     * Stripe. Le token ne peut être émis que par le client avec la clé publiable : en live, Stripe
+     * refuse un token créé avec la clé secrète ({@code token_must_be_created_with_publishable_key}).
+     * Le contenu reste décidé ici : garde pays, e-mail de contact lu en lecture fraîche, nom
+     * vérifié en priorité.
+     */
+    @Override
+    public ConnectAccountTokenDraftResponse tokenDraft(UserEntity user) {
+        Prerequisites prerequisites = requirePrerequisites(user);
+        if (!StripeConnectCountries.requiresMerchantConfiguration(prerequisites.country())) {
+            return ConnectAccountTokenDraftResponse.notRequired();
+        }
+
+        String givenName = null;
+        String surname = null;
+        if (!user.isProAccount()) {
+            VerifiedIdentitySnapshot snapshot =
+                    verifiedIdentity.forUser(user.getId()).orElse(null);
+            givenName = firstNonBlank(
+                    snapshot != null ? snapshot.givenName() : null, user.getFirstName());
+            surname = firstNonBlank(
+                    snapshot != null ? snapshot.surname() : null, user.getLastName());
+        }
+        return new ConnectAccountTokenDraftResponse(
+                true,
+                Stripe.API_VERSION,
+                prerequisites.contactEmail(),
+                user.isProAccount() ? "company" : "individual",
+                givenName,
+                surname);
+    }
+
+    /** Pays et e-mail de contact, une fois les gardes passées. */
+    private record Prerequisites(String country, String contactEmail) {
+    }
+
+    @Override
+    public String provision(UserEntity user, String accountToken) throws StripeException {
+        Prerequisites prerequisites = requirePrerequisites(user);
+        String country = prerequisites.country();
+        String contactEmail = prerequisites.contactEmail();
+
         if (StripeConnectCountries.requiresMerchantConfiguration(country)) {
-            return provisionMerchantAndRecipient(user, country, contactEmail);
+            if (accountToken == null || accountToken.isBlank()) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "account-token-required", "problem.account-token-required");
+            }
+            return provisionMerchantAndRecipient(user, country, accountToken);
         }
 
         AccountCreateParams params = AccountCreateParams.builder()
@@ -239,46 +291,27 @@ public class StripeV2AccountProvisioner implements ConnectAccountProvisioner {
 
     /**
      * Chemin US / Canada : compte {@code merchant} (card_payments) + {@code recipient}
-     * (stripe_transfers), créé via un account token.
+     * (stripe_transfers), créé à partir d'un account token <em>émis par l'application</em>.
      *
      * <p>Le token ne porte que l'email de contact, le type d'entité et, pour un
-     * particulier, le nom — même préfill minimal que le chemin recipient-only. L'identité
-     * complète (SSN aux US, adresse, activité) est collectée par l'onboarding hébergé
-     * Express : elle transite directement du voyageur vers Stripe, jamais par nos
-     * serveurs (conformité PSD2, raison d'être de l'exigence de token).
+     * particulier, le nom (voir {@link #tokenDraft}) — même préfill minimal que le chemin
+     * recipient-only. L'identité complète (SSN aux US, adresse, activité) est collectée par
+     * l'onboarding hébergé Express : elle transite directement du voyageur vers Stripe, jamais
+     * par nos serveurs (conformité PSD2, raison d'être de l'exigence de token).
+     *
+     * <p><b>Le back ne crée pas ce token.</b> En live, Stripe refuse un account token créé avec
+     * la clé secrète ({@code token_must_be_created_with_publishable_key}, vu en production le
+     * 2026-11-29) : seule la clé publiable, côté client, est acceptée. En sandbox la clé secrète
+     * passait, ce qui avait masqué le problème lors des essais du 2026-09-03.
      *
      * <p>Sur la création du compte, seuls restent : le pays (interdit dans un token),
      * les configurations, les defaults et les metadata. Poser {@code contact_email} ou
      * {@code identity.entity_type} à côté du token est refusé
-     * ({@code param_alongside_account_token}). Chaîne complète validée en test mode le
-     * 2026-09-03 (US et CA, account link d'onboarding compris).
+     * ({@code param_alongside_account_token}).
      */
     private String provisionMerchantAndRecipient(UserEntity user, String country,
-                                                String contactEmail)
+                                                String accountToken)
             throws StripeException {
-        AccountTokenCreateParams.Identity.Builder tokenIdentity =
-                AccountTokenCreateParams.Identity.builder()
-                        .setEntityType(
-                                user.isProAccount()
-                                        ? AccountTokenCreateParams.Identity.EntityType.COMPANY
-                                        : AccountTokenCreateParams.Identity.EntityType.INDIVIDUAL);
-
-        if (!user.isProAccount()) {
-            VerifiedIdentitySnapshot snapshot =
-                    verifiedIdentity.forUser(user.getId()).orElse(null);
-            AccountTokenCreateParams.Identity.Individual individual =
-                    buildTokenIndividual(user, snapshot);
-            if (individual != null) {
-                tokenIdentity.setIndividual(individual);
-            }
-        }
-
-        AccountTokenCreateParams tokenParams = AccountTokenCreateParams.builder()
-                .setContactEmail(contactEmail)
-                .setIdentity(tokenIdentity.build())
-                .build();
-        String accountToken = stripeGateway.createAccountToken(tokenParams).getId();
-
         AccountCreateParams params = AccountCreateParams.builder()
                 .setAccountToken(accountToken)
                 .setDashboard(AccountCreateParams.Dashboard.EXPRESS)
@@ -333,28 +366,6 @@ public class StripeV2AccountProvisioner implements ConnectAccountProvisioner {
                 .build();
 
         return stripeGateway.createAccountV2(params).getId();
-    }
-
-    /** Variante token de {@link #buildIndividual} — mêmes sources, même priorité. */
-    private AccountTokenCreateParams.Identity.Individual buildTokenIndividual(
-            UserEntity user, VerifiedIdentitySnapshot snapshot) {
-        String givenName = firstNonBlank(
-                snapshot != null ? snapshot.givenName() : null, user.getFirstName());
-        String surname = firstNonBlank(
-                snapshot != null ? snapshot.surname() : null, user.getLastName());
-        if (givenName == null && surname == null) {
-            return null;
-        }
-
-        AccountTokenCreateParams.Identity.Individual.Builder individual =
-                AccountTokenCreateParams.Identity.Individual.builder();
-        if (givenName != null) {
-            individual.setGivenName(givenName);
-        }
-        if (surname != null) {
-            individual.setSurname(surname);
-        }
-        return individual.build();
     }
 
     /**

@@ -30,15 +30,6 @@ public interface StripeGateway {
             com.stripe.param.v2.core.AccountCreateParams params) throws StripeException;
 
     /**
-     * Crée un account token v2 ({@code POST /v2/core/account_tokens}). Requis pour créer un
-     * compte portant la configuration {@code merchant} depuis une plateforme française
-     * ({@code account_token_required}) : l'identité et l'email de contact passent par le token,
-     * le reste (pays, configurations, defaults, metadata) reste sur la création du compte.
-     */
-    com.stripe.model.v2.core.AccountToken createAccountToken(
-            com.stripe.param.v2.core.AccountTokenCreateParams params) throws StripeException;
-
-    /**
      * Ferme un compte connecté via l'API Accounts v2 ({@code POST /v2/core/accounts/{id}/close}),
      * toutes configurations comprises. Réservé aux comptes détachés sans aucun mouvement
      * d'argent (voir {@link ResidenceCountryChangedListener}).

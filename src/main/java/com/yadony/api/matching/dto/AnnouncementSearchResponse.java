@@ -112,9 +112,12 @@ public record AnnouncementSearchResponse(
         com.yadony.api.company.dto.CarrierView carrier,
         /** Trajet de société : {@code ASSIGNED}, {@code PENDING} (« voyageur à confirmer ») ou
          *  {@code COMPANY_FALLBACK} (la société est le voyageur) ; absent pour un trajet ordinaire. */
-        String carrierState
+        String carrierState,
+        /** Autres dates de la série de trajets récurrents que cette carte représente dans la recherche
+         *  (hors cette annonce, par date croissante) ; absent d'une annonce isolée. */
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SeriesDateResponse> otherDates
 ) {
-    /** Arité d'avant le porteur : trajet sans porteur ni état. */
+    /** Arité d'avant le porteur et les séries : trajet sans porteur, sans état ni autre date. */
     public AnnouncementSearchResponse(
             UUID id, UUID travelerId, String departureCity, String arrivalCity, LocalDate departureDate,
             LocalTime departureTime, LocalTime arrivalTime, LocalDate arrivalDate,
@@ -139,7 +142,7 @@ public record AnnouncementSearchResponse(
                 availablePaymentMethods, convertedPricePerKg, convertedCurrency, pricePerKgDisplayConverted,
                 uniqueViewerCount, departureTimezone, maxItemSize, maxParcelWeightKg,
                 arrivalDateMax, volumeCapacityM3, availableVolumeM3, pricePerM3, pricePerM3Display,
-                likeCount, likedByMe, null, null);
+                likeCount, likedByMe, null, null, null);
     }
 
     /** Arité d'avant les j'aime : {@code likeCount} 0 et {@code likedByMe} faux. */
@@ -212,7 +215,7 @@ public record AnnouncementSearchResponse(
                 convertedPricePerKg, convertedCurrency, pricePerKgDisplayConverted, uniqueViewerCount,
                 departureTimezone, maxItemSize, maxParcelWeightKg,
                 arrivalDateMax, volumeCapacityM3, availableVolumeM3, pricePerM3, pricePerM3Display,
-                likeCount, likedByMe, carrier, carrierState);
+                likeCount, likedByMe, carrier, carrierState, otherDates);
     }
 
     /**
@@ -229,7 +232,7 @@ public record AnnouncementSearchResponse(
                 convertedPricePerKg, convertedCurrency, pricePerKgDisplayConverted, uniqueViewerCount,
                 departureTimezone, maxItemSize, maxParcelWeightKg,
                 arrivalDateMax, volumeCapacityM3, availableVolumeM3, pricePerM3, pricePerM3Display,
-                likeCount, likedByMe, carrier, carrierState);
+                likeCount, likedByMe, carrier, carrierState, otherDates);
     }
 
     /** Copie portant le nombre de j'aime du trajet et l'état « j'aime » du lecteur. */
@@ -243,7 +246,7 @@ public record AnnouncementSearchResponse(
                 convertedPricePerKg, convertedCurrency, pricePerKgDisplayConverted, uniqueViewerCount,
                 departureTimezone, maxItemSize, maxParcelWeightKg,
                 arrivalDateMax, volumeCapacityM3, availableVolumeM3, pricePerM3, pricePerM3Display,
-                likeCount, likedByMe, carrier, carrierState);
+                likeCount, likedByMe, carrier, carrierState, otherDates);
     }
 
     /** Copie portant le porteur et l'état d'un trajet de société, posés par {@code AnnouncementSearchMapper}. */
@@ -258,6 +261,20 @@ public record AnnouncementSearchResponse(
                 convertedPricePerKg, convertedCurrency, pricePerKgDisplayConverted, uniqueViewerCount,
                 departureTimezone, maxItemSize, maxParcelWeightKg,
                 arrivalDateMax, volumeCapacityM3, availableVolumeM3, pricePerM3, pricePerM3Display,
-                likeCount, likedByMe, carrier, carrierState);
+                likeCount, likedByMe, carrier, carrierState, otherDates);
+    }
+
+    /** Copie portant les autres dates de la série que cette carte représente (recherche seulement). */
+    public AnnouncementSearchResponse withOtherDates(List<SeriesDateResponse> otherDates) {
+        return new AnnouncementSearchResponse(
+                id, travelerId, departureCity, arrivalCity, departureDate, departureTime, arrivalTime, arrivalDate,
+                pickupAddress, deliveryAddress, availableKg, totalKg, pricePerKg, pricePerKgDisplay,
+                transportMode, stopsCount, status, bidsCount, traveler, description, acceptedContentTypes, refusedTypes,
+                acceptedPaymentMethods, capacityUnit, createdAt, updatedAt, pricingMode, priceGridItems,
+                handoverDeadline, isFavorite, urgent, currency, negotiable, availablePaymentMethods,
+                convertedPricePerKg, convertedCurrency, pricePerKgDisplayConverted, uniqueViewerCount,
+                departureTimezone, maxItemSize, maxParcelWeightKg,
+                arrivalDateMax, volumeCapacityM3, availableVolumeM3, pricePerM3, pricePerM3Display,
+                likeCount, likedByMe, carrier, carrierState, otherDates);
     }
 }

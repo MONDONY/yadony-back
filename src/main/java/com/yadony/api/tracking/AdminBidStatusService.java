@@ -60,6 +60,17 @@ public class AdminBidStatusService {
         this.eventPublisher = eventPublisher;
     }
 
+    /**
+     * Déclarations de remise et de livraison, closes ({@code SUPERSEDED}) quand l'admin force l'étape ;
+     * absent hors Spring (rien à clore).
+     */
+    private com.yadony.api.tracking.declaration.HandoverDeclarationService handoverDeclarations;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setHandoverDeclarations(com.yadony.api.tracking.declaration.HandoverDeclarationService handoverDeclarations) {
+        this.handoverDeclarations = handoverDeclarations;
+    }
+
     @Transactional
     @CacheEvict(value = {"announcements-search", "traveler-bids-me", "bids-me"}, allEntries = true)
     public AdminBidStatusChangeResponse changeStatus(UUID bidId, UUID adminId,
@@ -110,6 +121,19 @@ public class AdminBidStatusService {
             trackingEventRepository.save(event);
             eventPublisher.publishEvent(
                     new DeliveryConfirmedEvent(bidId, bid.getSenderId(), announcement.getTravelerId()));
+        }
+
+        // L'étape forcée rend caduque la déclaration ouverte qui l'attendait : remise dès que le colis
+        // quitte ACCEPTED (HANDED_OVER, ou une étape plus loin), livraison au passage à COMPLETED.
+        if (handoverDeclarations != null) {
+            if (previous == BidStatus.ACCEPTED) {
+                handoverDeclarations.supersedeIfOpen(bidId,
+                        com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
+            }
+            if (target == BidStatus.COMPLETED) {
+                handoverDeclarations.supersedeIfOpen(bidId,
+                        com.yadony.api.tracking.declaration.DeclarationStage.DELIVERY);
+            }
         }
 
         auditService.log("BID", bidId, "ADMIN_BID_STATUS_FORCED", adminId, Map.of(

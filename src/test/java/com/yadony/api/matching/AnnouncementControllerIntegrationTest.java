@@ -86,6 +86,7 @@ class AnnouncementControllerIntegrationTest {
 
     @Test
     void searchAnnouncements_withRadius_returnsOnlyNearby() throws Exception {
+        // Tri par date : une ligne par annonce (le tri par score regroupe les trajets d'un même voyageur).
         // GIVEN: 3 Paris→Dakar announcements at known pickup coords
         seedAnnouncement(48.8566, 2.3522, "Paris", "Dakar");   // Paris center
         seedAnnouncement(48.8600, 2.3500, "Paris", "Dakar");   // ~0.5 km from Paris1
@@ -94,6 +95,7 @@ class AnnouncementControllerIntegrationTest {
         // WHEN: search with userLat/Lng=Paris center, radius=10km
         mockMvc.perform(get("/announcements")
                 .with(authentication(authenticatedAs("uid-test-traveler")))
+                .param("sortBy", "date")
                 .param("userLat", "48.8566")
                 .param("userLng", "2.3522")
                 .param("radiusKm", "10"))
@@ -145,18 +147,21 @@ class AnnouncementControllerIntegrationTest {
 
     @Test
     void searchAnnouncements_minItemSize_keepsLargeEnoughTripsOnly_andIgnoresUnknownValue() throws Exception {
+        // Tri par date : une ligne par annonce, le tri par score regroupe les trajets d'un même voyageur sur un corridor.
         sizedTrip("Paris", "Dakar", ItemSize.M, null);
         sizedTrip("Paris", "Dakar", ItemSize.L, null);
         sizedTrip("Paris", "Dakar", null, null);
 
         mockMvc.perform(get("/announcements")
                 .with(authentication(authenticatedAs("uid-test-traveler")))
+                .param("sortBy", "date")
                 .param("minItemSize", "l"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.content.length()").value(1));
         // Valeur inconnue : filtre ignoré (ancienne app, saisie libre), les 3 trajets reviennent.
         mockMvc.perform(get("/announcements")
                 .with(authentication(authenticatedAs("uid-test-traveler")))
+                .param("sortBy", "date")
                 .param("minItemSize", "XXL"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.content.length()").value(3));
@@ -234,14 +239,15 @@ class AnnouncementControllerIntegrationTest {
 
     @Test
     void search_urgentNotSet_stillExposesUrgentFlagPerAnnouncement() throws Exception {
+        // Tri par date : une ligne par annonce, la plus proche (urgente) d'abord.
         var traveler = seedTraveler("uid-test-traveler-urgent-flag");
         seedAnnouncementForTravelerWithDate(traveler.getId(), LocalDate.now().plusDays(1));
         seedAnnouncementForTravelerWithDate(traveler.getId(), LocalDate.now().plusDays(10));
 
-        // Tri par défaut = score : à voyageur égal, le départ le plus proche (fraîcheur) passe
-        // devant ; le trajet urgent (départ+1j) apparaît avant le non-urgent (départ+10j).
+        // Le trajet urgent (départ+1j) apparaît avant le non-urgent (départ+10j).
         mockMvc.perform(get("/announcements")
-                        .with(authentication(authenticatedAs("uid-test-traveler-urgent-flag"))))
+                        .with(authentication(authenticatedAs("uid-test-traveler-urgent-flag")))
+                .param("sortBy", "date"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(2))
                 .andExpect(jsonPath("$.content[0].urgent").value(true))

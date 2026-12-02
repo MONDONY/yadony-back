@@ -116,7 +116,7 @@ class AnnouncementPaymentMethodFilterIntegrationTest {
 
     @Test
     void filter_agreesWithAvailablePaymentMethodsOfTheResponse() throws Exception {
-        JsonNode all = objectMapper.readTree(mockMvc.perform(get("/announcements").param("size", "50").with(reader()))
+        JsonNode all = objectMapper.readTree(mockMvc.perform(get("/announcements").param("sortBy", "date").param("size", "50").with(reader()))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         for (String wanted : List.of("STRIPE", "CASH", "MOBILE_MONEY")) {
             Set<UUID> expected = new HashSet<>();
@@ -136,7 +136,7 @@ class AnnouncementPaymentMethodFilterIntegrationTest {
 
     @Test
     void filter_isAppliedBeforePagination() throws Exception {
-        mockMvc.perform(get("/announcements").param("paymentMethods", "CASH").param("size", "1").with(reader()))
+        mockMvc.perform(get("/announcements").param("sortBy", "date").param("paymentMethods", "CASH").param("size", "1").with(reader()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.totalElements").value(4));
@@ -150,7 +150,7 @@ class AnnouncementPaymentMethodFilterIntegrationTest {
     }
 
     private List<UUID> search(String methods) throws Exception {
-        var request = get("/announcements").param("size", "50").with(reader());
+        var request = get("/announcements").param("sortBy", "date").param("size", "50").with(reader());
         if (methods != null) {
             request = request.param("paymentMethods", methods);
         }

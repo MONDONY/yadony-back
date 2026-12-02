@@ -88,6 +88,39 @@ class FirestoreServiceTest {
     }
 
     @Test
+    void setChatPhoneSharing_doesNotThrow_whenFirestoreIsNull() {
+        new FirestoreService(null).setChatPhoneSharing(true);
+    }
+
+    @Test
+    void setChatPhoneSharing_writesPhoneSharingOnConfigChatDocument() {
+        Firestore firestore = mock(Firestore.class);
+        CollectionReference collection = mock(CollectionReference.class);
+        DocumentReference document = mock(DocumentReference.class);
+        when(firestore.collection("config")).thenReturn(collection);
+        when(collection.document("chat")).thenReturn(document);
+        ApiFuture<WriteResult> future = ApiFutures.immediateFuture(mock(WriteResult.class));
+        when(document.set(org.mockito.ArgumentMatchers.<Map<String, Object>>any(),
+                org.mockito.ArgumentMatchers.any(com.google.cloud.firestore.SetOptions.class))).thenReturn(future);
+
+        new FirestoreService(firestore).setChatPhoneSharing(true);
+
+        verify(document).set(org.mockito.ArgumentMatchers.eq(Map.<String, Object>of("phoneSharing", true)),
+                org.mockito.ArgumentMatchers.any(com.google.cloud.firestore.SetOptions.class));
+    }
+
+    @Test
+    void setChatPhoneSharing_failure_isRaised() {
+        Firestore firestore = mock(Firestore.class);
+        when(firestore.collection("config")).thenThrow(new IllegalStateException("down"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new FirestoreService(firestore).setChatPhoneSharing(false))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("setChatPhoneSharing");
+    }
+
+    @Test
     void markReadOnly_failure_isRaised() {
         Firestore firestore = mock(Firestore.class);
         when(firestore.collection("conversations")).thenThrow(new IllegalStateException("down"));

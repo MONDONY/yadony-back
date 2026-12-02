@@ -812,4 +812,11 @@ class KnowledgeBaseFichesTest {
         assertThat(firstHit(kb, "fr", "Quels modes de transport existent sur Yadony ?")).isEqualTo("modes-transport");
         assertThat(firstHit(kb, "en", "Which transport modes exist on Yadony?")).isEqualTo("modes-transport");
     }
+
+    @Test
+    void ficheSerieDeTrajetsDansLaRecherche_existeEnFrEtEn() {
+        assertThat(body("fr", "trajets-repetes-recherche")).contains("une seule carte").contains("« +N »")
+                .contains("même parcours");
+        assertThat(body("en", "trajets-repetes-recherche")).contains("single card").contains("\"+N\"");
+    }
 }

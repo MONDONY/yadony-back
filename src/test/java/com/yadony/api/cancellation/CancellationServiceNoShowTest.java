@@ -125,8 +125,10 @@ class CancellationServiceNoShowTest {
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(handedOver));
 
         assertThatThrownBy(() -> service.reportSenderNoShow(BID_ID, TRAVELER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("ACCEPTED");
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("bid-not-accepted");
+                });
     }
 
     /** The handover window must have passed; a future window is rejected. */
@@ -137,8 +139,10 @@ class CancellationServiceNoShowTest {
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(future));
 
         assertThatThrownBy(() -> service.reportSenderNoShow(BID_ID, TRAVELER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("remise");
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("noshow-too-early");
+                });
     }
 
     /** A cancellation already in progress (PENDING_CONFIRMATION/CONFIRMED) blocks a duplicate report. */
@@ -152,8 +156,10 @@ class CancellationServiceNoShowTest {
                 .thenReturn(true);
 
         assertThatThrownBy(() -> service.reportSenderNoShow(BID_ID, TRAVELER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("déjà");
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getErrorCode()).isEqualTo("noshow-already-reported");
+                });
     }
 
     // ─── reportTravelerNoShow (l'expéditeur signale le voyageur absent) ──────────
@@ -203,7 +209,7 @@ class CancellationServiceNoShowTest {
         verify(eventPublisher, never()).publishEvent(any());
     }
 
-    /** Bid HANDED_OVER (non ACCEPTED) → IllegalStateException. */
+    /** Bid HANDED_OVER (non ACCEPTED) → 422 bid-not-accepted (500 avant la recette du 01/12). */
     @Test
     void reportTravelerNoShow_handedOverBid_throws() {
         BidEntity handedOver = bid(BidStatus.HANDED_OVER, PaymentMethod.STRIPE,
@@ -211,12 +217,14 @@ class CancellationServiceNoShowTest {
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(handedOver));
 
         assertThatThrownBy(() -> service.reportTravelerNoShow(BID_ID, SENDER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("ACCEPTED");
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("bid-not-accepted");
+                });
         verify(eventPublisher, never()).publishEvent(any());
     }
 
-    /** Date limite de dépôt non encore passée → IllegalStateException. */
+    /** Date limite de dépôt non encore passée → 422 noshow-too-early (500 avant la recette du 01/12). */
     @Test
     void reportTravelerNoShow_handoverDeadlineInFuture_throws() {
         BidEntity future = bid(BidStatus.ACCEPTED, PaymentMethod.STRIPE,
@@ -224,8 +232,10 @@ class CancellationServiceNoShowTest {
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(future));
 
         assertThatThrownBy(() -> service.reportTravelerNoShow(BID_ID, SENDER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("remise");
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("noshow-too-early");
+                });
         verify(eventPublisher, never()).publishEvent(any());
     }
 
@@ -277,8 +287,10 @@ class CancellationServiceNoShowTest {
                 bid(BidStatus.ACCEPTED, PaymentMethod.CASH, utcNowPlusMinutes(60))));
 
         assertThatThrownBy(() -> service.reportTravelerNoShow(BID_ID, SENDER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("remise");
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("noshow-too-early");
+                });
         verify(eventPublisher, never()).publishEvent(any());
     }
 

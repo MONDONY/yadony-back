@@ -3,6 +3,7 @@ package com.yadony.api.config;
 import com.yadony.api.common.commission.CommissionGrid;
 import com.yadony.api.common.commission.CommissionGridService;
 import com.yadony.api.common.commission.CommissionTier;
+import com.yadony.api.config.dto.ChatPhoneSharingResponse;
 import com.yadony.api.config.dto.CommissionGridResponse;
 import com.yadony.api.config.dto.CommissionRateResponse;
 import com.yadony.api.config.dto.ContentCategoryResponse;
@@ -129,6 +130,15 @@ public class ConfigController {
     @GetMapping("/flights-enabled")
     public ResponseEntity<FlightsEnabledResponse> getFlightsEnabled() {
         return ResponseEntity.ok(new FlightsEnabledResponse(settings.flightsEnabled()));
+    }
+
+    /**
+     * Partage de numéro de téléphone dans le chat : faux, l'application applique le blocage
+     * habituel des numéros. Public comme ses voisins.
+     */
+    @GetMapping("/chat-phone-sharing")
+    public ResponseEntity<ChatPhoneSharingResponse> getChatPhoneSharing() {
+        return ResponseEntity.ok(new ChatPhoneSharingResponse(settings.chatPhoneSharingEnabled()));
     }
 
     /**

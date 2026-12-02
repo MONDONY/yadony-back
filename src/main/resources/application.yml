@@ -298,6 +298,21 @@ yadony:
       max-age: P3D
       alert-after: PT6H
       batch-size: 20
+  # Déclarations de remise et de livraison (« J'ai donné », « J'ai livré ») confirmées par l'autre partie.
+  # ÉTEINT par défaut (points d'accès 404 feature-disabled, tâche des relances sans effet) ; allumé en staging.
+  # Rythme des relances : spec 2026-11-30 § 5.7 (2 h ×5 puis 1 h, pause 22 h → 7 h à l'heure locale).
+  handover-declarations:
+    enabled: ${YADONY_HANDOVER_DECLARATIONS_ENABLED:false}
+    first-ask-before-deadline: PT2H
+    slow-interval: PT2H
+    slow-count: 5
+    fast-interval: PT1H
+    quiet-start: "22:00"
+    quiet-end: "07:00"
+    auto-confirm-after: PT48H
+    delivery-reminders: PT24H,PT44H
+    unconfirmed-handover-after-departure: PT24H
+    cron: "0 0/15 * * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès
   # qu'il est envoyé ; exigé seulement si ce réglage est vrai (allumer une fois l'app à jour).
   tracking:

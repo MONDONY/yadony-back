@@ -99,10 +99,17 @@ class PickupCodeRequestIntegrationTest {
         announcement = persistAnnouncement();
     }
 
-    /** Les setters optionnels de FirebaseContactService sont bien câblés en contexte réel (pas seulement en test unitaire). */
+    /**
+     * Les setters optionnels de FirebaseContactService sont bien câblés en contexte réel (pas seulement en test
+     * unitaire). Côté suivi, le numéro sert à la remise, désormais dans {@link ParcelTransitions} : celui que
+     * {@code TrackingService} appelle doit l'avoir reçu (directement ou par le relais de {@code TrackingService}).
+     */
     @Test
     void firebaseContactService_estInjecteDansTrackingEtAnnouncementService() {
-        assertThat(ReflectionTestUtils.getField((Object) AopTestUtils.getUltimateTargetObject(trackingService), "firebaseContact")).isNotNull();
+        Object tracking = AopTestUtils.getUltimateTargetObject(trackingService);
+        Object transitions = AopTestUtils.getUltimateTargetObject(
+                ReflectionTestUtils.getField(tracking, "parcelTransitions"));
+        assertThat(ReflectionTestUtils.getField(transitions, "firebaseContact")).isNotNull();
         assertThat(ReflectionTestUtils.getField((Object) AopTestUtils.getUltimateTargetObject(announcementService), "firebaseContact")).isNotNull();
     }
 

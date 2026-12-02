@@ -112,7 +112,7 @@ class AnnouncementSearchKgFreeIntegrationTest {
     }
 
     private JsonNode search(String minKg) throws Exception {
-        var request = get("/announcements").param("size", "50").with(as("kgfree-reader"));
+        var request = get("/announcements").param("sortBy", "date").param("size", "50").with(as("kgfree-reader"));
         if (minKg != null) {
             request = request.param("minAvailableKg", minKg);
         }

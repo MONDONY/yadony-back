@@ -32,6 +32,7 @@ import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.events.BidCardAuthorizationExpiredEvent;
 import com.yadony.api.matching.events.BidCreatedEvent;
 import com.yadony.api.payments.dto.ConnectAccountResponse;
+import com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse;
 import com.yadony.api.payments.dto.CreatePaymentRequest;
 import com.yadony.api.payments.dto.EphemeralKeyResponse;
 import com.yadony.api.payments.dto.OnboardingLinkResponse;
@@ -41,6 +42,7 @@ import com.yadony.api.payments.currency.CurrencyAmount;
 import com.yadony.api.payments.currency.CurrencyPaymentRails;
 import com.yadony.api.payments.currency.SupportedCurrency;
 import com.yadony.api.payments.events.StripeOnboardingCompletedEvent;
+import com.stripe.exception.InvalidRequestException;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Account;
 import com.stripe.model.AccountLink;
@@ -232,7 +234,25 @@ public class PaymentService {
         }
     }
 
-    public ConnectAccountResponse createConnectAccount(String firebaseUid) {
+    /**
+     * Contenu de l'account token que l'application doit créer (clé publiable) avant d'appeler
+     * {@link #createConnectAccount}. Ne crée rien chez Stripe. Aucun token à créer quand le pays
+     * n'exige pas la configuration marchande, ou quand le compte existe déjà.
+     */
+    public ConnectAccountTokenDraftResponse getConnectAccountTokenDraft(String firebaseUid) {
+        UserEntity user = findUser(firebaseUid);
+        requireVerifiedIdentity(user);
+        if (user.getStripeAccountId() != null) {
+            return ConnectAccountTokenDraftResponse.notRequired();
+        }
+        return connectAccountProvisioner.tokenDraft(user);
+    }
+
+    /**
+     * @param accountToken account token émis par l'application avec la clé publiable ; requis
+     *                     pour US / Canada, ignoré ailleurs (voir {@link StripeV2AccountProvisioner}).
+     */
+    public ConnectAccountResponse createConnectAccount(String firebaseUid, String accountToken) {
         UserEntity user = findUser(firebaseUid);
         requireVerifiedIdentity(user);
 
@@ -264,7 +284,7 @@ public class PaymentService {
         try {
             // La construction des paramètres et l'appel Stripe sont isolés derrière
             // ConnectAccountProvisioner : cette méthode ne connaît que l'identifiant rendu.
-            String accountId = connectAccountProvisioner.provision(user);
+            String accountId = connectAccountProvisioner.provision(user, accountToken);
             user.setStripeAccountId(accountId);
             user.setStripeAccountStatus(StripeAccountStatus.PENDING_ONBOARDING);
             user.setStripeAccountCreatedAt(java.time.Instant.now());
@@ -288,6 +308,17 @@ public class PaymentService {
             // ConnectAccountProvisioner.provision) : la laisser remonter telle quelle
             // vers le GlobalExceptionHandler plutôt que de la réemballer en 500 générique.
             throw e;
+        } catch (InvalidRequestException e) {
+            // Refus de Stripe sur la requête elle-même (token invalide ou expiré, paramètre
+            // refusé, capacité indisponible dans le pays…) : ce n'est pas une panne, et le 500
+            // opaque d'avant rendait chaque cas indiscernable (Sentry YADONY-BACK-PROD-11).
+            // Ni le message de Stripe (il peut citer le token ou l'e-mail) ni la pile : le code
+            // et l'identifiant de requête suffisent à retrouver l'appel dans les logs Stripe.
+            String stripeCode = e.getCode() != null ? e.getCode() : "unknown";
+            log.warn("Compte Connect refusé par Stripe : code={} requestId={} userId={}",
+                    stripeCode, e.getRequestId(), user.getId());
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "stripe-account-creation-rejected",
+                    "problem.stripe-account-creation-rejected", Map.of("stripeCode", stripeCode));
         } catch (Exception e) {
             log.error("Failed to create Stripe account for user {}", user.getId(), e);
             throw YadonyBusinessException.localized(HttpStatus.INTERNAL_SERVER_ERROR, "stripe-account-creation-failed", "problem.stripe-account-creation-failed");

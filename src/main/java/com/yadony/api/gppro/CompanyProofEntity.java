@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * Dépôt d'un justificatif de société (V407) : un numéro d'entreprise, des documents
+ * Dépôt d'un justificatif de société (V412) : un numéro d'entreprise, des documents
  * ({@code gp_pro_documents.company_proof_id}), ou les deux. La décision et le numéro restent après la décision ;
  * seuls les fichiers sont purgés.
  */

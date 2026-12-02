@@ -58,7 +58,7 @@ public class AnnouncementEntity extends BaseEntity {
     private UUID travelerId;
 
     /**
-     * Porteur d'un trajet de société (V406) : un membre de son équipe qui voyage et scanne à sa place.
+     * Porteur d'un trajet de société (V411) : un membre de son équipe qui voyage et scanne à sa place.
      * {@code travelerId} reste le créateur, celui qui négocie et touche l'argent. {@code null} : pas de
      * porteur (trajet ordinaire, ou trajet de société dont la société est elle-même le voyageur).
      *
@@ -68,7 +68,7 @@ public class AnnouncementEntity extends BaseEntity {
     @Column(name = "carrier_id", insertable = false, updatable = false)
     private UUID carrierId;
 
-    /** Relances « associez un porteur » déjà envoyées (V406) : 0 aucune. Tenu par le rappel planifié. */
+    /** Relances « associez un porteur » déjà envoyées (V411) : 0 aucune. Tenu par le rappel planifié. */
     @Column(name = "carrier_reminder_stage", nullable = false)
     private short carrierReminderStage = 0;
 

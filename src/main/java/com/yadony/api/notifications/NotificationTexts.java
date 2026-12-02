@@ -290,6 +290,60 @@ public final class NotificationTexts {
     }
 
     /** Rappel critique H-2 ; le lieu de remise est libre, donc raccourci au mot. */
+    /** Au voyageur : l'expéditeur déclare lui avoir donné son colis, à confirmer dans l'app. */
+    public static NotificationText handoverDeclared(Messages m, String senderName) {
+        String who = senderName == null || senderName.isBlank()
+                ? m.get("notification.fallback.sender")
+                : shortDisplayName(senderName);
+        return new NotificationText(m.get("notification.handover-declared.title"),
+                m.get("notification.handover-declared.body", who));
+    }
+
+    /** À l'expéditeur, relance de la tâche : a-t-il remis son colis au voyageur ? */
+    public static NotificationText handoverQuestion(Messages m, String travelerName) {
+        String who = travelerName == null || travelerName.isBlank()
+                ? m.get("notification.fallback.traveler")
+                : shortDisplayName(travelerName);
+        return new NotificationText(m.get("notification.handover-question.title"),
+                m.get("notification.handover-question.body", who));
+    }
+
+    /** Au voyageur, relance de la tâche : a-t-il livré le colis une fois le jour d'arrivée passé ? */
+    public static NotificationText deliveryQuestion(Messages m, String senderName) {
+        String who = senderName == null || senderName.isBlank()
+                ? m.get("notification.fallback.sender")
+                : shortDisplayName(senderName);
+        return new NotificationText(m.get("notification.delivery-question.title"),
+                m.get("notification.delivery-question.body", who));
+    }
+
+    /** À l'expéditeur : le voyageur dit ne pas avoir reçu le colis déclaré donné, un litige est ouvert. */
+    public static NotificationText handoverDenied(Messages m, String travelerName) {
+        String who = travelerName == null || travelerName.isBlank()
+                ? m.get("notification.fallback.traveler")
+                : shortDisplayName(travelerName);
+        return new NotificationText(m.get("notification.handover-denied.title"),
+                m.get("notification.handover-denied.body", who));
+    }
+
+    /** À l'expéditeur : le voyageur déclare avoir livré le colis, à confirmer dans l'app. */
+    public static NotificationText deliveryDeclared(Messages m, String travelerName) {
+        String who = travelerName == null || travelerName.isBlank()
+                ? m.get("notification.fallback.traveler")
+                : shortDisplayName(travelerName);
+        return new NotificationText(m.get("notification.delivery-declared.title"),
+                m.get("notification.delivery-declared.body", who));
+    }
+
+    /** Au voyageur : l'expéditeur dit ne pas avoir reçu le colis déclaré livré, à contester ou retirer. */
+    public static NotificationText deliveryDenied(Messages m, String senderName) {
+        String who = senderName == null || senderName.isBlank()
+                ? m.get("notification.fallback.sender")
+                : shortDisplayName(senderName);
+        return new NotificationText(m.get("notification.delivery-denied.title"),
+                m.get("notification.delivery-denied.body", who));
+    }
+
     public static NotificationText handoverReminder(Messages m, String location) {
         String lieu = location == null || location.isBlank()
                 ? m.get("notification.handover-reminder.default-location")

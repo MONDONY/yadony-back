@@ -5,7 +5,7 @@ package com.yadony.api.payments.hold;
  *
  * <p>L'ordre de declaration est l'ordre d'affichage quand plusieurs coexistent : le motif
  * principal expose au back-office est le premier present. Un nouveau motif s'ajoute en dernier,
- * et dans la contrainte {@code chk_payout_holds_reason} (V407).
+ * et dans la contrainte {@code chk_payout_holds_reason} (V412).
  */
 public enum PayoutHoldReason {
     /** Compte banni par un administrateur. Leve par la levee du bannissement. */

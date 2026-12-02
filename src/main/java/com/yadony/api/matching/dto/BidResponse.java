@@ -214,5 +214,11 @@ public record BidResponse(
         com.yadony.api.company.dto.StoreView departureStore,
         /** Magasin d'arrivée du trajet, mêmes règles que {@code departureStore} et même visibilité que
          * {@code deliveryAddress}. */
-        com.yadony.api.company.dto.StoreView arrivalStore
+        com.yadony.api.company.dto.StoreView arrivalStore,
+        /** Déclarations de remise et de livraison du colis : en cours ou contestées, puis closes depuis moins de 7
+         * jours, plus récentes d'abord. Servies à l'expéditeur et au voyageur du colis, sur sa fiche ({@code GET
+         * /bids/{id}} et réponse d'une action sur ce colis) : liste vide sans déclaration ou interrupteur éteint. Absent
+         * des listes de colis (une lecture de plus par colis) et pour tout autre lecteur. Champ ajouté : les anciennes
+         * apps l'ignorent. */
+        java.util.List<BidDeclarationResponse> declarations
 ) {}

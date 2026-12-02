@@ -3,6 +3,7 @@ package com.yadony.api.cancellation;
 import com.yadony.api.cancellation.events.ParcelUnclaimedEvent;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.disputes.DisputeRepository;
+import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -30,9 +31,12 @@ import java.util.Map;
  *       l'admin), garde ({@code hold_until}) échue, pas encore « non réclamé » ;</li>
  *   <li>colis toujours chez le voyageur (HANDED_OVER, IN_TRANSIT, ARRIVED) : un colis livré
  *       entre-temps (nouveau RDV ou nouveau destinataire) est réglé par la livraison ;</li>
- *   <li>aucun litige sur le colis, ouvert ou résolu : une contestation en cours suspend tout,
- *       et un litige tranché laisse l'argent à la décision de l'admin (partage, remboursement
- *       ou libération), jamais à un versement automatique.</li>
+ *   <li>aucun litige qui tient l'argent du colis : une contestation en cours suspend tout, et un
+ *       litige tranché laisse l'argent à la décision de l'admin (partage, remboursement, livraison
+ *       ou libération), jamais à un versement automatique. Seuls un litige retiré par une partie
+ *       ({@code WITHDRAWN_BY_PARTY}) et un colis décidé remis ({@code PARCEL_HANDED_OVER}) ne
+ *       bloquent pas : aucune décision d'argent n'a été prise
+ *       ({@link DisputeTypes#RESOLUTIONS_WITHOUT_MONEY_DECISION}).</li>
  * </ul>
  *
  * <p>Le passage est un claim atomique ({@link CancellationRepository#markUnclaimed}) : deux
@@ -106,7 +110,7 @@ public class UnclaimedParcelScheduler {
                     bid.getId(), bid.getStatus());
             return;
         }
-        if (disputeRepository.existsByBidId(bid.getId())) {
+        if (disputeRepository.existsHoldingParcelMoney(bid.getId(), DisputeTypes.RESOLUTIONS_WITHOUT_MONEY_DECISION)) {
             log.info("UnclaimedParcelScheduler: litige sur le bid {} — l'admin tranche, aucun versement automatique",
                     bid.getId());
             return;

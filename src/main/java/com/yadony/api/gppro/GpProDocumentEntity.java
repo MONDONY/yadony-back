@@ -21,7 +21,7 @@ public class GpProDocumentEntity extends BaseEntity {
     @Column(name = "application_id")
     private UUID applicationId;
 
-    /** Justificatif de société auquel le document est rattaché (V407) ; nul sinon. */
+    /** Justificatif de société auquel le document est rattaché (V412) ; nul sinon. */
     @Column(name = "company_proof_id")
     private UUID companyProofId;
 

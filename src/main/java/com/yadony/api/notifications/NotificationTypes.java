@@ -43,6 +43,12 @@ public final class NotificationTypes {
      */
     public static final String KYC_VERIFICATION_REMINDER = "KYC_VERIFICATION_REMINDER";
 
+    /**
+     * Remise ou livraison à confirmer : déclaration, réponse ou relance de la tâche des déclarations
+     * ({@code tracking.declaration}). L'app recharge alors la liste des confirmations en attente.
+     */
+    public static final String HANDOVER_CONFIRMATION_PENDING = "HANDOVER_CONFIRMATION_PENDING";
+
     static final String KYC_ACTION_REQUIRED = "KYC_ACTION_REQUIRED";
     static final String REMINDER_FLAG = "reminder";
 
