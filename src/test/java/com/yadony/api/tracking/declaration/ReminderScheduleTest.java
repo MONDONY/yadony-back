@@ -15,6 +15,9 @@ class ReminderScheduleTest {
 
     private static final ZoneId PARIS = ZoneId.of("Europe/Paris");
     private static final ZoneId ABIDJAN = ZoneId.of("Africa/Abidjan");
+    private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
+    private static final LocalTime QUIET_START = LocalTime.of(22, 0);
+    private static final LocalTime QUIET_END = LocalTime.of(7, 0);
 
     private static final DeclarationProperties PROPS = new DeclarationProperties(true,
             Duration.ofHours(2), Duration.ofHours(2), 5, Duration.ofHours(1),
@@ -108,6 +111,108 @@ class ReminderScheduleTest {
         assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 6, 10, 15, 0), ABIDJAN,
                 LocalTime.of(12, 0), LocalTime.of(14, 0)))
                 .isEqualTo(LocalDateTime.of(2026, 6, 10, 15, 0));
+    }
+
+    // ── Recette T6 : changements d'heure, fuseau du trajet (UTC en entrée et en sortie) ─────────────
+
+    @Test
+    void dstSpringForward_paris_2026_03_29_landsAt0700Cest() {
+        // Nuit du 28 au 29/03/2026 : 02:00 CET → 03:00 CEST à 01:00 UTC. 07:00 locale tombe APRÈS le changement :
+        // c'est 07:00 CEST = 05:00 UTC (et non 06:00 UTC, l'heure d'hiver de la veille).
+        for (LocalDateTime quiet : List.of(
+                LocalDateTime.of(2026, 3, 28, 22, 30),   // 23:30 CET, avant le changement
+                LocalDateTime.of(2026, 3, 29, 0, 30),    // 01:30 CET, juste avant le saut
+                LocalDateTime.of(2026, 3, 29, 1, 30),    // 03:30 CEST, juste après le saut
+                LocalDateTime.of(2026, 3, 29, 4, 59))) { // 06:59 CEST
+            assertThat(ReminderSchedule.outOfQuietHours(quiet, PARIS, QUIET_START, QUIET_END))
+                    .as("relance à %s UTC", quiet)
+                    .isEqualTo(LocalDateTime.of(2026, 3, 29, 5, 0));
+        }
+        // 07:00 CEST pile (05:00 UTC) part tel quel ; la veille à 06:00 UTC (07:00 CET) on aurait été trop tard.
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 3, 29, 5, 0), PARIS, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 3, 29, 5, 0));
+    }
+
+    @Test
+    void dstAutumn_paris_2026_10_25_lastQuietMomentAndFirstOpenMoment() {
+        // 05:59 UTC = 06:59 CET : encore dans la pause ; 06:00 UTC = 07:00 CET : hors pause.
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 10, 25, 5, 59), PARIS, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 10, 25, 6, 0));
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 10, 25, 6, 0), PARIS, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 10, 25, 6, 0));
+        // Le 24/10 à 19:59 UTC (21:59 CEST) la relance part ; à 20:00 UTC (22:00 CEST) elle est repoussée.
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 10, 24, 19, 59), PARIS, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 10, 24, 19, 59));
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 10, 24, 20, 0), PARIS, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 10, 25, 6, 0));
+    }
+
+    @Test
+    void nextAfter_acrossParisDstChanges_followsLocalTime() {
+        // Printemps : dernière relance 21:30 CET (20:30 UTC) le 28/03, +2 h = 23:30 CET → 07:00 CEST = 05:00 UTC.
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 28, 20, 30), 0, PROPS, PARIS))
+                .isEqualTo(LocalDateTime.of(2026, 3, 29, 5, 0));
+        // Rythme d'1 h (6e relance et suivantes) : 21:45 CET + 1 h = 22:45 CET → même heure locale le lendemain.
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 28, 20, 45), 5, PROPS, PARIS))
+                .isEqualTo(LocalDateTime.of(2026, 3, 29, 5, 0));
+        // Automne : 21:30 CEST (19:30 UTC) le 24/10, +2 h = 23:30 CEST → 07:00 CET = 06:00 UTC.
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 24, 19, 30), 0, PROPS, PARIS))
+                .isEqualTo(LocalDateTime.of(2026, 10, 25, 6, 0));
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 24, 20, 45), 5, PROPS, PARIS))
+                .isEqualTo(LocalDateTime.of(2026, 10, 25, 6, 0));
+    }
+
+    @Test
+    void dstAutumn_newYork_2026_11_01_landsAt0700Est() {
+        // 02:00 EDT → 01:00 EST à 06:00 UTC le 01/11/2026. 07:00 EST = 12:00 UTC (et non 11:00 UTC, l'heure d'été).
+        for (LocalDateTime quiet : List.of(
+                LocalDateTime.of(2026, 11, 1, 2, 0),     // 22:00 EDT, début de la pause
+                LocalDateTime.of(2026, 11, 1, 5, 30),    // 01:30 EDT, avant la répétition de l'heure
+                LocalDateTime.of(2026, 11, 1, 6, 30),    // 01:30 EST, heure répétée
+                LocalDateTime.of(2026, 11, 1, 11, 30),   // 06:30 EST : serait 07:30 si l'on gardait l'heure d'été
+                LocalDateTime.of(2026, 11, 1, 11, 59))) {
+            assertThat(ReminderSchedule.outOfQuietHours(quiet, NEW_YORK, QUIET_START, QUIET_END))
+                    .as("relance à %s UTC", quiet)
+                    .isEqualTo(LocalDateTime.of(2026, 11, 1, 12, 0));
+        }
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 11, 1, 12, 0), NEW_YORK, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 11, 1, 12, 0));
+        // La veille, 21:59 EDT part ; le soir du 01/11 la pause reprend à 22:00 EST = 03:00 UTC le 02/11.
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 11, 1, 1, 59), NEW_YORK, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 11, 1, 1, 59));
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 11, 2, 3, 0), NEW_YORK, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 11, 2, 12, 0));
+    }
+
+    @Test
+    void dstSpring_newYork_2026_03_08_landsAt0700Edt() {
+        // 02:00 EST → 03:00 EDT à 07:00 UTC le 08/03/2026. 07:00 EDT = 11:00 UTC (et non 12:00 UTC).
+        for (LocalDateTime quiet : List.of(
+                LocalDateTime.of(2026, 3, 8, 3, 0),      // 22:00 EST le 07/03, début de la pause
+                LocalDateTime.of(2026, 3, 8, 6, 59),     // 01:59 EST, juste avant le saut
+                LocalDateTime.of(2026, 3, 8, 7, 30),     // 03:30 EDT, juste après le saut
+                LocalDateTime.of(2026, 3, 8, 10, 59))) { // 06:59 EDT
+            assertThat(ReminderSchedule.outOfQuietHours(quiet, NEW_YORK, QUIET_START, QUIET_END))
+                    .as("relance à %s UTC", quiet)
+                    .isEqualTo(LocalDateTime.of(2026, 3, 8, 11, 0));
+        }
+        assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 3, 8, 11, 0), NEW_YORK, QUIET_START, QUIET_END))
+                .isEqualTo(LocalDateTime.of(2026, 3, 8, 11, 0));
+    }
+
+    @Test
+    void nextAfter_acrossNewYorkDstChanges_followsLocalTime() {
+        // Automne : 20:30 EDT (00:30 UTC le 01/11) + 2 h = 22:30 EDT → 07:00 EST = 12:00 UTC.
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 11, 1, 0, 30), 0, PROPS, NEW_YORK))
+                .isEqualTo(LocalDateTime.of(2026, 11, 1, 12, 0));
+        // Hors pause : 19:45 EDT + 2 h = 21:45 EDT, la relance part à l'heure.
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 31, 23, 45), 0, PROPS, NEW_YORK))
+                .isEqualTo(LocalDateTime.of(2026, 11, 1, 1, 45));
+        // Printemps : 20:30 EST le 07/03 (01:30 UTC le 08/03) + 2 h = 22:30 EST → 07:00 EDT = 11:00 UTC.
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 8, 1, 30), 0, PROPS, NEW_YORK))
+                .isEqualTo(LocalDateTime.of(2026, 3, 8, 11, 0));
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 8, 2, 15), 5, PROPS, NEW_YORK))
+                .isEqualTo(LocalDateTime.of(2026, 3, 8, 11, 0));
     }
 
     @Test
