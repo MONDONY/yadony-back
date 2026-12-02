@@ -18,9 +18,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** V406 : porteur facultatif d'un trajet (carrier_id) et palier de relance, additifs. */
-@DisplayName("V406 : porteur d'un trajet (announcements.carrier_id), additive")
-class V406AnnouncementCarrierMigrationTest {
+/** V411 : porteur facultatif d'un trajet (carrier_id) et palier de relance, additifs. */
+@DisplayName("V411 : porteur d'un trajet (announcements.carrier_id), additive")
+class V411AnnouncementCarrierMigrationTest {
 
     private static EmbeddedPostgres postgres;
     private static DataSource dataSource;
@@ -35,12 +35,12 @@ class V406AnnouncementCarrierMigrationTest {
             s.execute("CREATE SCHEMA IF NOT EXISTS kyc_schema");
         }
         jdbc = new JdbcTemplate(dataSource);
-        flywayUpTo("405").migrate();
+        flywayUpTo("410").migrate();
         // Un trajet écrit avant la migration ; triggers coupés le temps de l'insertion (traveler_id sans compte).
         jdbc.execute("ALTER TABLE announcements DISABLE TRIGGER ALL");
         insertBare(EXISTING);
         jdbc.execute("ALTER TABLE announcements ENABLE TRIGGER ALL");
-        flywayUpTo("406").migrate();
+        flywayUpTo("411").migrate();
     }
 
     @AfterAll

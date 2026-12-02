@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * Marqueur des rappels de justificatif d'une société (V407), une ligne par société. À part de
+ * Marqueur des rappels de justificatif d'une société (V412), une ligne par société. À part de
  * {@link CompanyProofEntity} : une société qui n'a jamais rien déposé n'y a aucune ligne.
  */
 @Entity
