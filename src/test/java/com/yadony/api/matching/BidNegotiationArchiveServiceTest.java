@@ -81,7 +81,7 @@ class BidNegotiationArchiveServiceTest {
                 customItemRepository, bidGridItemRepository, annGridItemRepository,
                 bidPhotoService, commissionRateResolver, auditService, eventPublisher,
                 new MatchingNegotiationConfig(3, 1, 24, "-"), bidService, mobileMoneyPort, null,
-                new BidRecipientDesignation(null, auditService));
+                new BidRecipientDesignation(null, auditService), null);
 
         announcement = new AnnouncementEntity();
         announcement.setTravelerId(TRAVELER_ID);

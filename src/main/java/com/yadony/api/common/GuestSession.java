@@ -93,4 +93,30 @@ public final class GuestSession {
     public static <T> T exactAddressOrNull(T address) {
         return isGuest() ? null : address;
     }
+
+    /**
+     * Valeur estimée d'un colis (montant ou devise) telle qu'elle doit être servie au lecteur courant : la
+     * valeur pour un compte inscrit (voyageur qui décide de porter le colis, expéditeur propriétaire),
+     * {@code null} pour un invité.
+     *
+     * <p>Décision du contrôleur (ruling 8) : la spécification dit « visible du voyageur ». Une session
+     * anonyme, gratuite et automatisable en masse, se traite comme la page publique {@code permitAll}, qui ne
+     * sert que le prix brut : lister les colis de grande valeur et leur quartier ne doit pas coûter qu'un
+     * jeton anonyme. Les deux clés étant en {@code @JsonInclude(ALWAYS)}, elles restent servies à
+     * {@code null}, comme {@code pricePerM3}.
+     *
+     * <p>Générique pour servir le montant ({@code BigDecimal}) et sa devise ({@code String}).
+     */
+    public static <T> T parcelValueOrNull(T value) {
+        return isGuest() ? null : value;
+    }
+
+    /**
+     * Pastille « Colis > 500 € » telle qu'elle doit être servie au lecteur courant : son verdict pour un compte
+     * inscrit, {@code false} pour un invité. Même règle que {@link #parcelValueOrNull} : la pastille dit à elle
+     * seule qu'un colis vaut plus de 500 €.
+     */
+    public static boolean highValueParcelOrFalse(boolean highValue) {
+        return !isGuest() && highValue;
+    }
 }

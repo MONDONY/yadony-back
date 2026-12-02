@@ -37,6 +37,7 @@ class BidCheckoutControllerIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
 
     @MockitoBean private BidCheckoutService bidCheckoutService;
+    @Autowired private com.yadony.api.common.customs.CustomsValuePolicy customsValuePolicy;
 
     private static UsernamePasswordAuthenticationToken authenticatedAs(String uid) {
         return new UsernamePasswordAuthenticationToken(
@@ -110,6 +111,56 @@ class BidCheckoutControllerIntegrationTest {
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.bidId").value(bidId.toString()));
+    }
+
+    /**
+     * Valeur du colis > 500 € sans la case « risque de saisie douanière » : 422 RFC 7807
+     * customs-risk-not-acknowledged. Le service est bouchonné, mais la vraie règle du contexte
+     * s'applique au corps JSON reçu : la liaison de {@code parcelValue} et
+     * {@code customsRiskAcknowledged} est donc vérifiée au passage.
+     */
+    @Test
+    void checkout_highValueWithoutAck_returns422ProblemJson() throws Exception {
+        when(bidCheckoutService.checkout(anyString(), any(), any())).thenAnswer(inv -> {
+            BidCheckoutRequest received = inv.getArgument(1);
+            customsValuePolicy.requireAcknowledgement(
+                    customsValuePolicy.assess(received.parcelValue(), "EUR"), received.customsRiskAcknowledged());
+            throw new AssertionError("la règle douane aurait dû refuser " + received.parcelValue());
+        });
+        String body = """
+                {"announcementId": "%s", "weightKg": 2, "description": "x", "contentCategory": "OTHER",
+                 "recipientName": "n", "recipientPhone": "+221771234567", "disclaimerSigned": true,
+                 "parcelValue": 750.00}
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/bids/checkout")
+                        .with(authentication(authenticatedAs("uid-sender")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("customs-risk-not-acknowledged"))
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.type").value(org.hamcrest.Matchers.endsWith("/customs-risk-not-acknowledged")))
+                .andExpect(jsonPath("$.detail").value(
+                        "Pour un colis de plus de 500 €, vous devez cocher la case sur le risque de saisie douanière."));
+    }
+
+    @Test
+    void checkout_parcelValueBelowOneCent_isRejectedBeforeTheService() throws Exception {
+        String body = """
+                {"announcementId": "%s", "weightKg": 2, "description": "x", "contentCategory": "OTHER",
+                 "recipientName": "n", "recipientPhone": "+221771234567", "disclaimerSigned": true,
+                 "parcelValue": 0, "customsRiskAcknowledged": true}
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/bids/checkout")
+                        .with(authentication(authenticatedAs("uid-sender")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().is4xxClientError());
+        org.mockito.Mockito.verifyNoInteractions(bidCheckoutService);
     }
 
     /** YADONY-BACK-STAGING-17 : Stripe injoignable → 502 RFC 7807 stripe-unavailable, pas une 500. */

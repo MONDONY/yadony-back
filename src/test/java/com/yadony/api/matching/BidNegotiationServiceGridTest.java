@@ -94,7 +94,11 @@ class BidNegotiationServiceGridTest {
                 customItemRepository, bidGridItemRepository, annGridItemRepository,
                 bidPhotoService, commissionRateResolver, auditService, eventPublisher,
                 config, bidService, mobileMoneyPort, commissionGridService,
-                new BidRecipientDesignation(null, auditService));
+                new BidRecipientDesignation(null, auditService),
+                // Vraie règle douane : les propositions de ces tests n'ont pas de valeur, aucun taux n'est lu.
+                new com.yadony.api.common.customs.CustomsValuePolicy(new com.yadony.api.payments.currency
+                        .ExchangeRateService(org.mockito.Mockito.mock(
+                                com.yadony.api.payments.currency.ExchangeRateLookup.class))));
         lenient().when(commissionGridService.require(GRID_7_6_5.id())).thenReturn(GRID_7_6_5);
         lenient().when(bidRepository.save(any(BidEntity.class))).thenAnswer(inv -> inv.getArgument(0));
     }

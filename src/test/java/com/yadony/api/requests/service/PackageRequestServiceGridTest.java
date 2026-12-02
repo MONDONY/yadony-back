@@ -133,7 +133,9 @@ class PackageRequestServiceGridTest {
                 new YadonyConfigProperties(null, null, new YadonyConfigProperties.Urgency(3), null),
                 announcementRepository, commissionRateResolver, PlatformSettingsTestFactory.withProEnabled(true),
                 blockVisibility, TestMessages.resolver(), insightService, negotiationLookup, commissionGridService,
-                org.mockito.Mockito.mock(com.yadony.api.matching.TransportModeGuard.class));
+                org.mockito.Mockito.mock(com.yadony.api.matching.TransportModeGuard.class),
+                // Règle douane réelle : sans valeur du colis dans ces demandes, elle ne lit aucun taux.
+                new com.yadony.api.common.customs.CustomsValuePolicy(exchangeRateService));
     }
 
     @AfterEach

@@ -175,7 +175,8 @@ class PackageRequestServiceMatchingTest {
                 blockVisibility, null, org.mockito.Mockito.mock(PackageRequestInsightService.class),
                 org.mockito.Mockito.mock(TravelerNegotiationLookup.class),
                 org.mockito.Mockito.mock(com.yadony.api.common.commission.CommissionGridService.class),
-                org.mockito.Mockito.mock(com.yadony.api.matching.TransportModeGuard.class));
+                org.mockito.Mockito.mock(com.yadony.api.matching.TransportModeGuard.class),
+                new com.yadony.api.common.customs.CustomsValuePolicy(exchangeRateService));
     }
 
     @Test

@@ -127,7 +127,8 @@ class PackageRequestServicePublishingSuspensionTest {
                 blockVisibility, null, org.mockito.Mockito.mock(PackageRequestInsightService.class),
                 org.mockito.Mockito.mock(TravelerNegotiationLookup.class),
                 org.mockito.Mockito.mock(com.yadony.api.common.commission.CommissionGridService.class),
-                org.mockito.Mockito.mock(com.yadony.api.matching.TransportModeGuard.class));
+                org.mockito.Mockito.mock(com.yadony.api.matching.TransportModeGuard.class),
+                new com.yadony.api.common.customs.CustomsValuePolicy(exchangeRateService));
         lenient().when(activeCurrencyResolver.resolve(any())).thenReturn("EUR");
         lenient().when(activeCurrencyResolver.resolveDisplay(any())).thenReturn("EUR");
     }
@@ -197,6 +198,29 @@ class PackageRequestServicePublishingSuspensionTest {
 
         assertThatCode(() -> service.createAndReturnEntity(SENDER_ID, validDraftRequest()))
                 .doesNotThrowAnyException();
+    }
+
+    /**
+     * Brouillon d'un expéditeur suspendu, colis de 750 € sans case cochée : enregistré quand même. Ni la
+     * suspension ni la signature douane ne bloquent un brouillon, les deux sont rejouées à la publication.
+     */
+    @Test
+    void create_draft_highValueWithoutAck_allowedWhenPublishingSuspended() {
+        sender.setPublishingSuspended(true);
+        when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+        when(exchangeRateService.toEurPivot(new BigDecimal("750"), "EUR")).thenReturn(new BigDecimal("750.0000"));
+        when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        PackageRequestCreateRequest draft = new PackageRequestCreateRequest(
+            "Paris", "Dakar", LocalDate.now().plusDays(7), 2,
+            new BigDecimal("5"), "vetements", "Cadeau pour ma mère", new BigDecimal("28.00"), null,
+            "10e arr", "Plateau", true, EnumSet.of(PaymentMethod.STRIPE), List.of(), true,
+            null, null, null, null, null, null, null, new BigDecimal("750"), null, null);
+
+        PackageRequestEntity saved = service.createAndReturnEntity(SENDER_ID, draft);
+
+        org.assertj.core.api.Assertions.assertThat(saved.getStatus()).isEqualTo(PackageRequestStatus.DRAFT);
+        org.assertj.core.api.Assertions.assertThat(saved.getParcelValueEur()).isEqualByComparingTo("750.0000");
+        org.assertj.core.api.Assertions.assertThat(saved.getCustomsRiskAcknowledgedAt()).isNull();
     }
 
     @Test

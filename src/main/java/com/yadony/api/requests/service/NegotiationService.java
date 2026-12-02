@@ -1919,7 +1919,12 @@ public class NegotiationService {
             // Espèces : la commission est due par le voyageur, l'expéditeur paie le net.
             thread.getPaymentMethod() != PaymentMethod.CASH ? thread.getSealedGrossEur() : null,
             request.getItemSize(),
-            request.getVolumeM3()
+            request.getVolumeM3(),
+            // La valeur estimée du colis suit la demande jusqu'au bid : devise de la valeur, sans conversion.
+            request.getParcelValueAmount(),
+            request.getParcelValueCurrency(),
+            request.getParcelValueEur(),
+            request.getCustomsRiskAcknowledgedAt()
         ));
         // paymentIntentId est null pour un accord cash scellé par settleCommission/
         // confirmCommission (aucun escrow Stripe pour ce fil) — Map.of() rejette les

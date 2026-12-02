@@ -149,6 +149,18 @@ public class PackageRequestEntity extends BaseEntity {
     @Column(name = "recipient_city", length = 100)
     private String recipientCity;
 
+    @Column(name = "parcel_value_amount", precision = 14, scale = 2)
+    private BigDecimal parcelValueAmount;
+
+    @Column(name = "parcel_value_currency", length = 3)
+    private String parcelValueCurrency;
+
+    @Column(name = "parcel_value_eur", precision = 14, scale = 4)
+    private BigDecimal parcelValueEur;
+
+    @Column(name = "customs_risk_acknowledged_at")
+    private LocalDateTime customsRiskAcknowledgedAt;
+
     @Column(name = "disclaimer_signed_at")
     private LocalDateTime disclaimerSignedAt;
 
@@ -240,6 +252,18 @@ public class PackageRequestEntity extends BaseEntity {
     public String getRecipientPhone() { return recipientPhone; }
 
     public String getRecipientCity() { return recipientCity; }
+
+    public BigDecimal getParcelValueAmount() { return parcelValueAmount; }
+    public void setParcelValueAmount(BigDecimal parcelValueAmount) { this.parcelValueAmount = parcelValueAmount; }
+
+    public String getParcelValueCurrency() { return parcelValueCurrency; }
+    public void setParcelValueCurrency(String parcelValueCurrency) { this.parcelValueCurrency = parcelValueCurrency; }
+
+    public BigDecimal getParcelValueEur() { return parcelValueEur; }
+    public void setParcelValueEur(BigDecimal parcelValueEur) { this.parcelValueEur = parcelValueEur; }
+
+    public LocalDateTime getCustomsRiskAcknowledgedAt() { return customsRiskAcknowledgedAt; }
+    public void setCustomsRiskAcknowledgedAt(LocalDateTime customsRiskAcknowledgedAt) { this.customsRiskAcknowledgedAt = customsRiskAcknowledgedAt; }
 
     public LocalDateTime getDisclaimerSignedAt() { return disclaimerSignedAt; }
 

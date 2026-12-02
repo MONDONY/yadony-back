@@ -3,6 +3,7 @@ package com.yadony.api.matching.dto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -71,8 +72,35 @@ public record BidNegotiationStartRequest(
         @Min(1) @Max(400) Integer heightCm,
 
         /** Identifiant d'un compte Yadony destinataire : exclusif avec recipientName / recipientPhone. */
-        @Size(max = 64) String recipientUsername
+        @Size(max = 64) String recipientUsername,
+
+        /**
+         * Valeur estimée du colis, dans la devise du trajet ; facultative (ancienne app : absente = acceptée).
+         * Au-delà de 500 € (équivalent euros), {@code customsRiskAcknowledged} est exigé
+         * ({@code CustomsValuePolicy}). Deux décimales au plus : la colonne NUMERIC(14,2) arrondirait 500,004 à
+         * 500,00 après un verdict « au-dessus de 500 € ». Ces deux champs doivent rester en DERNIER.
+         */
+        @DecimalMin(value = "0.01", message = "{validation.amount.min-cent}") @DecimalMax("100000000")
+        @Digits(integer = 12, fraction = 2)
+        BigDecimal parcelValue,
+
+        /** Case « risque de saisie douanière » cochée ; sans effet à 500 € et moins. */
+        Boolean customsRiskAcknowledged
 ) {
+    /** Constructeur de compatibilité (sans valeur du colis) : la forme d'avant la signature douane. */
+    public BidNegotiationStartRequest(BigDecimal weightKg, String description, String contentCategory,
+                                      String recipientName, String recipientPhone, Boolean disclaimerSigned,
+                                      String paymentMethod, String phoneNumber, String countryCode,
+                                      List<String> photoKeys, BigDecimal proposedTotalEur,
+                                      List<BidCustomItemRequest> customItems,
+                                      List<BidGridItemRequest> gridItems, String itemSize,
+                                      Integer lengthCm, Integer widthCm, Integer heightCm,
+                                      String recipientUsername) {
+        this(weightKg, description, contentCategory, recipientName, recipientPhone, disclaimerSigned,
+                paymentMethod, phoneNumber, countryCode, photoKeys, proposedTotalEur, customItems,
+                gridItems, itemSize, lengthCm, widthCm, heightCm, recipientUsername, null, null);
+    }
+
     /** Constructeur de compatibilité (sans identifiant destinataire). */
     public BidNegotiationStartRequest(BigDecimal weightKg, String description, String contentCategory,
                                       String recipientName, String recipientPhone, Boolean disclaimerSigned,
