@@ -46,7 +46,9 @@ public class DeclarationDisputeWithdrawnListener {
         if (disputeRepository.lockByBidIdAndType(event.bidId(), event.disputeType()) == 0) {
             return;
         }
-        disputeRepository.findByBidIdAndType(event.bidId(), event.disputeType())
+        // Seul le litige encore ouvert de ce type est retiré : les litiges du même type déjà tranchés ou retirés
+        // (types renouvelables, V408) restent tels quels.
+        disputeRepository.findOpenByBidIdAndType(event.bidId(), event.disputeType())
                 .filter(d -> DisputeTypes.STATUS_OPEN.equals(d.getStatus()))
                 .ifPresent(d -> resolve(d, event));
     }

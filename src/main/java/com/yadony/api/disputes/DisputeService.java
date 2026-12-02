@@ -28,7 +28,6 @@ public class DisputeService {
 
     private static final String TYPE_NO_SHOW = "SENDER_NO_SHOW_CONTESTED";
     private static final String STATUS_OPEN  = "OPEN";
-    private static final String STATUS_RESOLVED = "RESOLVED";
 
     private final DisputeRepository disputeRepository;
     private final AuditService auditService;
@@ -93,18 +92,21 @@ public class DisputeService {
 
     /**
      * Litige d'un type issu d'une déclaration de remise ou de livraison, gelant le remboursement.
-     * Idempotent par type (UNIQUE bid_id + type) : un second appel renvoie le litige existant, sauf s'il
-     * a été retiré par une partie ({@code WITHDRAWN_BY_PARTY}) : une nouvelle contestation le rouvre.
-     * Un litige tranché par l'administration n'est jamais rouvert.
+     *
+     * <p>Types renouvelables ({@link DisputeTypes#isRenewable}) : un litige encore ouvert de ce type est rendu tel quel
+     * (idempotent) ; sinon un litige NEUF est ouvert, même si un litige du même type a déjà été tranché par l'admin ou
+     * retiré par une partie (second démenti, nouvelle escalade). L'ancien n'est jamais rouvert ni modifié : sa
+     * décision et sa note restent lisibles, et l'admin voit le nouveau dans sa file (recette du 01/12, M-1).
+     *
+     * <p>{@code SENDER_NO_SHOW_UNCONTESTED} (une fois par déclaration d'absence) : idempotent par type, le litige
+     * existant est rendu quel que soit son statut.
      */
     public DisputeEntity openTypedDispute(UUID bidId, UUID senderId, UUID travelerId, String type) {
-        Optional<DisputeEntity> existing = disputeRepository.findByBidIdAndType(bidId, type);
+        Optional<DisputeEntity> existing = DisputeTypes.isRenewable(type)
+                ? disputeRepository.findOpenByBidIdAndType(bidId, type)
+                : disputeRepository.findByBidIdAndType(bidId, type);
         if (existing.isPresent()) {
-            DisputeEntity dispute = existing.get();
-            if (!isWithdrawn(dispute)) {
-                return dispute;
-            }
-            return reopenWithdrawn(dispute, senderId, travelerId, type);
+            return existing.get();
         }
 
         DisputeEntity dispute = new DisputeEntity();
@@ -120,24 +122,6 @@ public class DisputeService {
         auditService.log("DISPUTE", saved.getId(), "DECLARATION_DISPUTE_OPENED", senderId,
                 Map.of("bidId", bidId.toString(), "travelerId", travelerId.toString(), "type", type));
 
-        return saved;
-    }
-
-    private static boolean isWithdrawn(DisputeEntity dispute) {
-        return STATUS_RESOLVED.equals(dispute.getStatus())
-                && DeclarationDisputeWithdrawnListener.RESOLUTION_WITHDRAWN.equals(dispute.getResolutionType());
-    }
-
-    private DisputeEntity reopenWithdrawn(DisputeEntity dispute, UUID senderId, UUID travelerId, String type) {
-        dispute.setStatus(STATUS_OPEN);
-        dispute.setRefundFrozen(true);
-        dispute.setResolutionType(null);
-        dispute.setResolvedAt(null);
-        dispute.setResolutionNote(null);
-        DisputeEntity saved = disputeRepository.save(dispute);
-
-        auditService.log("DISPUTE", saved.getId(), "DECLARATION_DISPUTE_REOPENED", senderId,
-                Map.of("bidId", saved.getBidId().toString(), "travelerId", travelerId.toString(), "type", type));
         return saved;
     }
 

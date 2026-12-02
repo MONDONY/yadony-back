@@ -7,6 +7,8 @@ import com.yadony.api.auth.Role;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.auth.UserStatus;
+import com.yadony.api.disputes.DisputeEntity;
+import com.yadony.api.disputes.DisputeRepository;
 import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.disputes.events.DisputeOpenedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
@@ -112,6 +114,7 @@ class HandoverDeclarationControllerIT {
     @Autowired BidRepository bidRepository;
     @Autowired HandoverDeclarationRepository declarations;
     @Autowired BidRecipientLinkRepository recipientLinks;
+    @Autowired DisputeRepository disputeRepository;
     @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired ApplicationEvents events;
 
@@ -279,6 +282,42 @@ class HandoverDeclarationControllerIT {
 
         assertThat(bidRepository.findById(withdrawn.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.ACCEPTED);
         assertThat(bidRepository.findById(corrected.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.HANDED_OVER);
+    }
+
+    /**
+     * Recette du 01/12 (R9, M-1) : second démenti de remise après un retrait. Le litige retiré était rouvert (date de
+     * résolution effacée) ; un litige {@code HANDOVER_DENIED} neuf s'ouvre, l'ancien reste résolu.
+     */
+    @Test
+    void secondDenial_afterWithdrawal_opensANewHandoverDeniedDispute_theOldOneStaysResolved() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID first = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+        respond(traveler, first, "DENY").andExpect(status().isOk());
+        respond(sender, first, "WITHDRAW").andExpect(status().isOk());
+        List<DisputeEntity> afterWithdrawal = handoverDenied(bid);
+        assertThat(afterWithdrawal).singleElement().satisfies(d -> {
+            assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_RESOLVED);
+            assertThat(d.getResolutionType()).isEqualTo(DisputeTypes.RESOLUTION_WITHDRAWN_BY_PARTY);
+        });
+        UUID withdrawnId = afterWithdrawal.get(0).getId();
+
+        UUID second = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+        respond(traveler, second, "DENY").andExpect(status().isOk());
+
+        List<DisputeEntity> disputes = handoverDenied(bid);
+        assertThat(disputes).hasSize(2);
+        assertThat(disputes).filteredOn(d -> d.getId().equals(withdrawnId)).singleElement().satisfies(d -> {
+            assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_RESOLVED);
+            assertThat(d.getResolutionType()).isEqualTo(DisputeTypes.RESOLUTION_WITHDRAWN_BY_PARTY);
+            assertThat(d.getResolvedAt()).isNotNull();
+        });
+        assertThat(disputes).filteredOn(d -> !d.getId().equals(withdrawnId)).singleElement()
+                .satisfies(d -> assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_OPEN));
+    }
+
+    private List<DisputeEntity> handoverDenied(BidEntity bid) {
+        return disputeRepository.findByBidIdIn(List.of(bid.getId())).stream()
+                .filter(d -> DisputeTypes.HANDOVER_DENIED.equals(d.getType())).toList();
     }
 
     @Test

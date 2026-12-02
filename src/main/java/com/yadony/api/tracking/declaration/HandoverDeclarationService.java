@@ -36,6 +36,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -72,6 +73,7 @@ public class HandoverDeclarationService {
     private final NotificationDispatcher notificationDispatcher;
     private final DeclarationProperties properties;
     private final List<AbsenceReportLookup> absenceReportLookups;
+    private final List<DeclarationDisputeLookup> disputeLookups;
     private final Clock clock;
 
     @Autowired
@@ -85,9 +87,11 @@ public class HandoverDeclarationService {
                                       ApplicationEventPublisher eventPublisher,
                                       NotificationDispatcher notificationDispatcher,
                                       DeclarationProperties properties,
-                                      List<AbsenceReportLookup> absenceReportLookups) {
+                                      List<AbsenceReportLookup> absenceReportLookups,
+                                      List<DeclarationDisputeLookup> disputeLookups) {
         this(declarations, bidRepository, announcementRepository, userRepository, parcelTransitions, trackingEvents,
-                auditService, eventPublisher, notificationDispatcher, properties, absenceReportLookups, Clock.systemUTC());
+                auditService, eventPublisher, notificationDispatcher, properties, absenceReportLookups, disputeLookups,
+                Clock.systemUTC());
     }
 
     HandoverDeclarationService(HandoverDeclarationRepository declarations,
@@ -101,6 +105,7 @@ public class HandoverDeclarationService {
                                NotificationDispatcher notificationDispatcher,
                                DeclarationProperties properties,
                                List<AbsenceReportLookup> absenceReportLookups,
+                               List<DeclarationDisputeLookup> disputeLookups,
                                Clock clock) {
         this.declarations = declarations;
         this.bidRepository = bidRepository;
@@ -113,6 +118,7 @@ public class HandoverDeclarationService {
         this.notificationDispatcher = notificationDispatcher;
         this.properties = properties;
         this.absenceReportLookups = List.copyOf(absenceReportLookups);
+        this.disputeLookups = List.copyOf(disputeLookups);
         this.clock = clock;
     }
 
@@ -429,6 +435,11 @@ public class HandoverDeclarationService {
      * (48 h) pile après la déclaration (jamais décalée par la nuit) ; premier rappel à l'expéditeur au premier
      * {@code deliveryReminders} (24 h), hors pause de nuit dans le fuseau de la ville d'arrivée. Idempotent : une
      * déclaration déjà faite est rendue telle quelle.
+     *
+     * <p>Refusée (409 {@code delivery-dispute-decided}) quand l'admin a déjà tranché un litige de livraison de ce colis
+     * (recette du 01/12, M-1) : sa décision fait foi, et une nouvelle déclaration suivie de 48 h de silence verserait
+     * le voyageur contre l'avis que l'expéditeur avait donné. La livraison passe alors par le code de retrait, le
+     * « Reçu » de l'expéditeur ou le support.
      */
     public HandoverDeclarationEntity declareDelivered(UUID bidId, String travelerFirebaseUid, String photoKey) {
         requireEnabled();
@@ -447,6 +458,10 @@ public class HandoverDeclarationService {
             // être validée d'office à 48 h par-dessus.
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "delivery-dispute-open",
                     "problem.delivery-dispute-open");
+        }
+        if (deliveryDisputeDecided(bidId)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "delivery-dispute-decided",
+                    "problem.delivery-dispute-decided");
         }
         AnnouncementEntity announcement = loadAnnouncement(bid);
         parcelTransitions.assertTripDeparted(bid, announcement, traveler);
@@ -607,8 +622,10 @@ public class HandoverDeclarationService {
     /**
      * Échéance d'une livraison déclarée restée sans réponse (tâche des relances). Si l'app de l'expéditeur a déjà
      * lu ses confirmations en attente ({@code users.pending_confirmations_seen_at}), elle savait afficher l'écran
-     * 7 : livraison validée d'office ({@code AUTO_CONFIRMED}, mêmes effets que le code). Sinon (app jamais vue, ou
-     * litige de livraison déjà ouvert), litige {@code DELIVERY_UNCONFIRMED} et aucun versement. Un signalement
+     * 7 : livraison validée d'office ({@code AUTO_CONFIRMED}, mêmes effets que le code). Sinon (app jamais vue, litige
+     * de livraison déjà ouvert, ou litige de livraison déjà tranché par l'admin sur ce colis : recette du 01/12, M-1),
+     * litige {@code DELIVERY_UNCONFIRMED} (neuf, même si un litige de ce type a déjà été tranché) et aucun versement :
+     * après une décision de l'admin, le silence de l'expéditeur ne vaut jamais accord. Un signalement
      * d'absence du destinataire ouvert pendant les 48 h prime (§ 5.5) : la déclaration est close sans litige ni
      * versement (audit {@code DELIVERY_AUTO_CONFIRM_SKIPPED_ABSENCE_REPORT}), le parcours d'absence décide de
      * l'argent ; un litige en plus bloquerait à vie le versement « colis non réclamé ». Idempotent : sous le verrou,
@@ -646,7 +663,9 @@ public class HandoverDeclarationService {
                 .map(UserEntity::getPendingConfirmationsSeenAt).isPresent();
         // Litige de livraison ouvert pendant les 48 h : jamais de versement d'office, l'admin tranche.
         boolean contested = hasContested(bid.getId(), DeclarationStage.DELIVERY);
-        if (senderAppSeen && !contested) {
+        // Litige de livraison déjà tranché par l'admin : le versement ne se décide plus sur un silence.
+        boolean decided = deliveryDisputeDecided(bid.getId());
+        if (senderAppSeen && !contested && !decided) {
             applyDelivered(d, bid, null, DeclarationStatus.AUTO_CONFIRMED, "DELIVERY_AUTO_CONFIRMED");
         } else {
             escalate(d, bid, null, "DELIVERY_UNCONFIRMED", DisputeTypes.DELIVERY_UNCONFIRMED);
@@ -658,10 +677,11 @@ public class HandoverDeclarationService {
     /**
      * Question « Avez-vous livré ? » posée au voyageur par la tâche des relances, une fois la journée d'arrivée
      * passée (fin de journée dans le fuseau de la ville d'arrivée) : déclaration {@code DELIVERY} {@code ASKED}
-     * relancée tout de suite (hors pause de nuit). Vide quand la journée d'arrivée n'est pas finie ou qu'un litige
-     * de livraison est déjà ouvert ; une déclaration déjà ouverte est rendue telle quelle. Colis hors parcours de
-     * livraison ou signalement d'absence du destinataire ouvert : 4xx, que la tâche ignore ; {@code noRollbackFor} pour
-     * la même raison que {@link #askSender} (refus levés avant toute écriture).
+     * relancée tout de suite (hors pause de nuit). Vide quand la journée d'arrivée n'est pas finie, qu'un litige
+     * de livraison est déjà ouvert ou qu'un litige de livraison a déjà été tranché par l'admin (le « oui » serait
+     * refusé, {@code delivery-dispute-decided}) ; une déclaration déjà ouverte est rendue telle quelle. Colis hors
+     * parcours de livraison ou signalement d'absence du destinataire ouvert : 4xx, que la tâche ignore ;
+     * {@code noRollbackFor} pour la même raison que {@link #askSender} (refus levés avant toute écriture).
      */
     @Transactional(noRollbackFor = YadonyBusinessException.class)
     public Optional<HandoverDeclarationEntity> askTraveler(UUID bidId, Instant now) {
@@ -675,7 +695,8 @@ public class HandoverDeclarationService {
         requireDeliverable(bid);
         AnnouncementEntity announcement = loadAnnouncement(bid);
         ZoneId zone = deliveryZoneOf(announcement);
-        if (!arrivalDayOver(announcement, zone, now) || hasContested(bidId, DeclarationStage.DELIVERY)) {
+        if (!arrivalDayOver(announcement, zone, now) || hasContested(bidId, DeclarationStage.DELIVERY)
+                || deliveryDisputeDecided(bidId)) {
             return Optional.empty();
         }
         requireNoAbsenceReport(bidId, DeclarationStage.DELIVERY);
@@ -697,7 +718,9 @@ public class HandoverDeclarationService {
      * ultérieur le retire ; sans déclaration, une déclaration {@code CONTESTED} est créée pour suivre le litige.
      * Idempotent : rien si le colis n'est plus {@code ACCEPTED}, si la remise est scannée, si le trajet n'est pas
      * parti depuis assez longtemps, si un signalement d'absence est ouvert (le chemin d'absence tranche), si un litige
-     * de remise existe déjà ou si le voyageur a déjà démenti ({@code HANDOVER_DENIED}). Sans effet drapeau éteint.
+     * de remise existe déjà, si le voyageur a déjà démenti ({@code HANDOVER_DENIED}) ou si l'admin a déjà tranché un
+     * litige {@code HANDOVER_UNCONFIRMED} de ce colis (ouvert une seule fois : depuis V408 la base ne l'empêche plus,
+     * et chaque « Classer sans suite » en rouvrirait un neuf au passage suivant). Sans effet drapeau éteint.
      */
     public void escalateUnconfirmedHandover(UUID bidId, Instant now) {
         if (!properties.enabled()) {
@@ -713,7 +736,8 @@ public class HandoverDeclarationService {
         if (announcement == null
                 || !DepartureRules.hasDeparted(announcement, now.minus(properties.unconfirmedHandoverAfterDeparture()))
                 || hasAbsenceReport(bidId, DeclarationStage.HANDOVER)
-                || hasContested(bidId, DeclarationStage.HANDOVER)) {
+                || hasContested(bidId, DeclarationStage.HANDOVER)
+                || adminDecided(bidId, List.of(DisputeTypes.HANDOVER_UNCONFIRMED))) {
             return;
         }
         Optional<HandoverDeclarationEntity> open = declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.HANDOVER);
@@ -808,6 +832,15 @@ public class HandoverDeclarationService {
 
     private boolean hasContested(UUID bidId, DeclarationStage stage) {
         return !declarations.findByBidIdAndStageAndStatus(bidId, stage, DeclarationStatus.CONTESTED).isEmpty();
+    }
+
+    /** L'admin a déjà tranché un litige de livraison issu d'une déclaration sur ce colis (M-1). */
+    private boolean deliveryDisputeDecided(UUID bidId) {
+        return adminDecided(bidId, DisputeTypes.DELIVERY_DECLARATION_TYPES);
+    }
+
+    private boolean adminDecided(UUID bidId, Collection<String> types) {
+        return disputeLookups.stream().anyMatch(l -> l.hasAdminDecidedDispute(bidId, types));
     }
 
     /**

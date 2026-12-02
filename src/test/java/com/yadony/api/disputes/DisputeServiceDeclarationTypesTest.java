@@ -53,7 +53,7 @@ class DisputeServiceDeclarationTypesTest {
 
     @Test
     void openTypedDispute_createsOpenFrozenDispute_idempotentPerType() {
-        when(disputeRepository.findByBidIdAndType(BID_ID, DisputeTypes.HANDOVER_DENIED))
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, DisputeTypes.HANDOVER_DENIED))
                 .thenReturn(Optional.empty());
         when(disputeRepository.save(any())).thenAnswer(inv -> {
             DisputeEntity d = inv.getArgument(0);
@@ -74,8 +74,8 @@ class DisputeServiceDeclarationTypesTest {
                 eq(SENDER_ID), eq(Map.of("bidId", BID_ID.toString(),
                         "travelerId", TRAVELER_ID.toString(), "type", "HANDOVER_DENIED")));
 
-        // Deuxième appel du même type : renvoie l'existant, ni sauvegarde ni audit en plus.
-        when(disputeRepository.findByBidIdAndType(BID_ID, DisputeTypes.HANDOVER_DENIED))
+        // Deuxième appel du même type, litige encore ouvert : renvoie l'existant, ni sauvegarde ni audit en plus.
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, DisputeTypes.HANDOVER_DENIED))
                 .thenReturn(Optional.of(created));
         DisputeEntity again = service.openTypedDispute(
                 BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.HANDOVER_DENIED);
@@ -85,54 +85,99 @@ class DisputeServiceDeclarationTypesTest {
         verify(auditService, org.mockito.Mockito.times(1)).log(any(), any(), any(), any(), any());
     }
 
+    /**
+     * Recette du 01/12 (R9, M-1) : second démenti après un retrait. Le litige retiré n'est plus rouvert (sa date de
+     * résolution était effacée) : un litige neuf est ouvert, l'ancien reste tel quel.
+     */
     @Test
-    void openTypedDispute_afterWithdrawal_reopensDispute() {
+    void openTypedDispute_afterWithdrawal_opensANewDispute_leavingTheOldOneIntact() {
         DisputeEntity withdrawn = dispute("HANDOVER_DENIED", "RESOLVED");
         withdrawn.setResolutionType("WITHDRAWN_BY_PARTY");
-        withdrawn.setResolvedAt(java.time.OffsetDateTime.now());
-        withdrawn.setResolutionNote("note");
-        withdrawn.setRefundFrozen(false);
-        when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
-                .thenReturn(Optional.of(withdrawn));
-        when(disputeRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        java.time.OffsetDateTime resolvedAt = java.time.OffsetDateTime.now();
+        withdrawn.setResolvedAt(resolvedAt);
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, "HANDOVER_DENIED")).thenReturn(Optional.empty());
+        when(disputeRepository.save(any())).thenAnswer(inv -> {
+            DisputeEntity d = inv.getArgument(0);
+            ReflectionTestUtils.setField(d, "id", UUID.randomUUID());
+            return d;
+        });
 
         DisputeEntity result = service.openTypedDispute(
                 BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.HANDOVER_DENIED);
 
-        assertThat(result).isSameAs(withdrawn);
+        assertThat(result).isNotSameAs(withdrawn);
+        assertThat(result.getId()).isNotEqualTo(withdrawn.getId());
         assertThat(result.getStatus()).isEqualTo("OPEN");
         assertThat(result.isRefundFrozen()).isTrue();
-        assertThat(result.getResolutionType()).isNull();
-        assertThat(result.getResolvedAt()).isNull();
-        assertThat(result.getResolutionNote()).isNull();
-        verify(disputeRepository).save(withdrawn);
-        verify(auditService).log(eq("DISPUTE"), eq(withdrawn.getId()), eq("DECLARATION_DISPUTE_REOPENED"),
+        assertThat(withdrawn.getStatus()).isEqualTo("RESOLVED");
+        assertThat(withdrawn.getResolutionType()).isEqualTo("WITHDRAWN_BY_PARTY");
+        assertThat(withdrawn.getResolvedAt()).isEqualTo(resolvedAt);
+        verify(disputeRepository, never()).findByBidIdAndType(any(), any());
+        verify(auditService).log(eq("DISPUTE"), eq(result.getId()), eq("DECLARATION_DISPUTE_OPENED"),
                 eq(SENDER_ID), eq(Map.of("bidId", BID_ID.toString(),
                         "travelerId", TRAVELER_ID.toString(), "type", "HANDOVER_DENIED")));
     }
 
+    /**
+     * Recette du 01/12 (M-1) : un litige de ce type déjà tranché par l'admin ne bloque plus une nouvelle escalade. Avant,
+     * l'ouverture rendait le litige résolu et rien n'arrivait dans la file de l'admin.
+     */
     @Test
-    void openTypedDispute_afterAdminResolution_doesNotReopen() {
-        DisputeEntity resolved = dispute("HANDOVER_DENIED", "RESOLVED");
-        resolved.setResolutionType("SPLIT");
+    void openTypedDispute_afterAdminResolution_opensANewDispute_decisionUntouched() {
+        DisputeEntity resolved = dispute("DELIVERY_UNCONFIRMED", "RESOLVED");
+        resolved.setResolutionType("DISMISSED");
+        resolved.setResolutionNote("classé");
         resolved.setRefundFrozen(false);
-        when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED")).thenReturn(Optional.empty());
+        when(disputeRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        DisputeEntity result = service.openTypedDispute(
+                BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.DELIVERY_UNCONFIRMED);
+
+        assertThat(result).isNotSameAs(resolved);
+        assertThat(result.getStatus()).isEqualTo("OPEN");
+        assertThat(result.getType()).isEqualTo("DELIVERY_UNCONFIRMED");
+        assertThat(resolved.getStatus()).isEqualTo("RESOLVED");
+        assertThat(resolved.getResolutionType()).isEqualTo("DISMISSED");
+        assertThat(resolved.getResolutionNote()).isEqualTo("classé");
+        verify(disputeRepository, never()).save(resolved);
+    }
+
+    /** {@code SENDER_NO_SHOW_UNCONTESTED} n'est pas renouvelable : le litige existant est rendu, quel que soit son statut. */
+    @Test
+    void openTypedDispute_senderNoShowUncontested_staysIdempotentPerType() {
+        DisputeEntity resolved = dispute("SENDER_NO_SHOW_UNCONTESTED", "RESOLVED");
+        resolved.setResolutionType("SPLIT");
+        when(disputeRepository.findByBidIdAndType(BID_ID, "SENDER_NO_SHOW_UNCONTESTED"))
                 .thenReturn(Optional.of(resolved));
 
         DisputeEntity result = service.openTypedDispute(
-                BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.HANDOVER_DENIED);
+                BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.SENDER_NO_SHOW_UNCONTESTED);
 
         assertThat(result).isSameAs(resolved);
         assertThat(result.getStatus()).isEqualTo("RESOLVED");
-        assertThat(result.getResolutionType()).isEqualTo("SPLIT");
-        assertThat(result.isRefundFrozen()).isFalse();
         verify(disputeRepository, never()).save(any());
+        verify(disputeRepository, never()).findOpenByBidIdAndType(any(), any());
         verifyNoInteractions(auditService);
     }
 
     @Test
+    void renewableTypes_areTheFourHandoverAndDeliveryDeclarationTypes() {
+        for (String type : new String[]{"HANDOVER_DENIED", "DELIVERY_DENIED_CONTESTED",
+                "HANDOVER_UNCONFIRMED", "DELIVERY_UNCONFIRMED"}) {
+            assertThat(DisputeTypes.isRenewable(type)).as(type).isTrue();
+        }
+        for (String type : new String[]{"SENDER_NO_SHOW_UNCONTESTED", "SENDER_NO_SHOW_CONTESTED",
+                "RECIPIENT_NO_SHOW_CONTESTED", "ADMIN_OTHER", "", null}) {
+            assertThat(DisputeTypes.isRenewable(type)).as(String.valueOf(type)).isFalse();
+        }
+        assertThat(DisputeTypes.DELIVERY_DECLARATION_TYPES)
+                .containsExactlyInAnyOrder("DELIVERY_DENIED_CONTESTED", "DELIVERY_UNCONFIRMED");
+    }
+
+    @Test
     void openTypedDispute_otherTypeOnSameBid_isNotBlockedByExistingOne() {
-        when(disputeRepository.findByBidIdAndType(BID_ID, DisputeTypes.DELIVERY_UNCONFIRMED))
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, DisputeTypes.DELIVERY_UNCONFIRMED))
                 .thenReturn(Optional.empty());
         when(disputeRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -140,7 +185,7 @@ class DisputeServiceDeclarationTypesTest {
                 BID_ID, SENDER_ID, TRAVELER_ID, DisputeTypes.DELIVERY_UNCONFIRMED);
 
         assertThat(created.getType()).isEqualTo("DELIVERY_UNCONFIRMED");
-        verify(disputeRepository).findByBidIdAndType(BID_ID, DisputeTypes.DELIVERY_UNCONFIRMED);
+        verify(disputeRepository).findOpenByBidIdAndType(BID_ID, DisputeTypes.DELIVERY_UNCONFIRMED);
         verify(disputeRepository, never()).findByBidId(any());
     }
 
@@ -188,7 +233,7 @@ class DisputeServiceDeclarationTypesTest {
         UUID actorId = SENDER_ID;
         DisputeEntity open = dispute("HANDOVER_DENIED", "OPEN");
         when(disputeRepository.lockByBidIdAndType(BID_ID, "HANDOVER_DENIED")).thenReturn(1);
-        when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
                 .thenReturn(Optional.of(open));
 
         listener.onWithdrawn(new DeclarationDisputeWithdrawnEvent(BID_ID, "HANDOVER_DENIED", actorId));
@@ -216,14 +261,14 @@ class DisputeServiceDeclarationTypesTest {
         DisputeEntity decidedMeanwhile = dispute("DELIVERY_UNCONFIRMED", "RESOLVED");
         decidedMeanwhile.setResolutionType("PARCEL_DELIVERED");
         when(disputeRepository.lockByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED")).thenReturn(1);
-        when(disputeRepository.findByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED"))
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED"))
                 .thenReturn(Optional.of(decidedMeanwhile));
 
         listener.onWithdrawn(new DeclarationDisputeWithdrawnEvent(BID_ID, "DELIVERY_UNCONFIRMED", TRAVELER_ID));
 
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(disputeRepository);
         order.verify(disputeRepository).lockByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED");
-        order.verify(disputeRepository).findByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED");
+        order.verify(disputeRepository).findOpenByBidIdAndType(BID_ID, "DELIVERY_UNCONFIRMED");
         assertThat(decidedMeanwhile.getResolutionType()).isEqualTo("PARCEL_DELIVERED");
         verify(disputeRepository, never()).save(any());
         verifyNoInteractions(auditService, eventPublisher);
@@ -236,7 +281,7 @@ class DisputeServiceDeclarationTypesTest {
         DisputeEntity resolved = dispute("HANDOVER_DENIED", "RESOLVED");
         resolved.setResolutionType("SPLIT");
         when(disputeRepository.lockByBidIdAndType(BID_ID, "HANDOVER_DENIED")).thenReturn(1);
-        when(disputeRepository.findByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
+        when(disputeRepository.findOpenByBidIdAndType(BID_ID, "HANDOVER_DENIED"))
                 .thenReturn(Optional.of(resolved));
 
         listener.onWithdrawn(new DeclarationDisputeWithdrawnEvent(BID_ID, "HANDOVER_DENIED", SENDER_ID));
@@ -255,7 +300,7 @@ class DisputeServiceDeclarationTypesTest {
         listener.onWithdrawn(new DeclarationDisputeWithdrawnEvent(
                 BID_ID, "DELIVERY_DENIED_CONTESTED", SENDER_ID));
 
-        verify(disputeRepository, never()).findByBidIdAndType(any(), any());
+        verify(disputeRepository, never()).findOpenByBidIdAndType(any(), any());
 
         verify(disputeRepository, never()).save(any());
         verifyNoInteractions(auditService, eventPublisher);

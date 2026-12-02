@@ -77,6 +77,7 @@ class DeclarationReminderRunnerTest {
     @Mock ApplicationEventPublisher eventPublisher;
     @Mock NotificationDispatcher notificationDispatcher;
     @Mock AbsenceReportLookup absenceReportLookup;
+    @Mock DeclarationDisputeLookup disputeLookup;
     @Mock PlatformTransactionManager transactionManager;
 
     private final UUID senderId = UUID.randomUUID();
@@ -569,6 +570,23 @@ class DeclarationReminderRunnerTest {
         verify(eventPublisher, never()).publishEvent(any(DisputeOpenedEvent.class));
     }
 
+    /**
+     * Recette du 01/12 (M-1) : un litige {@code HANDOVER_UNCONFIRMED} déjà tranché par l'admin (« Classer sans suite »)
+     * n'est pas rouvert à neuf au passage suivant. Depuis V408 la base accepte un second litige de ce type : la
+     * règle « une seule fois » est tenue ici.
+     */
+    @Test
+    void escalate_handoverUnconfirmedAlreadyDecidedByAdmin_opensNoNewDispute() {
+        announcement.setDepartureDate(LocalDate.of(2026, 11, 29));
+        when(disputeLookup.hasAdminDecidedDispute(bidId, List.of(DisputeTypes.HANDOVER_UNCONFIRMED))).thenReturn(true);
+        when(declarations.findHandoverEscalationCandidates(any())).thenReturn(List.of(bidId));
+
+        runner.escalateUnconfirmedHandovers(NOW);
+
+        verify(declarations, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any(DisputeOpenedEvent.class));
+    }
+
     @Test
     void escalate_flagOff_doesNothing() {
         announcement.setDepartureDate(LocalDate.of(2026, 11, 29));
@@ -678,6 +696,20 @@ class DeclarationReminderRunnerTest {
         verify(declarations, never()).save(any());
     }
 
+    /** Recette du 01/12 (M-1) : après un litige de livraison tranché par l'admin, « Oui, livré » serait refusé. */
+    @Test
+    void askTravelersDeliveryDue_deliveryDisputeDecidedByAdmin_asksNothing() {
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        announcement.setArrivalDate(LocalDate.of(2026, 11, 30));
+        when(disputeLookup.hasAdminDecidedDispute(bidId, DisputeTypes.DELIVERY_DECLARATION_TYPES)).thenReturn(true);
+        when(declarations.findDeliveryAskCandidates(any(), any())).thenReturn(List.of(bidId));
+
+        runner.askTravelersDeliveryDue(NOW);
+
+        verify(declarations, never()).save(any());
+        verify(notificationDispatcher, never()).notifyUser(any(), anyString(), anyString(), anyMap());
+    }
+
     @Test
     void askTravelersDeliveryDue_openDeclarationAlreadyThere_isKeptAsIs() {
         bid.setStatus(BidStatus.IN_TRANSIT);
@@ -775,7 +807,7 @@ class DeclarationReminderRunnerTest {
     private HandoverDeclarationService realService(Instant now, DeclarationProperties props) {
         return new HandoverDeclarationService(declarations, bidRepository, announcementRepository, userRepository,
                 parcelTransitions, trackingEvents, auditService, eventPublisher, notificationDispatcher, props,
-                List.of(absenceReportLookup), Clock.fixed(now, ZoneOffset.UTC));
+                List.of(absenceReportLookup), List.of(disputeLookup), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private static DeclarationProperties properties(boolean enabled) {
