@@ -46,10 +46,13 @@ public final class NoShowReasons {
 
     /**
      * Types de litige qu'une déclaration peut avoir ouverts : contestation (les deux
-     * portées) puis, pour la livraison, le litige « non contesté » ouvert à l'échéance.
+     * portées) puis le litige « non contesté » ouvert à l'échéance (livraison, et départ quand les
+     * déclarations de remise sont actives).
      */
     public static List<String> linkedDisputeTypes(String reason) {
-        if (SENDER_NO_SHOW.equals(reason)) return List.of(DisputeTypes.SENDER_NO_SHOW_CONTESTED);
+        if (SENDER_NO_SHOW.equals(reason)) {
+            return List.of(DisputeTypes.SENDER_NO_SHOW_CONTESTED, DisputeTypes.SENDER_NO_SHOW_UNCONTESTED);
+        }
         if (DeliveryNoShowTypes.REASON_RECIPIENT_NO_SHOW.equals(reason)
                 || DeliveryNoShowTypes.REASON_TRAVELER_DELIVERY_NO_SHOW.equals(reason)) {
             return List.of(DeliveryNoShowTypes.contestedDisputeType(reason),

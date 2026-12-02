@@ -47,6 +47,8 @@ class AdminDisputesControllerTest {
     @Mock com.yadony.api.payments.PaymentRepository paymentRepo;
     @Mock com.yadony.api.payments.split.PaymentSplitService splitService;
     @Mock org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Mock com.yadony.api.cancellation.AdminBidCancellationService bidCancellation;
+    @Mock com.yadony.api.tracking.declaration.HandoverDeclarationRepository declarationRepo;
 
     static final UUID ADMIN_ID = UUID.randomUUID();
 
@@ -58,10 +60,50 @@ class AdminDisputesControllerTest {
                 null, List.of());
     }
 
+    /**
+     * Les décisions relisent le litige sous verrou ({@code findByIdForUpdate}) : par défaut, la lecture verrouillée
+     * rend ce que chaque test a préparé pour {@code findById}.
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void lockedReadDelegatesToFindById() {
+        lenient().when(disputeRepo.findByIdForUpdate(any()))
+                .thenAnswer(inv -> disputeRepo.findById(inv.getArgument(0)));
+    }
+
+    @Test
+    void resolveDispute_disputeResolvedByParcelDecisionMeanwhile_rereadUnderLock_409WithoutAnyEffect() {
+        UUID id = UUID.randomUUID();
+        // Vu ouvert avant le verrou (liste admin), résolu par une décision sur le colis commitée entre-temps.
+        DisputeEntity seen = new DisputeEntity();
+        seen.setStatus("OPEN");
+        lenient().when(disputeRepo.findById(id)).thenReturn(Optional.of(seen));
+        DisputeEntity locked = new DisputeEntity();
+        locked.setStatus("RESOLVED");
+        locked.setResolutionType("PARCEL_DELIVERED");
+        locked.setBidId(UUID.randomUUID());
+        doReturn(Optional.of(locked)).when(disputeRepo).findByIdForUpdate(id);
+        when(transactionManager.getTransaction(any())).thenReturn(
+                new org.springframework.transaction.support.SimpleTransactionStatus());
+
+        YadonyBusinessException error = assertThrows(YadonyBusinessException.class,
+                () -> controller().resolveDispute(id, new AdminResolveDisputeRequest("SPLIT", "partage",
+                        new java.math.BigDecimal("10.00"), new java.math.BigDecimal("5.00")),
+                        adminAuthWith("PAYMENT_RELEASE", "PAYMENT_REFUND")));
+
+        assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(error.getErrorCode()).isEqualTo("dispute-not-open");
+        verify(disputeRepo).findByIdForUpdate(id);
+        verify(disputeRepo, never()).save(any());
+        verify(splitService, never()).plan(any(), any(), any());
+        verify(splitService, never()).claim(any(), any(), any());
+        verify(splitService, never()).execute(any());
+        verifyNoInteractions(eventPublisher, auditService);
+    }
+
     private AdminDisputesController controller() {
         return new AdminDisputesController(
                 disputeRepo, cancellationRepo, auditService, userRepo, eventPublisher, bidRepo, paymentRepo,
-                splitService, transactionManager);
+                splitService, transactionManager, bidCancellation, declarationRepo);
     }
 
     private com.yadony.api.matching.BidEntity bidIn(String currency) {
@@ -189,6 +231,29 @@ class AdminDisputesControllerTest {
 
         controller().resolveDispute(id, new AdminResolveDisputeRequest("REFUND_SENDER", "note"), adminAuth());
 
+        assertThat(cancellation.getNoShowStatus()).isEqualTo(CancellationStatus.RESOLVED);
+        verify(cancellationRepo).save(cancellation);
+        verify(cancellationRepo, never()).findByBidIdAndScope(any(), any());
+    }
+
+    @Test
+    void resolveDispute_senderNoShowUncontested_transitionsLinkedHandoverCancellationToResolved() {
+        UUID id = UUID.randomUUID();
+        UUID bidId = UUID.randomUUID();
+        DisputeEntity entity = new DisputeEntity();
+        entity.setStatus("OPEN");
+        entity.setBidId(bidId);
+        entity.setType("SENDER_NO_SHOW_UNCONTESTED");
+        when(disputeRepo.findById(id)).thenReturn(Optional.of(entity));
+        when(disputeRepo.save(entity)).thenReturn(entity);
+
+        CancellationEntity cancellation = new CancellationEntity();
+        cancellation.setNoShowStatus(CancellationStatus.CONTESTED);
+        when(cancellationRepo.findByBidId(bidId)).thenReturn(Optional.of(cancellation));
+
+        controller().resolveDispute(id, new AdminResolveDisputeRequest("REFUND_SENDER", "note"), adminAuth());
+
+        assertThat(entity.getStatus()).isEqualTo("RESOLVED");
         assertThat(cancellation.getNoShowStatus()).isEqualTo(CancellationStatus.RESOLVED);
         verify(cancellationRepo).save(cancellation);
         verify(cancellationRepo, never()).findByBidIdAndScope(any(), any());
@@ -619,5 +684,113 @@ class AdminDisputesControllerTest {
         when(bidRepo.findAllById(any())).thenReturn(List.of());
 
         assertThat(controller().getDispute(id).getBody().amount()).isEqualByComparingTo("38.00");
+    }
+
+    // ---- getDispute : décision sur le colis (bidStatus, parcelDecisionAllowed, allowedParcelDecisions, declarations) ----
+
+    private AdminDisputeDetailResponse detailOf(String type, String status, com.yadony.api.matching.BidStatus bidStatus) {
+        UUID id = UUID.randomUUID();
+        UUID bidId = UUID.randomUUID();
+        DisputeEntity entity = disputeOn(bidId);
+        entity.setType(type);
+        entity.setStatus(status);
+        com.yadony.api.matching.BidEntity bid = bidIn("eur");
+        bid.setStatus(bidStatus);
+        when(disputeRepo.findById(id)).thenReturn(Optional.of(entity));
+        when(bidRepo.findById(bidId)).thenReturn(Optional.of(bid));
+        return controller().getDispute(id).getBody();
+    }
+
+    @Test
+    void getDispute_withoutBid_noParcelDecision_noDeclarations() {
+        UUID id = UUID.randomUUID();
+        DisputeEntity entity = new DisputeEntity();
+        entity.setStatus("OPEN");
+        entity.setType("HANDOVER_UNCONFIRMED");
+        when(disputeRepo.findById(id)).thenReturn(Optional.of(entity));
+
+        AdminDisputeDetailResponse body = controller().getDispute(id).getBody();
+
+        assertThat(body.bidStatus()).isNull();
+        assertThat(body.parcelDecisionAllowed()).isFalse();
+        assertThat(body.allowedParcelDecisions()).isEmpty();
+        assertThat(body.declarations()).isEmpty();
+        verifyNoInteractions(declarationRepo);
+    }
+
+    @Test
+    void getDispute_ineligibleType_parcelDecisionNotAllowed() {
+        AdminDisputeDetailResponse body = detailOf("DAMAGE", "OPEN", com.yadony.api.matching.BidStatus.ACCEPTED);
+
+        assertThat(body.bidStatus()).isEqualTo("ACCEPTED");
+        assertThat(body.parcelDecisionAllowed()).isFalse();
+        assertThat(body.allowedParcelDecisions()).isEmpty();
+    }
+
+    @Test
+    void getDispute_resolvedDispute_parcelDecisionNotAllowed() {
+        AdminDisputeDetailResponse body = detailOf("HANDOVER_UNCONFIRMED", "RESOLVED",
+                com.yadony.api.matching.BidStatus.ACCEPTED);
+
+        assertThat(body.parcelDecisionAllowed()).isFalse();
+        assertThat(body.allowedParcelDecisions()).isEmpty();
+    }
+
+    @Test
+    void getDispute_acceptedBid_allowsHandedOverAndNotHandedOver() {
+        AdminDisputeDetailResponse body = detailOf("HANDOVER_UNCONFIRMED", "OPEN",
+                com.yadony.api.matching.BidStatus.ACCEPTED);
+
+        assertThat(body.parcelDecisionAllowed()).isTrue();
+        assertThat(body.allowedParcelDecisions()).containsExactly("HANDED_OVER", "NOT_HANDED_OVER");
+    }
+
+    @Test
+    void getDispute_pickedUpBid_allowsOnlyDelivered() {
+        AdminDisputeDetailResponse body = detailOf("DELIVERY_UNCONFIRMED", "OPEN",
+                com.yadony.api.matching.BidStatus.HANDED_OVER);
+
+        assertThat(body.bidStatus()).isEqualTo("HANDED_OVER");
+        assertThat(body.parcelDecisionAllowed()).isTrue();
+        assertThat(body.allowedParcelDecisions()).containsExactly("DELIVERED");
+    }
+
+    @Test
+    void getDispute_cancelledBid_allowedButNoCompatibleDecision() {
+        AdminDisputeDetailResponse body = detailOf("HANDOVER_DENIED", "OPEN",
+                com.yadony.api.matching.BidStatus.CANCELLED);
+
+        assertThat(body.parcelDecisionAllowed()).isTrue();
+        assertThat(body.allowedParcelDecisions()).isEmpty();
+    }
+
+    @Test
+    void getDispute_exposesTheDeclarations_withoutPhotoKeys() {
+        UUID id = UUID.randomUUID();
+        UUID bidId = UUID.randomUUID();
+        DisputeEntity entity = disputeOn(bidId);
+        entity.setType("HANDOVER_UNCONFIRMED");
+        when(disputeRepo.findById(id)).thenReturn(Optional.of(entity));
+        com.yadony.api.tracking.declaration.HandoverDeclarationEntity decl =
+                new com.yadony.api.tracking.declaration.HandoverDeclarationEntity();
+        decl.setStage(com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
+        decl.setDeclaredBy(com.yadony.api.tracking.declaration.DeclarationParty.SENDER);
+        decl.setStatus(com.yadony.api.tracking.declaration.DeclarationStatus.CONTESTED);
+        decl.setDisputeType("HANDOVER_UNCONFIRMED");
+        decl.setDeclarationPhotoKey("secret/key.jpg");
+        decl.setAutoConfirmAt(java.time.LocalDateTime.of(2026, 12, 3, 10, 0));
+        when(declarationRepo.findByBidIdOrderByCreatedAtDesc(bidId)).thenReturn(List.of(decl));
+
+        AdminDisputeDetailResponse body = controller().getDispute(id).getBody();
+
+        assertThat(body.declarations()).hasSize(1);
+        var d = body.declarations().get(0);
+        assertThat(d.stage()).isEqualTo("HANDOVER");
+        assertThat(d.declaredBy()).isEqualTo("SENDER");
+        assertThat(d.status()).isEqualTo("CONTESTED");
+        assertThat(d.disputeType()).isEqualTo("HANDOVER_UNCONFIRMED");
+        assertThat(d.autoConfirmAt()).isEqualTo(java.time.LocalDateTime.of(2026, 12, 3, 10, 0));
+        assertThat(d.respondedAt()).isNull();
+        assertThat(d.toString()).doesNotContain("secret");
     }
 }

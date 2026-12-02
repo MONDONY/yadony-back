@@ -92,6 +92,9 @@ public final class NotificationEmailPolicy {
             Map.entry("PARCEL_RETURN_TO_SENDER", Kind.RECAP),
             Map.entry("RETURN_DEADLINE_EXPIRED", Kind.RECAP),
             Map.entry("PARCEL_UNCLAIMED", Kind.RECAP),
+            // Remise ou livraison à confirmer (déclarations, relances) : l'expéditeur dont l'app n'a jamais lu sa
+            // liste doit aussi être joint par écrit avant la validation ou le litige à 48 h.
+            Map.entry(NotificationTypes.HANDOVER_CONFIRMATION_PENDING, Kind.RECAP),
             Map.entry(SEARCH_SUGGESTION, Kind.SUGGESTION),
             Map.entry(NotificationTypes.KYC_VERIFICATION_REMINDER, Kind.REMINDER),
             Map.entry("TAX_INFO_REQUEST", Kind.TAX_REQUEST),

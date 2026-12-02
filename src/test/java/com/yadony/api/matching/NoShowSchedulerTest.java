@@ -179,6 +179,82 @@ class NoShowSchedulerTest {
         }
     }
 
+    /**
+     * Drapeau {@code yadony.handover-declarations.enabled} : allumé, plus aucune annulation
+     * automatique (l'escalade en litige est faite par DeclarationReminderRunner, espèces comprises) ;
+     * éteint, comportement historique.
+     */
+    @Nested
+    @DisplayName("drapeau des déclarations de remise")
+    class HandoverDeclarationsFlagTests {
+
+        private void pastDeadlineAndDeparted() {
+            bid.setHandoverDeadline(LocalDateTime.of(2026, 7, 15, 8, 0));
+            lenient().when(bidRepository.findNoShowBids(any(), any())).thenReturn(List.of(bid));
+            AnnouncementEntity a = new AnnouncementEntity();
+            a.setDepartureDate(java.time.LocalDate.parse("2026-07-15"));
+            a.setDepartureTime(java.time.LocalTime.parse("20:00"));
+            a.setTimezone("Europe/Paris");
+            lenient().when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(java.util.Optional.of(a));
+        }
+
+        private void flag(boolean on) {
+            org.springframework.test.util.ReflectionTestUtils.setField(scheduler, "handoverDeclarationsEnabled", on);
+        }
+
+        @Test
+        void flagOn_cardBidPastDeadlineTripDeparted_noTravelerNoShowRecorded() {
+            flag(true);
+            pastDeadlineAndDeparted();
+
+            scheduler.detectNoShowsAt(Instant.parse("2026-07-15T18:00:01Z"));
+
+            verifyNoInteractions(noShowService, bidRepository);
+        }
+
+        @Test
+        void flagOn_cashBidPastDeadline_notExpired() {
+            flag(true);
+            bid.setPaymentMethod(PaymentMethod.CASH);
+            pastDeadlineAndDeparted();
+
+            scheduler.detectNoShowsAt(Instant.parse("2026-07-15T18:00:01Z"));
+
+            verify(noShowService, never()).expireUnconfirmedCashHandover(any());
+            verifyNoInteractions(noShowService);
+        }
+
+        @Test
+        void flagOff_behaviourUnchanged_travelerNoShowRecorded() {
+            flag(false);
+            pastDeadlineAndDeparted();
+
+            scheduler.detectNoShowsAt(Instant.parse("2026-07-15T18:00:01Z"));
+
+            verify(noShowService).recordTravelerNoShow(BID_ID, "scheduler");
+        }
+
+        @Test
+        void flagOff_cashExpired() {
+            flag(false);
+            bid.setPaymentMethod(PaymentMethod.CASH);
+            pastDeadlineAndDeparted();
+
+            scheduler.detectNoShowsAt(Instant.parse("2026-07-15T18:00:01Z"));
+
+            verify(noShowService).expireUnconfirmedCashHandover(BID_ID);
+        }
+
+        @Test
+        void flagIsOffByDefault() {
+            pastDeadlineAndDeparted();
+
+            scheduler.detectNoShowsAt(Instant.parse("2026-07-15T18:00:01Z"));
+
+            verify(noShowService).recordTravelerNoShow(BID_ID, "scheduler");
+        }
+    }
+
     @Nested
     @DisplayName("detectNoShows()")
     class DetectNoShowTests {

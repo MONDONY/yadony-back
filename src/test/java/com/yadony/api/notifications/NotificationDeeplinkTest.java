@@ -44,6 +44,14 @@ class NotificationDeeplinkTest {
         }
     }
 
+    /** Revue finale, Important 5 : remise ou livraison à confirmer, la fiche du colis (comme les types voisins). */
+    @Test
+    void handoverConfirmationPendingOpensTheBid() {
+        assertThat(NotificationDeeplink.of("HANDOVER_CONFIRMATION_PENDING", Map.of("bidId", bidId)))
+                .contains("yadony://bids/" + bidId);
+        assertThat(NotificationDeeplink.of("HANDOVER_CONFIRMATION_PENDING", Map.of("bidId", "../admin"))).isEmpty();
+    }
+
     /** Demande supprimée à la date limite de dépôt (pas de bidId) : le trajet. */
     @Test
     void bidExpiredWithoutBidOpensTheTrip() {

@@ -120,6 +120,36 @@ class PushQuietHoursTest {
         assertThat(quiet.takeHeld(awa.getId())).isEqualTo(1);
     }
 
+    /**
+     * Revue finale, Important 5 : les relances de remise et de livraison ont leur propre pause (22 h - 7 h, fuseau du
+     * trajet). La relance de 7 h doit sonner, pas attendre le récapitulatif de 8 h ; elle n'est pas comptée.
+     */
+    @Test
+    void night_handoverConfirmationPending_ringsAndIsNotHeld() {
+        PushQuietHours quiet = at("2026-07-10T07:00:00Z"); // 7 h à Dakar
+        UserEntity awa = user("SN");
+
+        assertThat(quiet.hold(awa, "HANDOVER_CONFIRMATION_PENDING")).isFalse();
+        assertThat(quiet.usersWithHeldPushes()).isEmpty();
+        assertThat(quiet.takeHeld(awa.getId())).isZero();
+    }
+
+    /** Revue finale, Important 5 : relances horaires de confirmation hors plafond du jour, et non comptées. */
+    @Test
+    void daytime_handoverConfirmationPending_escapesTheCapAndDoesNotCount() {
+        PushQuietHours quiet = at("2026-07-10T12:00:00Z");
+        UserEntity awa = user("SN");
+
+        for (int i = 0; i < PushQuietHours.DAILY_CAP + 2; i++) {
+            assertThat(quiet.hold(awa, "HANDOVER_CONFIRMATION_PENDING")).isFalse();
+        }
+        for (int i = 0; i < PushQuietHours.DAILY_CAP; i++) {
+            assertThat(quiet.hold(awa, "NEW_MESSAGE")).isFalse();
+        }
+        assertThat(quiet.hold(awa, "NEW_MESSAGE")).isTrue();
+        assertThat(quiet.hold(awa, "HANDOVER_CONFIRMATION_PENDING")).isFalse();
+    }
+
     /** La nuit, un type toujours actif attend le matin comme les autres : rien n'est urgent. */
     @Test
     void night_alwaysOnTypesWaitForTheDigest() {
