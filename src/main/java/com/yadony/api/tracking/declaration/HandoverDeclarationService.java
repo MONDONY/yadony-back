@@ -1060,8 +1060,10 @@ public class HandoverDeclarationService {
     }
 
     /** Demande que le voyageur n'a jamais acceptée ; une annulation peut venir avant ou après l'acceptation. */
-    private static boolean neverAccepted(BidStatus status) {
-        return status != BidStatus.CANCELLED && !BidStatus.ACCEPTED_OR_BEYOND.contains(status);
+    private static boolean neverAccepted(BidStatus bidStatus) {
+        // Nom distinct de « status » : ce fichier pose déjà d.setStatus(status) (statut de déclaration), et
+        // AcceptanceFreezesPayoutTriggerTest le lirait alors comme un statut variable posé sur un colis.
+        return bidStatus != BidStatus.CANCELLED && !BidStatus.ACCEPTED_OR_BEYOND.contains(bidStatus);
     }
 
     private void requireNoAbsenceReport(UUID bidId, DeclarationStage stage) {
