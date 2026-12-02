@@ -238,7 +238,7 @@ public class CarrierAssignmentService implements TripCarrierPort {
      */
     @Transactional(readOnly = true)
     public AssignedTripDetailResponse assignedTrip(UUID carrierId, UUID announcementId) {
-        if (!properties.storesEnabled()) {
+        if (!storesEnabled()) {
             throw tripNotFound();
         }
         AnnouncementEntity trip = announcements.findById(announcementId)
@@ -304,7 +304,12 @@ public class CarrierAssignmentService implements TripCarrierPort {
         return AccentFolding.fold(s.trim());
     }
 
-    private static YadonyBusinessException tripNotFound() {
+    /** Drapeau {@code yadony.company.stores.enabled}, qui garde le détail et la liste des trajets confiés. */
+    public boolean storesEnabled() {
+        return properties.storesEnabled();
+    }
+
+    static YadonyBusinessException tripNotFound() {
         return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found",
                 "problem.announcement-not-found");
     }

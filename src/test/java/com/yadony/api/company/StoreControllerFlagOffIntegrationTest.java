@@ -86,6 +86,18 @@ class StoreControllerFlagOffIntegrationTest {
     }
 
     @Test
+    void drapeau_eteint_liste_des_trajets_confies_repond_comme_le_detail() throws Exception {
+        // Correctifs app, point g : la liste suit le drapeau du détail (même 404), jamais une liste sans détail.
+        mockMvc.perform(get("/me/carrier-assignments/" + UUID.randomUUID()).with(company()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("announcement-not-found"));
+        mockMvc.perform(get("/me/carrier-assignments").with(company()))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("announcement-not-found"));
+    }
+
+    @Test
     void drapeau_eteint_sans_jeton_reste_401() throws Exception {
         mockMvc.perform(get("/company/stores")).andExpect(status().isUnauthorized());
     }
