@@ -26,7 +26,18 @@ public interface TripCarrierPort {
         public TripCarrier describe(AnnouncementEntity announcement, UserEntity creator, UserEntity carrier) {
             return null;
         }
+
+        @Override
+        public boolean carrierUiEnabled() {
+            return false;
+        }
     };
+
+    /**
+     * Drapeau {@code yadony.company.carrier-ui.enabled} : tant que l'app n'a pas les écrans du porteur, le porteur
+     * n'agit pas sur le trajet hors des scans (« mark-arrived » reste au créateur seul, comme avant).
+     */
+    boolean carrierUiEnabled();
 
     /**
      * Associe le porteur demandé au trajet tout juste créé, dans la transaction de création : un refus (RFC 7807)

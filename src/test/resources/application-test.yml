@@ -61,6 +61,8 @@ yadony:
     proof-reminder-days: 7
     carrier-ui:
       enabled: true
+    stores:
+      enabled: true
   # Aucun push admin ni Firebase pendant les tests : le répartiteur est testé directement.
   admin-push:
     enabled: false

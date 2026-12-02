@@ -6,6 +6,13 @@ import java.util.UUID;
 
 /**
  * @param scanMethod {@code QR}, {@code MANUAL} ou null (provenance inconnue)
+ * @param eventType  valeur historique lue par les apps déjà installées : {@code TRANSIT} pour {@code STORE_ARRIVAL},
+ *                   inchangée pour les autres types
+ * @param step       vrai type de l'étape (spec §6, point tranché 7)
+ * @param stepLabel  libellé de l'étape dans la langue de la requête (« Au magasin · … », « En route », …)
+ * @param actorName  auteur d'une arrivée au magasin en prénom + initiale, servi à l'auteur d'un scan de
+ *                   {@code STORE_ARRIVAL} (écran 28 « Colis déjà reçu », avec {@code scannedAt}) ; {@code null}
+ *                   ailleurs et toujours pour le porteur (aucun nom de personne, spec §8)
  */
 public record TrackingEventResponse(
         UUID id,
@@ -19,5 +26,9 @@ public record TrackingEventResponse(
         LocalDateTime offlineTimestamp,
         LocalDateTime createdAt,
         String scanMethod,
-        boolean photoPurged
-) {}
+        boolean photoPurged,
+        String step,
+        String stepLabel,
+        String actorName
+) {
+}

@@ -50,7 +50,8 @@ class CarrierDeadlineSchedulerTest {
         company.setBusinessName("Acme Transit");
         company.setBusinessCountry("FR");
         when(users.findById(company.getId())).thenReturn(Optional.of(company));
-        when(members.existsByCompanyIdAndStatus(company.getId(), CompanyMemberStatus.ACCEPTED)).thenReturn(true);
+        when(members.existsByCompanyIdAndRoleAndStatus(company.getId(), CompanyMemberRole.TRAVELER,
+                CompanyMemberStatus.ACCEPTED)).thenReturn(true);
         scheduler = new CarrierDeadlineScheduler(announcements, users, policy, notifications, members,
                 CompanyProperties.defaults(true), new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
@@ -199,7 +200,8 @@ class CarrierDeadlineSchedulerTest {
 
     @Test
     void company_without_accepted_member_is_left_alone() {
-        when(members.existsByCompanyIdAndStatus(company.getId(), CompanyMemberStatus.ACCEPTED)).thenReturn(false);
+        when(members.existsByCompanyIdAndRoleAndStatus(company.getId(), CompanyMemberRole.TRAVELER,
+                CompanyMemberStatus.ACCEPTED)).thenReturn(false);
         trip(LocalDate.of(2026, 12, 1), 0);
 
         scheduler.run(NOW);

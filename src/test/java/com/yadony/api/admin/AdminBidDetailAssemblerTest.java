@@ -79,6 +79,7 @@ class AdminBidDetailAssemblerTest {
     @Mock BidPhotoService photoService;
     @Mock StorageService storageService;
     @Mock FirebaseContactService contactService;
+    @Mock com.yadony.api.company.StoreRepository storeRepo;
 
     private static final UUID BID = UUID.randomUUID();
     private static final UUID ANN = UUID.randomUUID();
@@ -95,7 +96,7 @@ class AdminBidDetailAssemblerTest {
     void setUp() {
         assembler = new AdminBidDetailAssembler(bidRepo, trackingRepo, userRepo, paymentRepo, disputeRepo,
                 cancellationRepo, ratingRepo, conversationRepo, auditRepo, paymentTimeline, photoService,
-                storageService, contactService);
+                storageService, contactService, storeRepo);
         bid = new BidEntity();
         setField(bid, "id", BID);
         setField(bid, "createdAt", T0);
@@ -618,5 +619,43 @@ class AdminBidDetailAssemblerTest {
 
         assertThat(assembler.timeline(bid, AdminBidDetailAssembler.Access.ALL).get(1).photoUrl())
                 .isEqualTo("https://r2/signed");
+    }
+    @Test
+    void timeline_scans_chargentMagasinsEtAuteursEnUneFoisPourToutLeColis() {
+        UUID keeper = UUID.randomUUID();
+        UUID storeA = UUID.randomUUID();
+        TrackingEventEntity a = new TrackingEventEntity();
+        setField(a, "eventType", TrackingEventType.DEPART);
+        setField(a, "scannedAt", T0.plusDays(1));
+        a.setActorId(keeper);
+        a.setStoreId(storeA);
+        TrackingEventEntity b = new TrackingEventEntity();
+        setField(b, "eventType", TrackingEventType.STORE_ARRIVAL);
+        setField(b, "scannedAt", T0.plusDays(2));
+        b.setActorId(keeper);
+        b.setStoreId(storeA);
+        TrackingEventEntity vide = new TrackingEventEntity();
+        setField(vide, "eventType", TrackingEventType.ARRIVEE);
+        setField(vide, "scannedAt", T0.plusDays(3));
+        when(trackingRepo.findByBidIdOrderByScannedAtAsc(BID)).thenReturn(List.of(a, b, vide));
+        com.yadony.api.company.StoreEntity store = new com.yadony.api.company.StoreEntity(UUID.randomUUID(),
+                "Paris 18e", "12 rue Marcadet", "Paris", "FR", BigDecimal.ONE, BigDecimal.ONE, "+33142000000",
+                "Europe/Paris", "{}");
+        setField(store, "id", storeA);
+        when(storeRepo.findAllById(any())).thenReturn(List.of(store));
+        when(userRepo.findAllById(any())).thenReturn(List.of(user(keeper, "Awa", "uid-awa")));
+
+        List<AdminBidTimelineResponse.Entry> scans = assembler.timeline(bid, AdminBidDetailAssembler.Access.ALL)
+                .stream().filter(e -> "SCAN".equals(e.kind())).toList();
+
+        assertThat(scans).extracting(AdminBidTimelineResponse.Entry::step)
+                .containsExactly("DEPART", "STORE_ARRIVAL", "ARRIVEE");
+        assertThat(scans.get(0).storeName()).isEqualTo("Paris 18e");
+        assertThat(scans.get(1).actorId()).isEqualTo(keeper);
+        assertThat(scans.get(1).actorDisplayName()).isEqualTo("Awa Diallo");
+        assertThat(scans.get(2).storeName()).isNull();
+        assertThat(scans.get(2).actorId()).isNull();
+        assertThat(scans.get(2).actorDisplayName()).isNull();
+        verify(storeRepo, org.mockito.Mockito.times(1)).findAllById(any());
     }
 }

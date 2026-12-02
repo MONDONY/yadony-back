@@ -71,13 +71,19 @@ class TrackingServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new TrackingService(
+        service = newService(false);
+        lenient().when(notificationDispatcher.messagesFor(any())).thenReturn(TestMessages.fr());
+    }
+
+    /** Service construit à la main ; magasins allumés ou non (dépôts des magasins vides). */
+    private TrackingService newService(boolean storesEnabled) {
+        TrackingService built = new TrackingService(
                 bidRepository, paymentRepository, userRepository,
                 announcementRepository, trackingEventRepository,
                 auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository);
-        ReflectionTestUtils.setField(service, "appBaseUrl", "https://yadony.app");
-        lenient().when(notificationDispatcher.messagesFor(any())).thenReturn(TestMessages.fr());
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(new com.yadony.api.company.StoreRules(org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class), com.yadony.api.company.CompanyProperties.defaults(false, storesEnabled)), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class)));
+        ReflectionTestUtils.setField(built, "appBaseUrl", "https://yadony.app");
+        return built;
     }
 
     @AfterEach
@@ -758,7 +764,7 @@ class TrackingServiceTest {
         when(trackingEventRepository.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART))
                 .thenReturn(Optional.of(existing));
 
-        assertThat(service.findRecordedDepart(bidId, "uid-traveler").id()).isEqualTo(existing.getId());
+        assertThat(service.findRecordedStep(bidId, TrackingEventType.DEPART, "uid-traveler").id()).isEqualTo(existing.getId());
     }
 
     @Test
@@ -772,7 +778,7 @@ class TrackingServiceTest {
         when(trackingEventRepository.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART))
                 .thenReturn(Optional.empty());
 
-        Throwable thrown = catchThrowable(() -> service.findRecordedDepart(bidId, "uid-traveler"));
+        Throwable thrown = catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "uid-traveler"));
 
         assertThat(((YadonyBusinessException) thrown).getErrorCode()).isEqualTo("scan-already-recorded");
         assertThat(((YadonyBusinessException) thrown).getStatus())
@@ -782,22 +788,22 @@ class TrackingServiceTest {
     @Test
     void findRecordedDepart_guards() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.empty());
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("bid-not-found");
 
         BidEntity bid = buildBid(BidStatus.HANDED_OVER, "qt");
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
         when(announcementRepository.findById(annId)).thenReturn(Optional.empty());
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("announcement-not-found");
 
         when(announcementRepository.findById(annId)).thenReturn(Optional.of(buildAnnouncement()));
         when(userRepository.findByFirebaseUid("u")).thenReturn(Optional.empty());
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("user-not-found");
 
         when(userRepository.findByFirebaseUid("u")).thenReturn(Optional.of(buildUser(UUID.randomUUID(), "u")));
-        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedDepart(bidId, "u")))
+        assertThat(((YadonyBusinessException) catchThrowable(() -> service.findRecordedStep(bidId, TrackingEventType.DEPART, "u")))
                 .getErrorCode()).isEqualTo("forbidden");
     }
 
@@ -877,6 +883,31 @@ class TrackingServiceTest {
         ConfirmDeliveryRequest req = new ConfirmDeliveryRequest("000000");
         assertYadonyError(() -> service.confirmDelivery(bidId, req, "uid-traveler"), "code-incorrect");
         assertThat(bid.getConfirmationCodeAttempts()).isEqualTo(1);
+    }
+
+    @Test
+    void confirmDelivery_wrongCode_givesRemainingAttemptsExtensionWithSameDetail() {
+        BidEntity bid = buildBid(BidStatus.ARRIVED, "qt");
+        bid.setConfirmationCode("654321");
+        bid.setConfirmationCodeAttempts(0);
+        AnnouncementEntity ann = buildDepartedAnnouncement();
+        UserEntity traveler = buildUser(travelerId, "uid-traveler");
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid("uid-traveler")).thenReturn(Optional.of(traveler));
+
+        Throwable first = org.assertj.core.api.Assertions.catchThrowable(
+                () -> service.confirmDelivery(bidId, new ConfirmDeliveryRequest("000000"), "uid-traveler"));
+        Throwable second = org.assertj.core.api.Assertions.catchThrowable(
+                () -> service.confirmDelivery(bidId, new ConfirmDeliveryRequest("111111"), "uid-traveler"));
+
+        assertThat(first).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo("code-incorrect");
+            assertThat(e.getProperties()).containsEntry("remainingAttempts", 2);
+            assertThat(e.getMessage()).contains("2");
+        });
+        assertThat(second).isInstanceOfSatisfying(YadonyBusinessException.class,
+                e -> assertThat(e.getProperties()).containsEntry("remainingAttempts", 1));
     }
 
     @Test
@@ -1908,7 +1939,7 @@ class TrackingServiceTest {
 
         verify(notificationDispatcher).notifyUser(eq(senderId), contains("Envoyez le code"), any(), argThat(d -> "CONFIRMATION_CODE_READY".equals(d.get("type"))));
         // Le destinataire qui suit le colis dans l'app est prévenu par événement.
-        verify(eventPublisher).publishEvent(new com.yadony.api.tracking.events.ParcelDepartedEvent(bidId));
+        verify(eventPublisher).publishEvent(new com.yadony.api.tracking.events.ParcelDepartedEvent(bidId, false));
     }
 
     /** Scan de départ prêt à l'emploi : renvoie le corps du push CONFIRMATION_CODE_READY. */
@@ -1954,6 +1985,78 @@ class TrackingServiceTest {
         bid.setRecipientUserId(senderId);
         String body = departScanCodeReadyBody(bid, buildUser(senderId, "uid-sender"));
         assertThat(body).isEqualTo("C'est vous qui retirez. Le voyageur vous demandera ce code.");
+    }
+
+    @Test
+    void publishBatchArrivals_oneTripArrivedEventForAllParcels_andOneStoreArrivalForTheTrip() {
+        // « Je suis arrivé » en lot : un seul TripArrivedEvent (un push par expéditeur, comme markArrived), un seul
+        // StoreArrivalRecordedEvent pour le trajet, expéditeurs lus en une requête.
+        AnnouncementEntity ann = buildAnnouncement();
+        BidEntity named = buildBid(BidStatus.ARRIVED, "qt");
+        named.setRecipientName("Awa Diallo");
+        BidEntity self = new BidEntity();
+        setId(self, UUID.randomUUID());
+        self.setAnnouncementId(annId);
+        self.setSenderId(senderId);
+        self.setRecipientName("Moi");
+        self.setRecipientUserId(senderId);
+        when(userRepository.findAllById(List.of(senderId))).thenReturn(List.of(buildUser(senderId, "uid-sender")));
+        UUID storeId = UUID.randomUUID();
+
+        service.publishBatchArrivals(ann, new TrackingActorPolicy.ScanActor(travelerId, storeId,
+                TrackingActorPolicy.ActorKind.CARRIER), List.of(named, self));
+
+        ArgumentCaptor<Object> published = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, times(2)).publishEvent(published.capture());
+        com.yadony.api.matching.events.TripArrivedEvent arrived =
+                (com.yadony.api.matching.events.TripArrivedEvent) published.getAllValues().get(0);
+        assertThat(arrived.getAnnouncementId()).isEqualTo(annId);
+        assertThat(arrived.getTargets()).containsExactly(
+                new com.yadony.api.matching.events.TripArrivedEvent.BidTarget(named.getId(), senderId, "Awa Diallo",
+                        false),
+                new com.yadony.api.matching.events.TripArrivedEvent.BidTarget(self.getId(), senderId, "Moi", true));
+        assertThat(published.getAllValues().get(1)).isEqualTo(
+                new com.yadony.api.tracking.events.StoreArrivalRecordedEvent(annId, named.getId(), storeId,
+                        travelerId));
+        verify(userRepository, never()).findById(any());
+    }
+
+    @Test
+    void publishBatchArrivals_withoutArrivedParcel_publishesNothing() {
+        service.publishBatchArrivals(buildAnnouncement(), new TrackingActorPolicy.ScanActor(travelerId, null,
+                TrackingActorPolicy.ActorKind.CREATOR), List.of());
+
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void processScan_departAtDepartureStore_senderKeepsCodeForTheStore_andRecipientEventSaysStore() {
+        // Revue finale, point 8 : DEPART d'un trajet avec magasin de départ (drapeau allumé).
+        service = newService(true);
+        BidEntity bid = buildBid(BidStatus.ACCEPTED, "qt");
+        bid.setRecipientName("Moi");
+        bid.setRecipientUserId(senderId);
+        AnnouncementEntity ann = buildAnnouncement();
+        ann.setDepartureStoreId(UUID.randomUUID());
+        ann.setArrivalStoreId(UUID.randomUUID());
+        UserEntity traveler = buildUser(travelerId, "uid-traveler");
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid("uid-traveler")).thenReturn(Optional.of(traveler));
+        when(userRepository.findById(senderId)).thenReturn(Optional.of(buildUser(senderId, "uid-sender")));
+        when(trackingEventRepository.save(any())).thenAnswer(inv -> {
+            TrackingEventEntity e = inv.getArgument(0);
+            setId(e, UUID.randomUUID());
+            return e;
+        });
+
+        service.processScan(new QrScanRequest(bidId, TrackingEventType.DEPART, null, null, null, null, null),
+                "uid-traveler");
+
+        verify(notificationDispatcher).notifyUser(eq(senderId), eq("Colis reçu au magasin"),
+                eq("Gardez votre code, le magasin d'arrivée vous le demandera."),
+                argThat(d -> "CONFIRMATION_CODE_READY".equals(d.get("type"))));
+        verify(eventPublisher).publishEvent(new com.yadony.api.tracking.events.ParcelDepartedEvent(bidId, true));
     }
 
     @Test
@@ -2747,6 +2850,6 @@ class TrackingServiceTest {
         when(trackingEventRepository.findFirstByBidIdAndEventTypeOrderByScannedAtAsc(bidId, TrackingEventType.DEPART))
                 .thenReturn(Optional.of(depart));
 
-        assertThat(service.findRecordedDepart(bidId, "uid-carrier").eventType()).isEqualTo("DEPART");
+        assertThat(service.findRecordedStep(bidId, TrackingEventType.DEPART, "uid-carrier").eventType()).isEqualTo("DEPART");
     }
 }

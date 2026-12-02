@@ -57,6 +57,7 @@ class CarrierControllerIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired UserRepository userRepository;
     @Autowired CompanyMemberRepository memberRepository;
+    @Autowired StoreRepository storeRepository;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
     @Autowired org.springframework.cache.CacheManager cacheManager;
@@ -159,6 +160,35 @@ class CarrierControllerIntegrationTest {
 
     private static String body(UUID carrierId) {
         return carrierId == null ? "{\"carrierId\":null}" : "{\"carrierId\":\"" + carrierId + "\"}";
+    }
+
+    @Test
+    void carrier_must_be_traveler_link_a_storekeeper_alone_is_refused_422() throws Exception {
+        // Le lien voyageur du setUp est remplacé par un lien MAGASINIER accepté : il n'ouvre pas le droit de porter.
+        memberRepository.deleteAll();
+        StoreEntity store = storeRepository.saveAndFlush(new StoreEntity(company.getId(), "Paris 18e",
+                "12 rue Marcadet", "Paris", "FR", new BigDecimal("48.891200"), new BigDecimal("2.345600"), null,
+                "Europe/Paris", "{}"));
+        CompanyMemberEntity keeper = new CompanyMemberEntity(company.getId(), carrier.getId(), OffsetDateTime.now(),
+                CompanyMemberRole.STOREKEEPER, store.getId());
+        keeper.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        memberRepository.saveAndFlush(keeper);
+        AnnouncementEntity a = trip(company.getId());
+
+        mockMvc.perform(put("/announcements/" + a.getId() + "/carrier").with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content(body(carrier.getId())))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("carrier-not-member"));
+        assertThat(carrierIdOf(a)).isNull();
+
+        // Avec en plus un lien voyageur accepté, la même personne peut porter.
+        CompanyMemberEntity traveler = new CompanyMemberEntity(company.getId(), carrier.getId(), OffsetDateTime.now());
+        traveler.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        memberRepository.saveAndFlush(traveler);
+        mockMvc.perform(put("/announcements/" + a.getId() + "/carrier").with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content(body(carrier.getId())))
+                .andExpect(status().isNoContent());
+        assertThat(carrierIdOf(a)).isEqualTo(carrier.getId());
     }
 
     @Test

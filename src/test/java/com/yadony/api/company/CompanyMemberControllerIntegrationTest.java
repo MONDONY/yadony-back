@@ -68,6 +68,11 @@ class CompanyMemberControllerIntegrationTest {
         return u;
     }
 
+    private static RequestPostProcessor asSenderOnly(String uid) {
+        return authentication(new UsernamePasswordAuthenticationToken(
+                uid, null, List.of(new SimpleGrantedAuthority("ROLE_SENDER"))));
+    }
+
     private static RequestPostProcessor as(String uid) {
         return authentication(new UsernamePasswordAuthenticationToken(
                 uid, null, List.of(new SimpleGrantedAuthority("ROLE_TRAVELER"))));
@@ -139,5 +144,47 @@ class CompanyMemberControllerIntegrationTest {
     void utilisateur_inconnu_404() throws Exception {
         mockMvc.perform(get("/company/members").with(as("uid-inconnu")))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void compte_expediteur_seul_liste_ses_invitations_accepte_et_voit_ses_appartenances() throws Exception {
+        mockMvc.perform(post("/company/members").with(as(COMPANY_UID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"cmtraveler\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("TRAVELER"));
+        String linkId = memberRepository.findAll().get(0).getId().toString();
+
+        mockMvc.perform(get("/company/invitations").with(asSenderOnly(TRAVELER_UID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].companyName").value("Acme"))
+                .andExpect(jsonPath("$[0].role").value("TRAVELER"));
+        mockMvc.perform(post("/company/invitations/" + linkId + "/accept").with(asSenderOnly(TRAVELER_UID)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/me/memberships").with(asSenderOnly(TRAVELER_UID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].role").value("TRAVELER"))
+                .andExpect(jsonPath("$[0].companyName").value("Acme"))
+                .andExpect(jsonPath("$[0].storeId").doesNotExist());
+    }
+
+    @Test
+    void sans_jeton_401_sur_les_nouveaux_endpoints() throws Exception {
+        java.util.UUID id = java.util.UUID.randomUUID();
+        mockMvc.perform(get("/me/memberships")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/company/members/" + id + "/confirm")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/company/members/" + id + "/reject")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void existing_links_default_to_traveler_in_the_mapping() {
+        com.yadony.api.company.CompanyMemberEntity legacy = new com.yadony.api.company.CompanyMemberEntity(
+                userRepository.findByFirebaseUid(COMPANY_UID).orElseThrow().getId(),
+                userRepository.findByFirebaseUid(TRAVELER_UID).orElseThrow().getId(), java.time.OffsetDateTime.now());
+        CompanyMemberEntity saved = memberRepository.saveAndFlush(legacy);
+        org.assertj.core.api.Assertions.assertThat(memberRepository.findById(saved.getId()).orElseThrow().getRole())
+                .isEqualTo(CompanyMemberRole.TRAVELER);
+        org.assertj.core.api.Assertions.assertThat(memberRepository.findById(saved.getId()).orElseThrow().getStoreId())
+                .isNull();
     }
 }

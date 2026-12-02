@@ -91,7 +91,13 @@ public record AdminUserDetailResponse(
          */
         String declaredPhone,
         /** {@code DECLARED} ou {@code YADONY_VERIFIED} (jamais fiable sans empreinte concordante) ; {@code null} sans numéro. */
-        String declaredPhoneLevel
+        String declaredPhoneLevel,
+        /** Magasins de la société (actifs et archivés) ; {@code null}, donc omis du JSON, hors société. */
+        List<AdminCompanyView.StoreView> stores,
+        /** Équipe de la société avec rôle et magasin ; {@code null} hors société. */
+        List<AdminCompanyView.MemberView> members,
+        /** Liens d'invitation encore actifs, sans jeton ; {@code null} hors société. */
+        List<AdminCompanyView.InviteLinkView> activeInviteLinks
 ) {
     /**
      * Téléphone et email proviennent de Firebase : ils ne sont plus stockés en base.
@@ -128,6 +134,16 @@ public record AdminUserDetailResponse(
                                                 com.yadony.api.travelerstatus.dto.IndividualFrequencyAlert
                                                         individualFrequencyAlert,
                                                 com.yadony.api.auth.DeclaredPhoneResolver.Resolved declared) {
+        return from(u, contact, sub, payoutHold, monthlyTripsUsed, individualFrequencyAlert, declared, null);
+    }
+
+    public static AdminUserDetailResponse from(UserEntity u, FirebaseContactService.Contact contact,
+                                                ProSubscriptionEntity sub, PayoutHoldSummary payoutHold,
+                                                int monthlyTripsUsed,
+                                                com.yadony.api.travelerstatus.dto.IndividualFrequencyAlert
+                                                        individualFrequencyAlert,
+                                                com.yadony.api.auth.DeclaredPhoneResolver.Resolved declared,
+                                                AdminCompanyView company) {
         PayoutHoldSummary hold = payoutHold != null ? payoutHold : PayoutHoldSummary.NONE;
         return new AdminUserDetailResponse(
                 u.getId(),
@@ -184,7 +200,10 @@ public record AdminUserDetailResponse(
                 monthlyTripsUsed,
                 individualFrequencyAlert,
                 declared != null ? declared.number() : null,
-                declared != null && declared.level() != null ? declared.level().name() : null
+                declared != null && declared.level() != null ? declared.level().name() : null,
+                company != null ? company.stores() : null,
+                company != null ? company.members() : null,
+                company != null ? company.activeInviteLinks() : null
         );
     }
 

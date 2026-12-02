@@ -91,7 +91,8 @@ public class ReceptionNotificationListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onParcelDeparted(ParcelDepartedEvent event) {
         notifyConfirmedRecipient(event.bidId(), ReceptionNotifications.DEPARTED,
-                m -> NotificationTexts.recipientParcelDeparted(m));
+                m -> event.atDepartureStore() ? NotificationTexts.recipientParcelAtDepartureStore(m)
+                        : NotificationTexts.recipientParcelDeparted(m));
     }
 
     /**

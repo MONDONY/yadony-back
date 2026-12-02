@@ -121,7 +121,7 @@ class ParcelTransitionsTest {
                 eq(Map.of("type", "CONFIRMATION_CODE_READY", "bidId", bidId.toString())));
         order.verify(auditService).log("TRACKING_CONFIRMATION_CODE", bidId, "CODE_GENERATED", travelerId,
                 Map.of("bidId", bidId.toString()));
-        order.verify(eventPublisher).publishEvent(new ParcelDepartedEvent(bidId));
+        order.verify(eventPublisher).publishEvent(new ParcelDepartedEvent(bidId, false));
         order.verify(bidRepository).save(bid);
         verify(eventPublisher, never()).publishEvent(any(ParcelDepositedEvent.class));
     }
@@ -136,7 +136,7 @@ class ParcelTransitionsTest {
         assertThat(event.getOfflineTimestamp()).isEqualTo(offline);
         assertThat(event.getSyncedAt()).isNotNull();
         InOrder order = inOrder(eventPublisher, auditService, bidRepository);
-        order.verify(eventPublisher).publishEvent(new ParcelDepartedEvent(bidId));
+        order.verify(eventPublisher).publishEvent(new ParcelDepartedEvent(bidId, false));
         order.verify(auditService).log("BID", bidId, "PARCEL_DEPOSITED", travelerId, Map.of(
                 "bidId", bidId.toString(),
                 "trackingEventId", String.valueOf(event.getId()),
@@ -176,7 +176,7 @@ class ParcelTransitionsTest {
         assertThat(handovers).singleElement().extracting(HandoverScan::scanMethod).isEqualTo("DECLARATION");
         verify(auditService).log("TRACKING_EVENT", event.getId(), "SCAN_DEPART", travelerId, Map.of(
                 "bidId", bidId.toString(), "eventType", "DEPART", "offline", "false", "source", "ADMIN"));
-        verify(eventPublisher).publishEvent(new ParcelDepartedEvent(bidId));
+        verify(eventPublisher).publishEvent(new ParcelDepartedEvent(bidId, false));
     }
 
     // ── markDelivered ────────────────────────────────────────────────────────
@@ -216,6 +216,50 @@ class ParcelTransitionsTest {
             assertThat(e.getSenderId()).isEqualTo(senderId);
             assertThat(e.getTravelerId()).isEqualTo(travelerId);
         });
+    }
+
+    @Test
+    void markHandedOver_atDepartureStore_byDelegatedScanner_tagsStep_storeEvent_payoutToTripTraveler() {
+        BidEntity bid = bid(BidStatus.ACCEPTED, PayoutTrigger.DEPOSIT);
+        UUID keeperId = UUID.randomUUID();
+        UUID storeId = UUID.randomUUID();
+
+        TrackingEventEntity event = transitions.markHandedOver(new ParcelTransitions.HandoverInput(bid,
+                announcement(LocalDate.now(ZoneOffset.UTC).plusDays(2)), keeperId, ScanMethod.QR, null, null, null,
+                null, null, null, keeperId, storeId, true, true));
+
+        assertThat(event.getActorId()).isEqualTo(keeperId);
+        assertThat(event.getStoreId()).isEqualTo(storeId);
+        verify(eventPublisher).publishEvent(new ParcelDepartedEvent(bidId, true));
+        // Le scanneur (porteur ou magasinier) signe les audits ; le versement au dépôt va au voyageur du trajet.
+        verify(auditService).log(eq("BID"), eq(bidId), eq("PARCEL_DEPOSITED"), eq(keeperId), anyMap());
+        verify(eventPublisher).publishEvent(new ParcelDepositedEvent(bidId, senderId, travelerId));
+    }
+
+    @Test
+    void markHandedOver_withoutStoreFields_leavesStepActorAndStoreEmpty() {
+        TrackingEventEntity event = transitions.markHandedOver(
+                handover(bid(BidStatus.ACCEPTED, PayoutTrigger.DELIVERY), ScanMethod.QR, null, null));
+
+        assertThat(event.getActorId()).isNull();
+        assertThat(event.getStoreId()).isNull();
+    }
+
+    @Test
+    void markDelivered_withStepActorAndStore_tagsArrivalStep() {
+        BidEntity bid = bid(BidStatus.IN_TRANSIT, PayoutTrigger.DELIVERY);
+        bid.setConfirmationCode("654321");
+        UUID keeperId = UUID.randomUUID();
+        UUID storeId = UUID.randomUUID();
+
+        TrackingEventEntity event = transitions.markDelivered(new ParcelTransitions.DeliveryInput(bid, travelerId,
+                keeperId, ScanMethod.QR, null, null, null, null, "DELIVERY_CONFIRMED", keeperId, storeId));
+
+        assertThat(event.getActorId()).isEqualTo(keeperId);
+        assertThat(event.getStoreId()).isEqualTo(storeId);
+        ArgumentCaptor<DeliveryConfirmedEvent> delivered = ArgumentCaptor.forClass(DeliveryConfirmedEvent.class);
+        verify(eventPublisher).publishEvent(delivered.capture());
+        assertThat(delivered.getValue().getTravelerId()).isEqualTo(travelerId);
     }
 
     // ── assertTripDeparted ───────────────────────────────────────────────────

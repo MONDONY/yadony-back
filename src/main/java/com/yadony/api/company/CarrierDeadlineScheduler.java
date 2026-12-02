@@ -79,8 +79,9 @@ public class CarrierDeadlineScheduler {
         if (departure == null || !departure.isAfter(now)) {
             return; // parti : plus rien à rappeler
         }
-        if (!members.existsByCompanyIdAndStatus(trip.getTravelerId(), CompanyMemberStatus.ACCEPTED)) {
-            return; // une société sans membre accepté ne peut jamais avoir de porteur : rien à rappeler
+        if (!members.existsByCompanyIdAndRoleAndStatus(trip.getTravelerId(), CompanyMemberRole.TRAVELER,
+                CompanyMemberStatus.ACCEPTED)) {
+            return; // une société sans voyageur accepté (un magasinier ne porte pas) ne peut jamais avoir de porteur : rien à rappeler
         }
         boolean company = users.findById(trip.getTravelerId()).map(policy::isCompany).orElse(false);
         CarrierState state = CarrierStates.of(trip, company, now, properties.carrierDeadlineHours());

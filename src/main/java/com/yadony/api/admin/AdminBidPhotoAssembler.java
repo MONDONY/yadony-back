@@ -106,7 +106,8 @@ public class AdminBidPhotoAssembler {
         if (type == null) return null;
         return switch (type) {
             case DEPART -> Stage.DEPART;
-            case TRANSIT -> Stage.TRANSIT;
+            // Arrivée au magasin (passage 3) : étape intermédiaire, rangée avec le transit ; le libellé garde le vrai type.
+            case TRANSIT, STORE_ARRIVAL -> Stage.TRANSIT;
             case ARRIVEE -> Stage.ARRIVEE;
             default -> null;
         };

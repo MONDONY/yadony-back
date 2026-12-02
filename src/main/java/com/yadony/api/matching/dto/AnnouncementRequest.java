@@ -133,8 +133,43 @@ public record AnnouncementRequest(
         // Trajet de société : porteur à associer dès la création (membre accepté de l'équipe, KYC vérifié),
         // brouillon compris. Facultatif : absent = pas de porteur. Lu à la création seulement ; ensuite le
         // porteur se change par PUT /announcements/{id}/carrier. Voyage à étapes : le même pour toutes.
-        UUID carrierId
+        UUID carrierId,
+        // Trajet de société : magasin de départ et d'arrivée, facultatifs (un côté suffit). Un magasin choisi
+        // remplace l'adresse envoyée pour ce côté (son adresse est copiée). Création : absent = pas de magasin.
+        // Modification : absent (null) = côté INCHANGÉ (une ancienne app qui renvoie le trajet sans ces champs ne
+        // retire rien) ; pour retirer un magasin, removeDepartureStore / removeArrivalStore. Ignorés drapeau
+        // yadony.company.stores.enabled éteint : l'adresse libre fait foi.
+        UUID departureStoreId,
+        UUID arrivalStoreId,
+        // Modification seulement : retrait explicite du magasin de ce côté (absent = false). Avec un identifiant
+        // du même côté : 422 store-selection-conflict. Ignorés à la création.
+        Boolean removeDepartureStore,
+        Boolean removeArrivalStore
 ) {
+    /** Arité d'avant les magasins, conservée pour les appels existants : aucun magasin. */
+    public AnnouncementRequest(String departureCity, String arrivalCity, LocalDate departureDate,
+                               LocalTime departureTime, LocalTime arrivalTime,
+                               AddressDto pickupAddress, AddressDto deliveryAddress,
+                               BigDecimal availableKg, BigDecimal pricePerKg,
+                               com.yadony.api.matching.TransportMode transportMode, String description,
+                               List<String> acceptedContentTypes, List<String> refusedTypes,
+                               Set<PaymentMethod> acceptedPaymentMethods,
+                               com.yadony.api.matching.CapacityUnit capacityUnit,
+                               com.yadony.api.matching.PricingMode pricingMode,
+                               String departureCountryCode, String arrivalCountryCode,
+                               LocalDateTime handoverDeadline, Boolean saveAsDraft,
+                               Boolean negotiable, String currency, LocalDate arrivalDate,
+                               Integer stopsCount, String maxItemSize, BigDecimal maxParcelWeightKg,
+                               LocalDate arrivalDateMax, BigDecimal volumeCapacityM3, BigDecimal pricePerM3,
+                               UUID carrierId) {
+        this(departureCity, arrivalCity, departureDate, departureTime, arrivalTime, pickupAddress,
+                deliveryAddress, availableKg, pricePerKg, transportMode, description,
+                acceptedContentTypes, refusedTypes, acceptedPaymentMethods, capacityUnit, pricingMode,
+                departureCountryCode, arrivalCountryCode, handoverDeadline, saveAsDraft, negotiable,
+                currency, arrivalDate, stopsCount, maxItemSize, maxParcelWeightKg, arrivalDateMax,
+                volumeCapacityM3, pricePerM3, carrierId, null, null, null, null);
+    }
+
     /** Arité d'avant le porteur, conservée pour les appels existants : pas de porteur. */
     public AnnouncementRequest(String departureCity, String arrivalCity, LocalDate departureDate,
                                LocalTime departureTime, LocalTime arrivalTime,
@@ -165,7 +200,8 @@ public record AnnouncementRequest(
                 acceptedContentTypes, refusedTypes, acceptedPaymentMethods, capacityUnit, pricingMode,
                 departureCountryCode, arrivalCountryCode, handoverDeadline, saveAsDraft, negotiable,
                 currency, arrivalDate, stopsCount, maxItemSize, maxParcelWeightKg, arrivalDateMax,
-                volumeCapacityM3, pricePerM3, carrierId);
+                volumeCapacityM3, pricePerM3, carrierId, departureStoreId, arrivalStoreId,
+                removeDepartureStore, removeArrivalStore);
     }
 
     /** Arité d'avant le bateau (fourchette, volume, prix au m³), conservée pour les appels existants. */
@@ -252,6 +288,14 @@ public record AnnouncementRequest(
 
     public boolean isDraft() {
         return Boolean.TRUE.equals(saveAsDraft);
+    }
+
+    public boolean isRemoveDepartureStore() {
+        return Boolean.TRUE.equals(removeDepartureStore);
+    }
+
+    public boolean isRemoveArrivalStore() {
+        return Boolean.TRUE.equals(removeArrivalStore);
     }
 
     public boolean isNegotiable() {

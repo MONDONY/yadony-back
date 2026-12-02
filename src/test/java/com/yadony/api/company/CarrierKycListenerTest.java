@@ -50,7 +50,9 @@ class CarrierKycListenerTest {
         CarrierAssignmentService service = new CarrierAssignmentService(announcements, bids, users,
                 new CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class)), mock(CompanyMemberService.class), mock(AuditService.class), events,
                 Clock.fixed(NOW, ZoneOffset.UTC), CompanyProperties.defaults(true), mock(BlockVisibility.class),
-                mock(com.yadony.api.travelerstatus.WeeklyTripCapService.class));
+                mock(com.yadony.api.travelerstatus.WeeklyTripCapService.class), mock(StoreViews.class),
+                new StoreRules(mock(CompanyMemberRepository.class), mock(StoreRepository.class),
+                        CompanyProperties.defaults(true)));
         listener = new CarrierKycListener(service, memberLinks, notifications);
         when(memberLinks.findByMemberIdAndStatusOrderByInvitedAtDesc(userId, CompanyMemberStatus.ACCEPTED))
                 .thenReturn(List.of(new CompanyMemberEntity(companyId, userId, OffsetDateTime.now(ZoneOffset.UTC))));

@@ -18,7 +18,21 @@ public final class AccentFolding {
     public static final String ACCENTED = "àâäáãåèéêëìíîïòóôöõùúûüçñýÿ";
 
     /** Forme sans accent, dans le même ordre que {@link #ACCENTED}. */
-    public static final String UNACCENTED = "aaaaaaeeeeiiiioooooouuuucnyy";
+    public static final String UNACCENTED = "aaaaaaeeeeiiiiooooouuuucnyy";
 
     private AccentFolding() {}
+
+    /**
+     * Minuscules sans accent, par la même table que le {@code translate()} SQL : une saisie se compare ainsi à une
+     * colonne repliée en base. Un caractère hors de la table reste tel quel.
+     */
+    public static String fold(String s) {
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        StringBuilder out = new StringBuilder(lower.length());
+        for (char c : lower.toCharArray()) {
+            int i = ACCENTED.indexOf(c);
+            out.append(i >= 0 ? UNACCENTED.charAt(i) : c);
+        }
+        return out.toString();
+    }
 }

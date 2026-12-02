@@ -209,6 +209,11 @@ jobs:
           # Éteint par défaut ; sans effet tant que la collecte est éteinte. Même règle : amorçage seulement, puis
           # réglage dac7_reminders_enabled dans l'admin.
           YADONY_DAC7_REMINDERS_ENABLED=${{ vars.YADONY_DAC7_REMINDERS_ENABLED || 'false' }}
+          # Sociétés : écran du porteur dans l'app (trajets confiés) et magasins + magasiniers. Éteints par défaut ;
+          # les allumer est une décision du propriétaire, après la sortie des apps qui les affichent. Sans ces lignes,
+          # la variable posée dans GitHub restait sans effet (comme BID_AMENDMENT_ENABLED avant elle).
+          YADONY_COMPANY_CARRIER_UI_ENABLED=${{ vars.YADONY_COMPANY_CARRIER_UI_ENABLED || 'false' }}
+          YADONY_COMPANY_STORES_ENABLED=${{ vars.YADONY_COMPANY_STORES_ENABLED || 'false' }}
           # Relance J+1/J+3 des comptes vérifiés sans première action : éteinte par défaut.
           # Manquait ici (staging l'allume par son application-staging.yml) : la variable posée
           # en production restait sans effet, comme BID_AMENDMENT_ENABLED avant elle.

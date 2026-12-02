@@ -319,6 +319,32 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     long countRemittedBids(@Param("announcementId") UUID announcementId);
 
     /**
+     * Sur un trajet avec magasin de départ, le porteur tient-il déjà un colis ? Un colis du trajet remis au voyageur
+     * depuis le magasin (au moins un scan TRANSIT, passage 2 ; point tranché 2 : un DEPART n'y est que la réception
+     * au magasin, ce n'est donc pas {@link #countRemittedBids}), ou dont le DEPART a été scanné par {@code carrierId}
+     * lui-même ({@code tracking_events.actor_id}, relecture tour 1, décision A). Une seule requête ; {@code carrierId}
+     * nul ne compte que les TRANSIT.
+     */
+    @Query("SELECT CASE WHEN COUNT(t) > 0 THEN true ELSE false END FROM TrackingEventEntity t, BidEntity b "
+           + "WHERE t.bidId = b.id AND b.announcementId = :announcementId "
+           + "AND (t.eventType = com.yadony.api.tracking.TrackingEventType.TRANSIT "
+           + "OR (t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART AND t.actorId = :carrierId))")
+    boolean existsHandedToCarrierOrDepartedBy(@Param("announcementId") UUID announcementId,
+                                              @Param("carrierId") UUID carrierId);
+
+    /**
+     * Colis du trajet arrivés ou livrés : statut ARRIVED ou COMPLETED, ou scan ARRIVEE (livraison confirmée) ou
+     * STORE_ARRIVAL (reçu au magasin d'arrivée, même si le colis a changé de statut depuis). Au-delà de 0, le magasin
+     * d'arrivée du trajet est figé.
+     */
+    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
+           + "AND (b.status IN (com.yadony.api.matching.BidStatus.ARRIVED, com.yadony.api.matching.BidStatus.COMPLETED) "
+           + "OR EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
+           + "AND t.eventType IN (com.yadony.api.tracking.TrackingEventType.ARRIVEE, "
+           + "com.yadony.api.tracking.TrackingEventType.STORE_ARRIVAL)))")
+    long countArrivedOrDeliveredBids(@Param("announcementId") UUID announcementId);
+
+    /**
      * Trajets à venir sans porteur dont le jour de départ tombe dans la fenêtre, pas encore au dernier stade de
      * rappel ({@code carrier_reminder_stage < 2}). Fenêtre grossière en dates : l'instant exact (fuseau du trajet)
      * est tranché par {@code CarrierStates}. Créateur société seulement (même définition que {@code CompanyPolicy#isCompany}).

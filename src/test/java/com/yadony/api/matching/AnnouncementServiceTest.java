@@ -94,6 +94,7 @@ class AnnouncementServiceTest {
     @Mock private com.yadony.api.notifications.NotificationDispatcher notificationDispatcher;
     @Mock private com.yadony.api.common.BlockVisibility blockVisibility;
     @Mock private AnnouncementViewService announcementViewService;
+    @Mock private TripStorePort tripStorePort;
     @Mock private TravelerPayoutNetworksPort travelerPayoutNetworksPort;
 
     private AnnouncementService announcementService;
@@ -128,7 +129,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
     }
 
     private static final String FIREBASE_UID = "uid-traveler-001";
@@ -2163,6 +2164,52 @@ class AnnouncementServiceTest {
             return a;
         }
 
+        /** Copie de {@code r} qui choisit ce magasin de départ. */
+        private AnnouncementRequest withDepartureStore(AnnouncementRequest r, UUID storeId) {
+            return new AnnouncementRequest(r.departureCity(), r.arrivalCity(), r.departureDate(), r.departureTime(),
+                    r.arrivalTime(), r.pickupAddress(), r.deliveryAddress(), r.availableKg(), r.pricePerKg(),
+                    r.transportMode(), r.description(), r.acceptedContentTypes(), r.refusedTypes(),
+                    r.acceptedPaymentMethods(), r.capacityUnit(), r.pricingMode(), r.departureCountryCode(),
+                    r.arrivalCountryCode(), r.handoverDeadline(), r.saveAsDraft(), r.negotiable(), r.currency(),
+                    r.arrivalDate(), r.stopsCount(), r.maxItemSize(), r.maxParcelWeightKg(), r.arrivalDateMax(),
+                    r.volumeCapacityM3(), r.pricePerM3(), r.carrierId(), storeId, null, null, null);
+        }
+
+        @Test
+        @DisplayName("modification qui choisit un magasin : ligne société verrouillée AVANT la ligne trajet")
+        void update_withStore_locksCompanyRowBeforeTripRow() {
+            // Revue finale, point 12 : même ordre que CarrierAssignmentService (société, puis trajet), sinon un
+            // archivage de magasin concurrent (société puis trajet) et cette modification (trajet puis société)
+            // s'interbloquent.
+            AnnouncementEntity a = stubUpdate(TransportMode.PLANE);
+            UUID storeId = UUID.randomUUID();
+            TripStorePort port = tripStorePort;
+            when(port.enabled()).thenReturn(true);
+            when(port.claim(a.getTravelerId(), storeId)).thenReturn(new TripStorePort.StoreAddress(storeId,
+                    "12 rue Marcadet", new BigDecimal("48.891200"), new BigDecimal("2.345600")));
+
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID,
+                    withDepartureStore(request(TransportMode.PLANE, null, null), storeId));
+
+            org.mockito.InOrder order = org.mockito.Mockito.inOrder(userRepository, announcementRepository, port);
+            order.verify(userRepository).lockForUpdate(a.getTravelerId());
+            order.verify(announcementRepository).lockForUpdate(ANNOUNCEMENT_ID);
+            order.verify(port).claim(a.getTravelerId(), storeId);
+            assertThat(a.getDepartureStoreId()).isEqualTo(storeId);
+        }
+
+        @Test
+        @DisplayName("modification sans magasin demandé : aucun verrou de la ligne société (inchangé)")
+        void update_withoutStore_doesNotLockCompanyRow() {
+            stubUpdate(TransportMode.PLANE);
+
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID,
+                    request(TransportMode.PLANE, null, null));
+
+            verify(userRepository, never()).lockForUpdate(any());
+            verify(announcementRepository).lockForUpdate(ANNOUNCEMENT_ID);
+        }
+
         @Test
         @DisplayName("modification route → avion : taille et poids max sont effacés")
         void update_roadToPlane_clearsSizeAndMaxWeight() {
@@ -4132,7 +4179,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
 
             when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
             // le nouveau count (hors DRAFT) renvoie 1 => sous la limite (2) => création OK
@@ -4689,7 +4736,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
 
             AnnouncementEntity draft = draftEntityOwnedBy(user);
             when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
@@ -5096,7 +5143,7 @@ class AnnouncementServiceTest {
                         new com.yadony.api.matching.ranking.TripRankingProperties(null, 0, 0, 0, 0)),
                 org.mockito.Mockito.mock(TravelerParcelsNetPort.class),
                 transportModeGuard,
-                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class));
+                org.mockito.Mockito.mock(com.yadony.api.likes.TripLikeService.class), tripStorePort);
         }
 
         @Test
@@ -5330,6 +5377,52 @@ class AnnouncementServiceTest {
     @DisplayName("markArrived()")
     class MarkArrivedTests {
 
+        /** Porteur VERIFIED d'un trajet de société, appelant de mark-arrived. */
+        private AnnouncementEntity carrierTrip(UserEntity carrier) {
+            UserEntity creator = buildTraveler();
+            AnnouncementEntity announcement = buildAnnouncement(creator);
+            org.springframework.test.util.ReflectionTestUtils.setField(announcement, "carrierId", carrier.getId());
+            carrier.setKycStatus(KycStatus.VERIFIED);
+            when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(carrier));
+            when(announcementRepository.findByIdForUpdate(announcement.getId())).thenReturn(Optional.of(announcement));
+            return announcement;
+        }
+
+        @Test
+        @DisplayName("markArrived — porteur refusé tant que l'écran du porteur est éteint (revue finale, point 13)")
+        void markArrived_carrierRefusedWhenCarrierUiOff() {
+            UserEntity carrier = new UserEntity();
+            org.springframework.test.util.ReflectionTestUtils.setField(carrier, "id", UUID.randomUUID());
+            AnnouncementEntity announcement = carrierTrip(carrier);
+            announcementService.setTripCarrierPort(mock(TripCarrierPort.class)); // carrierUiEnabled() faux
+
+            assertThatThrownBy(() -> announcementService.markArrivedAndCount(announcement.getId(), "uid-carrier", null))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                        assertThat(ex.getErrorCode()).isEqualTo("forbidden");
+                    });
+            verify(bidRepository, never()).saveAll(any());
+        }
+
+        @Test
+        @DisplayName("markArrived — porteur accepté quand l'écran du porteur est allumé")
+        void markArrived_carrierAllowedWhenCarrierUiOn() {
+            UserEntity carrier = new UserEntity();
+            org.springframework.test.util.ReflectionTestUtils.setField(carrier, "id", UUID.randomUUID());
+            AnnouncementEntity announcement = carrierTrip(carrier);
+            TripCarrierPort port = mock(TripCarrierPort.class);
+            when(port.carrierUiEnabled()).thenReturn(true);
+            announcementService.setTripCarrierPort(port);
+            BidEntity bidInTransit = buildBid(BidStatus.IN_TRANSIT, announcement.getId());
+            when(bidRepository.findByAnnouncementIdAndStatusNotIn(eq(announcement.getId()), anyCollection()))
+                    .thenReturn(List.of(bidInTransit));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            assertThat(announcementService.markArrivedAndCount(announcement.getId(), "uid-carrier", null))
+                    .isEqualTo(1);
+            assertThat(bidInTransit.getStatus()).isEqualTo(BidStatus.ARRIVED);
+        }
+
         @Test
         @DisplayName("markArrived — transitionne tous les bids IN_TRANSIT vers ARRIVED et publie TripArrivedEvent")
         void markArrived_success() {
@@ -5360,6 +5453,58 @@ class AnnouncementServiceTest {
             assertThat(captor.getValue().getTargets().get(0).senderId()).isEqualTo(bidInTransit.getSenderId());
             verify(auditService).log(eq("ANNOUNCEMENT"), eq(announcement.getId()),
                     eq("TRIP_ARRIVED"), eq(traveler.getId()), anyMap());
+        }
+
+        /** Trajet du voyageur avec un colis en route, instructions déjà posées ({@code existing}). */
+        private AnnouncementEntity arrivingTrip(String existing) {
+            UserEntity traveler = buildTraveler();
+            AnnouncementEntity announcement = buildAnnouncement(traveler);
+            announcement.setArrivalInstructions(existing);
+            BidEntity bidInTransit = buildBid(BidStatus.IN_TRANSIT, announcement.getId());
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(traveler));
+            when(announcementRepository.findByIdForUpdate(announcement.getId())).thenReturn(Optional.of(announcement));
+            when(bidRepository.findByAnnouncementIdAndStatusNotIn(eq(announcement.getId()), anyCollection()))
+                    .thenReturn(List.of(bidInTransit));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            return announcement;
+        }
+
+        @Test
+        @DisplayName("markArrived — sans instructions dans le corps ni magasin : les instructions existantes restent")
+        void markArrived_withoutBodyInstructions_keepsExistingOnes() {
+            for (String absent : java.util.Arrays.asList(null, "", "   ")) {
+                AnnouncementEntity announcement = arrivingTrip("Gare routière de Pompiers, quai 4");
+
+                announcementService.markArrivedAndCount(announcement.getId(), FIREBASE_UID, absent);
+
+                assertThat(announcement.getArrivalInstructions()).as("corps %s", absent)
+                        .isEqualTo("Gare routière de Pompiers, quai 4");
+            }
+        }
+
+        @Test
+        @DisplayName("markArrived — des instructions fournies remplacent les existantes")
+        void markArrived_bodyInstructions_replaceExistingOnes() {
+            AnnouncementEntity announcement = arrivingTrip("Gare routière de Pompiers, quai 4");
+
+            announcementService.markArrivedAndCount(announcement.getId(), FIREBASE_UID, "Marché de Cocody");
+
+            assertThat(announcement.getArrivalInstructions()).isEqualTo("Marché de Cocody");
+        }
+
+        @Test
+        @DisplayName("markArrived — sans instructions dans le corps, le magasin d'arrivée remplace comme avant")
+        void markArrived_withoutBodyInstructions_arrivalStoreReplacesAsBefore() {
+            AnnouncementEntity announcement = arrivingTrip("Gare routière de Pompiers, quai 4");
+            UUID storeId = UUID.randomUUID();
+            announcement.setArrivalStoreId(storeId);
+            when(tripStorePort.view(storeId, false)).thenReturn(new com.yadony.api.company.dto.StoreView(storeId,
+                    "Abidjan Cocody", "Rue des Jardins", "Abidjan", "CI", BigDecimal.ONE, BigDecimal.ONE,
+                    "Africa/Abidjan", null, true, null, null));
+
+            announcementService.markArrivedAndCount(announcement.getId(), FIREBASE_UID, null);
+
+            assertThat(announcement.getArrivalInstructions()).isEqualTo("Abidjan Cocody, Rue des Jardins.");
         }
 
         @Test

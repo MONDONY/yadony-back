@@ -14,18 +14,50 @@ public record CompanyProperties(@DefaultValue("48") int carrierDeadlineHours,
                                 @DefaultValue("7") int proofReminderDays,
                                 @DefaultValue("7") int invitationCooldownDays,
                                 @DefaultValue("50") int maxPendingInvitations,
-                                @DefaultValue CarrierUi carrierUi) {
+                                @DefaultValue CarrierUi carrierUi,
+                                @DefaultValue Stores stores,
+                                @DefaultValue InviteLinks inviteLinks) {
 
     /** {@code yadony.company.carrier-ui.enabled}. */
     public record CarrierUi(@DefaultValue("false") boolean enabled) {
     }
 
-    public boolean carrierUiEnabled() {
-        return carrierUi != null && carrierUi.enabled();
+    /** {@code yadony.company.stores.enabled} (faux par défaut) et plafond de magasins actifs par société. */
+    public record Stores(@DefaultValue("false") boolean enabled, @DefaultValue("20") int maxActive) {
     }
 
-    /** Pour les tests : réglages par défaut, écrans du porteur allumés ou non. */
+    /** {@code yadony.company.invite-links} : plafond de liens d'invitation actifs et durée de vie en jours. */
+    public record InviteLinks(@DefaultValue("20") int maxActive, @DefaultValue("7") int ttlDays) {
+    }
+
+    public boolean carrierUiEnabled() {
+        return carrierUi.enabled();
+    }
+
+    public boolean storesEnabled() {
+        return stores.enabled();
+    }
+
+    public int maxActiveStores() {
+        return stores.maxActive();
+    }
+
+    public int maxActiveInviteLinks() {
+        return inviteLinks.maxActive();
+    }
+
+    public int inviteLinkTtlDays() {
+        return inviteLinks.ttlDays();
+    }
+
+    /** Pour les tests : réglages par défaut, écrans du porteur allumés ou non, magasins éteints. */
     public static CompanyProperties defaults(boolean carrierUi) {
-        return new CompanyProperties(48, 7, 7, 50, new CarrierUi(carrierUi));
+        return defaults(carrierUi, false);
+    }
+
+    /** Pour les tests : réglages par défaut, écrans du porteur et magasins allumés ou non. */
+    public static CompanyProperties defaults(boolean carrierUi, boolean stores) {
+        return new CompanyProperties(48, 7, 7, 50, new CarrierUi(carrierUi), new Stores(stores, 20),
+                new InviteLinks(20, 7));
     }
 }

@@ -206,12 +206,20 @@ public class NotificationPrefsService {
     static final Set<String> ALWAYS_ON = Set.of(
             // Équipe « Mes voyageurs » : invitation reçue et réponse (acceptée, refusée)
             "COMPANY_INVITATION", "COMPANY_INVITATION_ACCEPTED", "COMPANY_INVITATION_REFUSED",
+            // Demande reçue par le lien d'invitation WhatsApp, à confirmer par la société (oubli de la tâche 8 : le
+            // test de classification le signalait)
+            "COMPANY_INVITE_LINK_ACCEPTED",
             // Porteur d'un trajet de société : trajet confié, trajet retiré
             "CARRIER_ASSIGNED", "CARRIER_REMOVED", "CARRIER_TRIP_CANCELLED",
             // Porteur changé sur un colis engagé (expéditeur) ; membre détaché de trajets de la société
             "CARRIER_CHANGED", "COMPANY_CARRIER_DETACHED",
             // Société qui perd son statut : elle et ses porteurs (trajets en cours conservés)
             "COMPANY_STATUS_LOST", "CARRIER_COMPANY_STATUS_LOST",
+            // Magasinier dont le magasin est archivé : il perd ses droits sur ce magasin
+            "COMPANY_STORE_ARCHIVED",
+            // Problème signalé au guichet d'un magasin (colis abîmé, ouvert, mauvais colis, manquant) : société et
+            // expéditeur
+            "STORE_PARCEL_ISSUE",
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",

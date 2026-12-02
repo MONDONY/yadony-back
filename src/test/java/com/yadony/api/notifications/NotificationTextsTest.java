@@ -121,6 +121,12 @@ class NotificationTextsTest {
         map.put("confirmationCodeReady", NotificationTexts.confirmationCodeReady(m, nom20, false));
         map.put("confirmationCodeReady sans nom", NotificationTexts.confirmationCodeReady(m, null, false));
         map.put("confirmationCodeReady soi-même", NotificationTexts.confirmationCodeReady(m, nom20, true));
+        for (boolean arrivalStore : new boolean[] {true, false}) {
+            map.put("confirmationCodeReadyAtStore soi-même " + arrivalStore,
+                    NotificationTexts.confirmationCodeReadyAtStore(m, nom20, true, arrivalStore));
+            map.put("confirmationCodeReadyAtStore " + arrivalStore,
+                    NotificationTexts.confirmationCodeReadyAtStore(m, nom20, false, arrivalStore));
+        }
         map.put("recipientCodeReady", NotificationTexts.recipientCodeReady(m));
         map.put("tripInProgress", NotificationTexts.tripInProgress(m));
         map.put("tripDeparturePrompt", NotificationTexts.tripDeparturePrompt(m));
@@ -332,6 +338,7 @@ class NotificationTextsTest {
         map.put("recipientParcelIncoming sans trajet", NotificationTexts.recipientParcelIncoming(m, NOM, null, null));
         map.put("recipientParcelIncoming sans prénom", NotificationTexts.recipientParcelIncoming(m, " ", DEPART, ARRIVEE));
         map.put("recipientParcelDeparted", NotificationTexts.recipientParcelDeparted(m));
+        map.put("recipientParcelAtDepartureStore", NotificationTexts.recipientParcelAtDepartureStore(m));
         map.put("recipientParcelArrived", NotificationTexts.recipientParcelArrived(m, ARRIVEE));
         map.put("recipientParcelArrived sans ville", NotificationTexts.recipientParcelArrived(m, null));
         map.put("recipientParcelDelivered", NotificationTexts.recipientParcelDelivered(m));
@@ -864,6 +871,33 @@ class NotificationTextsTest {
         assertThat(NotificationTexts.confirmationCodeReady(TestMessages.fr(), "Mamadou", true)).isEqualTo(
                 new NotificationText("Colis remis, gardez le code",
                         "C'est vous qui retirez. Le voyageur vous demandera ce code."));
+    }
+
+    @Test
+    void confirmationCodeReady_atDepartureStore_selfKeepsCodeForTheStore() {
+        // Revue finale, point 8 : au magasin de départ, le colis n'est pas « remis » au voyageur.
+        assertThat(NotificationTexts.confirmationCodeReadyAtStore(TestMessages.fr(), "Mamadou", true, true))
+                .isEqualTo(new NotificationText("Colis reçu au magasin",
+                        "Gardez votre code, le magasin d'arrivée vous le demandera."));
+        assertThat(NotificationTexts.confirmationCodeReadyAtStore(TestMessages.en(), "Mamadou", true, true))
+                .isEqualTo(new NotificationText("Received at the store",
+                        "Keep your code, the arrival store will ask you for it."));
+        // sans magasin d'arrivée, c'est le voyageur qui demandera le code
+        assertThat(NotificationTexts.confirmationCodeReadyAtStore(TestMessages.fr(), "Mamadou", true, false))
+                .isEqualTo(new NotificationText("Colis reçu au magasin",
+                        "Gardez votre code, le voyageur vous le demandera."));
+        // destinataire tiers : texte d'avant (donner le code reste juste)
+        assertThat(NotificationTexts.confirmationCodeReadyAtStore(TestMessages.fr(), "Mamadou", false, true))
+                .isEqualTo(NotificationTexts.confirmationCodeReady(TestMessages.fr(), "Mamadou", false));
+    }
+
+    @Test
+    void recipientParcelAtDepartureStore_texts() {
+        assertThat(NotificationTexts.recipientParcelAtDepartureStore(TestMessages.fr())).isEqualTo(
+                new NotificationText("Colis au magasin de départ",
+                        "Votre code de retrait est prêt : gardez-le pour l'arrivée."));
+        assertThat(NotificationTexts.recipientParcelAtDepartureStore(TestMessages.en()).title())
+                .isEqualTo("Parcel at departure store");
     }
 
     @Test

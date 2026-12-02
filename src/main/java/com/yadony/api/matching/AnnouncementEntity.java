@@ -72,6 +72,17 @@ public class AnnouncementEntity extends BaseEntity {
     @Column(name = "carrier_reminder_stage", nullable = false)
     private short carrierReminderStage = 0;
 
+    /**
+     * Magasin de départ d'un trajet de société (V415), facultatif. Son adresse est copiée dans {@code pickup_*} au
+     * choix ({@link TripStoreSelection}) ; le nom, les horaires et le téléphone sont lus en direct.
+     */
+    @Column(name = "departure_store_id")
+    private UUID departureStoreId;
+
+    /** Magasin d'arrivée d'un trajet de société (V415), facultatif ; adresse copiée dans {@code delivery_*}. */
+    @Column(name = "arrival_store_id")
+    private UUID arrivalStoreId;
+
     @Column(name = "source_recurrence_id")
     private UUID sourceRecurrenceId;
 
@@ -498,6 +509,12 @@ public class AnnouncementEntity extends BaseEntity {
     public void setTravelerId(UUID travelerId) { this.travelerId = travelerId; }
 
     public UUID getCarrierId() { return carrierId; }
+
+    public UUID getDepartureStoreId() { return departureStoreId; }
+    public void setDepartureStoreId(UUID departureStoreId) { this.departureStoreId = departureStoreId; }
+
+    public UUID getArrivalStoreId() { return arrivalStoreId; }
+    public void setArrivalStoreId(UUID arrivalStoreId) { this.arrivalStoreId = arrivalStoreId; }
 
     public short getCarrierReminderStage() { return carrierReminderStage; }
     public void setCarrierReminderStage(short carrierReminderStage) { this.carrierReminderStage = carrierReminderStage; }
