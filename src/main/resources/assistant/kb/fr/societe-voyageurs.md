@@ -2,6 +2,13 @@
 id: societe-voyageurs
 title: Société, voyageurs rattachés et justificatif
 keywords: société, entreprise, voyageurs rattachés, mes voyageurs, magasinier, lien WhatsApp, confirmer une personne, porteur, équipe, inviter un voyageur, pseudo, justificatif de société, numéro d'entreprise, SIRET, NINEA, RCCM
+routes:
+  - path: /profile/team
+    label: Ouvrir Mon équipe
+  - path: /profile/invitations
+    label: Voir mes invitations
+  - path: /work/carrier-trips
+    label: Mes trajets à faire
 ---
 Une société est un GP Pro validé qui a une raison sociale et un pays. Le numéro d'entreprise (SIRET, NINEA, RCCM ou autre) est facultatif pour publier des trajets.
 Justificatif : si la société n'a ni numéro d'entreprise déjà validé ni justificatif accepté, ses versements sont retenus jusqu'à ce que l'équipe Yadony en accepte un. Il suffit d'un numéro d'entreprise, d'un document, ou des deux, où que soit l'entreprise dans le monde. Après un refus, la société peut en déposer un nouveau tout de suite. L'équipe libère les paiements retenus après l'acceptation. Un paiement en espèces ne passe pas par Yadony, donc rien n'est retenu pour lui.

@@ -2,6 +2,13 @@
 id: societe-voyageurs
 title: Business, attached travelers and proof
 keywords: business, company, attached travelers, my travelers, storekeeper, WhatsApp link, confirm a person, carrier, team, invite a traveler, username, company proof, company number, SIRET, NINEA, RCCM
+routes:
+  - path: /profile/team
+    label: Open My team
+  - path: /profile/invitations
+    label: See my invitations
+  - path: /work/carrier-trips
+    label: My trips to do
 ---
 A business is a validated GP Pro that has a business name and a country. The company number (SIRET, NINEA, RCCM or other) is optional to publish trips.
 Proof: if the business has neither a validated company number nor an accepted proof, its payouts are held until the Yadony team accepts a proof. A company number, a document, or both is enough, wherever the company is in the world. The team accepts or refuses it. After a refusal, the business can submit a new one right away. The team releases the held payments after acceptance. A cash payment does not go through Yadony, so nothing is held for it.
