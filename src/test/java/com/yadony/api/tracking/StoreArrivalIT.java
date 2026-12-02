@@ -437,6 +437,24 @@ class StoreArrivalIT {
     }
 
     @Test
+    void arrived_button_without_store_and_without_instructions_keeps_existing_ones() throws Exception {
+        UserEntity carrier = persistUser(Set.of(Role.SENDER, Role.TRAVELER), "Seydou", "Camara");
+        AnnouncementEntity trip = trip(null, null, false);
+        jdbc.update("UPDATE announcements SET carrier_id = ?, arrival_instructions = ? WHERE id = ?",
+                carrier.getId(), "Gare routière, quai 4", trip.getId());
+        BidEntity bid = persistBid(trip);
+        depart(company, bid);
+
+        mockMvc.perform(post("/tracking/announcements/" + trip.getId() + "/arrived").with(both(carrier)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.arrived").value(1))
+                .andExpect(jsonPath("$.viaStore").value(false));
+
+        assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getArrivalInstructions())
+                .isEqualTo("Gare routière, quai 4");
+    }
+
+    @Test
     void storekeeper_cannot_use_the_arrived_button() throws Exception {
         AnnouncementEntity trip = trip(paris, abidjan, false);
         BidEntity bid = persistBid(trip);

@@ -5455,6 +5455,58 @@ class AnnouncementServiceTest {
                     eq("TRIP_ARRIVED"), eq(traveler.getId()), anyMap());
         }
 
+        /** Trajet du voyageur avec un colis en route, instructions déjà posées ({@code existing}). */
+        private AnnouncementEntity arrivingTrip(String existing) {
+            UserEntity traveler = buildTraveler();
+            AnnouncementEntity announcement = buildAnnouncement(traveler);
+            announcement.setArrivalInstructions(existing);
+            BidEntity bidInTransit = buildBid(BidStatus.IN_TRANSIT, announcement.getId());
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(traveler));
+            when(announcementRepository.findByIdForUpdate(announcement.getId())).thenReturn(Optional.of(announcement));
+            when(bidRepository.findByAnnouncementIdAndStatusNotIn(eq(announcement.getId()), anyCollection()))
+                    .thenReturn(List.of(bidInTransit));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            return announcement;
+        }
+
+        @Test
+        @DisplayName("markArrived — sans instructions dans le corps ni magasin : les instructions existantes restent")
+        void markArrived_withoutBodyInstructions_keepsExistingOnes() {
+            for (String absent : java.util.Arrays.asList(null, "", "   ")) {
+                AnnouncementEntity announcement = arrivingTrip("Gare routière de Pompiers, quai 4");
+
+                announcementService.markArrivedAndCount(announcement.getId(), FIREBASE_UID, absent);
+
+                assertThat(announcement.getArrivalInstructions()).as("corps %s", absent)
+                        .isEqualTo("Gare routière de Pompiers, quai 4");
+            }
+        }
+
+        @Test
+        @DisplayName("markArrived — des instructions fournies remplacent les existantes")
+        void markArrived_bodyInstructions_replaceExistingOnes() {
+            AnnouncementEntity announcement = arrivingTrip("Gare routière de Pompiers, quai 4");
+
+            announcementService.markArrivedAndCount(announcement.getId(), FIREBASE_UID, "Marché de Cocody");
+
+            assertThat(announcement.getArrivalInstructions()).isEqualTo("Marché de Cocody");
+        }
+
+        @Test
+        @DisplayName("markArrived — sans instructions dans le corps, le magasin d'arrivée remplace comme avant")
+        void markArrived_withoutBodyInstructions_arrivalStoreReplacesAsBefore() {
+            AnnouncementEntity announcement = arrivingTrip("Gare routière de Pompiers, quai 4");
+            UUID storeId = UUID.randomUUID();
+            announcement.setArrivalStoreId(storeId);
+            when(tripStorePort.view(storeId, false)).thenReturn(new com.yadony.api.company.dto.StoreView(storeId,
+                    "Abidjan Cocody", "Rue des Jardins", "Abidjan", "CI", BigDecimal.ONE, BigDecimal.ONE,
+                    "Africa/Abidjan", null, true, null, null));
+
+            announcementService.markArrivedAndCount(announcement.getId(), FIREBASE_UID, null);
+
+            assertThat(announcement.getArrivalInstructions()).isEqualTo("Abidjan Cocody, Rue des Jardins.");
+        }
+
         @Test
         @DisplayName("markArrived — le trajet quitte le marché : IN_PROGRESS, demandes en attente expirées (FLUTTER-AE)")
         void markArrived_activeTrip_leavesMarket() {

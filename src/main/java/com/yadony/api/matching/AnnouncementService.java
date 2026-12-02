@@ -2509,7 +2509,7 @@ public class AnnouncementService {
      *
      * <p>Créateur ou porteur du trajet (spec §6). Sur un trajet avec magasin d'arrivée (drapeau allumé), des
      * instructions vides prennent celles du magasin (nom et adresse ; les horaires restent servis vivants par la vue du
-     * magasin).
+     * magasin). Sans magasin d'arrivée, des instructions absentes ou vides gardent celles déjà posées.
      *
      * <p>Refuse si aucun colis n'est pris en charge, ou si aucun n'a été récupéré.
      */
@@ -2544,9 +2544,17 @@ public class AnnouncementService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "trip/no-parcel-departed", "problem.trip-no-parcel-departed");
         }
 
-        String storeInstructions = normalizeInstructions(arrivalInstructions) == null
-                ? arrivalStoreInstructions(announcement) : null;
-        announcement.setArrivalInstructions(storeInstructions != null ? storeInstructions : arrivalInstructions);
+        // Instructions fournies : elles remplacent. Sans instructions (absentes ou vides), celles du magasin d'arrivée
+        // remplacent comme avant ; sans magasin d'arrivée, les instructions déjà posées restent (correctifs app,
+        // points c et d : jamais d'écrasement par null).
+        if (normalizeInstructions(arrivalInstructions) != null) {
+            announcement.setArrivalInstructions(arrivalInstructions);
+        } else {
+            String storeInstructions = arrivalStoreInstructions(announcement);
+            if (storeInstructions != null) {
+                announcement.setArrivalInstructions(storeInstructions);
+            }
+        }
         // Heure de l'arrivée déclarée : point de départ du délai d'attente avant de pouvoir
         // signaler un destinataire absent (CancellationService#reportDeliveryNoShow).
         java.time.LocalDateTime arrivedAt = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
