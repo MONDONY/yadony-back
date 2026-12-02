@@ -501,15 +501,12 @@ public class CancellationService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
                     "problem.forbidden.not-traveler-of-bid");
         }
-        if (bid.getStatus() != BidStatus.ACCEPTED) {
-            throw new IllegalStateException("Le bid doit être en statut ACCEPTED.");
-        }
-        if (!handoverDeadlinePassed(bid)) {
-            throw new IllegalStateException("Vous ne pouvez signaler qu'après l'heure de remise prévue.");
-        }
+        // Refus métier en 4xx localisés : ces IllegalStateException répondaient 500 (recette du 01/12).
+        requireNoShowReportable(bid);
         if (cancellationRepository.existsByBidIdAndNoShowStatusIn(bidId,
                 List.of(CancellationStatus.PENDING_CONFIRMATION, CancellationStatus.CONFIRMED))) {
-            throw new IllegalStateException("Une annulation est déjà en cours pour ce bid.");
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "noshow-already-reported",
+                    "problem.noshow-already-reported");
         }
         // Une ligne HANDOVER déjà tranchée (contestée, rejetée par l'admin, litige résolu)
         // violerait UNIQUE(bid_id, scope) : 409 lisible plutôt qu'une erreur SQL en 500.
@@ -550,6 +547,22 @@ public class CancellationService {
     }
 
     /**
+     * Absence à la remise signalable (par le voyageur ou l'expéditeur) : colis {@code ACCEPTED} (422
+     * {@code bid-not-accepted}) et date limite de remise passée (422 {@code noshow-too-early}). Ces deux refus
+     * répondaient 500 ({@code IllegalStateException}).
+     */
+    private static void requireNoShowReportable(BidEntity bid) {
+        if (bid.getStatus() != BidStatus.ACCEPTED) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-accepted",
+                    "problem.noshow-bid-not-accepted");
+        }
+        if (!handoverDeadlinePassed(bid)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "noshow-too-early",
+                    "problem.noshow-too-early");
+        }
+    }
+
+    /**
      * L'expéditeur signale un voyageur absent (no-show manuel). Vérifie l'ownership, le statut
      * ACCEPTED et que la date limite de dépôt est passée, puis publie
      * {@link TravelerNoShowReportedEvent} — écouté côté matching/ par {@code NoShowService}.
@@ -563,12 +576,7 @@ public class CancellationService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
                     "problem.forbidden.not-sender-of-bid");
         }
-        if (bid.getStatus() != BidStatus.ACCEPTED) {
-            throw new IllegalStateException("Le bid doit être en statut ACCEPTED.");
-        }
-        if (!handoverDeadlinePassed(bid)) {
-            throw new IllegalStateException("Vous ne pouvez signaler qu'après l'heure de remise prévue.");
-        }
+        requireNoShowReportable(bid);
         auditService.log("BID", bidId, "TRAVELER_NO_SHOW_REPORTED", senderId,
                 Map.of("bidId", bidId.toString()));
         eventPublisher.publishEvent(new TravelerNoShowReportedEvent(bidId, senderId));
@@ -1045,7 +1053,8 @@ public class CancellationService {
         }
         if (c.getContestationDeadline() == null
                 || OffsetDateTime.now().isAfter(c.getContestationDeadline())) {
-            throw new IllegalStateException("Le délai de contestation est dépassé.");
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "noshow-contestation-closed",
+                    "problem.noshow-contestation-closed");
         }
         c.setNoShowStatus(CancellationStatus.CONTESTED);
         cancellationRepository.save(c);

@@ -110,4 +110,33 @@ class CancellationControllerTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .jsonPath("$.negotiationStatus").value("AWAITING_PAYMENT"));
     }
+
+    /**
+     * Recette du 01/12 : signaler l'absence de l'expéditeur avant la date limite de remise répondait 500
+     * ({@code IllegalStateException}). Le refus est une 422 problem+json {@code noshow-too-early}, en FR et en EN.
+     */
+    @Test
+    void reportNoShow_beforeTheHandoverDeadline_is422ProblemJson_inFrenchAndEnglish() throws Exception {
+        when(cancellationService.reportSenderNoShow(any(), any())).thenThrow(
+                com.yadony.api.common.YadonyBusinessException.localized(
+                        org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "noshow-too-early",
+                        "problem.noshow-too-early"));
+
+        for (String[] expected : new String[][]{
+                {"fr", "Trop tôt pour signaler une absence", "heure limite de remise"},
+                {"en", "Too early to report an absence", "handover deadline"}}) {
+            mockMvc.perform(post("/cancellations/bids/{bidId}/report-noshow", BID_ID)
+                            .with(authentication(asRole("TRAVELER")))
+                            .header("Accept-Language", expected[0]))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                            .contentTypeCompatibleWith(org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                            .jsonPath("$.code").value("noshow-too-early"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                            .jsonPath("$.title").value(expected[1]))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                            .jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(expected[2])));
+        }
+    }
 }
