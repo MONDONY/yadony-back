@@ -52,6 +52,7 @@ class GpProApplicationServiceTest {
     @Mock AuditService audit;
     @Mock GpProReviewFlagRepository flags;
     @Mock ApplicationEventPublisher events;
+    @Mock CompanyProofRepository companyProofs;
 
     GpProApplicationService service;
     UserEntity user;
@@ -59,7 +60,8 @@ class GpProApplicationServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new GpProApplicationService(applications, documents, documentService, users, audit, flags, events);
+        service = new GpProApplicationService(applications, documents, documentService, users, audit, flags, events,
+                companyProofs);
         user = new UserEntity();
         setId(user, userId);
         user.setKycStatus(KycStatus.VERIFIED);
@@ -432,6 +434,56 @@ class GpProApplicationServiceTest {
     }
 
     @Test
+    void apply_with_name_and_country_without_number_is_accepted() {
+        GpProStatusResponse r = service.apply(UID, businessReq("Acme Express", null, "FR"));
+
+        assertThat(r.state()).isEqualTo("PENDING");
+        GpProApplicationEntity saved = savedApplication();
+        assertThat(saved.getCommercialName()).isEqualTo("Acme Express");
+        assertThat(saved.getBusinessCountry()).isEqualTo("FR");
+        assertThat(saved.getBusinessRegistrationNumber()).isNull();
+        assertThat(saved.hasCompanyIdentity()).isTrue();
+    }
+
+    @Test
+    void apply_with_number_only_is_rejected_business_incomplete() {
+        assertCode(() -> service.apply(UID, businessReq(null, NUMBER, null)),
+                HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
+        verify(applications, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void apply_with_name_and_country_and_badly_formatted_number_is_rejected_business_incomplete() {
+        for (String bad : List.of("ab", "123", "-1234", "12 34 ?!", "x".repeat(41))) {
+            assertCode(() -> service.apply(UID, businessReq("Acme Express", bad, "FR")),
+                    HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
+        }
+        verify(applications, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void apply_with_name_and_country_and_blank_number_is_accepted_without_number() {
+        service.apply(UID, businessReq("Acme Express", "   ", "FR"));
+
+        assertThat(savedApplication().getBusinessRegistrationNumber()).isNull();
+    }
+
+    @Test
+    void apply_with_country_only_is_rejected_business_incomplete() {
+        assertCode(() -> service.apply(UID, businessReq(null, null, "FR")),
+                HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
+        verify(applications, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void apply_without_any_business_data_keeps_old_behaviour() {
+        GpProStatusResponse r = service.apply(UID, businessReq(null, null, null));
+
+        assertThat(r.state()).isEqualTo("PENDING");
+        assertThat(savedApplication().hasCompanyIdentity()).isFalse();
+    }
+
+    @Test
     void applyAvecEntreprise_stockeNumeroEtPaysSurLaDemande() {
         GpProStatusResponse r = service.apply(UID, businessReq("Acme Express", NUMBER, "FR"));
 
@@ -466,8 +518,6 @@ class GpProApplicationServiceTest {
     @Test
     void applyEntrepriseIncomplete_422_gpProBusinessIncomplete_rienEnregistre() {
         assertCode(() -> service.apply(UID, businessReq("Acme", NUMBER, null)),
-                HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
-        assertCode(() -> service.apply(UID, businessReq("Acme", null, "FR")),
                 HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
         assertCode(() -> service.apply(UID, businessReq(null, NUMBER, "FR")),
                 HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete");
@@ -527,10 +577,33 @@ class GpProApplicationServiceTest {
         assertThat(r.state()).isEqualTo("REVOKED");
         assertThat(r.reason()).isEqualTo("SELF");
         ArgumentCaptor<Object> published = ArgumentCaptor.forClass(Object.class);
-        verify(events, org.mockito.Mockito.times(2)).publishEvent(published.capture());
+        verify(events, org.mockito.Mockito.times(3)).publishEvent(published.capture());
         assertThat(published.getAllValues()).containsExactly(
                 new GpProStatusChangedEvent(userId, false),
-                new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL));
+                new TravelerStatusChangedEvent(userId, TravelerStatus.INDIVIDUAL),
+                new com.yadony.api.company.events.CompanyStatusLostEvent(userId, false));
+        // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
+        verify(companyProofs).softDeleteByUserId(eq(userId), any());
+    }
+
+    @Test
+    void resign_dUneSociete_purgeLesFichiersDesJustificatifsDeSociete() {
+        activeProfessionalGpPro();
+
+        service.resign(UID);
+
+        verify(documentService).purgeAllOfCompanyProofsOf(userId);
+    }
+
+    @Test
+    void resign_dUnAncienBadgeSansStatut_nePurgeAucunJustificatifDeSociete() {
+        user.setGpPro(true);
+        when(users.findGpProById(userId)).thenReturn(Optional.of(true));
+        when(users.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+
+        service.resign(UID);
+
+        verify(documentService, never()).purgeAllOfCompanyProofsOf(any());
     }
 
     @Test

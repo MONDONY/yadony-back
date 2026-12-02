@@ -42,6 +42,8 @@ class TripSeriesIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired UserRepository userRepository;
+    /** H2 ne connaît pas « FOR NO KEY UPDATE » (verrou du plafond hebdomadaire et de la limite mensuelle). */
+    @org.springframework.boot.test.mock.mockito.SpyBean UserRepository spyUsers;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     @Autowired ObjectMapper objectMapper;
 
@@ -54,6 +56,9 @@ class TripSeriesIntegrationTest {
 
     @BeforeEach
     void cleanDb() {
+        // H2 ne connaît pas « FOR NO KEY UPDATE » (verrou de la ligne utilisateur) : lecture simple à la place.
+        org.mockito.Mockito.doAnswer(inv -> spyUsers.findById(inv.getArgument(0)))
+                .when(spyUsers).findByIdForUpdate(org.mockito.ArgumentMatchers.any());
         announcementRepository.deleteAll();
         userRepository.deleteAll();
         seedUser(OWNER);

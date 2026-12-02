@@ -1241,4 +1241,10 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
     @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update BidEntity b set b.deliveryCounted = true where b.id = :id and b.deliveryCounted = false")
     int markDeliveryCounted(@Param("id") UUID id);
+
+    /** Expéditeurs distincts ayant un colis engagé sur ce trajet (une notification chacun). */
+    @Query("SELECT DISTINCT b.senderId FROM BidEntity b WHERE b.announcementId = :announcementId "
+            + "AND b.deletedAt IS NULL AND b.status IN :statuses")
+    List<UUID> findDistinctSenderIdsByAnnouncementIdAndStatusIn(@Param("announcementId") UUID announcementId,
+                                                                @Param("statuses") Collection<BidStatus> statuses);
 }

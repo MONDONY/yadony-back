@@ -452,4 +452,28 @@ class TrackingServiceDepositTest {
             throw new IllegalStateException(e);
         }
     }
+
+    @Test
+    @DisplayName("DEPART d'un colis DEPOSIT par le porteur avec sa photo : le versement va au créateur, jamais au porteur")
+    void carrierDepartOnDepositBid_paysTheCreator() {
+        UUID carrierId = UUID.randomUUID();
+        BidEntity bid = bid(BidStatus.ACCEPTED, PayoutTrigger.DEPOSIT);
+        stubScan(bid);
+        AnnouncementEntity trip = boatTrip();
+        ReflectionTestUtils.setField(trip, "carrierId", carrierId);
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(trip));
+        UserEntity carrier = new UserEntity();
+        setId(carrier, carrierId);
+        carrier.setKycStatus(com.yadony.api.auth.KycStatus.VERIFIED);
+        when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(carrier));
+        when(mediaUploads.existsByObjectKeyAndOwnerIdAndBidIdAndPurposeAndSizeBytesGreaterThan(
+                photo(), carrierId, bidId, com.yadony.api.common.media.MediaPurpose.TRACKING, 0L)).thenReturn(true);
+
+        assertThat(service.recordScan(depart(photo()), "uid-carrier").created()).isTrue();
+
+        ArgumentCaptor<ParcelDepositedEvent> event = ArgumentCaptor.forClass(ParcelDepositedEvent.class);
+        verify(eventPublisher, times(1)).publishEvent(event.capture());
+        assertThat(event.getValue()).isEqualTo(new ParcelDepositedEvent(bidId, senderId, travelerId));
+        verify(auditService).log(eq("BID"), eq(bidId), eq("TRACKING_SCAN_BY_CARRIER"), eq(carrierId), anyMap());
+    }
 }

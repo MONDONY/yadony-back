@@ -982,12 +982,23 @@ public class AnnouncementService {
         // Audience : seulement les trajets du lecteur, les autres restent à null.
         Map<UUID, Long> ownViewCounts = announcementViewService.ownerViewCounts(viewerId, entities);
 
+        // Porteurs des trajets de société de la page, en une requête, à côté des voyageurs.
+        Map<UUID, UserEntity> users = userMap;
+        List<UUID> missingCarriers = entities.stream().map(AnnouncementEntity::getCarrierId)
+                .filter(id -> id != null && !userMap.containsKey(id)).distinct().toList();
+        if (!missingCarriers.isEmpty()) {
+            users = new HashMap<>(userMap);
+            for (UserEntity carrier : userRepository.findAllById(missingCarriers)) {
+                users.putIfAbsent(carrier.getId(), carrier);
+            }
+        }
+
         // J'aime : non calculés ici (0 / faux). La page est mise en cache 5 min ; l'état frais
         // est recollé à chaque requête par withFreshLikes, hors cache.
         List<AnnouncementSearchResponse> result = new java.util.ArrayList<>(entities.size());
         for (AnnouncementEntity a : entities) {
             AnnouncementSearchResponse base = announcementSearchMapper.toSearchResponse(
-                    a, favIds.contains(a.getId()), userMap, bidCountMap, gridItemMap);
+                    a, favIds.contains(a.getId()), users, bidCountMap, gridItemMap);
             AnnouncementSearchResponse priced = !convertPrices
                     ? base
                     : base.withConvertedPrice(
@@ -1376,8 +1387,9 @@ public class AnnouncementService {
         }
 
         if (!isDraft) {
-            // Publication directe : mêmes contrôles que publishAnnouncement (DRAFT→ACTIVE).
-            assertCanPublish(user);
+            // Publication directe : mêmes contrôles que publishAnnouncement (DRAFT→ACTIVE). Sa date de départ
+            // prend une place dans sa semaine (plafond hebdomadaire).
+            assertCanPublish(user, java.util.Collections.singletonList(request.departureDate()), true);
         }
 
         if (!user.getRoles().contains(Role.TRAVELER)) {
@@ -1518,6 +1530,9 @@ public class AnnouncementService {
                 saved.getId(),
                 createdAudit
         );
+
+        // Trajet de société : porteur demandé dès la création. Un refus annule toute la création.
+        tripCarrierPort.assignOnCreate(saved, request.carrierId());
 
         // Un brouillon est invisible des expéditeurs : pas de matching/notification/alerte
         // corridor tant qu'il n'a pas été explicitement publié (voir publishAnnouncement).
@@ -1840,6 +1855,7 @@ public class AnnouncementService {
                         com.yadony.api.common.GuestSession.travelerNetOrNull(announcement.getPricePerM3()),
                         pricePerM3Display(announcement))
                 .withHidden(announcement.isHidden());
+        detail = withCarrier(detail, announcement, traveler);
         if (viewerId != null && viewerId.equals(announcement.getTravelerId())) {
             detail = detail.withCurrencyEditable(!isCurrencyLocked(id));
             detail = detail.withParcelsSummary(parcelsSummary(announcement));
@@ -2045,6 +2061,14 @@ public class AnnouncementService {
         // date limite UTC (YADONY-FLUTTER-PROD-1R).
         validateHandoverDeadline(request.handoverDeadline(),
                 request.departureDate(), request.departureTime(), timezone);
+        assertWeeklyRoomOnMove(announcement, user, request.departureDate());
+        // Départ déplacé : les rappels de porteur (société sans porteur) repartent pour la nouvelle échéance.
+        boolean departureMoved = !java.util.Objects.equals(announcement.getDepartureDate(), request.departureDate())
+                || !java.util.Objects.equals(announcement.getDepartureTime(), request.departureTime())
+                || !java.util.Objects.equals(announcement.getTimezone(), timezone);
+        if (departureMoved) {
+            announcement.setCarrierReminderStage((short) 0);
+        }
         announcement.setDepartureCity(request.departureCity());
         announcement.setTimezone(timezone);
         announcement.setArrivalCity(request.arrivalCity());
@@ -2191,7 +2215,7 @@ public class AnnouncementService {
                         ? priceGridService.getAnnouncementGridItems(saved.getId(), saved.getTravelerId())
                         : List.of();
 
-        return new AnnouncementDetailResponse(
+        AnnouncementDetailResponse updatedDetail = new AnnouncementDetailResponse(
                 saved.getId(),
                 saved.getTravelerId(),
                 saved.getDepartureCity(),
@@ -2247,6 +2271,7 @@ public class AnnouncementService {
                         saved.getAvailableVolumeM3(), saved.getPricePerM3(),
                         pricePerM3Display(saved))
                 .withHidden(saved.isHidden());
+        return withCarrier(updatedDetail, saved, user);
     }
 
     /**
@@ -2283,7 +2308,16 @@ public class AnnouncementService {
         // puis d'un compte encore vérifié (badge retiré depuis la création).
         transportModeGuard.assertTripModeAllowed(announcement.getTransportMode(), null);
         transportModeGuard.assertBoatCarrierAllowed(announcement.getTransportMode(), null, user);
-        assertCanPublish(user, !alreadyCountedThisMonth);
+        // Plafond hebdomadaire : un trajet déjà publié une fois (dépublié depuis) garde sa place dans sa semaine,
+        // le republier ne la reprend pas ; un brouillon jamais publié en prend une, pour son créateur et pour le
+        // porteur déjà associé (sinon associer un porteur à des brouillons puis les publier contournerait le plafond).
+        boolean neverPublished = announcement.getPublishedAt() == null;
+        assertCanPublish(user, neverPublished
+                ? java.util.Collections.singletonList(announcement.getDepartureDate()) : List.of(),
+                !alreadyCountedThisMonth);
+        if (neverPublished && announcement.getCarrierId() != null) {
+            tripCarrierPort.assertCarrierCanTake(announcement, announcement.getDepartureDate());
+        }
         assertStripeCapability(user, announcement.getAcceptedPaymentMethods());
 
         if (announcement.getDepartureDate() != null
@@ -2603,20 +2637,59 @@ public class AnnouncementService {
     }
 
     /**
-     * Contrôles de publication partagés entre {@link #createAnnouncement} (chemin non-brouillon)
-     * et {@link #publishAnnouncement} (DRAFT→ACTIVE) : suspension de publication, KYC vérifié,
-     * limite mensuelle d'annonces (hors PRO, et seulement tant que l'offre PRO est ouverte —
-     * voir {@link PlatformSettingsService#hasProQuotas(boolean)}).
+     * Porteur des trajets de société, injecté par setter pour la même raison ; sans port (tests construits à la
+     * main), aucun porteur n'est associé ni montré.
      */
-    private void assertCanPublish(UserEntity user) {
-        assertCanPublish(user, true);
+    private TripCarrierPort tripCarrierPort = TripCarrierPort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTripCarrierPort(TripCarrierPort tripCarrierPort) {
+        this.tripCarrierPort = tripCarrierPort;
+    }
+
+    /** Fiche d'un trajet de société : son porteur et son état ; inchangée pour un trajet ordinaire. */
+    private AnnouncementDetailResponse withCarrier(AnnouncementDetailResponse detail, AnnouncementEntity announcement,
+                                                   UserEntity creator) {
+        UserEntity carrier = announcement.getCarrierId() == null ? null
+                : userRepository.findById(announcement.getCarrierId()).orElse(null);
+        TripCarrierPort.TripCarrier shown = tripCarrierPort.describe(announcement, creator, carrier);
+        return shown == null ? detail : detail.withCarrier(shown.carrier(), shown.state());
     }
 
     /**
-     * @param checkMonthlyLimit faux pour republier, dans le mois de sa première publication, un trajet déjà
-     *        compté : il a déjà consommé son quota de ce mois, le republier ne le fait pas augmenter
+     * Plafond hebdomadaire d'une modification : un trajet déjà publié une fois (actif, ou dépublié et repassé en
+     * brouillon, qui garde sa place) dont le départ change de semaine prend une place dans la nouvelle, pour son
+     * créateur (plafond seul, le mois n'est pas recompté) et pour son porteur. Sans lui, on publierait dans des
+     * semaines vides pour tout ramener ensuite dans une seule. À appeler AVANT toute écriture sur l'entité : la
+     * requête native de comptage déclenche un flush automatique, la ligne en base doit encore porter l'ancienne
+     * date pour que le +1 soit exact. Un brouillon jamais publié ne compte pas : il est contrôlé à sa publication. Le report d'un trajet qui
+     * a des colis réservés ({@code TripRescheduleService}) n'est pas contrôlé : les réservations restent intactes.
      */
-    private void assertCanPublish(UserEntity user, boolean checkMonthlyLimit) {
+    private void assertWeeklyRoomOnMove(AnnouncementEntity announcement, UserEntity creator, LocalDate newDate) {
+        if (announcement.getPublishedAt() == null || newDate == null
+                || com.yadony.api.travelerstatus.WeeklyTripCapService.sameWeek(announcement.getDepartureDate(), newDate)) {
+            return;
+        }
+        List<LocalDate> newWeek = java.util.Collections.singletonList(newDate);
+        if (publishingLimitGate != null) {
+            publishingLimitGate.assertWeeklyRoom(creator, newWeek);
+        }
+        tripCarrierPort.assertCarrierCanTake(announcement, newDate);
+    }
+
+    /**
+     * Contrôles de publication partagés entre {@link #createAnnouncement} (chemin non-brouillon)
+     * et {@link #publishAnnouncement} (DRAFT→ACTIVE) : suspension de publication, KYC vérifié,
+     * limite mensuelle d'annonces (hors PRO, et seulement tant que l'offre PRO est ouverte —
+     * voir {@link PlatformSettingsService#hasProQuotas(boolean)}), plafond hebdomadaire.
+     *
+     * @param departureDates places prises dans leur semaine par cette publication (plafond hebdomadaire) : la date
+     *        de départ d'un trajet jamais publié, rien pour un trajet qui garde déjà la sienne
+     * @param checkMonthlyLimit faux pour republier, dans le mois de sa première publication, un trajet déjà
+     *        compté : il a déjà consommé son quota de ce mois (et sa place dans sa semaine), le republier ne le
+     *        fait pas augmenter
+     */
+    private void assertCanPublish(UserEntity user, List<LocalDate> departureDates, boolean checkMonthlyLimit) {
         assertPublishingNotSuspended(user);
 
         if (enforceKyc && user.getKycStatus() != KycStatus.VERIFIED) {
@@ -2626,7 +2699,7 @@ public class AnnouncementService {
         // Après le KYC, avant la limite PRO. Jamais pour un brouillon : assertCanPublish n'est
         // appelé que pour une publication (directe ou DRAFT vers ACTIVE).
         if (checkMonthlyLimit && publishingLimitGate != null) {
-            publishingLimitGate.assertCanPublish(user);
+            publishingLimitGate.assertCanPublish(user, departureDates);
         }
 
         if (!settings.hasProQuotas(user.isProAccount()) && config.limits() != null) {

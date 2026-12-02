@@ -57,9 +57,7 @@ public class StorageController {
         var announcement = announcementRepository.findById(bid.getAnnouncementId())
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.not-found.announcement"));
         var user = userRepository.findByFirebaseUid(uid).orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthenticated", "problem.auth.user-not-found"));
-        if (!announcement.getTravelerId().equals(user.getId())) {
-            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "not-bid-traveler", "problem.not-bid-traveler");
-        }
+        com.yadony.api.tracking.TrackingActors.assertCanScan(announcement, user, "not-bid-traveler", "problem.not-bid-traveler");
 
         String key = storageService.storeImage(file, StorageService.MediaUpload.tracking(bidUuid, user.getId()));
         String url = storageService.generatePresignedUrl(key, Duration.ofHours(1));

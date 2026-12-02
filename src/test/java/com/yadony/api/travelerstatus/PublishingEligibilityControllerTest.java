@@ -44,6 +44,13 @@ class PublishingEligibilityControllerTest {
 
     private UserEntity user;
 
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate cleanupJdbc;
+
+    @org.junit.jupiter.api.AfterEach
+    void wipeCompanyRows() {
+        com.yadony.api.common.CompanyTestData.wipe(cleanupJdbc);
+    }
+
     @BeforeEach
     void setUp() {
         applicationRepository.deleteAll();
@@ -78,7 +85,12 @@ class PublishingEligibilityControllerTest {
                 .andExpect(jsonPath("$.limit").doesNotExist())
                 .andExpect(jsonPath("$.used").value(0))
                 .andExpect(jsonPath("$.resetsOn").value(resetsOn))
-                .andExpect(jsonPath("$.travelerStatus").doesNotExist());
+                .andExpect(jsonPath("$.travelerStatus").doesNotExist())
+                // Plafond hebdomadaire actif en profil test : semaine en cours, champs ajoutés en fin de contrat.
+                .andExpect(jsonPath("$.weeklyLimit").value(3))
+                .andExpect(jsonPath("$.weeklyUsed").value(0))
+                .andExpect(jsonPath("$.weeklyResetsOn").value(java.time.LocalDate.now(java.time.ZoneId.of("Europe/Paris"))
+                        .with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY)).toString()));
     }
 
     @Test

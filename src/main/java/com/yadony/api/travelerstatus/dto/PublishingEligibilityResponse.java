@@ -14,6 +14,12 @@ import java.time.LocalDate;
  * @param used trajets publiés (hors brouillons) créés dans le mois civil courant
  * @param resetsOn premier jour du mois suivant, quand le compteur repart de zéro
  * @param travelerStatus statut déclaré, {@code null} s'il ne l'a jamais été
+ * @param weeklyLimit plafond hebdomadaire (trajets créés ou portés, du lundi au dimanche, par jour de départ) ;
+ *        {@code null} quand il ne s'applique pas (plafond éteint ou pas encore commencé, société)
+ * @param weeklyUsed trajets comptés dans la semaine : celle en cours (Europe/Paris) pour l'écran, celle du départ
+ *        refusé pour {@code WEEKLY_LIMIT_REACHED} ; {@code null} avec {@code weeklyLimit}
+ * @param weeklyResetsOn lundi qui suit cette semaine, premier jour de départ de nouveau libre ; {@code null} avec
+ *        {@code weeklyLimit}
  */
 public record PublishingEligibilityResponse(
         boolean allowed,
@@ -21,6 +27,15 @@ public record PublishingEligibilityResponse(
         Integer limit,
         int used,
         LocalDate resetsOn,
-        TravelerStatus travelerStatus
+        TravelerStatus travelerStatus,
+        Integer weeklyLimit,
+        Integer weeklyUsed,
+        LocalDate weeklyResetsOn
 ) {
+
+    /** Sans plafond hebdomadaire (champs hebdomadaires nuls), forme d'avant le plafond. */
+    public PublishingEligibilityResponse(boolean allowed, PublishingEligibilityReason reason, Integer limit, int used,
+                                         LocalDate resetsOn, TravelerStatus travelerStatus) {
+        this(allowed, reason, limit, used, resetsOn, travelerStatus, null, null, null);
+    }
 }

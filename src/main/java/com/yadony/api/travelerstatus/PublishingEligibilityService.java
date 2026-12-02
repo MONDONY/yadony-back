@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -27,6 +28,12 @@ import java.util.Set;
  *   <li>{@code used >= limit} : demande GP Pro ouverte, {@code GP_PRO_PENDING} ; sinon statut jamais
  *       déclaré, {@code STATUS_REQUIRED} ; sinon {@code LIMIT_REACHED}.</li>
  * </ul>
+ *
+ * <p>Puis, au moment de publier, le plafond hebdomadaire ({@link WeeklyTripCapService}) : {@code WEEKLY_LIMIT_REACHED}
+ * quand la semaine d'un départ est pleine. Les deux s'appliquent et le plus restrictif gagne : un refus mensuel vaut
+ * quelle que soit la date choisie, un refus hebdomadaire seulement pour cette semaine de départ ; quand les deux
+ * bloquent, c'est donc le refus mensuel qui est rendu. Chaque compte garde son référentiel (le mois sur la date de
+ * publication, la semaine sur la date de départ).
  */
 @Service
 public class PublishingEligibilityService {
@@ -38,47 +45,64 @@ public class PublishingEligibilityService {
     private final AnnouncementRepository announcementRepository;
     private final GpProApplicationRepository applicationRepository;
     private final UserRepository userRepository;
+    private final WeeklyTripCapService weeklyCap;
     private final Clock clock;
 
     public PublishingEligibilityService(AnnouncementRepository announcementRepository,
                                         GpProApplicationRepository applicationRepository,
                                         UserRepository userRepository,
+                                        WeeklyTripCapService weeklyCap,
                                         Clock clock) {
         this.announcementRepository = announcementRepository;
         this.applicationRepository = applicationRepository;
         this.userRepository = userRepository;
+        this.weeklyCap = weeklyCap;
         this.clock = clock;
     }
 
-    /** Éligibilité en lecture seule (écran, admin) : ne verrouille rien. */
+    /**
+     * Éligibilité en lecture seule (écran, admin) : ne verrouille rien. Le plafond hebdomadaire n'y refuse jamais
+     * (le départ n'est pas encore choisi) : ses champs montrent la semaine en cours.
+     */
     @Transactional(readOnly = true)
     public PublishingEligibilityResponse evaluate(UserEntity user) {
-        return decide(user, 1);
+        PublishingEligibilityResponse monthly = decide(user, 1);
+        return weeklyCap.currentWeek(user).map(week -> withWeek(monthly, monthly.reason(), week)).orElse(monthly);
     }
 
     /**
-     * Éligibilité au moment de publier. À appeler DANS la transaction qui enregistre le trajet : quand une
-     * limite s'applique (limite non nulle et pas GP Pro), la ligne de l'utilisateur est verrouillée AVANT de
-     * compter et jusqu'à la validation du trajet, sinon deux publications simultanées passeraient toutes les
-     * deux sous la limite. Sans limite applicable (la grande majorité des utilisateurs), aucun verrou.
+     * Éligibilité au moment de publier ces trajets : une date de départ par trajet publié (un voyage multi-étapes :
+     * chaque étape compte pour un trajet). La limite mensuelle compte {@code max(1, departureDates.size())}
+     * publications ; une liste vide (trajet qui garde déjà sa place dans sa semaine, ou dates encore inconnues
+     * d'une récurrence) compte une publication pour le mois et aucune place dans une semaine. Refusé dès que l'un
+     * des comptes dépasserait sa limite, pour qu'aucune étape ne soit créée.
+     *
+     * <p>À appeler DANS la transaction qui enregistre le trajet : quand une limite s'applique (limite mensuelle non
+     * nulle hors GP Pro, ou plafond hebdomadaire d'un non-société), la ligne de l'utilisateur est verrouillée AVANT
+     * de compter et jusqu'à la validation du trajet, sinon deux publications simultanées passeraient toutes les
+     * deux sous la limite. Sans limite applicable, aucun verrou.
      */
     @Transactional
-    public PublishingEligibilityResponse evaluateForPublishing(UserEntity user) {
-        return evaluateForPublishing(user, 1);
-    }
-
-    /**
-     * Comme {@link #evaluateForPublishing(UserEntity)} pour {@code trips} trajets publiés d'un coup (un voyage
-     * multi-étapes : chaque étape compte pour un trajet). Refusé dès que {@code used + trips} dépasse la limite,
-     * pour qu'aucune étape ne soit créée.
-     */
-    @Transactional
-    public PublishingEligibilityResponse evaluateForPublishing(UserEntity user, int trips) {
+    public PublishingEligibilityResponse evaluateForPublishing(UserEntity user, List<LocalDate> departureDates) {
         UserEntity subject = user;
         if (!user.isGpPro() && user.getMonthlyTripLimit() != null) {
             subject = userRepository.findByIdForUpdate(user.getId()).orElse(user);
         }
-        return decide(subject, Math.max(trips, 1));
+        PublishingEligibilityResponse monthly = decide(subject, Math.max(departureDates.size(), 1));
+        if (!monthly.allowed()) {
+            return monthly;
+        }
+        return weeklyCap.firstFullWeek(subject, departureDates)
+                .map(week -> withWeek(monthly, PublishingEligibilityReason.WEEKLY_LIMIT_REACHED, week))
+                .orElse(monthly);
+    }
+
+    private static PublishingEligibilityResponse withWeek(PublishingEligibilityResponse monthly,
+                                                          PublishingEligibilityReason reason,
+                                                          WeeklyTripCapService.WeekUsage week) {
+        return new PublishingEligibilityResponse(reason == PublishingEligibilityReason.OK, reason, monthly.limit(),
+                monthly.used(), monthly.resetsOn(), monthly.travelerStatus(), week.limit(), week.used(),
+                week.resetsOn());
     }
 
     private PublishingEligibilityResponse decide(UserEntity user, int trips) {

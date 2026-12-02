@@ -12,7 +12,8 @@ import java.util.List;
 
 /**
  * Purge de secours des justificatifs : téléversements jamais rattachés (plus de 24 h) et
- * justificatifs d'une demande décidée dont la purge à la décision a échoué.
+ * justificatifs d'une demande ou d'un justificatif de société décidés dont la purge à la décision a échoué. Pour
+ * un justificatif de société, seuls les fichiers partent : le numéro chiffré et la décision restent.
  */
 @Component
 public class GpProDocumentCleanupScheduler {
@@ -39,6 +40,7 @@ public class GpProDocumentCleanupScheduler {
         List<GpProDocumentEntity> candidates = new ArrayList<>(documents.findOrphansCreatedBefore(
                 LocalDateTime.now(ZoneOffset.UTC).minusHours(ORPHAN_AGE_HOURS)));
         candidates.addAll(documents.findUnpurgedOfDecidedApplications());
+        candidates.addAll(documents.findUnpurgedOfDecidedCompanyProofs());
         int purged = 0;
         for (GpProDocumentEntity doc : candidates) {
             if (documentService.purge(doc)) {

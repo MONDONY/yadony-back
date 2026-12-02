@@ -447,6 +447,24 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
+    void lesQuestionsDeSocieteRamenentLaFicheSociete() {
+        KnowledgeBase kb = productionKb();
+        assertThat(firstHit(kb, "fr", "Comment ajouter un voyageur à ma société ?")).isEqualTo("societe-voyageurs");
+        assertThat(firstHit(kb, "fr", "justificatif de société")).isEqualTo("societe-voyageurs");
+        assertThat(firstHit(kb, "en", "How do I add a traveler to my business?")).isEqualTo("societe-voyageurs");
+    }
+
+    @Test
+    void lesQuestionsDeVersementDUnParticulierNeRamenentPasLaFicheSociete() {
+        KnowledgeBase kb = productionKb();
+        for (String question : List.of("Pourquoi mon versement est retenu ?", "Quand suis-je payé ?")) {
+            assertThat(kb.search("fr", question, null, 4)).as(question)
+                    .noneMatch(h -> h.article().id().equals("societe-voyageurs"));
+        }
+        assertThat(firstHit(kb, "fr", "Quand suis-je payé ?")).isEqualTo("quand-paye-voyageur");
+    }
+
+    @Test
     void lesQuestionsHorsSujetNeRamenentAucuneFiche() {
         KnowledgeBase kb = productionKb();
         for (String question : List.of(

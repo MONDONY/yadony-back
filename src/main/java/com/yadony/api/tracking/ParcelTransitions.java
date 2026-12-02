@@ -48,7 +48,8 @@ public class ParcelTransitions {
     /**
      * Remise à enregistrer.
      *
-     * @param travelerId       voyageur du colis, auteur de l'étape et des audits
+     * @param travelerId       auteur de l'étape et des audits (voyageur ou porteur) ; le versement au dépôt
+     *                         va toujours au voyageur de {@code announcement}
      * @param photoKey         clé de photo déjà validée par l'appelant, nulle sans photo
      * @param offlineTimestamp heure d'un scan hors ligne (UTC), nulle sinon
      * @param auditSource      origine ajoutée à l'audit {@code SCAN_DEPART} ({@code "ADMIN"}…), nulle pour un scan
@@ -189,7 +190,9 @@ public class ParcelTransitions {
                     "bidId", bid.getId().toString(),
                     "trackingEventId", String.valueOf(event.getId()),
                     "offline", offline));
-            eventPublisher.publishEvent(new ParcelDepositedEvent(bid.getId(), bid.getSenderId(), in.travelerId()));
+            // Versement au voyageur du trajet, même quand le porteur de la société a scanné.
+            eventPublisher.publishEvent(new ParcelDepositedEvent(bid.getId(), bid.getSenderId(),
+                    in.announcement().getTravelerId()));
         }
         bidRepository.save(bid);
         return event;

@@ -5,6 +5,7 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.company.events.CompanyStatusLostEvent;
 import com.yadony.api.gppro.dto.GpProApplyRequest;
 import com.yadony.api.gppro.dto.GpProAttachDocumentsRequest;
 import com.yadony.api.gppro.dto.GpProStatusResponse;
@@ -42,6 +43,7 @@ public class GpProApplicationService {
     private final AuditService auditService;
     private final GpProReviewFlagRepository reviewFlags;
     private final ApplicationEventPublisher events;
+    private final CompanyProofRepository companyProofs;
 
     /** Motif enregistré quand le voyageur quitte lui-même le statut GP Pro. */
     public static final String RESIGN_REASON = "SELF";
@@ -55,7 +57,8 @@ public class GpProApplicationService {
                                    UserRepository userRepository,
                                    AuditService auditService,
                                    GpProReviewFlagRepository reviewFlags,
-                                   ApplicationEventPublisher events) {
+                                   ApplicationEventPublisher events,
+                                   CompanyProofRepository companyProofs) {
         this.applicationRepository = applicationRepository;
         this.documentRepository = documentRepository;
         this.documentService = documentService;
@@ -63,6 +66,7 @@ public class GpProApplicationService {
         this.auditService = auditService;
         this.reviewFlags = reviewFlags;
         this.events = events;
+        this.companyProofs = companyProofs;
     }
 
     @Transactional
@@ -86,8 +90,11 @@ public class GpProApplicationService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-kyc-required", "problem.gp-pro-kyc-required");
         }
         List<UUID> ids = r.documentIds() == null ? List.of() : List.copyOf(new LinkedHashSet<>(r.documentIds()));
+        // Un document déjà rattaché à un justificatif de société ne peut pas servir à une demande.
         List<GpProDocumentEntity> docs = ids.isEmpty() ? List.of()
-                : documentRepository.findByIdInAndOwnerIdAndApplicationIdIsNull(ids, user.getId());
+                : documentRepository.findByIdInAndOwnerIdAndApplicationIdIsNull(ids, user.getId()).stream()
+                        .filter(d -> d.getCompanyProofId() == null)
+                        .toList();
         if (docs.size() != ids.size()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-document-invalid", "problem.gp-pro-document-invalid");
         }
@@ -128,7 +135,7 @@ public class GpProApplicationService {
         List<UUID> ids = List.copyOf(new LinkedHashSet<>(r.documentIds()));
         List<GpProDocumentEntity> docs = documentRepository
                 .findByIdInAndOwnerIdAndApplicationIdIsNull(ids, user.getId()).stream()
-                .filter(d -> d.getPurgedAt() == null)
+                .filter(d -> d.getPurgedAt() == null && d.getCompanyProofId() == null)
                 .toList();
         if (docs.size() != ids.size()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-document-invalid", "problem.gp-pro-document-invalid");
@@ -154,14 +161,16 @@ public class GpProApplicationService {
 
     /**
      * Supprime un justificatif non rattaché ou rattaché à la demande encore ouverte. Tout autre cas
-     * (inconnu, d'un autre utilisateur, déjà purgé, demande décidée) rend le même 404.
+     * (inconnu, d'un autre utilisateur, déjà purgé, demande décidée, document d'un justificatif de société)
+     * rend le même 404.
      */
     @Transactional
     public void removeDocument(String firebaseUid, UUID documentId) {
         UserEntity user = findUser(firebaseUid);
         userRepository.findByIdForUpdate(user.getId());
         GpProDocumentEntity doc = documentRepository.findById(documentId)
-                .filter(d -> user.getId().equals(d.getOwnerId()) && d.getPurgedAt() == null)
+                .filter(d -> user.getId().equals(d.getOwnerId()) && d.getPurgedAt() == null
+                        && d.getCompanyProofId() == null)
                 .orElseThrow(GpProApplicationService::documentNotFound);
         UUID applicationId = doc.getApplicationId();
         if (applicationId != null) {
@@ -234,7 +243,9 @@ public class GpProApplicationService {
     /**
      * Sortie en un clic : le voyageur quitte lui-même le statut GP Pro. Retire le badge (motif {@code SELF}),
      * ramène un statut professionnel à particulier en effaçant les champs d'entreprise dans la même
-     * transaction, annule la demande ouverte, clôt les signalements de revue. 409 {@code gp-pro-not-active}
+     * transaction, annule la demande ouverte, clôt les signalements de revue. Une société perd en plus ses
+     * justificatifs de société ({@link CompanyStatusLostEvent}) ; son gel « justificatif manquant » est conservé
+     * (seul un admin peut le lever). 409 {@code gp-pro-not-active}
      * quand il n'y a ni badge ni demande ouverte (un second clic ne produit donc aucune erreur 500).
      */
     @Transactional
@@ -256,6 +267,11 @@ public class GpProApplicationService {
             user.setGpProRevokedReason(RESIGN_REASON);
             statusChanged = user.revertProfessionalToIndividual();
             userRepository.save(user);
+            if (statusChanged) {
+                // Identité de société effacée : ses justificatifs ne valent plus pour une identité future.
+                documentService.purgeAllOfCompanyProofsOf(user.getId());
+                companyProofs.softDeleteByUserId(user.getId(), now);
+            }
             List<GpProReviewFlagEntity> flags = reviewFlags.findByUserIdAndResolvedAtIsNull(user.getId());
             flags.forEach(f -> f.setResolvedAt(now));
             reviewFlags.saveAll(flags);
@@ -275,17 +291,19 @@ public class GpProApplicationService {
         }
         if (statusChanged) {
             events.publishEvent(new TravelerStatusChangedEvent(user.getId(), TravelerStatus.INDIVIDUAL));
+            events.publishEvent(new CompanyStatusLostEvent(user.getId(), false));
         }
         return status(firebaseUid);
     }
 
-    /** Données d'entreprise validées de la demande (numéro nettoyé, pays). */
+    /** Données d'entreprise validées de la demande (numéro nettoyé ou nul, pays). */
     private record Business(String registrationNumber, String country) {
     }
 
     /**
-     * Raison sociale, numéro et pays vont ensemble : sans numéro ni pays (ancienne app) rien n'est exigé ;
-     * dès que l'un des deux est présent, les trois sont obligatoires. Les messages ne citent jamais le numéro.
+     * Raison sociale et pays vont ensemble (les deux ou aucun) ; le numéro d'entreprise est facultatif mais, s'il
+     * est donné, il doit être valide. Sans numéro ni pays (ancienne app) rien n'est exigé. Un numéro seul est
+     * incomplet. Les messages ne citent jamais le numéro.
      */
     private static Business validateBusiness(GpProApplyRequest r) {
         String number = blankToNull(r.businessRegistrationNumber());
@@ -294,9 +312,10 @@ public class GpProApplicationService {
             return null;
         }
         String name = blankToNull(r.commercialName());
-        if (number == null || country == null || name == null || name.length() < 2
+        if (country == null || name == null || name.length() < 2
                 || name.codePoints().anyMatch(Character::isISOControl)
-                || number.length() < 4 || number.length() > 40 || !REGISTRATION_NUMBER.matcher(number).matches()
+                || (number != null && (number.length() < 4 || number.length() > 40
+                        || !REGISTRATION_NUMBER.matcher(number).matches()))
                 || !COUNTRY.matcher(country).matches()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "gp-pro-business-incomplete", "problem.gp-pro-business-incomplete");
         }

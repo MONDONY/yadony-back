@@ -435,7 +435,14 @@ class BidAmendmentCashRailIT {
         assertThat(column(id, "status")).as("la modification reste close").isEqualTo("CANCELLED");
         assertThat(auditActions(id)).contains("BID_AMENDMENT_LATE_COMMISSION_REFUND",
                 "BID_AMENDMENT_COMMISSION_REFUNDED");
-        verify(gateway).createRefund(eq(piId), anyMap(), eq("amendment_commission_refund_" + piId));
+        assertThat(auditActions(id).stream().filter("BID_AMENDMENT_COMMISSION_REFUNDED"::equals).count())
+                .as("un seul remboursement enregistré").isEqualTo(1);
+        // L'événement et le filet peuvent se croiser (runner lent) : deux appels sont possibles, mais toujours
+        // avec la même clé d'idempotence, donc un seul Refund chez Stripe.
+        verify(gateway, org.mockito.Mockito.atLeastOnce())
+                .createRefund(eq(piId), anyMap(), eq("amendment_commission_refund_" + piId));
+        verify(gateway, never()).createRefund(eq(piId), anyMap(),
+                org.mockito.ArgumentMatchers.argThat(key -> !("amendment_commission_refund_" + piId).equals(key)));
     }
 
     @Test

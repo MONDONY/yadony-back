@@ -171,6 +171,21 @@ sentry:
 # Toutes les valeurs métier sont surchargeables par variable d'environnement
 # (${VAR:défaut}) — provisioning prod sans rebuild.
 yadony:
+  # Plafond hebdomadaire de trajets publiés ; starts-on vide = jamais actif.
+  weekly-cap:
+    enabled: ${YADONY_WEEKLY_CAP_ENABLED:false}
+    limit: ${YADONY_WEEKLY_CAP_LIMIT:3}
+    starts-on: ${YADONY_WEEKLY_CAP_STARTS_ON:}
+  # Sociétés et porteurs : délai de rattachement (heures) et rappel de justificatif (jours).
+  company:
+    carrier-deadline-hours: ${YADONY_COMPANY_CARRIER_DEADLINE_HOURS:48}
+    proof-reminder-days: ${YADONY_COMPANY_PROOF_REMINDER_DAYS:7}
+    # Équipe : délai avant de réinviter un voyageur qui a refusé, quitté ou été retiré ; plafond d'invitations en attente.
+    # Écrans du porteur dans l'app : éteint = aucun rappel « choisissez un porteur » et carrier/carrierState absents des annonces.
+    carrier-ui:
+      enabled: ${YADONY_COMPANY_CARRIER_UI_ENABLED:false}
+    invitation-cooldown-days: ${YADONY_COMPANY_INVITATION_COOLDOWN_DAYS:7}
+    max-pending-invitations: ${YADONY_COMPANY_MAX_PENDING_INVITATIONS:50}
   # Numéro déclaré sans SMS : clé de l'empreinte HMAC stockée en base (jamais le numéro). Vide au
   # défaut : fonction désactivée (le démarrage n'échoue pas) ; dev/test posent une valeur factice.
   declared-phone:
@@ -599,8 +614,10 @@ yadony:
     enabled: ${ASSISTANT_ENABLED:false}
     daily-quota: ${ASSISTANT_DAILY_QUOTA:20}
     # Score BM25 brut de Lucene (pas normalisé). Mesuré sur les vraies fiches : questions complètes 16 à 30,
-    # mots seuls 8,7 à 13, hors-sujet 0 à 6,1 pour la plupart (KnowledgeBaseFichesTest).
-    min-score: 6.5
+    # mots seuls 8,7 à 13, hors-sujet 0 à 6,6 (KnowledgeBaseFichesTest ; le score monte avec le nombre de fiches).
+    # Seuil relevé de 6,5 à 7,0 : « météo à Dakar demain » valait 6,52 (fiche des villes) une fois la fiche société
+    # ajoutée. Le score hors-sujet monte avec le nombre de fiches : revérifier ce seuil à chaque nouvelle fiche.
+    min-score: 7.0
     # Formulaires remplis par l'IA (spec 2026-10-17-formulaires-ia) : exige aussi enabled ci-dessus.
     form-draft:
       enabled: ${ASSISTANT_FORM_DRAFT_ENABLED:false}

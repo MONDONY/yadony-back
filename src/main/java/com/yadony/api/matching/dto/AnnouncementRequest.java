@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 @KgCapacityRequiredUnlessPricedPerM3
 public record AnnouncementRequest(
@@ -128,8 +129,45 @@ public record AnnouncementRequest(
         // de pricePerM3 / pricePerKg en bateau (422 boat-price-required).
         @DecimalMin(value = "0.01", message = "{validation.trip.price-per-m3.positive}")
         @DecimalMax(value = "99999999.99", message = "{validation.trip.price-per-m3.max}")
-        BigDecimal pricePerM3
+        BigDecimal pricePerM3,
+        // Trajet de société : porteur à associer dès la création (membre accepté de l'équipe, KYC vérifié),
+        // brouillon compris. Facultatif : absent = pas de porteur. Lu à la création seulement ; ensuite le
+        // porteur se change par PUT /announcements/{id}/carrier. Voyage à étapes : le même pour toutes.
+        UUID carrierId
 ) {
+    /** Arité d'avant le porteur, conservée pour les appels existants : pas de porteur. */
+    public AnnouncementRequest(String departureCity, String arrivalCity, LocalDate departureDate,
+                               LocalTime departureTime, LocalTime arrivalTime,
+                               AddressDto pickupAddress, AddressDto deliveryAddress,
+                               BigDecimal availableKg, BigDecimal pricePerKg,
+                               com.yadony.api.matching.TransportMode transportMode, String description,
+                               List<String> acceptedContentTypes, List<String> refusedTypes,
+                               Set<PaymentMethod> acceptedPaymentMethods,
+                               com.yadony.api.matching.CapacityUnit capacityUnit,
+                               com.yadony.api.matching.PricingMode pricingMode,
+                               String departureCountryCode, String arrivalCountryCode,
+                               LocalDateTime handoverDeadline, Boolean saveAsDraft,
+                               Boolean negotiable, String currency, LocalDate arrivalDate,
+                               Integer stopsCount, String maxItemSize, BigDecimal maxParcelWeightKg,
+                               LocalDate arrivalDateMax, BigDecimal volumeCapacityM3, BigDecimal pricePerM3) {
+        this(departureCity, arrivalCity, departureDate, departureTime, arrivalTime, pickupAddress,
+                deliveryAddress, availableKg, pricePerKg, transportMode, description,
+                acceptedContentTypes, refusedTypes, acceptedPaymentMethods, capacityUnit, pricingMode,
+                departureCountryCode, arrivalCountryCode, handoverDeadline, saveAsDraft, negotiable,
+                currency, arrivalDate, stopsCount, maxItemSize, maxParcelWeightKg, arrivalDateMax,
+                volumeCapacityM3, pricePerM3, null);
+    }
+
+    /** Copie portant ce porteur (voyage à étapes : le même porteur pour chaque étape). */
+    public AnnouncementRequest withCarrierId(UUID carrierId) {
+        return new AnnouncementRequest(departureCity, arrivalCity, departureDate, departureTime, arrivalTime,
+                pickupAddress, deliveryAddress, availableKg, pricePerKg, transportMode, description,
+                acceptedContentTypes, refusedTypes, acceptedPaymentMethods, capacityUnit, pricingMode,
+                departureCountryCode, arrivalCountryCode, handoverDeadline, saveAsDraft, negotiable,
+                currency, arrivalDate, stopsCount, maxItemSize, maxParcelWeightKg, arrivalDateMax,
+                volumeCapacityM3, pricePerM3, carrierId);
+    }
+
     /** Arité d'avant le bateau (fourchette, volume, prix au m³), conservée pour les appels existants. */
     public AnnouncementRequest(String departureCity, String arrivalCity, LocalDate departureDate,
                                LocalTime departureTime, LocalTime arrivalTime,

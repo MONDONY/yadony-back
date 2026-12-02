@@ -14,7 +14,7 @@ class AssistantPropertiesTest {
     void seuilParDefautSiAbsent() {
         Binder binder = new Binder(new MapConfigurationPropertySource(Map.of("yadony.assistant.enabled", "true")));
         AssistantProperties properties = binder.bind("yadony.assistant", AssistantProperties.class).get();
-        assertThat(properties.minScore()).isEqualTo(6.5);
+        assertThat(properties.minScore()).isEqualTo(7.0);
         assertThat(properties.enabled()).isTrue();
     }
 

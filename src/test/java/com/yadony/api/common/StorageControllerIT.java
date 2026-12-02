@@ -156,4 +156,61 @@ class StorageControllerIT {
             .andExpect(jsonPath("$.type")
                 .value(org.hamcrest.Matchers.containsString("tracking-photo-limit-reached")));
     }
+
+    /** Trajet de société : créateur {@code creator}, porteur {@code uid} (scanneur) avec le KYC donné. */
+    private UUID stubCarrierFixture(String uid, UUID carrierIdOnTrip, com.yadony.api.auth.KycStatus kyc) {
+        UUID callerId = UUID.randomUUID();
+        UUID bidId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        UserEntity caller = new UserEntity();
+        setId(caller, callerId);
+        caller.setKycStatus(kyc);
+        when(userRepository.findByFirebaseUid(uid)).thenReturn(Optional.of(caller));
+        BidEntity bid = new BidEntity();
+        bid.setAnnouncementId(announcementId);
+        AnnouncementEntity announcement = new AnnouncementEntity();
+        announcement.setTravelerId(UUID.randomUUID());
+        org.springframework.test.util.ReflectionTestUtils.setField(announcement, "carrierId",
+                carrierIdOnTrip != null ? carrierIdOnTrip : callerId);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(announcement));
+        trackingTravelerId = callerId;
+        return bidId;
+    }
+
+    @Test
+    void uploadTracking_carrierWithVerifiedKyc_canUpload() throws Exception {
+        UUID bidId = stubCarrierFixture("carrier", null, com.yadony.api.auth.KycStatus.VERIFIED);
+        when(storageService.storeImage(any(), argThat(u -> u != null && trackingTravelerId.equals(u.ownerId()))))
+            .thenReturn("tracking/" + bidId + "/c.jpg");
+        when(storageService.generatePresignedUrl(eq("tracking/" + bidId + "/c.jpg"), any(Duration.class)))
+            .thenReturn("https://signed/c");
+
+        mockMvc.perform(multipart("/storage/upload/tracking").file(jpeg()).param("bidId", bidId.toString())
+                .with(authentication(authAs("carrier"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.key").value("tracking/" + bidId + "/c.jpg"));
+    }
+
+    @Test
+    void uploadTracking_carrierWithoutKyc_is403CarrierKycRequired() throws Exception {
+        UUID bidId = stubCarrierFixture("carrier", null, com.yadony.api.auth.KycStatus.PENDING);
+
+        mockMvc.perform(multipart("/storage/upload/tracking").file(jpeg()).param("bidId", bidId.toString())
+                .with(authentication(authAs("carrier"))))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.type")
+                .value(org.hamcrest.Matchers.containsString("carrier-kyc-required")));
+    }
+
+    @Test
+    void uploadTracking_stranger_is403() throws Exception {
+        UUID bidId = stubCarrierFixture("stranger", UUID.randomUUID(), com.yadony.api.auth.KycStatus.VERIFIED);
+
+        mockMvc.perform(multipart("/storage/upload/tracking").file(jpeg()).param("bidId", bidId.toString())
+                .with(authentication(authAs("stranger"))))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.type")
+                .value(org.hamcrest.Matchers.containsString("not-bid-traveler")));
+    }
 }

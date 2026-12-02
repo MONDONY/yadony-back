@@ -125,6 +125,8 @@ public class TripRescheduleService {
         // dans la même transaction que le report.
         announcement.setDeparturePromptSentAt(null);
         announcement.setArrivalPromptSentAt(null);
+        // Rappels de porteur d'une société sans porteur : ils repartent pour la nouvelle échéance.
+        announcement.setCarrierReminderStage((short) 0);
         announcement.setDepartedAt(null);
         if (announcement.getStatus() == AnnouncementStatus.IN_PROGRESS) {
             // Le planificateur l'avait fait partir à l'ancienne heure : le trajet repart

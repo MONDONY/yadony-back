@@ -76,9 +76,9 @@ public class GpProApplicationEntity extends BaseEntity {
     public String getBusinessCountry() { return businessCountry; }
     public void setBusinessCountry(String businessCountry) { this.businessCountry = businessCountry; }
 
-    /** Vrai si la demande porte raison sociale, numéro et pays (formulaire GP Pro unifié). */
-    public boolean hasBusinessDetails() {
-        return commercialName != null && businessRegistrationNumber != null && businessCountry != null;
+    /** Vrai si la demande porte raison sociale et pays : c'est une société. Le numéro d'entreprise est facultatif. */
+    public boolean hasCompanyIdentity() {
+        return commercialName != null && businessCountry != null;
     }
 
     /** Efface les données d'entreprise de la demande (annulée : elles ne servent plus). */
