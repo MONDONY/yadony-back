@@ -19,6 +19,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -75,10 +76,10 @@ class StripeConnectAccountCreationTest {
         when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
         when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         try {
-            when(connectAccountProvisioner.provision(user)).thenReturn("acct_new");
+            when(connectAccountProvisioner.provision(user, null)).thenReturn("acct_new");
         } catch (Exception ignored) { /* checked StripeException, never thrown in this stub */ }
 
-        service.createConnectAccount("uid-test");
+        service.createConnectAccount("uid-test", null);
 
         assertThat(user.getStripeAccountId()).isEqualTo("acct_new");
         assertThat(user.getStripeAccountStatus()).isEqualTo(StripeAccountStatus.PENDING_ONBOARDING);
@@ -92,10 +93,10 @@ class StripeConnectAccountCreationTest {
         when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
         when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         try {
-            when(connectAccountProvisioner.provision(user)).thenReturn("acct_audit");
+            when(connectAccountProvisioner.provision(user, null)).thenReturn("acct_audit");
         } catch (Exception ignored) { }
 
-        service.createConnectAccount("uid-test");
+        service.createConnectAccount("uid-test", null);
 
         verify(auditService).log(eq("USER"), eq(userId), eq("STRIPE_ACCOUNT_CREATED"), eq(userId), any());
     }
@@ -112,7 +113,7 @@ class StripeConnectAccountCreationTest {
             acctStatic.when(() -> com.stripe.model.Account.retrieve("acct_existing"))
                     .thenReturn(mock(Account.class));
 
-            service.createConnectAccount("uid-test");
+            service.createConnectAccount("uid-test", null);
 
             verifyNoInteractions(connectAccountProvisioner);
         }
@@ -154,9 +155,132 @@ class StripeConnectAccountCreationTest {
         UserEntity user = buildUser(false, "FR");
         when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
         when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(connectAccountProvisioner.provision(user)).thenReturn("acct_new");
+        when(connectAccountProvisioner.provision(user, null)).thenReturn("acct_new");
 
-        assertThat(service.createConnectAccount("uid-test").connectAvailableInCountry())
+        assertThat(service.createConnectAccount("uid-test", null).connectAvailableInCountry())
                 .isTrue();
+    }
+
+    // ── Token de compte émis par l'application (US / Canada) ─────────────────
+
+    @Test
+    void createConnectAccount_forwardsTheClientAccountTokenToTheProvisioner() throws Exception {
+        UserEntity user = buildUser(false, "US");
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(connectAccountProvisioner.provision(user, "accttok_abc")).thenReturn("acct_us");
+
+        var response = service.createConnectAccount("uid-test", "accttok_abc");
+
+        assertThat(response.stripeAccountId()).isEqualTo("acct_us");
+        assertThat(response.stripeAccountStatus()).isEqualTo(StripeAccountStatus.PENDING_ONBOARDING);
+    }
+
+    @Test
+    void createConnectAccount_stripeInvalidRequest_isAReadable422WithTheStripeCode() throws Exception {
+        UserEntity user = buildUser(false, "US");
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+        // Le message de Stripe peut citer le token ou l'e-mail : il ne doit jamais ressortir.
+        when(connectAccountProvisioner.provision(user, "accttok_abc"))
+                .thenThrow(new com.stripe.exception.InvalidRequestException(
+                        "secret detail accttok_abc test@yadony.app", null, "req_123",
+                        "param_alongside_account_token", 400, null));
+
+        assertThatThrownBy(() -> service.createConnectAccount("uid-test", "accttok_abc"))
+                .isInstanceOf(com.yadony.api.common.YadonyBusinessException.class)
+                .satisfies(e -> {
+                    var ex = (com.yadony.api.common.YadonyBusinessException) e;
+                    assertThat(ex.getStatus()).isEqualTo(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(ex.getErrorCode()).isEqualTo("stripe-account-creation-rejected");
+                    assertThat(ex.getProperties()).containsEntry("stripeCode", "param_alongside_account_token");
+                    assertThat(ex.getMessage()).doesNotContain("accttok_abc", "test@yadony.app");
+                });
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void createConnectAccount_stripeInvalidRequestWithoutCode_usesUnknown() throws Exception {
+        UserEntity user = buildUser(false, "US");
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+        when(connectAccountProvisioner.provision(user, "accttok_abc"))
+                .thenThrow(new com.stripe.exception.InvalidRequestException(
+                        "boom", null, null, null, 400, null));
+
+        assertThatThrownBy(() -> service.createConnectAccount("uid-test", "accttok_abc"))
+                .satisfies(e -> assertThat(((com.yadony.api.common.YadonyBusinessException) e)
+                        .getProperties()).containsEntry("stripeCode", "unknown"));
+    }
+
+    @Test
+    void createConnectAccount_stripeOutage_staysAnOpaque500() throws Exception {
+        UserEntity user = buildUser(false, "FR");
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+        when(connectAccountProvisioner.provision(user, null))
+                .thenThrow(new com.stripe.exception.ApiConnectionException("down"));
+
+        assertThatThrownBy(() -> service.createConnectAccount("uid-test", null))
+                .satisfies(e -> {
+                    var ex = (com.yadony.api.common.YadonyBusinessException) e;
+                    assertThat(ex.getStatus()).isEqualTo(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR);
+                    assertThat(ex.getErrorCode()).isEqualTo("stripe-account-creation-failed");
+                });
+    }
+
+    @Test
+    void createConnectAccount_businessRefusalFromProvisioner_passesThroughUnchanged() throws Exception {
+        UserEntity user = buildUser(false, "US");
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+        when(connectAccountProvisioner.provision(user, null))
+                .thenThrow(com.yadony.api.common.YadonyBusinessException.localized(
+                        org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+                        "account-token-required", "problem.account-token-required"));
+
+        assertThatThrownBy(() -> service.createConnectAccount("uid-test", null))
+                .satisfies(e -> assertThat(((com.yadony.api.common.YadonyBusinessException) e)
+                        .getErrorCode()).isEqualTo("account-token-required"));
+    }
+
+    // ── Brouillon du token ───────────────────────────────────────────────────
+
+    @Test
+    void getConnectAccountTokenDraft_delegatesToTheProvisioner() {
+        UserEntity user = buildUser(false, "US");
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+        var draft = new com.yadony.api.payments.dto.ConnectAccountTokenDraftResponse(
+                true, "2026-07-29.dahlia", "a@b.c", "individual", "Awa", "Diallo");
+        when(connectAccountProvisioner.tokenDraft(user)).thenReturn(draft);
+
+        assertThat(service.getConnectAccountTokenDraft("uid-test")).isSameAs(draft);
+    }
+
+    @Test
+    void getConnectAccountTokenDraft_existingAccount_needsNoToken() {
+        UserEntity user = buildUser(false, "US");
+        user.setStripeAccountId("acct_existing");
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+
+        assertThat(service.getConnectAccountTokenDraft("uid-test").tokenRequired()).isFalse();
+        verify(connectAccountProvisioner, never()).tokenDraft(any());
+    }
+
+    @Test
+    void getConnectAccountTokenDraft_withoutVerifiedIdentity_isRefused() {
+        UserEntity user = buildUser(false, "US");
+        user.setKycStatus(KycStatus.PENDING);
+        when(userRepository.findByFirebaseUid("uid-test")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> service.getConnectAccountTokenDraft("uid-test"))
+                .satisfies(e -> assertThat(((com.yadony.api.common.YadonyBusinessException) e)
+                        .getErrorCode()).isEqualTo("kyc-required"));
+        verifyNoInteractions(connectAccountProvisioner);
+    }
+
+    @Test
+    void getConnectAccountTokenDraft_unknownUser_is404() {
+        when(userRepository.findByFirebaseUid("uid-x")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getConnectAccountTokenDraft("uid-x"))
+                .satisfies(e -> assertThat(((com.yadony.api.common.YadonyBusinessException) e)
+                        .getErrorCode()).isEqualTo("user-not-found"));
     }
 }

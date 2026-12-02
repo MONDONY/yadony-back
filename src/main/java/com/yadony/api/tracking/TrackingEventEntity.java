@@ -49,8 +49,8 @@ public class TrackingEventEntity {
     @Column(name = "photo_purged_at")
     private LocalDateTime photoPurgedAt;
 
-    /** QR ou saisie du numéro ; null = inconnu (étapes antérieures à V269, anciennes apps). */
-    @Column(name = "scan_method", length = 10)
+    /** QR, saisie du numéro ou déclaration confirmée ; null = inconnu (étapes antérieures à V269, anciennes apps). */
+    @Column(name = "scan_method", length = 20)
     @Enumerated(EnumType.STRING)
     private ScanMethod scanMethod;
 

@@ -207,5 +207,11 @@ public record BidResponse(
         String recipientUsername,
         /** L'expéditeur est son propre destinataire : compte désigné = expéditeur, ou même numéro. Le nom seul ne
          * compte jamais. Toujours sérialisé, champ ajouté : absent chez un ancien back, l'app le lit {@code false}. */
-        boolean recipientIsSender
+        boolean recipientIsSender,
+        /** Déclarations de remise et de livraison du colis : en cours ou contestées, puis closes depuis moins de 7
+         * jours, plus récentes d'abord. Servies à l'expéditeur et au voyageur du colis, sur sa fiche ({@code GET
+         * /bids/{id}} et réponse d'une action sur ce colis) : liste vide sans déclaration ou interrupteur éteint. Absent
+         * des listes de colis (une lecture de plus par colis) et pour tout autre lecteur. Champ ajouté : les anciennes
+         * apps l'ignorent. */
+        java.util.List<BidDeclarationResponse> declarations
 ) {}

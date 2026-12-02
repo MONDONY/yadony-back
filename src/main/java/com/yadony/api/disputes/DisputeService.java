@@ -90,6 +90,41 @@ public class DisputeService {
         return saved;
     }
 
+    /**
+     * Litige d'un type issu d'une déclaration de remise ou de livraison, gelant le remboursement.
+     *
+     * <p>Types renouvelables ({@link DisputeTypes#isRenewable}) : un litige encore ouvert de ce type est rendu tel quel
+     * (idempotent) ; sinon un litige NEUF est ouvert, même si un litige du même type a déjà été tranché par l'admin ou
+     * retiré par une partie (second démenti, nouvelle escalade). L'ancien n'est jamais rouvert ni modifié : sa
+     * décision et sa note restent lisibles, et l'admin voit le nouveau dans sa file (recette du 01/12, M-1).
+     *
+     * <p>{@code SENDER_NO_SHOW_UNCONTESTED} (une fois par déclaration d'absence) : idempotent par type, le litige
+     * existant est rendu quel que soit son statut.
+     */
+    public DisputeEntity openTypedDispute(UUID bidId, UUID senderId, UUID travelerId, String type) {
+        Optional<DisputeEntity> existing = DisputeTypes.isRenewable(type)
+                ? disputeRepository.findOpenByBidIdAndType(bidId, type)
+                : disputeRepository.findByBidIdAndType(bidId, type);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+
+        DisputeEntity dispute = new DisputeEntity();
+        dispute.setBidId(bidId);
+        dispute.setSenderId(senderId);
+        dispute.setTravelerId(travelerId);
+        dispute.setType(type);
+        dispute.setStatus(STATUS_OPEN);
+        dispute.setRefundFrozen(true);
+
+        DisputeEntity saved = disputeRepository.save(dispute);
+
+        auditService.log("DISPUTE", saved.getId(), "DECLARATION_DISPUTE_OPENED", senderId,
+                Map.of("bidId", bidId.toString(), "travelerId", travelerId.toString(), "type", type));
+
+        return saved;
+    }
+
     /** Litiges où l'utilisateur est sender OU traveler, plus récents d'abord. */
     @Transactional(readOnly = true)
     public List<DisputeResponse> getDisputesForUser(UUID userId) {

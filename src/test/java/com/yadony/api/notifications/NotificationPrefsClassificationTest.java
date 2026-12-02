@@ -51,6 +51,16 @@ class NotificationPrefsClassificationTest {
                 .isEmpty();
     }
 
+    /**
+     * Remise ou livraison à confirmer : écran bloquant, action attendue avant la validation ou le litige à 48 h.
+     * Toujours active, jamais coupée par un réglage (revue finale, Important 5).
+     */
+    @Test
+    void confirmationDeRemiseOuLivraison_estToujoursActive() {
+        assertThat(NotificationPrefsService.isAlwaysOn(NotificationTypes.HANDOVER_CONFIRMATION_PENDING)).isTrue();
+        assertThat(NotificationPrefsService.TYPE_TO_PREF).doesNotContainKey(NotificationTypes.HANDOVER_CONFIRMATION_PENDING);
+    }
+
     @Test
     void noTypeIsBothControlledAndAlwaysOn() {
         Set<String> both = new TreeSet<>();

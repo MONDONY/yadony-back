@@ -3,6 +3,7 @@ package com.yadony.api.cancellation;
 import com.yadony.api.cancellation.events.ParcelUnclaimedEvent;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.disputes.DisputeRepository;
+import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -114,12 +115,32 @@ class UnclaimedParcelSchedulerTest {
     @Test
     void litigeSurLeColis_aucunVersementAutomatique() {
         stubBid(BidStatus.ARRIVED);
-        when(disputeRepository.existsByBidId(bidId)).thenReturn(true);
+        when(disputeRepository.existsHoldingParcelMoney(bidId, DisputeTypes.RESOLUTIONS_WITHOUT_MONEY_DECISION))
+                .thenReturn(true);
 
         scheduler.run();
 
         verify(cancellationRepository, never()).markUnclaimed(any(), any());
         verifyNoInteractions(eventPublisher);
+    }
+
+    /**
+     * Revue finale, Important 4 : un litige résolu sans décision d'argent (retiré par une partie, colis décidé remis)
+     * ne bloque plus à vie le versement « non réclamé ». Seuls un litige ouvert ou une décision d'argent bloquent
+     * (sémantique de la requête prouvée en base par {@code DisputeRepositoryScopeTest}).
+     */
+    @Test
+    void litigeResoluSansDecisionDArgent_neBloquePasLeVersement() {
+        stubBid(BidStatus.ARRIVED);
+        stubAnnouncement();
+        when(disputeRepository.existsHoldingParcelMoney(bidId, DisputeTypes.RESOLUTIONS_WITHOUT_MONEY_DECISION))
+                .thenReturn(false);
+        when(cancellationRepository.markUnclaimed(hold.getId(), NOW_ODT)).thenReturn(1);
+
+        scheduler.run();
+
+        verify(disputeRepository, never()).existsByBidId(any());
+        verify(eventPublisher).publishEvent(new ParcelUnclaimedEvent(bidId, senderId, travelerId, hold.getId()));
     }
 
     @Test

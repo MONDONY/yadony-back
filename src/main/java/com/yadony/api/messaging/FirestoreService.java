@@ -24,6 +24,24 @@ public class FirestoreService {
         this.firestore = firestore;
     }
 
+    /**
+     * Recopie le réglage « partage de numéro » dans {@code config/chat} ({@code phoneSharing}),
+     * lu par les règles Firestore et la fonction d'édition. No-op journalisé si Firestore est
+     * désactivé ; lève {@link RuntimeException} si l'écriture échoue.
+     */
+    public void setChatPhoneSharing(boolean enabled) {
+        if (firestore == null) {
+            log.warn("Firestore disabled — skipping setChatPhoneSharing");
+            return;
+        }
+        try {
+            firestore.collection("config").document("chat")
+                    .set(Map.of("phoneSharing", enabled), com.google.cloud.firestore.SetOptions.merge()).get();
+        } catch (Exception e) {
+            throw new RuntimeException("Firestore setChatPhoneSharing failed", e);
+        }
+    }
+
     public void createConversation(String conversationId, Map<String, Object> data) {
         if (firestore == null) {
             log.warn("Firestore disabled — skipping createConversation");

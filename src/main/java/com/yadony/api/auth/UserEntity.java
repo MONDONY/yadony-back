@@ -449,6 +449,10 @@ public class UserEntity extends BaseEntity {
     @Column(name = "onboarding_seen_at")
     private Instant onboardingSeenAt;
 
+    /** Dernière consultation de la liste « à confirmer » (V404) : sert à la pastille de l'accueil. */
+    @Column(name = "pending_confirmations_seen_at")
+    private LocalDateTime pendingConfirmationsSeenAt;
+
     @Column(name = "average_rating", precision = 3, scale = 2)
     private BigDecimal averageRating;
 
@@ -1025,6 +1029,9 @@ public class UserEntity extends BaseEntity {
     public void setDeclaredPhoneVerifiedAt(LocalDateTime v) { this.declaredPhoneVerifiedAt = v; }
     public java.util.UUID getDeclaredPhoneVerifiedBy() { return declaredPhoneVerifiedBy; }
     public void setDeclaredPhoneVerifiedBy(java.util.UUID v) { this.declaredPhoneVerifiedBy = v; }
+
+    public LocalDateTime getPendingConfirmationsSeenAt() { return pendingConfirmationsSeenAt; }
+    public void setPendingConfirmationsSeenAt(LocalDateTime v) { this.pendingConfirmationsSeenAt = v; }
 
     public Instant getKycReminderAnchorAt() { return kycReminderAnchorAt; }
     public void setKycReminderAnchorAt(Instant v) { this.kycReminderAnchorAt = v; }

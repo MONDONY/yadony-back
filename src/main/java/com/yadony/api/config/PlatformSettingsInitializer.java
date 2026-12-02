@@ -225,6 +225,7 @@ public class PlatformSettingsInitializer {
                 String.valueOf(PlatformSettingKey.DEFAULT_TRACKING_PHOTOS_MAX_PER_BID));
         defaults.put(PlatformSettingKey.PHOTO_PURGE_ENABLED, "false");
         defaults.put(PlatformSettingKey.FLIGHTS_ENABLED, "false");
+        defaults.put(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED, "false");
         // Modes route et bateau : amorcés une seule fois depuis YADONY_TRANSPORT_*_ENABLED (faux par défaut).
         defaults.put(PlatformSettingKey.TRANSPORT_ROAD_ENABLED, String.valueOf(transportRoadEnabledProperty));
         defaults.put(PlatformSettingKey.TRANSPORT_BOAT_ENABLED, String.valueOf(transportBoatEnabledProperty));

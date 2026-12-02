@@ -2,6 +2,10 @@ package com.yadony.api.cancellation;
 
 import com.yadony.api.cancellation.events.CancellationConfirmedEvent;
 import com.yadony.api.common.AuditService;
+import com.yadony.api.disputes.DisputeTypes;
+import com.yadony.api.disputes.events.DisputeOpenedEvent;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
@@ -33,12 +37,18 @@ class NoShowContestationTimeoutJobTest {
     @Mock private ApplicationEventPublisher events;
     @Mock private BidRepository bidRepository;
     @Mock private AuditService auditService;
+    @Mock private AnnouncementRepository announcementRepository;
+
+    private static final UUID SENDER_ID = UUID.randomUUID();
+    private static final UUID TRAVELER_ID = UUID.randomUUID();
+    private static final UUID ANNOUNCEMENT_ID = UUID.randomUUID();
 
     private NoShowContestationTimeoutJob job;
 
     @BeforeEach
     void setUp() {
-        job = new NoShowContestationTimeoutJob(cancellationRepo, events, bidRepository, auditService);
+        job = new NoShowContestationTimeoutJob(cancellationRepo, events, bidRepository, auditService,
+                announcementRepository);
     }
 
     /** Déclaration échue, encore en attente en base. */
@@ -57,6 +67,8 @@ class NoShowContestationTimeoutJobTest {
     private void bidIn(CancellationEntity c, BidStatus status) {
         BidEntity bid = new BidEntity();
         ReflectionTestUtils.setField(bid, "id", c.getBidId());
+        ReflectionTestUtils.setField(bid, "senderId", SENDER_ID);
+        ReflectionTestUtils.setField(bid, "announcementId", ANNOUNCEMENT_ID);
         bid.setStatus(status);
         when(bidRepository.findById(c.getBidId())).thenReturn(Optional.of(bid));
     }
@@ -154,5 +166,117 @@ class NoShowContestationTimeoutJobTest {
 
         verifyNoInteractions(events, bidRepository);
         verify(cancellationRepo, never()).save(any());
+    }
+
+    // ─── Drapeau yadony.handover-declarations.enabled ───────────────────────────
+
+    private void flag(boolean on) {
+        ReflectionTestUtils.setField(job, "handoverDeclarationsEnabled", on);
+    }
+
+    private void announcementOfTraveler() {
+        AnnouncementEntity a = new AnnouncementEntity();
+        a.setTravelerId(TRAVELER_ID);
+        lenient().when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(a));
+    }
+
+    @Test
+    void timeoutJob_flagOn_opensSenderNoShowUncontestedDispute_noCancellationConfirmedEvent() {
+        flag(true);
+        announcementOfTraveler();
+        CancellationEntity c = pending();
+        bidIn(c, BidStatus.ACCEPTED);
+        when(cancellationRepo.findExpiredPending(any())).thenReturn(List.of(c));
+
+        job.run();
+
+        assertThat(c.getNoShowStatus()).isEqualTo(CancellationStatus.CONTESTED);
+        verify(cancellationRepo).save(c);
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        verify(events).publishEvent(captor.capture());
+        assertThat(captor.getValue()).isInstanceOf(DisputeOpenedEvent.class);
+        DisputeOpenedEvent opened = (DisputeOpenedEvent) captor.getValue();
+        assertThat(opened.getBidId()).isEqualTo(c.getBidId());
+        assertThat(opened.getSenderId()).isEqualTo(SENDER_ID);
+        assertThat(opened.getTravelerId()).isEqualTo(TRAVELER_ID);
+        assertThat(opened.getType()).isEqualTo(DisputeTypes.SENDER_NO_SHOW_UNCONTESTED);
+        verify(events, never()).publishEvent(any(CancellationConfirmedEvent.class));
+        verify(auditService).log(eq("CANCELLATION"), eq(c.getId()), eq("SENDER_NO_SHOW_UNCONTESTED_DISPUTE_OPENED"),
+                isNull(), eq(java.util.Map.of("bidId", c.getBidId().toString(),
+                        "type", DisputeTypes.SENDER_NO_SHOW_UNCONTESTED)));
+        // Même verrou du colis qu'avant, posé avant la relecture.
+        InOrder order = inOrder(bidRepository, cancellationRepo);
+        order.verify(bidRepository).lockForUpdate(c.getBidId());
+        order.verify(cancellationRepo).findNoShowStatusById(c.getId());
+    }
+
+    @Test
+    void timeoutJob_flagOff_confirmsAsBefore() {
+        flag(false);
+        CancellationEntity c = pending();
+        bidIn(c, BidStatus.ACCEPTED);
+        when(cancellationRepo.findExpiredPending(any())).thenReturn(List.of(c));
+
+        job.run();
+
+        assertThat(c.getNoShowStatus()).isEqualTo(CancellationStatus.CONFIRMED);
+        verify(events).publishEvent(any(CancellationConfirmedEvent.class));
+        verify(events, never()).publishEvent(any(DisputeOpenedEvent.class));
+        verifyNoInteractions(auditService, announcementRepository);
+    }
+
+    @Test
+    void timeoutJob_flagOn_parcelAlreadyHandedOver_stillClosedWithoutDispute() {
+        flag(true);
+        CancellationEntity c = pending();
+        bidIn(c, BidStatus.IN_TRANSIT);
+        when(cancellationRepo.findExpiredPending(any())).thenReturn(List.of(c));
+
+        job.run();
+
+        assertThat(c.getNoShowStatus()).isEqualTo(CancellationStatus.RESOLVED);
+        verifyNoInteractions(events, announcementRepository);
+    }
+
+    @Test
+    void timeoutJob_flagOn_declarationChangedConcurrently_isLeftAlone() {
+        flag(true);
+        CancellationEntity c = pending();
+        when(cancellationRepo.findNoShowStatusById(c.getId())).thenReturn(Optional.of(CancellationStatus.RESOLVED));
+        when(cancellationRepo.findExpiredPending(any())).thenReturn(List.of(c));
+
+        job.run();
+
+        verify(cancellationRepo, never()).save(any());
+        verifyNoInteractions(events, auditService);
+    }
+
+    @Test
+    void timeoutJob_flagOn_parcelNotFound_leftPendingNothingCancelled() {
+        flag(true);
+        CancellationEntity c = pending();
+        when(bidRepository.findById(c.getBidId())).thenReturn(Optional.empty());
+        when(cancellationRepo.findExpiredPending(any())).thenReturn(List.of(c));
+
+        job.run();
+
+        assertThat(c.getNoShowStatus()).isEqualTo(CancellationStatus.PENDING_CONFIRMATION);
+        verify(cancellationRepo, never()).save(any());
+        verifyNoInteractions(events, auditService);
+    }
+
+    @Test
+    void timeoutJob_flagOn_announcementNotFound_leftPendingNothingCancelled() {
+        flag(true);
+        CancellationEntity c = pending();
+        bidIn(c, BidStatus.ACCEPTED);
+        when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.empty());
+        when(cancellationRepo.findExpiredPending(any())).thenReturn(List.of(c));
+
+        job.run();
+
+        assertThat(c.getNoShowStatus()).isEqualTo(CancellationStatus.PENDING_CONFIRMATION);
+        verify(cancellationRepo, never()).save(any());
+        verifyNoInteractions(events, auditService);
     }
 }

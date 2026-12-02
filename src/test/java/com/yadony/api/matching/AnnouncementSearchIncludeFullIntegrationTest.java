@@ -142,6 +142,7 @@ class AnnouncementSearchIncludeFullIntegrationTest {
 
     private JsonNode search(Boolean includeFull, int page, int size) throws Exception {
         var request = get("/announcements")
+                .param("sortBy", "date")
                 .param("page", String.valueOf(page))
                 .param("size", String.valueOf(size))
                 .with(as("full-reader"));

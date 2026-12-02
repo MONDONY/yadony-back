@@ -24,10 +24,7 @@ import com.yadony.api.tracking.dto.TrackingEventResponse;
 import com.yadony.api.tracking.dto.TrackingSearchResponse;
 import com.yadony.api.tracking.dto.TripScanHistoryEntryDto;
 import com.yadony.api.tracking.events.ConfirmationCodeBlockedEvent;
-import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import com.yadony.api.tracking.events.LateHandoverScanEvent;
-import com.yadony.api.tracking.events.ParcelDepartedEvent;
-import com.yadony.api.tracking.events.ParcelDepositedEvent;
 import com.yadony.api.tracking.events.ParcelInTransitEvent;
 import com.yadony.api.matching.PayoutTrigger;
 import com.yadony.api.matching.reception.BidRecipientLinkRepository;
@@ -48,7 +45,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
@@ -65,7 +61,7 @@ public class TrackingService {
     private static final Logger log = LoggerFactory.getLogger(TrackingService.class);
 
     /** Livraison confirmée avant le départ du trajet (FLUTTER-CB). */
-    static final String TRIP_NOT_DEPARTED = "trip-not-departed";
+    static final String TRIP_NOT_DEPARTED = ParcelTransitions.TRIP_NOT_DEPARTED;
 
     private final BidRepository bidRepository;
     private final PaymentRepository paymentRepository;
@@ -78,6 +74,7 @@ public class TrackingService {
     private final NotificationDispatcher notificationDispatcher;
     private final MessagesResolver messagesResolver;
     private final BidRecipientLinkRepository recipientLinkRepository;
+    private final ParcelTransitions parcelTransitions;
 
     static final int MAX_CODE_ATTEMPTS = 3;
     static final int MAX_CODE_REFRESHES_PER_DAY = 5;
@@ -103,6 +100,27 @@ public class TrackingService {
                            NotificationDispatcher notificationDispatcher,
                            MessagesResolver messagesResolver,
                            BidRecipientLinkRepository recipientLinkRepository) {
+        this(bidRepository, paymentRepository, userRepository, announcementRepository, trackingEventRepository,
+                auditService, eventPublisher, storageService, notificationDispatcher, messagesResolver,
+                recipientLinkRepository, new ParcelTransitions(bidRepository, userRepository,
+                        trackingEventRepository, auditService, eventPublisher, notificationDispatcher,
+                        messagesResolver));
+    }
+
+    /** Effets de remise et de livraison partagés ({@link ParcelTransitions}), injectés par Spring. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public TrackingService(BidRepository bidRepository,
+                           PaymentRepository paymentRepository,
+                           UserRepository userRepository,
+                           AnnouncementRepository announcementRepository,
+                           TrackingEventRepository trackingEventRepository,
+                           AuditService auditService,
+                           ApplicationEventPublisher eventPublisher,
+                           com.yadony.api.common.StorageService storageService,
+                           NotificationDispatcher notificationDispatcher,
+                           MessagesResolver messagesResolver,
+                           BidRecipientLinkRepository recipientLinkRepository,
+                           ParcelTransitions parcelTransitions) {
         this.bidRepository = bidRepository;
         this.paymentRepository = paymentRepository;
         this.userRepository = userRepository;
@@ -114,22 +132,36 @@ public class TrackingService {
         this.notificationDispatcher = notificationDispatcher;
         this.messagesResolver = messagesResolver;
         this.recipientLinkRepository = recipientLinkRepository;
+        this.parcelTransitions = parcelTransitions;
     }
 
-    /** Numéro de l'expéditeur pour reconnaître « destinataire = expéditeur » ; absent, seul l'identifiant compte. */
-    private com.yadony.api.auth.FirebaseContactService firebaseContact;
-
+    /** Numéro de l'expéditeur (« destinataire = expéditeur »), utilisé à la remise par {@link ParcelTransitions}. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setFirebaseContact(com.yadony.api.auth.FirebaseContactService firebaseContact) {
-        this.firebaseContact = firebaseContact;
+        parcelTransitions.setFirebaseContact(firebaseContact);
     }
 
     /** Raisons de bloquer la remise (supplément de prix, modification du colis) ; aucune tant que Spring ne les a pas injectées. */
-    private List<HandoverBlocker> handoverBlockers = List.of();
-
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setHandoverBlockers(List<HandoverBlocker> handoverBlockers) {
-        this.handoverBlockers = List.copyOf(handoverBlockers);
+        parcelTransitions.setHandoverBlockers(handoverBlockers);
+    }
+
+    /**
+     * Déclarations de remise et de livraison, closes ({@code SUPERSEDED}) quand un scan ou un code enregistre
+     * l'étape ; absent hors Spring (rien à clore).
+     */
+    private com.yadony.api.tracking.declaration.HandoverDeclarationService handoverDeclarations;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setHandoverDeclarations(com.yadony.api.tracking.declaration.HandoverDeclarationService handoverDeclarations) {
+        this.handoverDeclarations = handoverDeclarations;
+    }
+
+    private void supersedeDeclaration(UUID bidId, com.yadony.api.tracking.declaration.DeclarationStage stage) {
+        if (handoverDeclarations != null) {
+            handoverDeclarations.supersedeIfOpen(bidId, stage);
+        }
     }
 
     /** Retards annoncés (fin de fourchette hors bateau, lue au renouvellement du code) ; absent hors Spring. */
@@ -154,12 +186,10 @@ public class TrackingService {
         this.mediaUploads = mediaUploads;
     }
 
-    /** Mode recette (FLUTTER-FA) ; fermé tant que Spring ne l'a pas injecté. */
-    private com.yadony.api.common.RecetteMode recetteMode = com.yadony.api.common.RecetteMode.disabled();
-
+    /** Mode recette (FLUTTER-FA), appliqué au contrôle du départ par {@link ParcelTransitions}. */
     @org.springframework.beans.factory.annotation.Autowired
     void setRecetteMode(com.yadony.api.common.RecetteMode recetteMode) {
-        this.recetteMode = recetteMode;
+        parcelTransitions.setRecetteMode(recetteMode);
     }
 
     private void assertCanScan(AnnouncementEntity announcement, UserEntity user, String forbiddenKey) {
@@ -324,6 +354,7 @@ public class TrackingService {
      */
     @Transactional
     public ScanOutcome recordScan(QrScanRequest request, String firebaseUid) {
+        rejectDeclarationMethod(request.scanMethod());
         // Verrou du colis : deux scans simultanés du même colis se sérialisent. Le second
         // attend le commit du premier, puis voit son DEPART et le renvoie tel quel.
         bidRepository.lockForUpdate(request.bidId());
@@ -376,10 +407,10 @@ public class TrackingService {
 
         if (request.eventType() == TrackingEventType.DEPART) {
             assertTrackingNumberOnDepart(bid, request.trackingNumber(), request.scanMethod());
-            assertHandoverNotBlocked(bid);
+            parcelTransitions.assertHandoverNotBlocked(bid);
         }
 
-        String photoKey = validatedPhotoKey(bid, request.photoUrl());
+        String photoKey = ParcelTransitions.validatedPhotoKey(bid, request.photoUrl());
 
         // Colis payé au dépôt : le transporteur est payé à ce scan, sans retour possible. Il ne peut pas le
         // déclencher seul : il prouve qu'il a le colis en main (jeton secret du QR du colis) et le photographie
@@ -398,13 +429,23 @@ public class TrackingService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "depart-required", "problem.depart-required");
         }
 
+        // Remise (DEPART d'un colis ACCEPTED) : effets partagés avec la déclaration et la décision admin.
+        if (request.eventType() == TrackingEventType.DEPART && bid.getStatus() == BidStatus.ACCEPTED) {
+            TrackingEventEntity handed = parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(
+                    bid, announcement, traveler.getId(), request.scanMethod(), photoKey,
+                    request.gpsLat(), request.gpsLon(), request.gpsLabel(), request.offlineTimestamp(), null));
+            supersedeDeclaration(bid.getId(), com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
+            auditCarrierScan(announcement, traveler, bid, TrackingEventType.DEPART);
+            return new ScanOutcome(toEventResponse(handed, null), true);
+        }
+
         TrackingEventEntity event = new TrackingEventEntity();
         event.setBidId(bid.getId());
         event.setEventType(request.eventType());
         event.setScannedAt(LocalDateTime.now(ZoneOffset.UTC));
         event.setGpsLat(request.gpsLat());
         event.setGpsLon(request.gpsLon());
-        event.setGpsLabel(cleanGpsLabel(request.gpsLabel()));
+        event.setGpsLabel(ParcelTransitions.cleanGpsLabel(request.gpsLabel()));
         event.setPhotoUrl(photoKey);
         event.setScanMethod(request.scanMethod());
         if (request.offlineTimestamp() != null) {
@@ -423,46 +464,6 @@ public class TrackingService {
                         "offline", String.valueOf(request.offlineTimestamp() != null)));
 
         auditCarrierScan(announcement, traveler, bid, request.eventType());
-
-        if (request.eventType() == TrackingEventType.DEPART && bid.getStatus() == BidStatus.ACCEPTED) {
-            bid.setStatus(BidStatus.HANDED_OVER);
-            HandoverScan handover = new HandoverScan(bid.getId(), traveler.getId(), event.getId(),
-                    scanMethodName(event), photoKey, event.getOfflineTimestamp(),
-                    request.gpsLat(), request.gpsLon());
-            handoverBlockers.forEach(blocker -> blocker.onHandover(handover));
-            if (bid.getConfirmationCode() == null) {
-                String code = com.yadony.api.matching.PickupCodes.newCode();
-                bid.setConfirmationCode(code);
-                bid.setConfirmationCodeAttempts(0);
-                bid.setConfirmationCodeExpiry(computeCodeExpiry(announcement));
-                // Variante selon le destinataire : nom saisi, sans nom, ou l'expéditeur lui-même.
-                boolean recipientIsSender = com.yadony.api.matching.RecipientIsSender.resolve(
-                        bid, userRepository.findById(bid.getSenderId()).orElse(null), firebaseContact);
-                var text = com.yadony.api.notifications.NotificationTexts.confirmationCodeReady(
-                        notificationDispatcher.messagesFor(bid.getSenderId()), bid.getRecipientName(), recipientIsSender);
-                notificationDispatcher.notifyUser(
-                        bid.getSenderId(),
-                        text.title(),
-                        text.body(),
-                        Map.of("type", "CONFIRMATION_CODE_READY", "bidId", bid.getId().toString()));
-                auditService.log("TRACKING_CONFIRMATION_CODE", bid.getId(), "CODE_GENERATED",
-                        traveler.getId(), Map.of("bidId", bid.getId().toString()));
-                // Le destinataire qui suit le colis dans l'app voit désormais son code.
-                eventPublisher.publishEvent(new ParcelDepartedEvent(bid.getId()));
-            }
-            // Colis payé au dépôt : DEPART créé + passage HANDED_OVER = dépôt chez le transporteur, une
-            // seule fois (un rejeu est renvoyé plus haut sans arriver ici). Hors du bloc du code de
-            // retrait : un code déjà présent ne doit pas retenir le versement. payments verse après le
-            // commit du scan, jamais dans cette transaction.
-            if (bid.getPayoutTrigger() == PayoutTrigger.DEPOSIT) {
-                auditService.log("BID", bid.getId(), "PARCEL_DEPOSITED", traveler.getId(), Map.of(
-                        "bidId", bid.getId().toString(),
-                        "trackingEventId", String.valueOf(event.getId()),
-                        "offline", String.valueOf(request.offlineTimestamp() != null)));
-                eventPublisher.publishEvent(new ParcelDepositedEvent(bid.getId(), bid.getSenderId(), announcement.getTravelerId()));
-            }
-            bidRepository.save(bid);
-        }
 
         if (request.eventType() == TrackingEventType.TRANSIT && bid.getStatus() == BidStatus.HANDED_OVER) {
             bid.setStatus(BidStatus.IN_TRANSIT);
@@ -512,7 +513,7 @@ public class TrackingService {
             eventPublisher.publishEvent(new LateHandoverScanEvent(bid.getId(), traveler.getId(), bid.getStatus().name(),
                     bid.getRejectionReason(), decidedAt, offline,
                     request.scanMethod() != null ? request.scanMethod().name() : null,
-                    validatedPhotoKey(bid, request.photoUrl()),
+                    ParcelTransitions.validatedPhotoKey(bid, request.photoUrl()),
                     numberVerified, numberVerified ? "TRACKING_NUMBER" : "NONE"));
         } catch (RuntimeException e) {
             log.error("Signalement de la remise hors ligne tardive du colis {} en échec", bid.getId(), e);
@@ -529,7 +530,7 @@ public class TrackingService {
         }
         try {
             assertTrackingNumberOnDepart(bid, request.trackingNumber(), request.scanMethod());
-            validatedPhotoKey(bid, request.photoUrl());
+            ParcelTransitions.validatedPhotoKey(bid, request.photoUrl());
             return true;
         } catch (YadonyBusinessException e) {
             return false;
@@ -615,7 +616,7 @@ public class TrackingService {
                             bid != null && !recipientHidden.contains(bid.getId()) ? bid.getRecipientName() : null,
                             event.getEventType().name(),
                             event.getScannedAt(),
-                            scanMethodName(event));
+                            ParcelTransitions.scanMethodName(event));
                 })
                 .toList();
     }
@@ -625,57 +626,8 @@ public class TrackingService {
                 e.getId(), e.getBidId(), e.getEventType().name(),
                 e.getScannedAt(), e.getGpsLat(), e.getGpsLon(), e.getGpsLabel(),
                 resolvedPhotoUrl != null ? resolvedPhotoUrl : e.getPhotoUrl(),
-                e.getOfflineTimestamp(), e.getCreatedAt(), scanMethodName(e),
+                e.getOfflineTimestamp(), e.getCreatedAt(), ParcelTransitions.scanMethodName(e),
                 e.getPhotoPurgedAt() != null);
-    }
-
-    private static String scanMethodName(TrackingEventEntity e) {
-        return e.getScanMethod() != null ? e.getScanMethod().name() : null;
-    }
-
-    /**
-     * Une demande en cours sur le colis retient la remise : déclaration d'absence de l'expéditeur
-     * contestée ou confirmée (une déclaration encore en attente est levée par ce scan une fois la
-     * remise enregistrée, {@link HandoverBlocker#onHandover}), supplément de prix en attente de l'expéditeur,
-     * modification du colis en attente du voyageur ou d'un paiement. Tous les {@link HandoverBlocker} sont consultés, dans l'ordre
-     * ({@code @Order}), jusqu'au premier qui bloque. Sous le verrou du colis, que la création d'un
-     * supplément, d'une modification ou d'une déclaration d'absence prend aussi : aucune course entre
-     * elles. Le 409 n'est pas définitif pour l'app : un scan hors ligne reste en file et se rejoue
-     * plus tard. Seul un colis ACCEPTED est concerné : TRANSIT et livraison ne passent jamais ici.
-     */
-    private void assertHandoverNotBlocked(BidEntity bid) {
-        if (bid.getStatus() != BidStatus.ACCEPTED) {
-            return;
-        }
-        for (HandoverBlocker blocker : handoverBlockers) {
-            Optional<String> code = blocker.blockingCode(bid.getId());
-            if (code.isPresent()) {
-                log.info("Scan DEPART du colis {} refusé : {}", bid.getId(), code.get());
-                Map<String, Object> props = Map.of("bidId", bid.getId().toString());
-                throw blocker.messageKey() != null
-                        ? YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
-                                "problem.handover-blocked.resolved", props,
-                                messagesResolver.forRequest().get(blocker.messageKey()))
-                        : YadonyBusinessException.localized(HttpStatus.CONFLICT, code.get(),
-                                "problem.handover-blocked.pending-request", props);
-            }
-        }
-    }
-
-    /**
-     * La photo envoyée par le client doit être une clé S3 interne du bid
-     * (tracking/{bidId}/...). Les URL absolues sont refusées : elles seraient
-     * affichées telles quelles sur la page publique du destinataire.
-     */
-    private String validatedPhotoKey(BidEntity bid, String photoKey) {
-        if (photoKey == null || photoKey.isBlank()) return null;
-        String expectedPrefix = "tracking/" + bid.getId() + "/";
-        if (photoKey.startsWith("http://") || photoKey.startsWith("https://")
-                || photoKey.contains("..")
-                || !photoKey.startsWith(expectedPrefix)) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-url", "problem.invalid-photo-url.l-url-de-la-photo-doit-etre-une");
-        }
-        return photoKey;
     }
 
     /**
@@ -699,7 +651,7 @@ public class TrackingService {
     }
 
     /**
-     * Photo du colis déposé : une clé du colis ({@link #validatedPhotoKey}) ne suffit pas, l'objet doit avoir été
+     * Photo du colis déposé : une clé du colis ({@link ParcelTransitions#validatedPhotoKey}) ne suffit pas, l'objet doit avoir été
      * réellement téléversé pour CE colis par CE transporteur ({@code media_uploads}, inscrit par
      * {@code StorageService.storeImage} via {@code POST /storage/upload/tracking}, taille écrite après l'envoi).
      * Sinon 422 {@code boat-deposit-photo-required}.
@@ -713,12 +665,6 @@ public class TrackingService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
                     "boat-deposit-photo-required", "problem.boat-deposit-photo-required");
         }
-    }
-
-    private String cleanGpsLabel(String label) {
-        if (label == null || label.isBlank()) return null;
-        String trimmed = label.trim();
-        return trimmed.length() > 255 ? trimmed.substring(0, 255) : trimmed;
     }
 
     private String resolvePhotoUrl(String photoKey) {
@@ -862,6 +808,7 @@ public class TrackingService {
     @Transactional(noRollbackFor = YadonyBusinessException.class)
     public TrackingEventResponse confirmDelivery(UUID bidId, ConfirmDeliveryRequest request,
                                                  String firebaseUid) {
+        rejectDeclarationMethod(request.scanMethod());
         // Verrou du colis : la livraison et une annulation (expéditeur, voyageur, admin) se
         // sérialisent ; le perdant relit le nouveau statut et refuse. Jamais COMPLETED et remboursé,
         // ni CANCELLED et versé.
@@ -886,7 +833,7 @@ public class TrackingService {
 
         // Avant toute lecture du code : un essai avant le départ ne consomme aucune
         // des trois tentatives et ne révèle pas si le code est juste.
-        assertTripDeparted(bid, announcement, traveler);
+        parcelTransitions.assertTripDeparted(bid, announcement, traveler);
 
         if (bid.getConfirmationCode() == null) {
             // Colis déjà remis sans code : il a été bloqué (trop d'essais) ou a expiré.
@@ -930,67 +877,27 @@ public class TrackingService {
 
         // Validée avant de consommer le code : une clé rejetée ne doit pas
         // laisser le colis COMPLETED sans sa photo de preuve.
-        String photoKey = validatedPhotoKey(bid, request.photoUrl());
+        String photoKey = ParcelTransitions.validatedPhotoKey(bid, request.photoUrl());
 
-        bid.setConfirmationCode(null);
-        bid.setConfirmationCodeExpiry(null);
-        bid.setConfirmationCodeAttempts(0);
-        bid.setConfirmationCodePublicEnabled(false);
-        bid.setStatus(BidStatus.COMPLETED);
-        bidRepository.save(bid);
-
-        TrackingEventEntity event = new TrackingEventEntity();
-        event.setBidId(bid.getId());
-        event.setEventType(TrackingEventType.ARRIVEE);
-        event.setScannedAt(LocalDateTime.now(ZoneOffset.UTC));
-        event.setPhotoUrl(photoKey);
-        event.setScanMethod(request.scanMethod());
-        // Lieu de l'arrivée, comme pour les autres étapes (FLUTTER-2A).
-        event.setGpsLat(request.gpsLat());
-        event.setGpsLon(request.gpsLon());
-        event.setGpsLabel(cleanGpsLabel(request.gpsLabel()));
-        trackingEventRepository.save(event);
-
-        eventPublisher.publishEvent(new DeliveryConfirmedEvent(bid.getId(), bid.getSenderId(), announcement.getTravelerId()));
-
-        auditService.log("TRACKING_DELIVERY_CONFIRMED", event.getId(), "DELIVERY_CONFIRMED",
-                traveler.getId(), Map.of("bidId", bid.getId().toString()));
+        // Le versement va au voyageur du trajet, même quand c'est le porteur qui confirme.
+        TrackingEventEntity event = parcelTransitions.markDelivered(new ParcelTransitions.DeliveryInput(
+                bid, announcement.getTravelerId(), traveler.getId(), request.scanMethod(), photoKey,
+                request.gpsLat(), request.gpsLon(), request.gpsLabel(), "DELIVERY_CONFIRMED"));
+        supersedeDeclaration(bid.getId(), com.yadony.api.tracking.declaration.DeclarationStage.DELIVERY);
         auditCarrierScan(announcement, traveler, bid, TrackingEventType.ARRIVEE);
 
         return toEventResponse(event, null);
     }
 
     /**
-     * Le colis ne peut être livré qu'une fois le trajet parti (FLUTTER-CB). Le code de
-     * retrait existe dès la remise (scan DEPART), souvent la veille : le saisir avant le
-     * départ terminait le colis et, pour un paiement carte, libérait le séquestre au
-     * voyageur avant le transport. Règle de départ unique : {@code DepartureRules}
-     * (date + heure dans le fuseau du trajet ; sans heure, le lendemain du jour de départ).
-     * Les statuts IN_TRANSIT et ARRIVED ne suffisent pas : le voyageur les pose lui-même,
-     * sans contrôle de date.
+     * Seul le serveur enregistre une étape {@link ScanMethod#DECLARATION} (déclaration confirmée, décision admin) :
+     * envoyée par une app, elle ferait passer un scan pour une déclaration.
      */
-    private void assertTripDeparted(BidEntity bid, AnnouncementEntity announcement, UserEntity traveler) {
-        if (com.yadony.api.matching.DepartureRules.hasDeparted(announcement, Instant.now())) {
-            return;
+    private static void rejectDeclarationMethod(ScanMethod scanMethod) {
+        if (scanMethod == ScanMethod.DECLARATION) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-scan-method",
+                    "problem.invalid-scan-method");
         }
-        // Mode recette (FLUTTER-FA, staging seulement) : un voyageur testeur valide la
-        // livraison sans attendre le départ, pour dérouler la chaîne complète dans la journée.
-        if (recetteMode.appliesTo(traveler)) {
-            log.warn("Mode recette : livraison acceptée avant le départ du trajet, bidId={}", bid.getId());
-            recetteMode.recordBypass(com.yadony.api.common.RecetteMode.ACTION_DELIVERY_BEFORE_DEPARTURE,
-                    bid.getId(), traveler.getId(), Map.of(
-                            "bidId", bid.getId().toString(),
-                            "announcementId", announcement.getId().toString(),
-                            "bidStatus", bid.getStatus().name()));
-            return;
-        }
-        log.warn("Livraison refusée avant le départ du trajet : bidId={}", bid.getId());
-        auditService.log("TRACKING_EVENT", bid.getId(), "DELIVERY_REFUSED_TRIP_NOT_DEPARTED",
-                traveler.getId(), Map.of(
-                        "bidId", bid.getId().toString(),
-                        "bidStatus", bid.getStatus().name()));
-        throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, TRIP_NOT_DEPARTED,
-                "problem.trip-not-departed.resolved", messagesResolver.forRequest().get("problem.trip-not-departed"));
     }
 
     /**
@@ -1011,10 +918,6 @@ public class TrackingService {
         if (expected == null || !expected.equalsIgnoreCase(provided.trim())) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "tracking-number-mismatch", "problem.tracking-number-mismatch");
         }
-    }
-
-    private LocalDateTime computeCodeExpiry(AnnouncementEntity announcement) {
-        return com.yadony.api.matching.ArrivalRules.pickupCodeExpiry(announcement);
     }
 
     private String generateQrBase64(String content) {

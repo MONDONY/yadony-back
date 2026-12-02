@@ -18,13 +18,30 @@ import java.util.UUID;
 public record RankingRow(UUID id, UUID travelerId, LocalDate departureDate, LocalDateTime createdAt,
                          Set<PaymentMethod> acceptedPaymentMethods, AnnouncementStatus status,
                          BigDecimal availableKg, CapacityUnit capacityUnit, TransportMode transportMode,
-                         BigDecimal pricePerKgEur, Boolean travelerIsGpPro) {
+                         BigDecimal pricePerKgEur, Boolean travelerIsGpPro,
+                         String departureCity, String arrivalCity) {
 
     /** Même lecture qu'une entité chargée (tests et chemins sans projection). */
     public static RankingRow of(AnnouncementEntity a) {
         return new RankingRow(a.getId(), a.getTravelerId(), a.getDepartureDate(), a.getCreatedAt(),
                 a.getAcceptedPaymentMethods(), a.getStatus(), a.getAvailableKg(), a.getCapacityUnit(),
-                a.getTransportMode(), a.getPricePerKgEur(), a.isTravelerIsGpPro());
+                a.getTransportMode(), a.getPricePerKgEur(), a.isTravelerIsGpPro(),
+                a.getDepartureCity(), a.getArrivalCity());
+    }
+
+    /**
+     * Clé de regroupement d'un voyageur qui répète son trajet : même voyageur, même corridor (villes
+     * de départ et d'arrivée) et même mode de transport, quelles que soient les dates, les kilos et
+     * les prix. Un trajet créé à la main, en série ou par récurrence tombe dans le même groupe. Même
+     * clé que {@link AnnouncementRankingQueries#countSeriesGroups}.
+     */
+    String groupKey() {
+        return travelerId + "|" + normalizedCity(departureCity) + "|" + normalizedCity(arrivalCity) + "|"
+                + (transportMode == null ? "" : transportMode.name());
+    }
+
+    private static String normalizedCity(String city) {
+        return city == null ? "" : city.strip().toLowerCase(java.util.Locale.ROOT);
     }
 
     boolean gpPro() {
