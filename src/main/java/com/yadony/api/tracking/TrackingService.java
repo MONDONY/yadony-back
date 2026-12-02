@@ -250,6 +250,9 @@ public class TrackingService {
         TrackingActorPolicy.ReadAccess access = isSender ? TrackingActorPolicy.ReadAccess.FULL
                 : actorPolicy.readAccess(announcement, currentUser);
         if (access == TrackingActorPolicy.ReadAccess.NONE) {
+            actorPolicy.readRefusal(announcement, currentUser, bid.getStatus()).ifPresent(refusal -> {
+                throw refusal;
+            });
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "tracking/forbidden", "problem.tracking-forbidden");
         }
         // Porteur et magasinier (point tranché 6) : l'étape et les lieux, jamais le paiement. La réponse ne porte
@@ -800,6 +803,9 @@ public class TrackingService {
                 && recipientLinkRepository.existsByBidIdAndRecipientUserIdAndStatus(
                         bidId, currentUser.getId(), ReceptionLinkStatus.CONFIRMED);
         if (!isSender && !isTraveler && !isConfirmedRecipient) {
+            actorPolicy.readRefusal(announcement, currentUser, bid.getStatus()).ifPresent(refusal -> {
+                throw refusal;
+            });
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.acces-interdit-a-ces-evenements-de-tracking");
         }
 
@@ -1205,7 +1211,10 @@ public class TrackingService {
                 throw tooManyAttempts();
             }
             bidRepository.save(bid);
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "code-incorrect", "problem.code-incorrect.code-incorrect-tentative-s-restante-s", String.valueOf(remaining));
+            // Extension remainingAttempts (correctifs app, point f) : le détail reste le même texte.
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "code-incorrect",
+                    "problem.code-incorrect.code-incorrect-tentative-s-restante-s",
+                    Map.of("remainingAttempts", remaining), String.valueOf(remaining));
         }
 
         // Validée avant de consommer le code : une clé rejetée ne doit pas

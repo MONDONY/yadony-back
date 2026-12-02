@@ -886,6 +886,31 @@ class TrackingServiceTest {
     }
 
     @Test
+    void confirmDelivery_wrongCode_givesRemainingAttemptsExtensionWithSameDetail() {
+        BidEntity bid = buildBid(BidStatus.ARRIVED, "qt");
+        bid.setConfirmationCode("654321");
+        bid.setConfirmationCodeAttempts(0);
+        AnnouncementEntity ann = buildDepartedAnnouncement();
+        UserEntity traveler = buildUser(travelerId, "uid-traveler");
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid("uid-traveler")).thenReturn(Optional.of(traveler));
+
+        Throwable first = org.assertj.core.api.Assertions.catchThrowable(
+                () -> service.confirmDelivery(bidId, new ConfirmDeliveryRequest("000000"), "uid-traveler"));
+        Throwable second = org.assertj.core.api.Assertions.catchThrowable(
+                () -> service.confirmDelivery(bidId, new ConfirmDeliveryRequest("111111"), "uid-traveler"));
+
+        assertThat(first).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo("code-incorrect");
+            assertThat(e.getProperties()).containsEntry("remainingAttempts", 2);
+            assertThat(e.getMessage()).contains("2");
+        });
+        assertThat(second).isInstanceOfSatisfying(YadonyBusinessException.class,
+                e -> assertThat(e.getProperties()).containsEntry("remainingAttempts", 1));
+    }
+
+    @Test
     void confirmDelivery_tooManyAttempts_resetsCode() {
         BidEntity bid = buildBid(BidStatus.ACCEPTED, "qt");
         bid.setConfirmationCode("654321");

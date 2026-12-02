@@ -145,6 +145,53 @@ public class TrackingActorPolicy {
         return new Reading(access, carrier ? null : acting);
     }
 
+    /**
+     * Refus lisible d'une lecture du suivi refusée ({@link #reading} = NONE) à un magasinier de la société du trajet
+     * (correctifs app, points b et e) ; vide pour tout autre appelant, qui garde le 403 générique de l'appelant (rien
+     * n'est révélé à une autre société). Lu seulement après un refus : aucune requête de plus sur le chemin permis.
+     * <ul>
+     *   <li>Magasinier d'un des magasins du trajet sans KYC VERIFIED : 403 {@code storekeeper-kyc-required}.</li>
+     *   <li>Magasinier d'un autre magasin de la même société : 403 {@code wrong-store} avec
+     *       {@code expectedStoreName}, le magasin où est attendu le colis ({@link #expectedSide}).</li>
+     * </ul>
+     * Drapeau éteint : aucun lien de magasinier, donc vide.
+     */
+    public java.util.Optional<YadonyBusinessException> readRefusal(AnnouncementEntity announcement, UserEntity user,
+                                                                  com.yadony.api.matching.BidStatus status) {
+        UUID departure = announcement.getDepartureStoreId();
+        UUID arrival = announcement.getArrivalStoreId();
+        if (departure == null && arrival == null) {
+            return java.util.Optional.empty();
+        }
+        Set<UUID> acting = actingStores(keepers.keeperStores(user.getId()), announcement);
+        if (acting.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        if ((departure != null && acting.contains(departure)) || (arrival != null && acting.contains(arrival))) {
+            return StoreRules.kycVerified(user) ? java.util.Optional.empty()
+                    : java.util.Optional.of(StoreRules.storekeeperKycRequired());
+        }
+        UUID expected = sideStore(announcement, expectedSide(status));
+        if (expected == null) {
+            expected = departure != null ? departure : arrival;
+        }
+        return java.util.Optional.of(wrongStore(expected));
+    }
+
+    /**
+     * Côté où un colis est attendu : au départ tant qu'il n'est pas remis au voyageur (jusqu'à HANDED_OVER), à
+     * l'arrivée ensuite.
+     */
+    static TrackingSide expectedSide(com.yadony.api.matching.BidStatus status) {
+        if (status == null) {
+            return TrackingSide.DEPARTURE;
+        }
+        return switch (status) {
+            case IN_TRANSIT, ARRIVED, COMPLETED -> TrackingSide.ARRIVAL;
+            default -> TrackingSide.DEPARTURE;
+        };
+    }
+
     /** Magasins du trajet (départ ou arrivée) où ce magasinier lit, KYC VERIFIED exigé ; vide sinon. */
     private Set<UUID> readableStores(AnnouncementEntity announcement, UserEntity user) {
         if (!StoreRules.kycVerified(user)) {

@@ -317,4 +317,103 @@ class TrackingReadMaskTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getTripScanHistory(annId, "uid-keeper-arr"))
                 .isInstanceOf(com.yadony.api.common.YadonyBusinessException.class);
     }
+
+    // ── Correctifs app, points b et e : refus lisibles pour un magasinier ─────────────────────────────────────
+
+    private final UUID otherStoreId = UUID.randomUUID();
+
+    /** Noms des deux magasins du trajet, lus pour {@code expectedStoreName}. */
+    private void stubTripStoreNames() {
+        for (Object[] s : new Object[][] {{storeId, "Paris 18e"}, {arrivalStoreId, "Abidjan Cocody"}}) {
+            StoreEntity entity = new StoreEntity(creatorId, (String) s[1], "1 rue X", "Paris", "FR",
+                    new BigDecimal("48.000000"), new BigDecimal("2.000000"), "+33100000000", "Europe/Paris", "{}");
+            ReflectionTestUtils.setField(entity, "id", s[0]);
+            lenient().when(storeRepository.findById((UUID) s[0])).thenReturn(Optional.of(entity));
+        }
+    }
+
+    private static com.yadony.api.common.YadonyBusinessException refusal(
+            org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        Throwable t = org.assertj.core.api.Assertions.catchThrowable(call);
+        assertThat(t).isInstanceOf(com.yadony.api.common.YadonyBusinessException.class);
+        return (com.yadony.api.common.YadonyBusinessException) t;
+    }
+
+    private void bidStatus(BidStatus status) {
+        bidRepository.findById(bidId).orElseThrow().setStatus(status);
+    }
+
+    @Test
+    void keeper_of_another_store_of_the_same_company_gets_wrong_store_with_the_expected_store_of_the_right_side() {
+        stubKeeper("uid-keeper-other", otherStoreId, "Dakar Plateau");
+        stubTripStoreNames();
+
+        // Colis pas encore remis au voyageur : attendu au magasin de départ.
+        for (var e : List.of(refusal(() -> service.getEvents(bidId, "uid-keeper-other")),
+                refusal(() -> service.searchByTrackingNumber("DON-ABC123", "uid-keeper-other")))) {
+            assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+            assertThat(e.getErrorCode()).isEqualTo("wrong-store");
+            assertThat(e.getProperties()).containsEntry("expectedStoreName", "Paris 18e");
+            assertThat(e.getProperties().toString()).doesNotContain("+33100000000");
+        }
+
+        // En route : attendu au magasin d'arrivée.
+        bidStatus(BidStatus.IN_TRANSIT);
+        for (var e : List.of(refusal(() -> service.getEvents(bidId, "uid-keeper-other")),
+                refusal(() -> service.searchByTrackingNumber("DON-ABC123", "uid-keeper-other")))) {
+            assertThat(e.getErrorCode()).isEqualTo("wrong-store");
+            assertThat(e.getProperties()).containsEntry("expectedStoreName", "Abidjan Cocody");
+        }
+    }
+
+    @Test
+    void keeper_of_another_company_gets_the_generic_refusal_and_learns_nothing() {
+        UserEntity keeper = stubUser("uid-keeper-rival", UUID.randomUUID());
+        UUID rivalCompany = UUID.randomUUID();
+        CompanyMemberEntity link = new CompanyMemberEntity(rivalCompany, keeper.getId(), OffsetDateTime.now(),
+                CompanyMemberRole.STOREKEEPER, otherStoreId);
+        link.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        lenient().when(memberRepository.findByMemberIdAndRoleAndStatus(keeper.getId(), CompanyMemberRole.STOREKEEPER,
+                CompanyMemberStatus.ACCEPTED)).thenReturn(List.of(link));
+        StoreEntity rivalStore = new StoreEntity(rivalCompany, "Rival", "1 rue Y", "Paris", "FR",
+                new BigDecimal("48.000000"), new BigDecimal("2.000000"), null, "Europe/Paris", "{}");
+        ReflectionTestUtils.setField(rivalStore, "id", otherStoreId);
+        lenient().when(storeRepository.findAllById(anyCollection())).thenReturn(List.of(rivalStore));
+        stubTripStoreNames();
+
+        var events = refusal(() -> service.getEvents(bidId, "uid-keeper-rival"));
+        assertThat(events.getErrorCode()).isEqualTo("forbidden");
+        assertThat(events.getProperties()).isEmpty();
+        var search = refusal(() -> service.searchByTrackingNumber("DON-ABC123", "uid-keeper-rival"));
+        assertThat(search.getErrorCode()).isEqualTo("tracking/forbidden");
+        assertThat(search.getProperties()).isEmpty();
+    }
+
+    @Test
+    void unverified_keeper_of_the_parcel_store_gets_storekeeper_kyc_required() {
+        stubKeeper("uid-keeper-arr", arrivalStoreId, "Abidjan Cocody");
+        userRepository.findByFirebaseUid("uid-keeper-arr").orElseThrow().setKycStatus(KycStatus.PENDING);
+
+        for (var e : List.of(refusal(() -> service.getEvents(bidId, "uid-keeper-arr")),
+                refusal(() -> service.searchByTrackingNumber("DON-ABC123", "uid-keeper-arr")))) {
+            assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+            assertThat(e.getErrorCode()).isEqualTo("storekeeper-kyc-required");
+        }
+    }
+
+    @Test
+    void stores_flag_off_keeps_the_generic_refusal() {
+        service = new TrackingService(bidRepository, paymentRepository, userRepository, announcementRepository,
+                trackingEventRepository, auditService, eventPublisher, storageService, notificationDispatcher,
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(
+                        new com.yadony.api.company.StoreRules(memberRepository, storeRepository,
+                                CompanyProperties.defaults(false, false)), storeRepository));
+        stubKeeper("uid-keeper-other", otherStoreId, "Dakar Plateau");
+        stubTripStoreNames();
+
+        assertThat(refusal(() -> service.getEvents(bidId, "uid-keeper-other")).getErrorCode())
+                .isEqualTo("forbidden");
+        assertThat(refusal(() -> service.searchByTrackingNumber("DON-ABC123", "uid-keeper-other")).getErrorCode())
+                .isEqualTo("tracking/forbidden");
+    }
 }
