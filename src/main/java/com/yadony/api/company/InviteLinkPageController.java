@@ -15,8 +15,9 @@ import java.util.Optional;
 /**
  * Page publique d'un lien d'invitation ouvert hors de l'app (écrans 21 et 25), sans compte ({@code permitAll} sur
  * {@code /i/*} dans {@code SecurityConfig}). Lien valide : nom de la société, rôle proposé, magasin, boutons des
- * stores. Lien invalide (inconnu, expiré, utilisé, révoqué) ou drapeau éteint : une seule page générique, statut 410,
- * rien sur la société. Le jeton n'est jamais recopié dans la page ; tout texte dynamique passe par {@code th:text}
+ * stores, précédés de « Ouvrir dans Yadony » ({@code yadony://invite?token=…}, seul endroit où figure le jeton, dans un
+ * {@code th:href} encodé, jamais en texte). Lien invalide (inconnu, expiré, utilisé, révoqué) ou drapeau éteint : une
+ * seule page générique, statut 410, rien sur la société ni jeton. Tout texte dynamique passe par {@code th:text}
  * (échappé). Ni indexation ni cache ni référent : l'URL donne accès au lien.
  */
 @Controller
@@ -53,6 +54,9 @@ public class InviteLinkPageController {
                     p.role() == CompanyMemberRole.STOREKEEPER ? "invite.page.role.storekeeper" : "invite.page.role.traveler",
                     null, Locale.FRENCH));
             model.addAttribute("storeName", p.storeName());
+            // « Ouvrir dans Yadony » (correctifs app, point h) : le jeton ne va que dans l'attribut href, encodé par
+            // th:href ; jamais dans le texte de la page. Lien invalide : aucun jeton.
+            model.addAttribute("appToken", token);
         });
         if (preview.isEmpty()) {
             response.setStatus(HttpServletResponse.SC_GONE);

@@ -49,9 +49,15 @@
       <p class="muted">La société confirme ensuite votre arrivée dans son équipe.</p>
     </section>
 
+    <div class="actions">
+      <!-- Le jeton ne figure que dans ce lien (th:href encodé), jamais en texte affiché. -->
+      <a class="btn btn-primary" th:href="@{'yadony://invite'(token=${appToken})}" rel="noopener noreferrer">Ouvrir dans Yadony</a>
+      <p class="muted">Yadony est déjà installé ? Ouvrez l'invitation directement dans l'app.</p>
+    </div>
+
     <div class="actions" th:if="${storeIos != null or storeAndroid != null}">
-      <a class="btn btn-primary" th:if="${storeIos != null}" th:href="${storeIos}" rel="noopener noreferrer">Télécharger sur l'App Store</a>
-      <a class="btn btn-primary" th:if="${storeAndroid != null}" th:href="${storeAndroid}" rel="noopener noreferrer">Télécharger sur Google Play</a>
+      <a class="btn btn-secondary" th:if="${storeIos != null}" th:href="${storeIos}" rel="noopener noreferrer">Télécharger sur l'App Store</a>
+      <a class="btn btn-secondary" th:if="${storeAndroid != null}" th:href="${storeAndroid}" rel="noopener noreferrer">Télécharger sur Google Play</a>
     </div>
   </th:block>
 

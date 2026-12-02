@@ -95,9 +95,26 @@ class InviteLinkPageControllerTest {
                 .andExpect(content().string(containsString("https://apps.apple.com/app/yadony/id0000000000")))
                 .andExpect(content().string(containsString("noindex")))
                 .andExpect(content().string(containsString("no-referrer")))
-                .andExpect(content().string(not(containsString("+33612345678"))))
-                // Le jeton n'est pas recopié dans la page.
-                .andExpect(content().string(not(containsString(tokenOf(r)))));
+                .andExpect(content().string(not(containsString("+33612345678"))));
+    }
+
+    @Test
+    void valid_link_offers_open_in_yadony_above_store_buttons_token_only_in_the_link() throws Exception {
+        InviteLinkResponse r = service.create(company.getId(), CompanyMemberRole.STOREKEEPER, store.getId());
+        String token = tokenOf(r);
+
+        String html = mockMvc.perform(get("/i/" + token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(header().string("X-Robots-Tag", containsString("noindex")))
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andReturn().getResponse().getContentAsString();
+
+        String deepLink = "href=\"yadony://invite?token=" + token + "\"";
+        assertThat(html).contains(deepLink).contains("Ouvrir dans Yadony");
+        // Le jeton n'apparaît qu'une fois, dans le lien, jamais en texte affiché.
+        assertThat(html.split(java.util.regex.Pattern.quote(token), -1)).hasSize(2);
+        assertThat(html.indexOf("Ouvrir dans Yadony")).isLessThan(html.indexOf("Télécharger sur l'App Store"));
     }
 
     @Test
@@ -114,6 +131,8 @@ class InviteLinkPageControllerTest {
                     .andExpect(status().isGone())
                     .andExpect(content().string(not(containsString("KONE"))))
                     .andExpect(content().string(containsString("noindex")))
+                    .andExpect(content().string(not(containsString("yadony://invite"))))
+                    .andExpect(content().string(not(containsString(token))))
                     .andReturn().getResponse().getContentAsString());
         }
         assertThat(pages).containsOnly(pages.get(0));
