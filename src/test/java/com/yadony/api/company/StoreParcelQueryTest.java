@@ -325,6 +325,61 @@ class StoreParcelQueryTest {
         assertThat(row.status()).isEqualTo("ACCEPTED");
     }
 
+    // ── Côté du magasin, trajet et lot (correctifs app, point a) ───────────
+
+    private void handOverCount(long count) {
+        StoreRepository.TripParcelCount row = new StoreRepository.TripParcelCount() {
+            @Override public UUID getAnnouncementId() { return trip.getId(); }
+            @Override public long getParcelCount() { return count; }
+        };
+        when(stores.countParcelsToHandOver(any())).thenReturn(List.of(row));
+    }
+
+    @Test
+    void departure_handed_over_row_is_departure_side_with_trip_and_batch_count() {
+        keeperOf(departure);
+        handOverCount(3);
+        bid(BidStatus.HANDED_OVER, "+2250707070707");
+
+        StoreParcelResponse row = list(keeper.getId(), departure, StoreParcelTab.TO_RECEIVE).get(0);
+
+        assertThat(row.side()).isEqualTo("DEPARTURE");
+        assertThat(row.announcementId()).isEqualTo(trip.getId());
+        assertThat(row.tripParcelCount()).isEqualTo(3);
+        // Côté départ : jamais le destinataire, même pour un colis remis.
+        assertThat(row.recipientShortName()).isNull();
+        assertThat(row.canNotifyRecipient()).isFalse();
+    }
+
+    @Test
+    void departure_accepted_row_carries_the_batch_count_too_zero_when_none() {
+        keeperOf(departure);
+        bid(BidStatus.ACCEPTED, "+2250707070707");
+
+        StoreParcelResponse row = list(keeper.getId(), departure, StoreParcelTab.TO_RECEIVE).get(0);
+
+        assertThat(row.side()).isEqualTo("DEPARTURE");
+        assertThat(row.announcementId()).isEqualTo(trip.getId());
+        assertThat(row.tripParcelCount()).isZero();
+    }
+
+    @Test
+    void arrival_rows_are_arrival_side_without_batch_count() {
+        keeperOf(arrival);
+        handOverCount(3);
+        bid(BidStatus.HANDED_OVER, "+2250707070707");
+        bid(BidStatus.IN_TRANSIT, "+2250707070707");
+
+        List<StoreParcelResponse> rows = list(keeper.getId(), arrival, StoreParcelTab.TO_RECEIVE);
+
+        assertThat(rows).hasSize(2).allSatisfy(r -> {
+            assertThat(r.side()).isEqualTo("ARRIVAL");
+            assertThat(r.announcementId()).isEqualTo(trip.getId());
+            assertThat(r.tripParcelCount()).isNull();
+            assertThat(r.recipientShortName()).isEqualTo("Éloïse T.");
+        });
+    }
+
     @Test
     void can_notify_only_on_to_deliver_and_false_without_phone() {
         keeperOf(arrival);

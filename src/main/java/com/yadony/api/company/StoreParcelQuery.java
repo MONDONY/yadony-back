@@ -72,6 +72,13 @@ public class StoreParcelQuery {
     private static final Set<BidStatus> ARRIVAL_SIDE = EnumSet.of(BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT,
             BidStatus.ARRIVED);
 
+    /** Statuts d'un colis attendu ou reçu au magasin de départ, pas encore remis au voyageur : « côté départ ». */
+    private static final Set<BidStatus> DEPARTURE_SIDE = EnumSet.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER);
+
+    /** Valeurs de {@link StoreParcelResponse#side()}. */
+    static final String SIDE_DEPARTURE = "DEPARTURE";
+    static final String SIDE_ARRIVAL = "ARRIVAL";
+
     private final StoreRepository stores;
     private final StoreRules rules;
     private final BidRepository bids;
@@ -213,10 +220,12 @@ public class StoreParcelQuery {
                 .collect(Collectors.toMap(UserEntity::getId, Function.identity(), (a, b) -> a));
         Map<UUID, BidRecipientLinkEntity> links = receptionLinks.findByBidIdIn(byId.keySet()).stream()
                 .collect(Collectors.toMap(BidRecipientLinkEntity::getBidId, Function.identity(), (a, b) -> a));
+        Map<UUID, Long> toHandOver = toHandOverByTrip(store, trips.values());
 
         return ids.stream().map(byId::get).filter(java.util.Objects::nonNull).map(bid -> {
             AnnouncementEntity trip = trips.get(bid.getAnnouncementId());
-            boolean arrivalSide = trip != null && store.getId().equals(trip.getArrivalStoreId())
+            boolean departureSide = departureSide(bid, trip, store);
+            boolean arrivalSide = !departureSide && trip != null && store.getId().equals(trip.getArrivalStoreId())
                     && ARRIVAL_SIDE.contains(bid.getStatus());
             BidRecipientLinkEntity link = links.get(bid.getId());
             boolean declined = link != null && link.getStatus().hidesRecipientFromTraveler();
@@ -227,8 +236,38 @@ public class StoreParcelQuery {
                     senderShortName(senders.get(bid.getSenderId())), recipient, bid.getStatus().name(),
                     trip == null ? null : trip.getDepartureDate(),
                     trip == null ? null : trip.getDepartureCity() + " → " + trip.getArrivalCity(),
-                    canNotify);
+                    canNotify, departureSide ? SIDE_DEPARTURE : arrivalSide ? SIDE_ARRIVAL : null,
+                    bid.getAnnouncementId(),
+                    departureSide ? Math.toIntExact(toHandOver.getOrDefault(bid.getAnnouncementId(), 0L)) : null);
         }).toList();
+    }
+
+    /**
+     * Ligne du côté départ : trajet dont ce magasin est le magasin de départ, colis attendu (ACCEPTED) ou reçu et pas
+     * encore remis au voyageur (HANDED_OVER, la liste écarte ceux qui ont une étape TRANSIT). Prime sur le côté
+     * arrivée si un trajet avait le même magasin aux deux bouts.
+     */
+    private static boolean departureSide(BidEntity bid, AnnouncementEntity trip, StoreEntity store) {
+        return trip != null && store.getId().equals(trip.getDepartureStoreId())
+                && DEPARTURE_SIDE.contains(bid.getStatus());
+    }
+
+    /**
+     * Colis de chaque trajet encore au magasin de départ ({@link StoreRepository#countParcelsToHandOver}), pour les
+     * seuls trajets dont ce magasin est le départ : le nombre du lot « Remettre les N colis ».
+     */
+    private Map<UUID, Long> toHandOverByTrip(StoreEntity store, java.util.Collection<AnnouncementEntity> trips) {
+        List<UUID> departures = trips.stream().filter(t -> store.getId().equals(t.getDepartureStoreId()))
+                .map(AnnouncementEntity::getId).toList();
+        if (departures.isEmpty()) {
+            return Map.of();
+        }
+        List<StoreRepository.TripParcelCount> counts = stores.countParcelsToHandOver(departures);
+        if (counts == null) {
+            return Map.of();
+        }
+        return counts.stream().collect(Collectors.toMap(StoreRepository.TripParcelCount::getAnnouncementId,
+                StoreRepository.TripParcelCount::getParcelCount, Long::sum));
     }
 
     /** Description (contacts masqués), sinon les catégories : ce que le guichet doit reconnaître. */

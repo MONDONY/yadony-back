@@ -193,8 +193,9 @@ class StoreParcelControllerIntegrationTest {
         UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
 
         JsonNode departureRows = rows(parcels(parisKeeper, paris, "TO_RECEIVE", null));
+        // Le colis reçu au magasin de départ (HANDED_OVER, sans TRANSIT) reste « à remettre au voyageur ».
         assertThat(numbers(departureRows)).containsExactly(earlierAccepted.getTrackingNumber(),
-                accepted.getTrackingNumber());
+                accepted.getTrackingNumber(), handedOver.getTrackingNumber());
         assertThat(departureRows.get(1).get("senderShortName").asText()).isEqualTo("Aïssata K.");
         assertThat(departureRows.get(1).path("recipientShortName").isMissingNode()).isTrue();
         assertThat(departureRows.get(1).get("canNotifyRecipient").asBoolean()).isFalse();
@@ -206,6 +207,40 @@ class StoreParcelControllerIntegrationTest {
                 inTransit.getTrackingNumber());
         assertThat(arrivalRows.get(1).get("recipientShortName").asText()).isEqualTo("Éloïse T.");
         assertThat(arrivalRows.get(1).get("canNotifyRecipient").asBoolean()).isFalse();
+    }
+
+    @Test
+    void departure_store_lists_parcels_to_hand_to_the_traveler_with_side_trip_and_count() throws Exception {
+        UserEntity parisKeeper = keeperOf(paris, "Awa", "Diallo");
+        UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
+        BidEntity secondHandedOver = persistBid(trip, aissata, "Éloïse Traoré", PHONE, BidStatus.HANDED_OVER);
+        // Remis au voyageur (TRANSIT enregistré) alors que le statut n'a pas suivi : plus au magasin de départ.
+        BidEntity alreadyGiven = persistBid(trip, ibrahim, "Moussa Bamba", PHONE, BidStatus.HANDED_OVER);
+        event(alreadyGiven, TrackingEventType.TRANSIT);
+
+        JsonNode departureRows = rows(parcels(parisKeeper, paris, "TO_RECEIVE", null));
+        assertThat(numbers(departureRows)).containsExactly(earlierAccepted.getTrackingNumber(),
+                accepted.getTrackingNumber(), handedOver.getTrackingNumber(),
+                secondHandedOver.getTrackingNumber());
+        JsonNode toHand = departureRows.get(2);
+        assertThat(toHand.get("side").asText()).isEqualTo("DEPARTURE");
+        assertThat(toHand.get("status").asText()).isEqualTo("HANDED_OVER");
+        assertThat(toHand.get("announcementId").asText()).isEqualTo(trip.getId().toString());
+        assertThat(toHand.get("tripParcelCount").asInt()).isEqualTo(2);
+        assertThat(toHand.path("recipientShortName").isMissingNode()).isTrue();
+        assertThat(departureRows.get(1).get("side").asText()).isEqualTo("DEPARTURE");
+        assertThat(departureRows.get(1).get("tripParcelCount").asInt()).isEqualTo(2);
+        assertThat(departureRows.get(0).get("announcementId").asText()).isEqualTo(earlierTrip.getId().toString());
+        assertThat(departureRows.get(0).get("tripParcelCount").asInt()).isZero();
+
+        // Le magasin d'arrivée voit les mêmes colis remis de son côté, sans nombre de lot.
+        JsonNode arrivalRows = rows(parcels(abidjanKeeper, abidjan, "TO_RECEIVE", null));
+        assertThat(arrivalRows).allSatisfy(r -> {
+            assertThat(r.get("side").asText()).isEqualTo("ARRIVAL");
+            assertThat(r.path("tripParcelCount").isMissingNode()).isTrue();
+        });
+        // Côté départ, le destinataire d'un colis remis n'est ni montré ni cherchable.
+        assertThat(rows(parcels(parisKeeper, paris, "TO_RECEIVE", "moussa"))).isEmpty();
     }
 
     @Test
@@ -543,9 +578,13 @@ class StoreParcelControllerIntegrationTest {
     }
 
     private void storeArrivalEvent(BidEntity bid) {
+        event(bid, TrackingEventType.STORE_ARRIVAL);
+    }
+
+    private void event(BidEntity bid, TrackingEventType type) {
         TrackingEventEntity event = new TrackingEventEntity();
         event.setBidId(bid.getId());
-        event.setEventType(TrackingEventType.STORE_ARRIVAL);
+        event.setEventType(type);
         event.setScannedAt(LocalDateTime.now().minusHours(1));
         trackingEventRepository.saveAndFlush(event);
     }

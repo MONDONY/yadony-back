@@ -48,6 +48,9 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
             WHERE b.deleted_at IS NULL AND a.deleted_at IS NULL AND a.traveler_id = :companyId
               AND ((:tab = 'TO_RECEIVE'
                     AND ((a.departure_store_id = :storeId AND b.status = 'ACCEPTED')
+                         OR (a.departure_store_id = :storeId AND b.status = 'HANDED_OVER'
+                             AND NOT EXISTS (SELECT 1 FROM tracking_events e
+                                             WHERE e.bid_id = b.id AND e.event_type = 'TRANSIT'))
                          OR (a.arrival_store_id = :storeId AND b.status IN ('HANDED_OVER', 'IN_TRANSIT')
                              AND NOT EXISTS (SELECT 1 FROM tracking_events e
                                              WHERE e.bid_id = b.id AND e.event_type = 'STORE_ARRIVAL'))))
@@ -65,8 +68,10 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
      * Colis d'un magasin pour « Colis du magasin » (spec §8), triés par date de départ puis numéro. Seulement les
      * trajets créés par la société du magasin ({@code companyId}).
      * <ul>
-     *   <li>{@code TO_RECEIVE} : colis ACCEPTED des trajets dont c'est le magasin de départ ; colis HANDED_OVER ou
-     *       IN_TRANSIT des trajets dont c'est le magasin d'arrivée et sans {@code STORE_ARRIVAL}.</li>
+     *   <li>{@code TO_RECEIVE} : colis ACCEPTED des trajets dont c'est le magasin de départ, et ceux déjà reçus au
+     *       magasin de départ mais pas encore remis au voyageur (HANDED_OVER sans étape TRANSIT : « à remettre au
+     *       voyageur ») ; colis HANDED_OVER ou IN_TRANSIT des trajets dont c'est le magasin d'arrivée et sans
+     *       {@code STORE_ARRIVAL}.</li>
      *   <li>{@code TO_DELIVER} : colis ARRIVED des trajets dont c'est le magasin d'arrivée.</li>
      * </ul>
      * Recherche ({@code q} non vide) : numéro contenant {@code numberPattern} (majuscules), ou prénom de l'expéditeur
@@ -85,4 +90,25 @@ public interface StoreRepository extends JpaRepository<StoreEntity, UUID> {
                                   @Param("namePrefix") String namePrefix,
                                   @Param("accented") String accented, @Param("unaccented") String unaccented,
                                   Pageable pageable);
+
+    /** Nombre de colis d'un trajet encore au magasin de départ ({@link #countParcelsToHandOver}). */
+    interface TripParcelCount {
+        UUID getAnnouncementId();
+
+        long getParcelCount();
+    }
+
+    /**
+     * Colis de chaque trajet encore au magasin de départ, à remettre au voyageur : HANDED_OVER (reçus au magasin,
+     * étape DEPART) sans étape TRANSIT. Même règle que le lot « Remettre les N colis » ({@code HandoverBatchService},
+     * qui remet les colis HANDED_OVER du trajet). Trajets sans colis à remettre : absents.
+     */
+    @Query(value = """
+            SELECT b.announcement_id AS "announcementId", COUNT(*) AS "parcelCount"
+            FROM bids b
+            WHERE b.deleted_at IS NULL AND b.announcement_id IN (:announcementIds) AND b.status = 'HANDED_OVER'
+              AND NOT EXISTS (SELECT 1 FROM tracking_events e WHERE e.bid_id = b.id AND e.event_type = 'TRANSIT')
+            GROUP BY b.announcement_id
+            """, nativeQuery = true)
+    List<TripParcelCount> countParcelsToHandOver(@Param("announcementIds") java.util.Collection<UUID> announcementIds);
 }
