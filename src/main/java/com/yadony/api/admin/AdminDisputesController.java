@@ -557,7 +557,8 @@ public class AdminDisputesController {
         return declarationRepo.findByBidIdOrderByCreatedAtDesc(d.getBidId()).stream()
                 .map(x -> new com.yadony.api.admin.dto.AdminDisputeDeclarationResponse(
                         x.getId(), x.getStage().name(), x.getDeclaredBy().name(), x.getStatus().name(),
-                        x.getDisputeType(), x.getCreatedAt(), x.getRespondedAt(), x.getAutoConfirmAt()))
+                        x.getDisputeType(), x.getCreatedAt(), x.getRespondedAt(), x.getAutoConfirmAt(),
+                        x.noPartyDeclared()))
                 .toList();
     }
 

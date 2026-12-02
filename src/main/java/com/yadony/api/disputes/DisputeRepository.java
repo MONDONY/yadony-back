@@ -53,8 +53,32 @@ public interface DisputeRepository extends JpaRepository<DisputeEntity, UUID> {
 
     boolean existsByTravelerIdAndStatus(UUID travelerId, String status);
 
-    // Nouveau — idempotence par type pour les litiges d'arrivée.
+    // Nouveau — idempotence par type pour les litiges d'arrivée. Jamais pour un type renouvelable
+    // (DisputeTypes.isRenewable) : il peut y en avoir plusieurs, voir findOpenByBidIdAndType.
     Optional<DisputeEntity> findByBidIdAndType(UUID bidId, String type);
+
+    /**
+     * Litige non résolu de ce colis et de ce type. Pour un type renouvelable ({@code DisputeTypes.isRenewable}),
+     * l'index unique partiel de V408 en garantit au plus un ; les litiges résolus du même type sont ignorés.
+     */
+    @Query("SELECT d FROM DisputeEntity d WHERE d.bidId = :bidId AND d.type = :type AND d.status <> 'RESOLVED'")
+    Optional<DisputeEntity> findOpenByBidIdAndType(@Param("bidId") UUID bidId, @Param("type") String type);
+
+    /**
+     * Un litige de l'un de ces types a été tranché par l'admin sur ce colis : résolu par une décision (résolution,
+     * partage, fonds de garantie, décision sur le colis, résolution vide), pas par le retrait d'une partie
+     * ({@code withdrawn}).
+     */
+    @Query("""
+            SELECT COUNT(d) > 0 FROM DisputeEntity d
+            WHERE d.bidId = :bidId
+              AND d.type IN :types
+              AND d.status = 'RESOLVED'
+              AND (d.resolutionType IS NULL OR d.resolutionType <> :withdrawn)
+            """)
+    boolean existsDecidedByAdmin(@Param("bidId") UUID bidId,
+                                 @Param("types") java.util.Collection<String> types,
+                                 @Param("withdrawn") String withdrawn);
 
     /**
      * Verrou de ligne du litige de ce colis et de ce type, tenu jusqu'à la fin de la transaction, par un UPDATE neutre

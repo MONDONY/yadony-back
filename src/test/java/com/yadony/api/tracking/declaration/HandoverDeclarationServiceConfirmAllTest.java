@@ -66,6 +66,7 @@ class HandoverDeclarationServiceConfirmAllTest {
     @Mock ApplicationEventPublisher eventPublisher;
     @Mock NotificationDispatcher notificationDispatcher;
     @Mock AbsenceReportLookup absenceReportLookup;
+    @Mock DeclarationDisputeLookup disputeLookup;
 
     private final UUID senderId = UUID.randomUUID();
     private final UUID travelerId = UUID.randomUUID();
@@ -430,7 +431,7 @@ class HandoverDeclarationServiceConfirmAllTest {
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new HandoverDeclarationService(declarations, bidRepository, announcementRepository, userRepository,
                 parcelTransitions, trackingEvents, auditService, eventPublisher, notificationDispatcher, props,
-                List.of(absenceReportLookup), Clock.fixed(NOW, ZoneOffset.UTC));
+                List.of(absenceReportLookup), List.of(disputeLookup), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static BidRepository.BidParties parties(UUID travelerId) {

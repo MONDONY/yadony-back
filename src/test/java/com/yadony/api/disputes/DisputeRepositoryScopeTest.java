@@ -97,6 +97,49 @@ class DisputeRepositoryScopeTest {
                 .extracting(DisputeEntity::getStatus).isEqualTo("OPEN");
     }
 
+    /** Types renouvelables (V408) : seul le litige non résolu du type est rendu, jamais un litige déjà clos. */
+    @Test
+    void findOpenByBidIdAndType_ignoresResolvedDisputesOfTheSameType() {
+        UUID bidId = UUID.randomUUID();
+        save(bidId, "HANDOVER_DENIED", "RESOLVED", "WITHDRAWN_BY_PARTY");
+        save(bidId, "HANDOVER_DENIED", "RESOLVED", "DISMISSED");
+        assertThat(disputeRepository.findOpenByBidIdAndType(bidId, "HANDOVER_DENIED")).isEmpty();
+
+        DisputeEntity open = save(bidId, "HANDOVER_DENIED", "OPEN", null);
+
+        assertThat(disputeRepository.findOpenByBidIdAndType(bidId, "HANDOVER_DENIED")).get()
+                .extracting(DisputeEntity::getId).isEqualTo(open.getId());
+        assertThat(disputeRepository.findOpenByBidIdAndType(bidId, "DELIVERY_UNCONFIRMED")).isEmpty();
+        assertThat(disputeRepository.findOpenByBidIdAndType(UUID.randomUUID(), "HANDOVER_DENIED")).isEmpty();
+    }
+
+    /**
+     * Recette du 01/12 (M-1) : un litige de livraison compte comme tranché par l'admin dès qu'il est résolu par une
+     * décision (classé, tranché pour une partie, fonds de garantie, décision sur le colis, résolution vide), jamais
+     * quand une partie l'a retiré, ni quand il est encore ouvert, ni pour un autre type.
+     */
+    @Test
+    void existsDecidedByAdmin_countsAdminDecisionsOnly() {
+        UUID bidId = UUID.randomUUID();
+        assertThat(decided(bidId)).isFalse();
+        save(bidId, "DELIVERY_DENIED_CONTESTED", "OPEN", null);
+        save(bidId, "DELIVERY_UNCONFIRMED", "RESOLVED", "WITHDRAWN_BY_PARTY");
+        save(bidId, "HANDOVER_DENIED", "RESOLVED", "DISMISSED");
+        assertThat(decided(bidId)).isFalse();
+
+        for (String resolution : new String[]{"DISMISSED", "RESOLVED_FOR_SENDER", "RESOLVED_FOR_TRAVELER",
+                "GUARANTEE_PAID", "PARCEL_DELIVERED", null}) {
+            UUID other = UUID.randomUUID();
+            save(other, "DELIVERY_DENIED_CONTESTED", "RESOLVED", resolution);
+            assertThat(decided(other)).as(String.valueOf(resolution)).isTrue();
+        }
+    }
+
+    private boolean decided(UUID bidId) {
+        return disputeRepository.existsDecidedByAdmin(bidId, DisputeTypes.DELIVERY_DECLARATION_TYPES,
+                DisputeTypes.RESOLUTION_WITHDRAWN_BY_PARTY);
+    }
+
     private boolean holdsMoney(UUID bidId) {
         return disputeRepository.existsHoldingParcelMoney(bidId, DisputeTypes.RESOLUTIONS_WITHOUT_MONEY_DECISION);
     }

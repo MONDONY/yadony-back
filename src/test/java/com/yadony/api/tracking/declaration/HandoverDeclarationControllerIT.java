@@ -7,6 +7,8 @@ import com.yadony.api.auth.Role;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.auth.UserStatus;
+import com.yadony.api.disputes.DisputeEntity;
+import com.yadony.api.disputes.DisputeRepository;
 import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.disputes.events.DisputeOpenedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
@@ -112,6 +114,7 @@ class HandoverDeclarationControllerIT {
     @Autowired BidRepository bidRepository;
     @Autowired HandoverDeclarationRepository declarations;
     @Autowired BidRecipientLinkRepository recipientLinks;
+    @Autowired DisputeRepository disputeRepository;
     @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired ApplicationEvents events;
 
@@ -232,6 +235,80 @@ class HandoverDeclarationControllerIT {
         }
     }
 
+    /**
+     * Recette du 01/12 (D-8) : une liste vide ou absente rendait l'erreur générique de validation. Elle rend le code
+     * métier {@code declaration-list-empty}, traduit.
+     */
+    @Test
+    void confirmAll_emptyOrMissingList_isDeclarationListEmpty_inFrenchAndEnglish() throws Exception {
+        UUID announcementId = UUID.randomUUID();
+        for (String empty : new String[]{"{\"declarationIds\":[]}", "{}"}) {
+            mockMvc.perform(post("/tracking/announcements/{id}/declarations/confirm-all", announcementId)
+                            .with(authentication(auth(traveler)))
+                            .header("Accept-Language", "fr")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(empty))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("declaration-list-empty"))
+                    .andExpect(jsonPath("$.title").value("Aucun colis à confirmer"));
+            mockMvc.perform(post("/tracking/announcements/{id}/declarations/confirm-all", announcementId)
+                            .with(authentication(auth(traveler)))
+                            .header("Accept-Language", "en")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(empty))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("declaration-list-empty"))
+                    .andExpect(jsonPath("$.title").value("No parcel to confirm"));
+        }
+    }
+
+    /** Recette du 01/12 (D-7) : demande jamais acceptée, le refus le dit (et plus « n'est plus en attente »). */
+    @Test
+    void declareHandedOver_onARequestNeverAccepted_is422_withTheRealReason() throws Exception {
+        BidEntity pendingRequest = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.PENDING);
+
+        mockMvc.perform(post("/tracking/{bidId}/declarations", pendingRequest.getId())
+                        .with(authentication(auth(sender)))
+                        .header("Accept-Language", "fr")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"HANDED_OVER\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("bid-not-accepted"))
+                .andExpect(jsonPath("$.title").value("Demande non acceptée"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("pas été acceptée")));
+        mockMvc.perform(post("/tracking/{bidId}/declarations", pendingRequest.getId())
+                        .with(authentication(auth(sender)))
+                        .header("Accept-Language", "en")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"HANDED_OVER\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.title").value("Request not accepted"));
+    }
+
+    /**
+     * Mode de paiement de chaque colis dans la liste « à confirmer » ({@code paymentMethod}), pour les textes de l'app
+     * (recette du 01/12, D-4) : valeur de la fiche du colis.
+     */
+    @Test
+    void pendingList_carriesThePaymentMethodOfEachParcel() throws Exception {
+        AnnouncementEntity trip = announcement(LocalDate.now().plusDays(10));
+        BidEntity cash = bid(trip, BidStatus.ACCEPTED);
+        cash.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        bidRepository.save(cash);
+        BidEntity mobileMoney = bid(trip, BidStatus.ACCEPTED);
+        mobileMoney.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.MOBILE_MONEY);
+        bidRepository.save(mobileMoney);
+        declare(sender, cash, "HANDED_OVER").andExpect(status().isOk());
+        declare(sender, mobileMoney, "HANDED_OVER").andExpect(status().isOk());
+
+        Map<String, JsonNode> listed = byBidId(body(pending(traveler).andExpect(status().isOk())));
+
+        assertThat(listed.get(cash.getId().toString()).get("paymentMethod").asText()).isEqualTo("CASH");
+        assertThat(listed.get(mobileMoney.getId().toString()).get("paymentMethod").asText())
+                .isEqualTo("MOBILE_MONEY");
+    }
+
     @Test
     void travelerDenies_disputeOpened_senderSeesNoticeOnce_thenAcknowledges() throws Exception {
         BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
@@ -279,6 +356,42 @@ class HandoverDeclarationControllerIT {
 
         assertThat(bidRepository.findById(withdrawn.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.ACCEPTED);
         assertThat(bidRepository.findById(corrected.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.HANDED_OVER);
+    }
+
+    /**
+     * Recette du 01/12 (R9, M-1) : second démenti de remise après un retrait. Le litige retiré était rouvert (date de
+     * résolution effacée) ; un litige {@code HANDOVER_DENIED} neuf s'ouvre, l'ancien reste résolu.
+     */
+    @Test
+    void secondDenial_afterWithdrawal_opensANewHandoverDeniedDispute_theOldOneStaysResolved() throws Exception {
+        BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);
+        UUID first = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+        respond(traveler, first, "DENY").andExpect(status().isOk());
+        respond(sender, first, "WITHDRAW").andExpect(status().isOk());
+        List<DisputeEntity> afterWithdrawal = handoverDenied(bid);
+        assertThat(afterWithdrawal).singleElement().satisfies(d -> {
+            assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_RESOLVED);
+            assertThat(d.getResolutionType()).isEqualTo(DisputeTypes.RESOLUTION_WITHDRAWN_BY_PARTY);
+        });
+        UUID withdrawnId = afterWithdrawal.get(0).getId();
+
+        UUID second = UUID.fromString(body(declare(sender, bid, "HANDED_OVER")).get("id").asText());
+        respond(traveler, second, "DENY").andExpect(status().isOk());
+
+        List<DisputeEntity> disputes = handoverDenied(bid);
+        assertThat(disputes).hasSize(2);
+        assertThat(disputes).filteredOn(d -> d.getId().equals(withdrawnId)).singleElement().satisfies(d -> {
+            assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_RESOLVED);
+            assertThat(d.getResolutionType()).isEqualTo(DisputeTypes.RESOLUTION_WITHDRAWN_BY_PARTY);
+            assertThat(d.getResolvedAt()).isNotNull();
+        });
+        assertThat(disputes).filteredOn(d -> !d.getId().equals(withdrawnId)).singleElement()
+                .satisfies(d -> assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_OPEN));
+    }
+
+    private List<DisputeEntity> handoverDenied(BidEntity bid) {
+        return disputeRepository.findByBidIdIn(List.of(bid.getId())).stream()
+                .filter(d -> DisputeTypes.HANDOVER_DENIED.equals(d.getType())).toList();
     }
 
     @Test

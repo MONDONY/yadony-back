@@ -775,6 +775,7 @@ class AdminDisputesControllerTest {
                 new com.yadony.api.tracking.declaration.HandoverDeclarationEntity();
         decl.setStage(com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
         decl.setDeclaredBy(com.yadony.api.tracking.declaration.DeclarationParty.SENDER);
+        decl.setDeclarerId(UUID.randomUUID());
         decl.setStatus(com.yadony.api.tracking.declaration.DeclarationStatus.CONTESTED);
         decl.setDisputeType("HANDOVER_UNCONFIRMED");
         decl.setDeclarationPhotoKey("secret/key.jpg");
@@ -787,10 +788,38 @@ class AdminDisputesControllerTest {
         var d = body.declarations().get(0);
         assertThat(d.stage()).isEqualTo("HANDOVER");
         assertThat(d.declaredBy()).isEqualTo("SENDER");
+        assertThat(d.automatic()).isFalse();
         assertThat(d.status()).isEqualTo("CONTESTED");
         assertThat(d.disputeType()).isEqualTo("HANDOVER_UNCONFIRMED");
         assertThat(d.autoConfirmAt()).isEqualTo(java.time.LocalDateTime.of(2026, 12, 3, 10, 0));
         assertThat(d.respondedAt()).isNull();
         assertThat(d.toString()).doesNotContain("secret");
+    }
+
+    /**
+     * Recette du 01/12 (D-6) : une remise escaladée par la tâche planifiée (aucune partie n'a déclaré) s'affichait
+     * « Déclarée par : Expéditeur ». {@code automatic} le dit ; {@code declaredBy} garde son contrat (admin #157).
+     */
+    @Test
+    void getDispute_declarationNobodyMade_isAutomatic_declaredByUnchanged() {
+        UUID id = UUID.randomUUID();
+        UUID bidId = UUID.randomUUID();
+        DisputeEntity entity = disputeOn(bidId);
+        entity.setType("HANDOVER_UNCONFIRMED");
+        when(disputeRepo.findById(id)).thenReturn(Optional.of(entity));
+        com.yadony.api.tracking.declaration.HandoverDeclarationEntity escalated =
+                new com.yadony.api.tracking.declaration.HandoverDeclarationEntity();
+        escalated.setStage(com.yadony.api.tracking.declaration.DeclarationStage.HANDOVER);
+        escalated.setDeclaredBy(com.yadony.api.tracking.declaration.DeclarationParty.SENDER);
+        escalated.setStatus(com.yadony.api.tracking.declaration.DeclarationStatus.CONTESTED);
+        escalated.setDisputeType("HANDOVER_UNCONFIRMED");
+        when(declarationRepo.findByBidIdOrderByCreatedAtDesc(bidId)).thenReturn(List.of(escalated));
+
+        AdminDisputeDetailResponse body = controller().getDispute(id).getBody();
+
+        assertThat(body.declarations()).singleElement().satisfies(d -> {
+            assertThat(d.automatic()).isTrue();
+            assertThat(d.declaredBy()).isEqualTo("SENDER");
+        });
     }
 }
