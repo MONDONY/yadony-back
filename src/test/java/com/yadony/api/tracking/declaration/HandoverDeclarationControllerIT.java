@@ -286,6 +286,29 @@ class HandoverDeclarationControllerIT {
                 .andExpect(jsonPath("$.title").value("Request not accepted"));
     }
 
+    /**
+     * Mode de paiement de chaque colis dans la liste « à confirmer » ({@code paymentMethod}), pour les textes de l'app
+     * (recette du 01/12, D-4) : valeur de la fiche du colis.
+     */
+    @Test
+    void pendingList_carriesThePaymentMethodOfEachParcel() throws Exception {
+        AnnouncementEntity trip = announcement(LocalDate.now().plusDays(10));
+        BidEntity cash = bid(trip, BidStatus.ACCEPTED);
+        cash.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        bidRepository.save(cash);
+        BidEntity mobileMoney = bid(trip, BidStatus.ACCEPTED);
+        mobileMoney.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.MOBILE_MONEY);
+        bidRepository.save(mobileMoney);
+        declare(sender, cash, "HANDED_OVER").andExpect(status().isOk());
+        declare(sender, mobileMoney, "HANDED_OVER").andExpect(status().isOk());
+
+        Map<String, JsonNode> listed = byBidId(body(pending(traveler).andExpect(status().isOk())));
+
+        assertThat(listed.get(cash.getId().toString()).get("paymentMethod").asText()).isEqualTo("CASH");
+        assertThat(listed.get(mobileMoney.getId().toString()).get("paymentMethod").asText())
+                .isEqualTo("MOBILE_MONEY");
+    }
+
     @Test
     void travelerDenies_disputeOpened_senderSeesNoticeOnce_thenAcknowledges() throws Exception {
         BidEntity bid = bid(announcement(LocalDate.now().plusDays(10)), BidStatus.ACCEPTED);

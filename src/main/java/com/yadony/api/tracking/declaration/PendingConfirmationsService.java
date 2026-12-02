@@ -67,10 +67,11 @@ import java.util.stream.Collectors;
  *
  * <p>Tri par date de déclaration croissante (date de création pour une question pas encore répondue).
  *
- * <p>Chaque ligne porte aussi ce que son écran affiche ({@link ScreenField}) : l'app ne lit pas la fiche de chaque
- * colis. Tout est chargé par lots, une lecture par type d'entité pour toute la liste (déclarations, colis, trajets,
- * contreparties, puis liens destinataire seulement s'il y a un destinataire à montrer au voyageur), jamais une par
- * ligne : le nombre de requêtes ne dépend pas de la longueur de la liste.
+ * <p>Chaque ligne porte aussi ce que son écran affiche ({@link ScreenField}) et, quel que soit l'écran, le mode de
+ * paiement du colis ({@code paymentMethod}) : l'app ne lit pas la fiche de chaque colis. Tout est chargé par lots,
+ * une lecture par type d'entité pour toute la liste (déclarations, colis, trajets, contreparties, puis liens
+ * destinataire seulement s'il y a un destinataire à montrer au voyageur), jamais une par ligne : le nombre de requêtes
+ * ne dépend pas de la longueur de la liste.
  */
 @Service
 public class PendingConfirmationsService {
@@ -291,7 +292,9 @@ public class PendingConfirmationsService {
                 shows(r, ScreenField.DELIVERY_PLACE) ? blankToNull(a.getDeliveryAddressLabel()) : null,
                 parcelDetail ? bid.getWeightKg() : null,
                 parcelDetail ? blankToNull(bid.getContentCategory()) : null,
-                shows(r, ScreenField.COUNTERPART_AVATAR) ? avatarUrl(counterpart) : null);
+                shows(r, ScreenField.COUNTERPART_AVATAR) ? avatarUrl(counterpart) : null,
+                // Colis déjà lu dans le lot : aucune requête de plus par ligne.
+                bid.getPaymentMethod() == null ? null : bid.getPaymentMethod().name());
     }
 
     private static boolean shows(Row r, ScreenField field) {
