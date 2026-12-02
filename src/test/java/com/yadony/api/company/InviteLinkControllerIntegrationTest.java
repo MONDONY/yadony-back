@@ -255,4 +255,61 @@ class InviteLinkControllerIntegrationTest {
         mockMvc.perform(get("/company/invite-links/by-token/" + tokenOf(created)).with(as(AWA_UID)))
                 .andExpect(status().isGone());
     }
+
+    // ── Refus d'un lien (correctifs app, point j) ───────────────────────────
+
+    @Test
+    void refuse_revokes_the_link_is_idempotent_and_audited_without_token() throws Exception {
+        JsonNode created = createLink("{\"role\":\"STOREKEEPER\",\"storeId\":\"" + paris.getId() + "\"}");
+        String token = tokenOf(created);
+        UUID linkId = UUID.fromString(created.get("linkId").asText());
+
+        mockMvc.perform(post("/company/invite-links/by-token/" + token + "/refuse").with(asSenderOnly(AWA_UID)))
+                .andExpect(status().isNoContent());
+        // Idempotent : le second refus répond pareil, sans nouvel audit.
+        mockMvc.perform(post("/company/invite-links/by-token/" + token + "/refuse").with(asSenderOnly(AWA_UID)))
+                .andExpect(status().isNoContent());
+
+        assertThat(linkRepository.findById(linkId).orElseThrow().getRevokedAt()).isNotNull();
+        mockMvc.perform(get("/company/invite-links/by-token/" + token).with(as(MOUSSA_UID)))
+                .andExpect(status().isGone());
+        mockMvc.perform(post("/company/invite-links/by-token/" + token + "/accept").with(as(AWA_UID)))
+                .andExpect(status().isGone());
+        mockMvc.perform(get("/company/invite-links").with(as(COMPANY_UID)))
+                .andExpect(jsonPath("$.length()").value(0));
+        assertThat(memberRepository.count()).isZero();
+
+        List<String> payloads = jdbc.queryForList("SELECT CAST(payload AS TEXT) FROM audit_log"
+                + " WHERE action = 'INVITE_LINK_REFUSED' AND entity_id = ? AND actor_id = ?", String.class,
+                linkId, awa.getId());
+        assertThat(payloads).singleElement().satisfies(p -> assertThat(p)
+                .contains(company.getId().toString()).contains("STOREKEEPER").doesNotContain(token));
+    }
+
+    @Test
+    void refuse_of_unknown_used_or_malformed_link_is_204_and_changes_nothing() throws Exception {
+        JsonNode created = createLink("{}");
+        String token = tokenOf(created);
+        mockMvc.perform(post("/company/invite-links/by-token/" + token + "/accept").with(as(AWA_UID)))
+                .andExpect(status().isNoContent());
+
+        for (String t : List.of(token, "F".repeat(43), "pas-un-jeton")) {
+            mockMvc.perform(post("/company/invite-links/by-token/" + t + "/refuse").with(as(MOUSSA_UID)))
+                    .andExpect(status().isNoContent());
+        }
+        var link = linkRepository.findById(UUID.fromString(created.get("linkId").asText())).orElseThrow();
+        assertThat(link.getUsedAt()).isNotNull();
+        assertThat(link.getRevokedAt()).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE action = 'INVITE_LINK_REFUSED'"
+                + " AND actor_id = (SELECT id FROM users WHERE firebase_uid = ?)", Long.class, MOUSSA_UID)).isZero();
+    }
+
+    @Test
+    void refuse_needs_an_account() throws Exception {
+        JsonNode created = createLink("{}");
+        mockMvc.perform(post("/company/invite-links/by-token/" + tokenOf(created) + "/refuse"))
+                .andExpect(status().is4xxClientError());
+        assertThat(linkRepository.findById(UUID.fromString(created.get("linkId").asText())).orElseThrow()
+                .getRevokedAt()).isNull();
+    }
 }

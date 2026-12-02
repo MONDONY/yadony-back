@@ -19,10 +19,10 @@ import java.util.UUID;
 
 /**
  * Liens d'invitation WhatsApp (spec §3). Côté société : créer, lister les liens actifs, révoquer. Côté personne
- * invitée (connectée) : aperçu et acceptation par le jeton. L'inscription donne SENDER et TRAVELER à tout compte ;
+ * invitée (connectée) : aperçu, acceptation et refus par le jeton. L'inscription donne SENDER et TRAVELER à tout compte ;
  * {@code hasAnyRole} garde la porte ouverte à un compte qui n'aurait que l'un des deux (un magasinier n'a pas besoin
  * d'être voyageur). Le contrôle réel est dans le service (société, lien valide, KYC).
- * Drapeau {@code yadony.company.stores.enabled} éteint : les cinq endpoints répondent 404, avant toute lecture du
+ * Drapeau {@code yadony.company.stores.enabled} éteint : les six endpoints répondent 404, avant toute lecture du
  * corps ou du jeton.
  */
 @RestController
@@ -71,5 +71,16 @@ public class InviteLinkController {
     public void accept(@AuthenticationPrincipal String firebaseUid, @PathVariable String token) {
         caller.requireStoresEnabled();
         service.accept(caller.currentId(firebaseUid), token);
+    }
+
+    /**
+     * Refus d'un lien par la personne invitée (connectée) : le lien, à usage unique, est révoqué. Idempotent, toujours
+     * 204 (lien inconnu, mal formé, expiré, utilisé ou déjà révoqué compris : rien n'en est dit).
+     */
+    @PostMapping("/company/invite-links/by-token/{token}/refuse")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void refuse(@AuthenticationPrincipal String firebaseUid, @PathVariable String token) {
+        caller.requireStoresEnabled();
+        service.refuse(caller.currentId(firebaseUid), token);
     }
 }

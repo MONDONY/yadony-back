@@ -171,6 +171,25 @@ public class InviteLinkService {
         audit.log(ENTITY, link.getId(), "INVITE_LINK_ACCEPTED", userId, payload);
     }
 
+    /**
+     * Refus par la personne invitée (correctifs app, point j). Un lien sert une seule fois : le refuser le révoque,
+     * comme la révocation par la société ({@link #revokeIfOpen}, atomique face à une acceptation concurrente).
+     * Idempotent et muet : un jeton mal formé, inconnu, ou un lien déjà utilisé, révoqué ou expiré ne change rien et
+     * ne dit rien (204). Audit {@code INVITE_LINK_REFUSED} seulement quand le lien vient d'être révoqué, avec
+     * l'identifiant du lien, jamais le jeton.
+     */
+    @Transactional
+    public void refuse(UUID userId, String token) {
+        if (!wellFormed(token)) {
+            return;
+        }
+        repository.findByTokenHashForUpdate(hash(token))
+                .filter(link -> link.isActive(now()))
+                .filter(link -> revokeIfOpen(link, link.getCompanyId()))
+                .ifPresent(link -> audit.log(ENTITY, link.getId(), "INVITE_LINK_REFUSED", userId,
+                        Map.of("companyId", link.getCompanyId().toString(), "role", link.getRole().name())));
+    }
+
     /** Révoque un lien de la société (404 {@code invite-link-not-found} sinon). Sans effet s'il n'est plus ouvert. */
     @Transactional
     public void revoke(UUID companyId, UUID linkId) {

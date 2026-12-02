@@ -84,6 +84,8 @@ class InviteLinkFlagOffIntegrationTest {
                 .andExpect(status().isNotFound());
         mockMvc.perform(post("/company/invite-links/by-token/" + token + "/accept").with(as(COMPANY_UID)))
                 .andExpect(status().isNotFound());
+        mockMvc.perform(post("/company/invite-links/by-token/" + token + "/refuse").with(as(COMPANY_UID)))
+                .andExpect(status().isNotFound());
         mockMvc.perform(get("/i/" + token))
                 .andExpect(status().isGone())
                 .andExpect(content().string(containsString("noindex")));
