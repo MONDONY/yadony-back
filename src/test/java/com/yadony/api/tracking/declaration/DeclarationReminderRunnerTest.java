@@ -489,6 +489,8 @@ class DeclarationReminderRunnerTest {
         HandoverDeclarationEntity d = savedDeclaration();
         assertThat(d.getStage()).isEqualTo(DeclarationStage.HANDOVER);
         assertThat(d.getDeclaredBy()).isEqualTo(DeclarationParty.SENDER);
+        // Aucune partie n'a déclaré : l'admin affiche une relance automatique (recette du 01/12, D-6).
+        assertThat(d.noPartyDeclared()).isTrue();
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
         assertThat(d.getDisputeType()).isEqualTo(DisputeTypes.HANDOVER_UNCONFIRMED);
         ArgumentCaptor<DisputeOpenedEvent> event = ArgumentCaptor.forClass(DisputeOpenedEvent.class);

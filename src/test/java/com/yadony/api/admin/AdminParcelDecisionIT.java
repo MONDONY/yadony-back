@@ -682,6 +682,9 @@ class AdminParcelDecisionIT {
                 .andExpect(jsonPath("$.declarations[0].stage").value("HANDOVER"))
                 .andExpect(jsonPath("$.declarations[0].status").value("CONTESTED"))
                 .andExpect(jsonPath("$.declarations[0].disputeType").value("HANDOVER_UNCONFIRMED"))
+                // Escalade de la tâche planifiée, personne n'a déclaré (recette du 01/12, D-6) ; declaredBy inchangé.
+                .andExpect(jsonPath("$.declarations[0].automatic").value(true))
+                .andExpect(jsonPath("$.declarations[0].declaredBy").value("SENDER"))
                 .andExpect(jsonPath("$.declarations[0].declarationPhotoKey").doesNotExist());
     }
 
