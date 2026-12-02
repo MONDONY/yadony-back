@@ -1545,9 +1545,6 @@ public class AnnouncementService {
         // Trajet de société : porteur demandé dès la création. Un refus annule toute la création.
         tripCarrierPort.assignOnCreate(saved, request.carrierId());
 
-        // Trajet de société : porteur demandé dès la création. Un refus annule toute la création.
-        tripCarrierPort.assignOnCreate(saved, request.carrierId());
-
         // Un brouillon est invisible des expéditeurs : pas de matching/notification/alerte
         // corridor tant qu'il n'a pas été explicitement publié (voir publishAnnouncement).
         if (!isDraft) {
