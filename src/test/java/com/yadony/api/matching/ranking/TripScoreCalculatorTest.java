@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class TripScoreCalculatorTest {
 
     private static TripScoreCalculator calc(Weights w) {
-        return new TripScoreCalculator(new TripRankingProperties(w, 7, 20, 1000, 300));
+        return new TripScoreCalculator(new TripRankingProperties(w, 7, 20, 1000, 300, false));
     }
 
     private final TripScoreCalculator calculator = calc(new Weights(30, 25, 20, 15, 10));

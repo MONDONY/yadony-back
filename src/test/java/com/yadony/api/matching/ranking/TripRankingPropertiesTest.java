@@ -73,6 +73,21 @@ class TripRankingPropertiesTest {
 
     @Test
     void nullWeights_defaultToSixValues() {
-        assertThat(new TripRankingProperties(null, 0, 0, 0, 0).weightSum()).isEqualTo(110.0);
+        assertThat(new TripRankingProperties(null, 0, 0, 0, 0, false).weightSum()).isEqualTo(110.0);
+    }
+
+    @Test
+    void groupByCorridor_isOffUnlessSet() {
+        org.springframework.boot.context.properties.bind.Binder absent =
+                new org.springframework.boot.context.properties.bind.Binder(
+                        new org.springframework.boot.context.properties.source.MapConfigurationPropertySource(
+                                java.util.Map.of("yadony.ranking.exact-threshold", "7")));
+        assertThat(absent.bind("yadony.ranking", TripRankingProperties.class).get().groupByCorridor()).isFalse();
+
+        org.springframework.boot.context.properties.bind.Binder on =
+                new org.springframework.boot.context.properties.bind.Binder(
+                        new org.springframework.boot.context.properties.source.MapConfigurationPropertySource(
+                                java.util.Map.of("yadony.ranking.group-by-corridor", "true")));
+        assertThat(on.bind("yadony.ranking", TripRankingProperties.class).get().groupByCorridor()).isTrue();
     }
 }

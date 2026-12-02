@@ -796,9 +796,8 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
-    void ficheSerieDeTrajetsDansLaRecherche_existeEnFrEtEn() {
-        assertThat(body("fr", "trajets-repetes-recherche")).contains("une seule carte").contains("« +N »")
-                .contains("même parcours");
-        assertThat(body("en", "trajets-repetes-recherche")).contains("single card").contains("\"+N\"");
+    void ficheDesTrajetsRepetes_existeEnFrEtEn_etResteVraieSansRegroupement() {
+        assertThat(body("fr", "trajets-repetes-recherche")).contains("trajet à part").contains("filtrez par date");
+        assertThat(body("en", "trajets-repetes-recherche")).contains("separate trip").contains("filter by date");
     }
 }
