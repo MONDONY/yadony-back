@@ -235,6 +235,34 @@ class HandoverDeclarationControllerIT {
         }
     }
 
+    /**
+     * Recette du 01/12 (D-8) : une liste vide ou absente rendait l'erreur générique de validation. Elle rend le code
+     * métier {@code declaration-list-empty}, traduit.
+     */
+    @Test
+    void confirmAll_emptyOrMissingList_isDeclarationListEmpty_inFrenchAndEnglish() throws Exception {
+        UUID announcementId = UUID.randomUUID();
+        for (String empty : new String[]{"{\"declarationIds\":[]}", "{}"}) {
+            mockMvc.perform(post("/tracking/announcements/{id}/declarations/confirm-all", announcementId)
+                            .with(authentication(auth(traveler)))
+                            .header("Accept-Language", "fr")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(empty))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("declaration-list-empty"))
+                    .andExpect(jsonPath("$.title").value("Aucun colis à confirmer"));
+            mockMvc.perform(post("/tracking/announcements/{id}/declarations/confirm-all", announcementId)
+                            .with(authentication(auth(traveler)))
+                            .header("Accept-Language", "en")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(empty))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("declaration-list-empty"))
+                    .andExpect(jsonPath("$.title").value("No parcel to confirm"));
+        }
+    }
+
     /** Recette du 01/12 (D-7) : demande jamais acceptée, le refus le dit (et plus « n'est plus en attente »). */
     @Test
     void declareHandedOver_onARequestNeverAccepted_is422_withTheRealReason() throws Exception {
