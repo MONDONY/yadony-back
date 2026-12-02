@@ -138,7 +138,7 @@ class WeightDtoBoundsValidationTest {
         assertThat(violatesWeight(negotiationWithSize("huge"), "itemSize")).isTrue();
     }
 
-    // Valeur estimée du colis : 0,01 à 100 000 000 (NUMERIC(14,2), V415), facultative (ancienne app).
+    // Valeur estimée du colis : 0,01 à 100 000 000 (NUMERIC(14,2), V420), facultative (ancienne app).
 
     @Test
     void bid_parcelValueBounds() {

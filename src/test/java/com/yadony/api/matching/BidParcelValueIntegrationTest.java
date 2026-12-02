@@ -41,7 +41,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * Valeur estimée du colis sur PostgreSQL embarqué, toutes migrations Flyway (V415) et {@code ddl-auto=validate} :
+ * Valeur estimée du colis sur PostgreSQL embarqué, toutes migrations Flyway (V420) et {@code ddl-auto=validate} :
  * les trois créations de proposition (offre ferme, paiement carte, proposition de prix) enregistrent le montant,
  * la devise du trajet, l'équivalent euros au vrai taux de la table {@code exchange_rates} et, au-delà de 500 €,
  * l'heure de la signature du risque de saisie douanière. Une ancienne app sans valeur crée toujours son colis.
