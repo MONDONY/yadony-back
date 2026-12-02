@@ -161,6 +161,7 @@ class BidResponsePrefetchTest {
         @Mock CancellationRepository cancellationRepository;
         @Mock BidGridItemRepository bidGridItemRepository;
         @Mock BidPhotoService bidPhotoService;
+        @Mock com.yadony.api.matching.TripStorePort tripStorePort;
         @InjectMocks BidService bidService;
 
         @Test

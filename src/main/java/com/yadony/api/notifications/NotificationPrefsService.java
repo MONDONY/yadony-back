@@ -36,6 +36,9 @@ public class NotificationPrefsService {
 
     static final Map<String, String> TYPE_TO_PREF = Map.ofEntries(
             Map.entry("BID_CREATED",                  "pushMyTrips"),
+            // Société sans porteur : rappel à 72 h, puis repli sur elle à 48 h
+            Map.entry("COMPANY_CARRIER_REMINDER",     "pushMyTrips"),
+            Map.entry("COMPANY_CARRIER_FALLBACK",     "pushMyTrips"),
             Map.entry("BID_ACCEPTED",                 "pushActivityBids"),
             Map.entry("BID_REJECTED",                 "pushActivityBids"),
             Map.entry("BID_CANCELLED_BY_ADMIN",       SENDER_OR_TRAVELER),
@@ -158,6 +161,9 @@ public class NotificationPrefsService {
             // DAC7 (lot 3b) : demande et rappels du numéro fiscal, réglables par « Rappels et conseils » (règle du
             // propriétaire : préférences respectées). L'entrée de la boîte Annonces reste dans tous les cas.
             Map.entry("TAX_INFO_REQUEST",             "pushRemindersTips"),
+            // Rappel du justificatif de société (hebdomadaire, après une livraison en espèces, ou par l'admin) :
+            // un rappel, pas une décision ; même interrupteur que la demande du numéro fiscal.
+            Map.entry("COMPANY_PROOF_REMINDER",       "pushRemindersTips"),
             Map.entry("CALL_MISSED",                  "pushMissedCalls"),
             Map.entry("automation_capacity_free",     "pushTravelerAutomations"),
             Map.entry("automation_loyal_sender",      "pushTravelerAutomations"),
@@ -198,6 +204,22 @@ public class NotificationPrefsService {
      * classification. Tout préfixe {@code DISPUTE_} y est assimilé.
      */
     static final Set<String> ALWAYS_ON = Set.of(
+            // Équipe « Mes voyageurs » : invitation reçue et réponse (acceptée, refusée)
+            "COMPANY_INVITATION", "COMPANY_INVITATION_ACCEPTED", "COMPANY_INVITATION_REFUSED",
+            // Demande reçue par le lien d'invitation WhatsApp, à confirmer par la société (oubli de la tâche 8 : le
+            // test de classification le signalait)
+            "COMPANY_INVITE_LINK_ACCEPTED",
+            // Porteur d'un trajet de société : trajet confié, trajet retiré
+            "CARRIER_ASSIGNED", "CARRIER_REMOVED", "CARRIER_TRIP_CANCELLED",
+            // Porteur changé sur un colis engagé (expéditeur) ; membre détaché de trajets de la société
+            "CARRIER_CHANGED", "COMPANY_CARRIER_DETACHED",
+            // Société qui perd son statut : elle et ses porteurs (trajets en cours conservés)
+            "COMPANY_STATUS_LOST", "CARRIER_COMPANY_STATUS_LOST",
+            // Magasinier dont le magasin est archivé : il perd ses droits sur ce magasin
+            "COMPANY_STORE_ARCHIVED",
+            // Problème signalé au guichet d'un magasin (colis abîmé, ouvert, mauvais colis, manquant) : société et
+            // expéditeur
+            "STORE_PARCEL_ISSUE",
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",
@@ -211,6 +233,8 @@ public class NotificationPrefsService {
             "REFERRAL_WELCOME",
             // Décision de l'admin sur le badge GP Pro
             "GP_PRO_APPROVED", "GP_PRO_REJECTED", "GP_PRO_REVOKED",
+            // Décision de l'admin sur le justificatif de société : elle débloque ou laisse bloqués les versements
+            "COMPANY_PROOF_ACCEPTED", "COMPANY_PROOF_REFUSED",
             // Récapitulatif annuel DAC7 : information légale (art. 1649 ter D, III du CGI), envoyé une fois par an
             // et seulement sur décision de l'équipe
             "TAX_STATEMENT",

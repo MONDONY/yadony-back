@@ -61,6 +61,7 @@ class GpProAdminServiceTest {
     @Mock StorageService storage;
     @Mock AuditService audit;
     @Mock ApplicationEventPublisher events;
+    @Mock CompanyProofRepository companyProofs;
 
     GpProAdminService service;
     UserEntity user;
@@ -72,7 +73,8 @@ class GpProAdminServiceTest {
     void setUp() {
         GpProDocumentService documentService = new GpProDocumentService(documents, users, storage);
         service = new GpProAdminService(applications, documents, documentService, flags, users,
-                announcements, bids, ratings, disputes, reports, storage, audit, events);
+                announcements, bids, ratings, disputes, reports, storage, audit, events,
+                new com.yadony.api.company.CompanyPolicy(users, companyProofs), companyProofs);
         user = new UserEntity();
         ReflectionTestUtils.setField(user, "id", userId);
         user.setKycStatus(KycStatus.VERIFIED);
@@ -554,5 +556,105 @@ class GpProAdminServiceTest {
         assertThat(a.getBusinessRegistrationNumber()).isNull();
         assertThat(a.getBusinessCountry()).isNull();
         verify(applications).save(a);
+    }
+
+    // ── Justificatif de société : une société validée sans justificatif est gelée jusqu'à son dépôt accepté ──
+
+    @Test
+    void approveSocieteSansNumero_publieCompanyStatusGranted() {
+        GpProApplicationEntity a = applicationWithBusiness();
+        a.setBusinessRegistrationNumber(null);
+
+        service.approve(appId, adminId);
+
+        verify(events).publishEvent(new com.yadony.api.gppro.events.CompanyStatusGrantedEvent(userId));
+    }
+
+    @Test
+    void approveSocieteAvecNumero_nePublieRienDePlus() {
+        applicationWithBusiness();
+
+        service.approve(appId, adminId);
+
+        verify(events, never()).publishEvent(any(com.yadony.api.gppro.events.CompanyStatusGrantedEvent.class));
+    }
+
+    @Test
+    void approveSocieteSansNumeroMaisJustificatifDejaAccepte_nePublieRien() {
+        GpProApplicationEntity a = applicationWithBusiness();
+        a.setBusinessRegistrationNumber(null);
+        when(companyProofs.existsByUserIdAndStatus(userId, CompanyProofStatus.ACCEPTED)).thenReturn(true);
+
+        service.approve(appId, adminId);
+
+        verify(events, never()).publishEvent(any(com.yadony.api.gppro.events.CompanyStatusGrantedEvent.class));
+    }
+
+    @Test
+    void grantQuiConsommeUneDemandeDeSocieteSansNumero_publieCompanyStatusGranted() {
+        GpProApplicationEntity a = applicationWithBusiness();
+        a.setBusinessRegistrationNumber(null);
+        user.setGpProRevokedAt(null);
+        when(applications.findFirstByUserIdAndStatusIn(eq(userId), any())).thenReturn(Optional.of(a));
+
+        service.grant(userId, adminId, null);
+
+        verify(events).publishEvent(new com.yadony.api.gppro.events.CompanyStatusGrantedEvent(userId));
+    }
+
+    @Test
+    void revokeDUneSociete_retireSesJustificatifs_etPublieCompanyStatusLost() {
+        user.setGpPro(true);
+        user.becomeProfessional("Acme Express", null, "SN", "v1");
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        verify(companyProofs).softDeleteByUserId(eq(userId), any());
+        verify(events).publishEvent(new com.yadony.api.company.events.CompanyStatusLostEvent(userId));
+    }
+
+    @Test
+    void revokeDUneSociete_purgeLesFichiersDUnJustificatifEnAttente() {
+        user.setGpPro(true);
+        user.becomeProfessional("Acme Express", null, "SN", "v1");
+        GpProDocumentEntity pending = document("gp_pro/u/proof.jpg");
+        pending.setApplicationId(null);
+        pending.setCompanyProofId(UUID.randomUUID());
+        when(documents.findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(userId)).thenReturn(List.of(pending));
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        verify(storage).deleteFile("gp_pro/u/proof.jpg");
+        assertThat(pending.getStorageKey()).isNull();
+        assertThat(pending.getPurgedAt()).isNotNull();
+    }
+
+    @Test
+    void revokeDUneSociete_reussitMemeSiLeStockageEchoue_etGardeLaCle() {
+        user.setGpPro(true);
+        user.becomeProfessional("Acme Express", null, "SN", "v1");
+        GpProDocumentEntity pending = document("gp_pro/u/proof.jpg");
+        pending.setApplicationId(null);
+        pending.setCompanyProofId(UUID.randomUUID());
+        when(documents.findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(userId)).thenReturn(List.of(pending));
+        org.mockito.Mockito.doThrow(new IllegalStateException("R2 indisponible")).when(storage).deleteFile(any());
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        assertThat(user.isGpPro()).isFalse();
+        assertThat(pending.getStorageKey()).isEqualTo("gp_pro/u/proof.jpg");
+        assertThat(pending.getPurgedAt()).isNull();
+        verify(companyProofs).softDeleteByUserId(eq(userId), any());
+    }
+
+    @Test
+    void revokeDUnAncienBadgeSansSociete_neToucheAucunJustificatif() {
+        user.setGpPro(true);
+
+        service.revoke(userId, adminId, "Activité arrêtée");
+
+        verify(companyProofs, never()).softDeleteByUserId(any(), any());
+        verify(documents, never()).findByOwnerIdAndCompanyProofIdIsNotNullAndPurgedAtIsNull(any());
+        verify(events, never()).publishEvent(any(com.yadony.api.company.events.CompanyStatusLostEvent.class));
     }
 }

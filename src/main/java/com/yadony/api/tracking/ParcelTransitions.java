@@ -48,14 +48,29 @@ public class ParcelTransitions {
     /**
      * Remise à enregistrer.
      *
-     * @param travelerId       voyageur du colis, auteur de l'étape et des audits
+     * @param travelerId       auteur de l'étape et des audits (voyageur ou porteur) ; le versement au dépôt
+     *                         va toujours au voyageur de {@code announcement}
      * @param photoKey         clé de photo déjà validée par l'appelant, nulle sans photo
      * @param offlineTimestamp heure d'un scan hors ligne (UTC), nulle sinon
      * @param auditSource      origine ajoutée à l'audit {@code SCAN_DEPART} ({@code "ADMIN"}…), nulle pour un scan
+     * @param stepActorId      auteur posé sur l'étape ({@code tracking_events.actor_id}), nul hors scan
+     * @param stepStoreId      magasin posé sur l'étape ({@code tracking_events.store_id}), nul hors magasin
+     * @param atDepartureStore réception au magasin de départ (trajet avec magasin, drapeau allumé) : texte du code
+     *                         « au magasin » et {@link ParcelDepartedEvent#atDepartureStore()}
+     * @param arrivalStore     le trajet a aussi un magasin d'arrivée (variante du texte « au magasin »)
      */
     public record HandoverInput(BidEntity bid, AnnouncementEntity announcement, UUID travelerId, ScanMethod method,
                                 String photoKey, BigDecimal gpsLat, BigDecimal gpsLon, String gpsLabel,
-                                LocalDateTime offlineTimestamp, String auditSource) {
+                                LocalDateTime offlineTimestamp, String auditSource, UUID stepActorId,
+                                UUID stepStoreId, boolean atDepartureStore, boolean arrivalStore) {
+
+        /** Remise sans auteur ni magasin sur l'étape (déclaration confirmée, décision admin). */
+        public HandoverInput(BidEntity bid, AnnouncementEntity announcement, UUID travelerId, ScanMethod method,
+                             String photoKey, BigDecimal gpsLat, BigDecimal gpsLon, String gpsLabel,
+                             LocalDateTime offlineTimestamp, String auditSource) {
+            this(bid, announcement, travelerId, method, photoKey, gpsLat, gpsLon, gpsLabel, offlineTimestamp,
+                    auditSource, null, null, false, false);
+        }
     }
 
     /**
@@ -65,9 +80,18 @@ public class ParcelTransitions {
      * @param actorId     auteur de l'audit (voyageur, expéditeur, admin)
      * @param photoKey    clé de photo déjà validée par l'appelant, nulle sans photo
      * @param auditAction action d'audit ({@code DELIVERY_CONFIRMED} pour le code de retrait)
+     * @param stepActorId auteur posé sur l'étape ({@code tracking_events.actor_id}), nul hors scan
+     * @param stepStoreId magasin posé sur l'étape ({@code tracking_events.store_id}), nul hors magasin
      */
     public record DeliveryInput(BidEntity bid, UUID travelerId, UUID actorId, ScanMethod method, String photoKey,
-                                BigDecimal gpsLat, BigDecimal gpsLon, String gpsLabel, String auditAction) {
+                                BigDecimal gpsLat, BigDecimal gpsLon, String gpsLabel, String auditAction,
+                                UUID stepActorId, UUID stepStoreId) {
+
+        /** Livraison sans auteur ni magasin sur l'étape (déclaration confirmée, décision admin). */
+        public DeliveryInput(BidEntity bid, UUID travelerId, UUID actorId, ScanMethod method, String photoKey,
+                             BigDecimal gpsLat, BigDecimal gpsLon, String gpsLabel, String auditAction) {
+            this(bid, travelerId, actorId, method, photoKey, gpsLat, gpsLon, gpsLabel, auditAction, null, null);
+        }
     }
 
     private final com.yadony.api.matching.BidRepository bidRepository;
@@ -135,6 +159,8 @@ public class ParcelTransitions {
         event.setGpsLabel(cleanGpsLabel(in.gpsLabel()));
         event.setPhotoUrl(in.photoKey());
         event.setScanMethod(in.method());
+        event.setActorId(in.stepActorId());
+        event.setStoreId(in.stepStoreId());
         if (in.offlineTimestamp() != null) {
             event.setOfflineTimestamp(in.offlineTimestamp());
             event.setSyncedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -168,8 +194,13 @@ public class ParcelTransitions {
             // Variante selon le destinataire : nom saisi, sans nom, ou l'expéditeur lui-même.
             boolean recipientIsSender = com.yadony.api.matching.RecipientIsSender.resolve(
                     bid, userRepository.findById(bid.getSenderId()).orElse(null), firebaseContact);
-            var text = com.yadony.api.notifications.NotificationTexts.confirmationCodeReady(
-                    notificationDispatcher.messagesFor(bid.getSenderId()), bid.getRecipientName(), recipientIsSender);
+            // Trajet avec magasin de départ : cette remise est la réception au magasin, pas la remise au voyageur.
+            var senderMessages = notificationDispatcher.messagesFor(bid.getSenderId());
+            var text = in.atDepartureStore()
+                    ? com.yadony.api.notifications.NotificationTexts.confirmationCodeReadyAtStore(senderMessages,
+                            bid.getRecipientName(), recipientIsSender, in.arrivalStore())
+                    : com.yadony.api.notifications.NotificationTexts.confirmationCodeReady(senderMessages,
+                            bid.getRecipientName(), recipientIsSender);
             notificationDispatcher.notifyUser(
                     bid.getSenderId(),
                     text.title(),
@@ -178,7 +209,7 @@ public class ParcelTransitions {
             auditService.log("TRACKING_CONFIRMATION_CODE", bid.getId(), "CODE_GENERATED",
                     in.travelerId(), Map.of("bidId", bid.getId().toString()));
             // Le destinataire qui suit le colis dans l'app voit désormais son code.
-            eventPublisher.publishEvent(new ParcelDepartedEvent(bid.getId()));
+            eventPublisher.publishEvent(new ParcelDepartedEvent(bid.getId(), in.atDepartureStore()));
         }
         // Colis payé au dépôt : DEPART créé + passage HANDED_OVER = dépôt chez le transporteur, une
         // seule fois (un rejeu est renvoyé par l'appelant sans arriver ici). Hors du bloc du code de
@@ -189,7 +220,9 @@ public class ParcelTransitions {
                     "bidId", bid.getId().toString(),
                     "trackingEventId", String.valueOf(event.getId()),
                     "offline", offline));
-            eventPublisher.publishEvent(new ParcelDepositedEvent(bid.getId(), bid.getSenderId(), in.travelerId()));
+            // Versement au voyageur du trajet, même quand le porteur de la société a scanné.
+            eventPublisher.publishEvent(new ParcelDepositedEvent(bid.getId(), bid.getSenderId(),
+                    in.announcement().getTravelerId()));
         }
         bidRepository.save(bid);
         return event;
@@ -218,6 +251,8 @@ public class ParcelTransitions {
         event.setGpsLat(in.gpsLat());
         event.setGpsLon(in.gpsLon());
         event.setGpsLabel(cleanGpsLabel(in.gpsLabel()));
+        event.setActorId(in.stepActorId());
+        event.setStoreId(in.stepStoreId());
         trackingEventRepository.save(event);
 
         eventPublisher.publishEvent(new DeliveryConfirmedEvent(bid.getId(), bid.getSenderId(), in.travelerId()));

@@ -30,6 +30,15 @@ public enum ReportReason {
     APP_BUG("Bug de l'application", ReportTargetType.APP),
     /** Rapport envoyé depuis le scarabée d'un écran (route jointe, captures). */
     SCREEN_BUG("Bug signalé depuis un écran", ReportTargetType.APP),
+    /**
+     * Problèmes constatés au guichet d'un magasin (spec §9), cible BID seulement. Ils ne se créent que par
+     * {@code POST /reports/parcel-issue}, qui vérifie le droit d'agir sur le colis : le point d'entrée générique les
+     * refuse ({@link #isParcelIssue()}).
+     */
+    PARCEL_DAMAGED("Colis abîmé", ReportTargetType.BID),
+    PARCEL_OPENED("Colis ouvert", ReportTargetType.BID),
+    WRONG_PARCEL("Mauvais colis", ReportTargetType.BID),
+    PARCEL_MISSING("Colis manquant", ReportTargetType.BID),
     OTHER("Autre",
             ReportTargetType.USER, ReportTargetType.ANNOUNCEMENT, ReportTargetType.BID,
             ReportTargetType.MESSAGE, ReportTargetType.RATING, ReportTargetType.APP,
@@ -45,6 +54,11 @@ public enum ReportReason {
 
     public String label() {
         return label;
+    }
+
+    /** Un des quatre motifs du guichet d'un magasin (colis abîmé, ouvert, mauvais colis, manquant). */
+    public boolean isParcelIssue() {
+        return this == PARCEL_DAMAGED || this == PARCEL_OPENED || this == WRONG_PARCEL || this == PARCEL_MISSING;
     }
 
     public boolean appliesTo(ReportTargetType targetType) {

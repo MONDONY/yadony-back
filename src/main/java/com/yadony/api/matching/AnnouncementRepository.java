@@ -159,6 +159,20 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     long countPublishedInPeriod(@Param("travelerId") UUID travelerId,
                                 @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
+    /**
+     * Plafond hebdomadaire : trajets que la personne a créés ({@code traveler_id}) OU qu'elle porte pour une
+     * société ({@code carrier_id}), dont le jour de départ tombe dans [from, to] (bornes incluses : du lundi au
+     * dimanche). Même prédicat que {@link #countPublishedInPeriod} : publié au moins une fois
+     * ({@code published_at} posée), quel que soit le statut actuel, sans le filtre {@code deleted_at} ; un brouillon
+     * jamais publié ne compte pas. Un porteur retiré ou remplacé ({@code carrier_id} remis à nul ou changé) libère
+     * sa place sans autre écriture.
+     */
+    @Query(value = "SELECT count(*) FROM announcements WHERE (traveler_id = :userId OR carrier_id = :userId) "
+            + "AND published_at IS NOT NULL AND departure_date >= :from AND departure_date <= :to", nativeQuery = true)
+    long countCreatedOrCarriedByDepartureDate(@Param("userId") UUID userId,
+                                              @Param("from") java.time.LocalDate from,
+                                              @Param("to") java.time.LocalDate to);
+
     long countByTravelerIdAndStatusAndCreatedAtBetween(
             UUID travelerId, AnnouncementStatus status, LocalDateTime from, LocalDateTime to);
 
@@ -288,6 +302,88 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     @Query("UPDATE AnnouncementEntity a SET a.shareViewCount = COALESCE(a.shareViewCount, 0) + 1 "
            + "WHERE a.id = :id")
     int incrementShareViewCount(@Param("id") UUID id);
+
+    /**
+     * Porteur d'un trajet de société ({@code null} : retiré). Seule écriture de {@code carrier_id}, colonne en
+     * lecture seule dans l'entité : ni {@code updated_at} ni les autres colonnes ne bougent. Les écritures en
+     * attente partent avant (trajet tout juste créé) ; le contexte n'est pas vidé.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE AnnouncementEntity a SET a.carrierId = :carrierId WHERE a.id = :id")
+    int assignCarrier(@Param("id") UUID id, @Param("carrierId") UUID carrierId);
+
+    /** Colis du trajet déjà remis au voyageur : au moins un scan DEPART. Au-delà de 0, le porteur est figé. */
+    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
+           + "AND EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
+           + "AND t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART)")
+    long countRemittedBids(@Param("announcementId") UUID announcementId);
+
+    /**
+     * Sur un trajet avec magasin de départ, le porteur tient-il déjà un colis ? Un colis du trajet remis au voyageur
+     * depuis le magasin (au moins un scan TRANSIT, passage 2 ; point tranché 2 : un DEPART n'y est que la réception
+     * au magasin, ce n'est donc pas {@link #countRemittedBids}), ou dont le DEPART a été scanné par {@code carrierId}
+     * lui-même ({@code tracking_events.actor_id}, relecture tour 1, décision A). Une seule requête ; {@code carrierId}
+     * nul ne compte que les TRANSIT.
+     */
+    @Query("SELECT CASE WHEN COUNT(t) > 0 THEN true ELSE false END FROM TrackingEventEntity t, BidEntity b "
+           + "WHERE t.bidId = b.id AND b.announcementId = :announcementId "
+           + "AND (t.eventType = com.yadony.api.tracking.TrackingEventType.TRANSIT "
+           + "OR (t.eventType = com.yadony.api.tracking.TrackingEventType.DEPART AND t.actorId = :carrierId))")
+    boolean existsHandedToCarrierOrDepartedBy(@Param("announcementId") UUID announcementId,
+                                              @Param("carrierId") UUID carrierId);
+
+    /**
+     * Colis du trajet arrivés ou livrés : statut ARRIVED ou COMPLETED, ou scan ARRIVEE (livraison confirmée) ou
+     * STORE_ARRIVAL (reçu au magasin d'arrivée, même si le colis a changé de statut depuis). Au-delà de 0, le magasin
+     * d'arrivée du trajet est figé.
+     */
+    @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
+           + "AND (b.status IN (com.yadony.api.matching.BidStatus.ARRIVED, com.yadony.api.matching.BidStatus.COMPLETED) "
+           + "OR EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "
+           + "AND t.eventType IN (com.yadony.api.tracking.TrackingEventType.ARRIVEE, "
+           + "com.yadony.api.tracking.TrackingEventType.STORE_ARRIVAL)))")
+    long countArrivedOrDeliveredBids(@Param("announcementId") UUID announcementId);
+
+    /**
+     * Trajets à venir sans porteur dont le jour de départ tombe dans la fenêtre, pas encore au dernier stade de
+     * rappel ({@code carrier_reminder_stage < 2}). Fenêtre grossière en dates : l'instant exact (fuseau du trajet)
+     * est tranché par {@code CarrierStates}. Créateur société seulement (même définition que {@code CompanyPolicy#isCompany}).
+     */
+    @Query("SELECT a FROM AnnouncementEntity a WHERE a.carrierId IS NULL AND a.departedAt IS NULL "
+           + "AND a.carrierReminderStage < 2 AND a.departureDate BETWEEN :from AND :to "
+           + "AND a.travelerId IN (SELECT u.id FROM UserEntity u WHERE u.gpPro = true "
+           + "AND u.businessName IS NOT NULL AND TRIM(u.businessName) <> '' "
+           + "AND u.businessCountry IS NOT NULL AND TRIM(u.businessCountry) <> '') "
+           + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.ACTIVE, "
+           + "com.yadony.api.matching.AnnouncementStatus.FULL) ORDER BY a.departureDate ASC")
+    List<AnnouncementEntity> findCompanyTripsWithoutCarrierDepartingBetween(@Param("from") java.time.LocalDate from,
+                                                                            @Param("to") java.time.LocalDate to);
+
+    /**
+     * Fait avancer le stade de rappel de façon atomique : 1 seul appelant gagne (retour 1), donc une seule
+     * notification, même si deux exécutions se chevauchent. Rien ne change si un porteur vient d'être associé.
+     */
+    @Modifying
+    @Query("UPDATE AnnouncementEntity a SET a.carrierReminderStage = :stage WHERE a.id = :id "
+           + "AND a.carrierId IS NULL AND a.carrierReminderStage < :stage")
+    int advanceCarrierReminderStage(@Param("id") UUID id, @Param("stage") short stage);
+
+    /**
+     * Porteurs distincts des trajets à venir d'une société (ni partis ni annulés, ni brouillons) : ceux qui doivent
+     * apprendre que la société a perdu son statut. Un trajet que la société porte elle-même n'en fait pas partie.
+     */
+    @Query("SELECT DISTINCT a.carrierId FROM AnnouncementEntity a WHERE a.travelerId = :companyId "
+           + "AND a.carrierId IS NOT NULL AND a.carrierId <> a.travelerId AND a.departedAt IS NULL "
+           + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.ACTIVE, "
+           + "com.yadony.api.matching.AnnouncementStatus.FULL)")
+    List<UUID> findDistinctCarrierIdsOfUpcomingTripsByCompany(@Param("companyId") UUID companyId);
+
+    /** Trajets d'une société portés par ce membre, tous statuts. */
+    List<AnnouncementEntity> findByTravelerIdAndCarrierId(UUID travelerId, UUID carrierId);
+
+    /** Trajets confiés à ce porteur, par date de départ. */
+    List<AnnouncementEntity> findByCarrierIdAndStatusInOrderByDepartureDateAsc(
+            UUID carrierId, java.util.Collection<AnnouncementStatus> statuses);
 
     /**
      * Returns the next upcoming announcement for a given traveler on a specific corridor

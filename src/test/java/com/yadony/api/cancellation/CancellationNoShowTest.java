@@ -227,8 +227,10 @@ class CancellationNoShowTest {
             when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
 
             assertThatThrownBy(() -> service.reportSenderNoShow(BID_ID, TRAVELER_ID))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("ACCEPTED");
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("bid-not-accepted");
+                    });
         }
 
         @Test
@@ -237,8 +239,10 @@ class CancellationNoShowTest {
             when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
 
             assertThatThrownBy(() -> service.reportSenderNoShow(BID_ID, TRAVELER_ID))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("remise");
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("noshow-too-early");
+                    });
         }
 
         @Test
@@ -250,8 +254,10 @@ class CancellationNoShowTest {
                     .thenReturn(true);
 
             assertThatThrownBy(() -> service.reportSenderNoShow(BID_ID, TRAVELER_ID))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("déjà");
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                        assertThat(e.getErrorCode()).isEqualTo("noshow-already-reported");
+                    });
         }
 
         @Test
@@ -534,8 +540,10 @@ class CancellationNoShowTest {
             when(cancellationRepository.findByBidId(BID_ID)).thenReturn(Optional.of(c));
 
             assertThatThrownBy(() -> service.contestSenderNoShow(BID_ID, SENDER_ID))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("délai");
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("noshow-contestation-closed");
+                    });
         }
 
         @Test
@@ -551,8 +559,10 @@ class CancellationNoShowTest {
             when(cancellationRepository.findByBidId(BID_ID)).thenReturn(Optional.of(c));
 
             assertThatThrownBy(() -> service.contestSenderNoShow(BID_ID, SENDER_ID))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("délai");
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("noshow-contestation-closed");
+                    });
         }
 
         @Test

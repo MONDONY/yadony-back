@@ -57,6 +57,14 @@ public class TrackingEventEntity {
     @Column(name = "offline_timestamp")
     private LocalDateTime offlineTimestamp;
 
+    /** Auteur du geste (créateur, porteur ou magasinier) ; null pour les étapes antérieures à V416. */
+    @Column(name = "actor_id")
+    private UUID actorId;
+
+    /** Magasin où le geste a eu lieu (celui du magasinier, sinon celui du côté du trajet) ; null sans magasin. */
+    @Column(name = "store_id")
+    private UUID storeId;
+
     @Column(name = "synced_at")
     private LocalDateTime syncedAt;
 
@@ -98,6 +106,10 @@ public class TrackingEventEntity {
     public void setScanMethod(ScanMethod scanMethod) { this.scanMethod = scanMethod; }
     public LocalDateTime getOfflineTimestamp() { return offlineTimestamp; }
     public void setOfflineTimestamp(LocalDateTime offlineTimestamp) { this.offlineTimestamp = offlineTimestamp; }
+    public UUID getActorId() { return actorId; }
+    public void setActorId(UUID actorId) { this.actorId = actorId; }
+    public UUID getStoreId() { return storeId; }
+    public void setStoreId(UUID storeId) { this.storeId = storeId; }
     public LocalDateTime getSyncedAt() { return syncedAt; }
     public void setSyncedAt(LocalDateTime syncedAt) { this.syncedAt = syncedAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }

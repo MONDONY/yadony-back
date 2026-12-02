@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -47,7 +48,7 @@ class PublishingEligibilityServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PublishingEligibilityService(announcements, applications, users, CLOCK);
+        service = new PublishingEligibilityService(announcements, applications, users, weeklyCap(false), CLOCK);
         user = new UserEntity();
         ReflectionTestUtils.setField(user, "id", userId);
         used(0);
@@ -57,6 +58,116 @@ class PublishingEligibilityServiceTest {
     private void used(long n) {
         when(announcements.countPublishedInPeriod(eq(userId), any(), any())).thenReturn(n);
         when(users.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+    }
+
+    /** Un départ dans la semaine du lundi 7 au dimanche 13 décembre 2026. */
+    private static final LocalDate DAY = LocalDate.of(2026, 12, 9);
+
+    /** {@code n} départs, chacun dans sa propre semaine : seule la limite mensuelle compte. */
+    private static List<LocalDate> days(int n) {
+        return java.util.stream.IntStream.range(0, n).mapToObj(i -> DAY.plusWeeks(i)).toList();
+    }
+
+    private WeeklyTripCapService weeklyCap(boolean enabled) {
+        return new WeeklyTripCapService(announcements, users, new com.yadony.api.company.CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class)),
+                new WeeklyCapProperties(enabled, 3, LocalDate.of(2000, 1, 1)), CLOCK);
+    }
+
+    private void usedThisWeek(long n) {
+        when(announcements.countCreatedOrCarriedByDepartureDate(userId, LocalDate.of(2026, 12, 7),
+                LocalDate.of(2026, 12, 13))).thenReturn(n);
+    }
+
+    // ── Plafond hebdomadaire et limite mensuelle ──
+
+    @Test
+    void monthly_and_weekly_most_restrictive_wins_and_names_the_limit() {
+        service = new PublishingEligibilityService(announcements, applications, users, weeklyCap(true), CLOCK);
+        user.setTravelerStatus(TravelerStatus.INDIVIDUAL);
+
+        // Seule la semaine est pleine : refus hebdomadaire, avec la limite, le compte et la date de remise à zéro.
+        user.setMonthlyTripLimit(10);
+        used(2);
+        usedThisWeek(3);
+        PublishingEligibilityResponse weekly = service.evaluateForPublishing(user, List.of(DAY));
+        assertThat(weekly.allowed()).isFalse();
+        assertThat(weekly.reason()).isEqualTo(PublishingEligibilityReason.WEEKLY_LIMIT_REACHED);
+        assertThat(weekly.weeklyLimit()).isEqualTo(3);
+        assertThat(weekly.weeklyUsed()).isEqualTo(3);
+        assertThat(weekly.weeklyResetsOn()).isEqualTo(LocalDate.of(2026, 12, 14));
+        assertThat(weekly.limit()).isEqualTo(10);
+
+        // Les deux sont pleines : la limite mensuelle gagne (elle bloque quelle que soit la date choisie, la
+        // semaine seulement pour ce départ) et c'est elle que nomme le refus.
+        user.setMonthlyTripLimit(2);
+        PublishingEligibilityResponse both = service.evaluateForPublishing(user, List.of(DAY));
+        assertThat(both.reason()).isEqualTo(PublishingEligibilityReason.LIMIT_REACHED);
+
+        // Seul le mois est plein : refus mensuel.
+        usedThisWeek(0);
+        assertThat(service.evaluateForPublishing(user, List.of(DAY)).reason())
+                .isEqualTo(PublishingEligibilityReason.LIMIT_REACHED);
+
+        // Aucune des deux : OK.
+        user.setMonthlyTripLimit(null);
+        PublishingEligibilityResponse ok = service.evaluateForPublishing(user, List.of(DAY));
+        assertThat(ok.reason()).isEqualTo(PublishingEligibilityReason.OK);
+        assertThat(ok.weeklyLimit()).isNull();
+    }
+
+    @Test
+    void weekly_cap_locks_the_row_even_without_a_monthly_limit() {
+        service = new PublishingEligibilityService(announcements, applications, users, weeklyCap(true), CLOCK);
+        usedThisWeek(2);
+
+        assertThat(service.evaluateForPublishing(user, List.of(DAY)).reason())
+                .isEqualTo(PublishingEligibilityReason.OK);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(users, announcements);
+        order.verify(users).findByIdForUpdate(userId);
+        order.verify(announcements).countCreatedOrCarriedByDepartureDate(eq(userId), any(), any());
+    }
+
+    @Test
+    void no_departure_date_counts_one_trip_for_the_month_and_none_for_the_week() {
+        service = new PublishingEligibilityService(announcements, applications, users, weeklyCap(true), CLOCK);
+        user.setMonthlyTripLimit(2);
+        user.setTravelerStatus(TravelerStatus.INDIVIDUAL);
+        used(1);
+
+        assertThat(service.evaluateForPublishing(user, List.of()).reason()).isEqualTo(PublishingEligibilityReason.OK);
+        used(2);
+        assertThat(service.evaluateForPublishing(user, List.of()).reason())
+                .isEqualTo(PublishingEligibilityReason.LIMIT_REACHED);
+        org.mockito.Mockito.verify(announcements, org.mockito.Mockito.never())
+                .countCreatedOrCarriedByDepartureDate(any(), any(), any());
+    }
+
+    @Test
+    void screen_shows_the_current_week_without_refusing_and_without_lock() {
+        // Samedi 28 novembre 2026 : semaine du 23 au 29, remise à zéro le lundi 30.
+        Clock saturday = Clock.fixed(Instant.parse("2026-11-28T10:00:00Z"), ZoneId.of("UTC"));
+        service = new PublishingEligibilityService(announcements, applications, users,
+                new WeeklyTripCapService(announcements, users, new com.yadony.api.company.CompanyPolicy(users, org.mockito.Mockito.mock(com.yadony.api.gppro.CompanyProofRepository.class)),
+                        new WeeklyCapProperties(true, 3, LocalDate.of(2000, 1, 1)), saturday), saturday);
+        when(announcements.countCreatedOrCarriedByDepartureDate(userId, LocalDate.of(2026, 11, 23),
+                LocalDate.of(2026, 11, 29))).thenReturn(3L);
+
+        PublishingEligibilityResponse r = service.evaluate(user);
+
+        assertThat(r.reason()).isEqualTo(PublishingEligibilityReason.OK);
+        assertThat(r.weeklyLimit()).isEqualTo(3);
+        assertThat(r.weeklyUsed()).isEqualTo(3);
+        assertThat(r.weeklyResetsOn()).isEqualTo(LocalDate.of(2026, 11, 30));
+        org.mockito.Mockito.verify(users, org.mockito.Mockito.never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    void screen_without_weekly_cap_leaves_the_weekly_fields_empty() {
+        PublishingEligibilityResponse r = service.evaluate(user);
+
+        assertThat(r.weeklyLimit()).isNull();
+        assertThat(r.weeklyUsed()).isNull();
+        assertThat(r.weeklyResetsOn()).isNull();
     }
 
     @Test
@@ -167,7 +278,7 @@ class PublishingEligibilityServiceTest {
     @Test
     void resetsOn_findDAnnee_janvierSuivant() {
         PublishingEligibilityService decembre = new PublishingEligibilityService(announcements, applications, users,
-                Clock.fixed(Instant.parse("2026-12-31T22:00:00Z"), ZoneId.of("UTC")));
+                weeklyCap(false), Clock.fixed(Instant.parse("2026-12-31T22:00:00Z"), ZoneId.of("UTC")));
 
         assertThat(decembre.evaluate(user).resetsOn()).isEqualTo(LocalDate.of(2027, 1, 1));
     }
@@ -176,7 +287,7 @@ class PublishingEligibilityServiceTest {
     void mois_suitMinuitParis_pasMinuitUtc() {
         // 23:30 UTC le 31/12 = 00:30 le 1er janvier à Paris : le mois compté est déjà janvier.
         PublishingEligibilityService passage = new PublishingEligibilityService(announcements, applications, users,
-                Clock.fixed(Instant.parse("2026-12-31T23:30:00Z"), ZoneId.of("UTC")));
+                weeklyCap(false), Clock.fixed(Instant.parse("2026-12-31T23:30:00Z"), ZoneId.of("UTC")));
 
         assertThat(passage.evaluate(user).resetsOn()).isEqualTo(LocalDate.of(2027, 2, 1));
         ArgumentCaptor<LocalDateTime> from = ArgumentCaptor.forClass(LocalDateTime.class);
@@ -191,7 +302,7 @@ class PublishingEligibilityServiceTest {
         user.setMonthlyTripLimit(2);
         used(1);
 
-        PublishingEligibilityResponse r = service.evaluateForPublishing(user);
+        PublishingEligibilityResponse r = service.evaluateForPublishing(user, List.of(DAY));
 
         assertThat(r.reason()).isEqualTo(PublishingEligibilityReason.OK);
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(users, announcements);
@@ -204,7 +315,7 @@ class PublishingEligibilityServiceTest {
         user.setMonthlyTripLimit(1);
         used(1);
 
-        assertThat(service.evaluateForPublishing(user).reason())
+        assertThat(service.evaluateForPublishing(user, List.of(DAY)).reason())
                 .isEqualTo(PublishingEligibilityReason.STATUS_REQUIRED);
         verify(users).findByIdForUpdate(userId);
     }
@@ -213,7 +324,7 @@ class PublishingEligibilityServiceTest {
     void evaluateForPublishing_sansLimite_neVerrouillePas() {
         used(3);
 
-        service.evaluateForPublishing(user);
+        service.evaluateForPublishing(user, List.of(DAY));
 
         org.mockito.Mockito.verify(users, org.mockito.Mockito.never()).findByIdForUpdate(any());
     }
@@ -224,7 +335,7 @@ class PublishingEligibilityServiceTest {
         user.setMonthlyTripLimit(1);
         used(5);
 
-        assertThat(service.evaluateForPublishing(user).reason()).isEqualTo(PublishingEligibilityReason.OK);
+        assertThat(service.evaluateForPublishing(user, List.of(DAY)).reason()).isEqualTo(PublishingEligibilityReason.OK);
         org.mockito.Mockito.verify(users, org.mockito.Mockito.never()).findByIdForUpdate(any());
     }
 
@@ -246,8 +357,8 @@ class PublishingEligibilityServiceTest {
         user.setTravelerStatus(TravelerStatus.INDIVIDUAL);
         used(1);
 
-        assertThat(service.evaluateForPublishing(user, 2).reason()).isEqualTo(PublishingEligibilityReason.OK);
-        assertThat(service.evaluateForPublishing(user, 3).reason())
+        assertThat(service.evaluateForPublishing(user, days(2)).reason()).isEqualTo(PublishingEligibilityReason.OK);
+        assertThat(service.evaluateForPublishing(user, days(3)).reason())
                 .isEqualTo(PublishingEligibilityReason.LIMIT_REACHED);
     }
 
@@ -255,11 +366,11 @@ class PublishingEligibilityServiceTest {
     void evaluateForPublishing_nTrajets_memesMotifsQueLeCasSimple() {
         user.setMonthlyTripLimit(3);
         used(2);
-        assertThat(service.evaluateForPublishing(user, 2).reason())
+        assertThat(service.evaluateForPublishing(user, days(2)).reason())
                 .isEqualTo(PublishingEligibilityReason.STATUS_REQUIRED);
         when(applications.findFirstByUserIdAndStatusIn(eq(userId), any()))
                 .thenReturn(Optional.of(new GpProApplicationEntity()));
-        assertThat(service.evaluateForPublishing(user, 2).reason())
+        assertThat(service.evaluateForPublishing(user, days(2)).reason())
                 .isEqualTo(PublishingEligibilityReason.GP_PRO_PENDING);
     }
 
@@ -269,16 +380,16 @@ class PublishingEligibilityServiceTest {
         user.setMonthlyTripLimit(1);
         used(0);
 
-        assertThat(service.evaluateForPublishing(user, 5).reason()).isEqualTo(PublishingEligibilityReason.OK);
+        assertThat(service.evaluateForPublishing(user, days(5)).reason()).isEqualTo(PublishingEligibilityReason.OK);
     }
 
     @Test
     void evaluateForPublishing_unSeulTrajet_equivautALaRegleUsedInferieurALimite() {
         user.setMonthlyTripLimit(2);
         used(1);
-        assertThat(service.evaluateForPublishing(user, 1).reason()).isEqualTo(PublishingEligibilityReason.OK);
+        assertThat(service.evaluateForPublishing(user, days(1)).reason()).isEqualTo(PublishingEligibilityReason.OK);
         used(2);
-        assertThat(service.evaluateForPublishing(user, 1).reason())
+        assertThat(service.evaluateForPublishing(user, days(1)).reason())
                 .isEqualTo(PublishingEligibilityReason.STATUS_REQUIRED);
     }
 }

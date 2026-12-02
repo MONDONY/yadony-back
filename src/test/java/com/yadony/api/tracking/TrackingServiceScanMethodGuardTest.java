@@ -51,7 +51,13 @@ class TrackingServiceScanMethodGuardTest {
     void setUp() {
         service = new TrackingService(bidRepository, paymentRepository, userRepository, announcementRepository,
                 trackingEventRepository, auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository, parcelTransitions);
+                TestMessages.resolver(), recipientLinkRepository,
+                new TrackingActorPolicy(new com.yadony.api.company.StoreRules(
+                        org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class),
+                        org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class),
+                        com.yadony.api.company.CompanyProperties.defaults(false, false)),
+                        org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class)),
+                parcelTransitions);
     }
 
     @AfterEach

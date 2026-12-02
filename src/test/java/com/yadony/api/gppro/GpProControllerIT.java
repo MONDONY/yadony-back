@@ -49,6 +49,13 @@ class GpProControllerIT {
     @SpyBean UserRepository spyUsers;
     @MockBean StorageService storageService;
 
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate cleanupJdbc;
+
+    @org.junit.jupiter.api.AfterEach
+    void wipeCompanyRows() {
+        com.yadony.api.common.CompanyTestData.wipe(cleanupJdbc);
+    }
+
     @BeforeEach
     void setUp() {
         documentRepository.deleteAll();
@@ -120,6 +127,27 @@ class GpProControllerIT {
     }
 
     @Test
+    void applyAvecNomEtPaysSansNumero_201_numeroAbsentOuVideOuBlanc() throws Exception {
+        String head = "{\"travelFrequency\":\"MONTHLY\",\"source\":\"PROFILE\",\"commercialName\":\"Acme Express\","
+                + "\"businessCountry\":\"FR\"";
+        mockMvc.perform(post("/gp-pro/applications").with(auth()).contentType(MediaType.APPLICATION_JSON)
+                        .content(head + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.state").value("PENDING"));
+        GpProApplicationEntity saved = applicationRepository.findFirstByUserIdOrderByCreatedAtDesc(me().getId())
+                .orElseThrow();
+        org.assertj.core.api.Assertions.assertThat(saved.getBusinessRegistrationNumber()).isNull();
+        org.assertj.core.api.Assertions.assertThat(saved.getBusinessCountry()).isEqualTo("FR");
+
+        for (String number : List.of("\"\"", "\"   \"")) {
+            mockMvc.perform(delete("/gp-pro/applications/current").with(auth())).andExpect(status().isNoContent());
+            mockMvc.perform(post("/gp-pro/applications").with(auth()).contentType(MediaType.APPLICATION_JSON)
+                            .content(head + ",\"businessRegistrationNumber\":" + number + "}"))
+                    .andExpect(status().isCreated());
+        }
+    }
+
+    @Test
     void applyAvecNumeroSansPays_422_gpProBusinessIncomplete() throws Exception {
         mockMvc.perform(post("/gp-pro/applications").with(auth()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"travelFrequency\":\"MONTHLY\",\"source\":\"PROFILE\",\"commercialName\":\"Acme\","
@@ -129,12 +157,10 @@ class GpProControllerIT {
     }
 
     @Test
-    void applyAvecUnSeulDesDeuxChampsEntreprise_memeVideOuBlanc_422_gpProBusinessIncomplete() throws Exception {
+    void applyAvecNumeroSansPays_memeVideOuBlanc_422_gpProBusinessIncomplete() throws Exception {
         for (String extra : new String[]{
-                "\"businessCountry\":\"FR\",\"businessRegistrationNumber\":\"\"",
-                "\"businessCountry\":\"FR\",\"businessRegistrationNumber\":\"   \"",
-                "\"businessCountry\":\"FR\"",
-                "\"businessRegistrationNumber\":\"SIREN 123 456\",\"businessCountry\":\"\""}) {
+                "\"businessRegistrationNumber\":\"SIREN 123 456\",\"businessCountry\":\"\"",
+                "\"businessRegistrationNumber\":\"SIREN 123 456\",\"businessCountry\":\"   \""}) {
             mockMvc.perform(post("/gp-pro/applications").with(auth()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"travelFrequency\":\"MONTHLY\",\"source\":\"PROFILE\",\"commercialName\":\"Acme\","
                                     + extra + "}"))

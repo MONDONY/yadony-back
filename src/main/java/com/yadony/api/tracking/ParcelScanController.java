@@ -71,6 +71,9 @@ public class ParcelScanController {
     private final String storeIos;
     private final String storeAndroid;
 
+    /** Nom du magasin de départ pour les libellés. */
+    private final TrackingActorPolicy actorPolicy;
+
     public ParcelScanController(BidRepository bidRepository,
                                 AnnouncementRepository announcementRepository,
                                 TrackingEventRepository trackingEventRepository,
@@ -80,7 +83,8 @@ public class ParcelScanController {
                                 @Value("${yadony.support.whatsapp-number:}") String whatsappNumber,
                                 @Value("${yadony.support.email:support@yadony.com}") String supportEmail,
                                 @Value("${app.store.ios:}") String storeIos,
-                                @Value("${app.store.android:}") String storeAndroid) {
+                                @Value("${app.store.android:}") String storeAndroid,
+                                TrackingActorPolicy actorPolicy) {
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.trackingEventRepository = trackingEventRepository;
@@ -91,6 +95,7 @@ public class ParcelScanController {
         this.supportEmail = supportEmail;
         this.storeIos = storeIos;
         this.storeAndroid = storeAndroid;
+        this.actorPolicy = actorPolicy;
     }
 
     @GetMapping("/{bidId}/scan")
@@ -113,9 +118,11 @@ public class ParcelScanController {
         }
 
         TransportMode mode = announcement.getTransportMode();
+        String departureStore = actorPolicy.departureStoreName(announcement);
+        String arrivalStore = actorPolicy.arrivalStoreName(announcement);
         ParcelScanView parcel = new ParcelScanView(
                 bid.getTrackingNumber(),
-                delivered ? "Livré" : ParcelSteps.currentStep(rawEvents, mode),
+                delivered ? "Livré" : ParcelSteps.currentStep(rawEvents, mode, departureStore, arrivalStore),
                 delivered,
                 announcement.getDepartureCity(),
                 announcement.getArrivalCity(),
@@ -128,7 +135,7 @@ public class ParcelScanController {
                 PublicNameFormatter.shortName(bid.getRecipientName()),
                 publicUserName(announcement.getTravelerId()),
                 rawEvents.stream().map(e -> new RecipientController.RecipientEventDto(
-                        ParcelSteps.label(e.getEventType(), mode),
+                        ParcelSteps.label(e.getEventType(), mode, departureStore, arrivalStore),
                         e.getScannedAt().format(EVENT_FMT),
                         // Jamais le lieu : il commence par la rue, souvent celle de l'expéditeur.
                         null,
@@ -162,7 +169,7 @@ public class ParcelScanController {
                 : "Bonjour, j'ai une question sur le colis " + trackingNumber + ".";
         model.addAttribute("whatsappUrl", whatsappNumber.isEmpty()
                 ? null
-                : "https://wa.me/" + whatsappNumber + "?text=" + encode(text));
+                : com.yadony.api.common.WhatsAppLinks.waMe(whatsappNumber, text));
         model.addAttribute("supportEmail", supportEmail);
         model.addAttribute("mailtoUrl", "mailto:" + supportEmail + "?subject=" + encode(subject));
         model.addAttribute("storeIos", blankToNull(storeIos));

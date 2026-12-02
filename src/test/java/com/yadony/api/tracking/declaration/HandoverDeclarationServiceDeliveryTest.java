@@ -74,6 +74,7 @@ class HandoverDeclarationServiceDeliveryTest {
     @Mock ApplicationEventPublisher eventPublisher;
     @Mock NotificationDispatcher notificationDispatcher;
     @Mock AbsenceReportLookup absenceReportLookup;
+    @Mock DeclarationDisputeLookup disputeLookup;
 
     private final UUID senderId = UUID.randomUUID();
     private final UUID travelerId = UUID.randomUUID();
@@ -577,7 +578,7 @@ class HandoverDeclarationServiceDeliveryTest {
         HandoverDeclarationService off = new HandoverDeclarationService(declarations, bidRepository,
                 announcementRepository, userRepository, parcelTransitions, trackingEvents, auditService,
                 eventPublisher, notificationDispatcher, properties(false), List.of(absenceReportLookup),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                List.of(disputeLookup), Clock.fixed(NOW, ZoneOffset.UTC));
 
         off.autoConfirmOrEscalate(declId, NOW);
 
@@ -670,6 +671,57 @@ class HandoverDeclarationServiceDeliveryTest {
         assertThat(ex.getErrorCode()).isEqualTo("delivery-dispute-open");
         verify(declarations, never()).save(any());
         verifyNoInteractions(notificationDispatcher);
+    }
+
+    // ── Litige de livraison déjà tranché par l'admin (recette du 01/12, M-1) ─
+
+    /**
+     * M-1 : après un « Classer sans suite » (ou « Trancher pour l'expéditeur ») sur un litige de livraison, le voyageur
+     * redéclarait (200) et était versé d'office au bout de 48 h de silence. La redéclaration est refusée.
+     */
+    @Test
+    void declareDelivered_afterAdminDecidedDeliveryDispute_isConflict_deliveryDisputeDecided() {
+        when(disputeLookup.hasAdminDecidedDispute(bidId, DisputeTypes.DELIVERY_DECLARATION_TYPES)).thenReturn(true);
+
+        YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                () -> service.declareDelivered(bidId, "uid-traveler", null));
+
+        assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(ex.getErrorCode()).isEqualTo("delivery-dispute-decided");
+        assertThat(ex.getMessage()).contains("déjà tranché");
+        verify(declarations, never()).save(any());
+        verifyNoInteractions(notificationDispatcher);
+    }
+
+    /**
+     * M-1, défense en profondeur : une déclaration restée en attente alors que l'admin a tranché un litige de livraison
+     * (données d'avant le correctif) n'est jamais validée d'office, même si l'app de l'expéditeur a lu sa liste : litige
+     * {@code DELIVERY_UNCONFIRMED} pour l'admin, aucun versement.
+     */
+    @Test
+    void autoConfirm_afterAdminDecidedDeliveryDispute_escalatesInsteadOfPaying() {
+        sender.setPendingConfirmationsSeenAt(NOW_UTC.minusDays(3));
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+        when(disputeLookup.hasAdminDecidedDispute(bidId, DisputeTypes.DELIVERY_DECLARATION_TYPES)).thenReturn(true);
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        verify(parcelTransitions, never()).markDelivered(any());
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
+        assertThat(pending.getDisputeType()).isEqualTo(DisputeTypes.DELIVERY_UNCONFIRMED);
+        assertDisputeOpened(DisputeTypes.DELIVERY_UNCONFIRMED);
+        verify(auditService, never()).log(any(), any(), eq("DELIVERY_AUTO_CONFIRMED"), any(), anyMap());
+    }
+
+    /** L'expéditeur peut toujours dire « Reçu » de lui-même : c'est sa propre confirmation, pas un silence. */
+    @Test
+    void senderReceived_afterAdminDecidedDeliveryDispute_stillDelivers() {
+        lenient().when(disputeLookup.hasAdminDecidedDispute(any(), any())).thenReturn(true);
+
+        service.senderReceived(bidId, "uid-sender");
+
+        verify(parcelTransitions).markDelivered(any());
     }
 
     @Test
@@ -818,7 +870,8 @@ class HandoverDeclarationServiceDeliveryTest {
     private HandoverDeclarationService newService(Instant now) {
         return new HandoverDeclarationService(declarations, bidRepository, announcementRepository, userRepository,
                 parcelTransitions, trackingEvents, auditService, eventPublisher, notificationDispatcher,
-                properties(true), List.of(absenceReportLookup), Clock.fixed(now, ZoneOffset.UTC));
+                properties(true), List.of(absenceReportLookup), List.of(disputeLookup),
+                Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private static DeclarationProperties properties(boolean enabled) {

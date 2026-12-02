@@ -27,6 +27,7 @@ import com.yadony.api.tracking.declaration.DeclarationStage;
 import com.yadony.api.tracking.declaration.DeclarationStatus;
 import com.yadony.api.tracking.declaration.HandoverDeclarationEntity;
 import com.yadony.api.tracking.declaration.HandoverDeclarationRepository;
+import com.yadony.api.tracking.declaration.HandoverDeclarationService;
 import com.yadony.api.tracking.declaration.events.DeclarationDisputeWithdrawnEvent;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
@@ -38,6 +39,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -61,6 +63,8 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -115,6 +119,7 @@ class AdminParcelDecisionIT {
     @Autowired BidRepository bidRepository;
     @Autowired DisputeRepository disputeRepository;
     @Autowired HandoverDeclarationRepository declarations;
+    @Autowired HandoverDeclarationService declarationService;
     @Autowired JdbcTemplate jdbc;
     @Autowired ApplicationEvents events;
     @MockitoSpyBean AdminBidCancellationService cancellationService;
@@ -240,6 +245,133 @@ class AdminParcelDecisionIT {
         DisputeEntity resolved = disputeRepository.findById(dispute.getId()).orElseThrow();
         assertThat(resolved.getResolutionType()).isEqualTo("DISMISSED");
         assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.ARRIVED);
+    }
+
+    /**
+     * Recette du 01/12 (M-1) : après « Classer sans suite » ou « Trancher pour l'expéditeur » sur un litige de
+     * livraison, le voyageur redéclarait « J'ai livré » (200) et était versé d'office au bout de 48 h de silence. La
+     * redéclaration est refusée en 409 {@code delivery-dispute-decided}, en français et en anglais.
+     */
+    @Test
+    void resolveDeliveryDispute_thenTravelerRedeclares_is409DeliveryDisputeDecided() throws Exception {
+        for (String resolution : List.of("DISMISSED", "RESOLVED_FOR_SENDER")) {
+            BidEntity bid = bid(departedTrip(), BidStatus.ARRIVED);
+            HandoverDeclarationEntity declaration = declaration(bid, DeclarationStage.DELIVERY,
+                    DeclarationStatus.CONTESTED, DisputeTypes.DELIVERY_DENIED_CONTESTED);
+            DisputeEntity dispute = dispute(bid, DisputeTypes.DELIVERY_DENIED_CONTESTED);
+
+            mockMvc.perform(post("/admin/disputes/{id}/resolve", dispute.getId())
+                            .with(authentication(admin("ROLE_ADMIN", "DISPUTE_RESOLVE")))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"resolution\":\"" + resolution + "\",\"note\":\"tranché\"}"))
+                    .andExpect(status().isOk());
+            assertThat(declarations.findById(declaration.getId()).orElseThrow().getStatus())
+                    .as(resolution).isEqualTo(DeclarationStatus.SUPERSEDED);
+
+            declareDelivered(bid, "fr")
+                    .andExpect(status().isConflict())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("delivery-dispute-decided"))
+                    .andExpect(jsonPath("$.title").value("Litige de livraison déjà tranché"));
+            declareDelivered(bid, "en")
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("delivery-dispute-decided"))
+                    .andExpect(jsonPath("$.title").value("Delivery dispute already decided"));
+
+            assertThat(declarations.findOpenByBidIdAndStage(bid.getId(), DeclarationStage.DELIVERY))
+                    .as(resolution).isEmpty();
+            assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.ARRIVED);
+        }
+    }
+
+    /**
+     * Recette du 01/12 (M-1), défense en profondeur et V408 : une déclaration de livraison restée en attente alors que
+     * l'admin a déjà classé un litige {@code DELIVERY_UNCONFIRMED} (donnée d'avant le correctif) arrive à échéance,
+     * l'app de l'expéditeur ayant lu sa liste. Aucun versement : un litige {@code DELIVERY_UNCONFIRMED} NEUF s'ouvre
+     * pour l'admin, l'ancien garde sa décision.
+     */
+    @Test
+    void legacyPendingDelivery_afterAdminDecision_isNeverAutoConfirmed_andOpensANewDisputeOfTheSameType() {
+        BidEntity bid = bid(departedTrip(), BidStatus.ARRIVED);
+        DisputeEntity dismissed = dispute(bid, DisputeTypes.DELIVERY_UNCONFIRMED);
+        dismissed.setStatus(DisputeTypes.STATUS_RESOLVED);
+        dismissed.setResolutionType("DISMISSED");
+        dismissed.setResolutionNote("classé");
+        disputeRepository.save(dismissed);
+        sender.setPendingConfirmationsSeenAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(3));
+        userRepository.save(sender);
+        HandoverDeclarationEntity pending = declaration(bid, DeclarationStage.DELIVERY, DeclarationStatus.PENDING, null);
+        pending.setDeclarerId(traveler.getId());
+        pending.setDeclaredAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusHours(49));
+        pending.setAutoConfirmAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusHours(1));
+        declarations.save(pending);
+
+        declarationService.autoConfirmOrEscalate(pending.getId(), java.time.Instant.now());
+
+        assertThat(bidRepository.findById(bid.getId()).orElseThrow().getStatus()).isEqualTo(BidStatus.ARRIVED);
+        assertThat(events.stream(DeliveryConfirmedEvent.class).filter(e -> e.getBidId().equals(bid.getId())))
+                .isEmpty();
+        HandoverDeclarationEntity after = declarations.findById(pending.getId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
+        assertThat(after.getDisputeType()).isEqualTo(DisputeTypes.DELIVERY_UNCONFIRMED);
+        List<DisputeEntity> sameType = disputeRepository.findByBidIdIn(List.of(bid.getId())).stream()
+                .filter(d -> DisputeTypes.DELIVERY_UNCONFIRMED.equals(d.getType())).toList();
+        assertThat(sameType).hasSize(2);
+        assertThat(sameType).filteredOn(d -> d.getId().equals(dismissed.getId())).singleElement()
+                .satisfies(d -> {
+                    assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_RESOLVED);
+                    assertThat(d.getResolutionType()).isEqualTo("DISMISSED");
+                    assertThat(d.getResolutionNote()).isEqualTo("classé");
+                });
+        assertThat(sameType).filteredOn(d -> !d.getId().equals(dismissed.getId())).singleElement()
+                .satisfies(d -> {
+                    assertThat(d.getStatus()).isEqualTo(DisputeTypes.STATUS_OPEN);
+                    assertThat(d.isRefundFrozen()).isTrue();
+                });
+    }
+
+    /**
+     * V408 sur PostgreSQL : les quatre types renouvelables acceptent un nouveau litige une fois le précédent résolu,
+     * jamais deux litiges ouverts du même type ; les autres types gardent l'unicité stricte par colis et par type.
+     */
+    @Test
+    void v408_renewableTypes_oneOpenAtATime_otherTypesStayUnique() {
+        BidEntity bid = bid(departedTrip(), BidStatus.ACCEPTED);
+        DisputeEntity first = dispute(bid, DisputeTypes.HANDOVER_DENIED);
+        assertThatThrownBy(() -> disputeRepository.saveAndFlush(newDispute(bid, DisputeTypes.HANDOVER_DENIED)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        first.setStatus(DisputeTypes.STATUS_RESOLVED);
+        first.setResolutionType(DisputeTypes.RESOLUTION_WITHDRAWN_BY_PARTY);
+        disputeRepository.saveAndFlush(first);
+        assertThatCode(() -> disputeRepository.saveAndFlush(newDispute(bid, DisputeTypes.HANDOVER_DENIED)))
+                .doesNotThrowAnyException();
+
+        DisputeEntity absence = dispute(bid, DisputeTypes.SENDER_NO_SHOW_UNCONTESTED);
+        absence.setStatus(DisputeTypes.STATUS_RESOLVED);
+        disputeRepository.saveAndFlush(absence);
+        assertThatThrownBy(() -> disputeRepository.saveAndFlush(
+                newDispute(bid, DisputeTypes.SENDER_NO_SHOW_UNCONTESTED)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private ResultActions declareDelivered(BidEntity bid, String language) throws Exception {
+        return mockMvc.perform(post("/tracking/{bidId}/declarations", bid.getId())
+                .with(authentication(new UsernamePasswordAuthenticationToken(traveler.getFirebaseUid(), null,
+                        List.of(new SimpleGrantedAuthority("ROLE_TRAVELER")))))
+                .header("Accept-Language", language)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"DELIVERED\"}"));
+    }
+
+    private DisputeEntity newDispute(BidEntity bid, String type) {
+        DisputeEntity d = new DisputeEntity();
+        d.setBidId(bid.getId());
+        d.setSenderId(sender.getId());
+        d.setTravelerId(traveler.getId());
+        d.setType(type);
+        d.setStatus(DisputeTypes.STATUS_OPEN);
+        return d;
     }
 
     @Test
@@ -550,6 +682,9 @@ class AdminParcelDecisionIT {
                 .andExpect(jsonPath("$.declarations[0].stage").value("HANDOVER"))
                 .andExpect(jsonPath("$.declarations[0].status").value("CONTESTED"))
                 .andExpect(jsonPath("$.declarations[0].disputeType").value("HANDOVER_UNCONFIRMED"))
+                // Escalade de la tâche planifiée, personne n'a déclaré (recette du 01/12, D-6) ; declaredBy inchangé.
+                .andExpect(jsonPath("$.declarations[0].automatic").value(true))
+                .andExpect(jsonPath("$.declarations[0].declaredBy").value("SENDER"))
                 .andExpect(jsonPath("$.declarations[0].declarationPhotoKey").doesNotExist());
     }
 

@@ -5,8 +5,8 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditLogRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
-import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
@@ -54,6 +54,7 @@ public class PickupCodeRequestService {
     private final AuditLogRepository auditLogRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final MessagesResolver messagesResolver;
+    private final TrackingActorPolicy actorPolicy;
     private final Clock clock;
 
     @Autowired
@@ -63,9 +64,10 @@ public class PickupCodeRequestService {
                                     AuditService auditService,
                                     AuditLogRepository auditLogRepository,
                                     ApplicationEventPublisher eventPublisher,
-                                    MessagesResolver messagesResolver) {
+                                    MessagesResolver messagesResolver,
+                                    TrackingActorPolicy actorPolicy) {
         this(bidRepository, announcementRepository, userRepository, auditService, auditLogRepository,
-                eventPublisher, messagesResolver, Clock.systemUTC());
+                eventPublisher, messagesResolver, actorPolicy, Clock.systemUTC());
     }
 
     PickupCodeRequestService(BidRepository bidRepository,
@@ -75,6 +77,7 @@ public class PickupCodeRequestService {
                              AuditLogRepository auditLogRepository,
                              ApplicationEventPublisher eventPublisher,
                              MessagesResolver messagesResolver,
+                             TrackingActorPolicy actorPolicy,
                              Clock clock) {
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
@@ -83,6 +86,7 @@ public class PickupCodeRequestService {
         this.auditLogRepository = auditLogRepository;
         this.eventPublisher = eventPublisher;
         this.messagesResolver = messagesResolver;
+        this.actorPolicy = actorPolicy;
         this.clock = clock;
     }
 
@@ -96,12 +100,13 @@ public class PickupCodeRequestService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found", "problem.user-not-found"));
         BidEntity bid = bidRepository.findByIdForUpdate(bidId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found.transaction-introuvable"));
-        UUID travelerId = announcementRepository.findById(bid.getAnnouncementId())
-                .map(AnnouncementEntity::getTravelerId)
-                .orElse(null);
-        if (travelerId == null || !travelerId.equals(caller.getId())) {
+        AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
+        if (announcement == null) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.seul-le-voyageur-du-colis-peut-demander-un");
         }
+        // Le nouveau code sert à la livraison : côté arrivée (créateur, porteur, magasinier du magasin d'arrivée).
+        actorPolicy.assertCanScan(announcement, caller, TrackingSide.ARRIVAL, "forbidden",
+                "problem.forbidden.seul-le-voyageur-du-colis-peut-demander-un");
         var m = messagesResolver.forRequest();
         if (!PickupCodes.IN_TRAVELER_HANDS.contains(bid.getStatus())) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "code-request-not-allowed",

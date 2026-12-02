@@ -50,6 +50,21 @@ public class AnnouncementSearchMapper {
         this.settings = settings;
     }
 
+    /** Porteur des trajets de société, injecté par setter ; sans port (tests construits à la main), rien n'est montré. */
+    private TripCarrierPort tripCarrierPort = TripCarrierPort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTripCarrierPort(TripCarrierPort tripCarrierPort) {
+        this.tripCarrierPort = tripCarrierPort;
+    }
+
+    /** Trajet de société : porteur et état ; réponse inchangée pour un trajet ordinaire. */
+    private AnnouncementSearchResponse withCarrier(AnnouncementSearchResponse response, AnnouncementEntity entity,
+                                                   UserEntity creator, UserEntity carrier) {
+        TripCarrierPort.TripCarrier shown = tripCarrierPort.describe(entity, creator, carrier);
+        return shown == null ? response : response.withCarrier(shown.carrier(), shown.state());
+    }
+
     /**
      * A trip is "urgent" when its departure falls within the next
      * {@code yadony.urgency.threshold-days} (bounds inclusive, today in UTC).
@@ -68,7 +83,7 @@ public class AnnouncementSearchMapper {
      *
      * @param entity     the announcement entity (must not be null)
      * @param isFavorite whether the viewing user has favorited this trip
-     * @param userMap    pre-loaded map of travelerId → UserEntity (absent = treated as null)
+     * @param userMap    pre-loaded map of travelerId (and carrierId) → UserEntity (absent = treated as null)
      * @param bidCountMap pre-loaded map of announcementId → visible bid count (absent = 0)
      * @param gridItemMap pre-loaded map of announcementId → grid items (absent = empty list)
      */
@@ -105,7 +120,7 @@ public class AnnouncementSearchMapper {
                 entity.getPricingMode() == PricingMode.MIXED
                         ? gridItemMap.getOrDefault(entity.getId(), List.of())
                         : List.of();
-        return new AnnouncementSearchResponse(
+        AnnouncementSearchResponse response = new AnnouncementSearchResponse(
                 entity.getId(), entity.getTravelerId(),
                 entity.getDepartureCity(), entity.getArrivalCity(),
                 entity.getDepartureDate(),
@@ -149,6 +164,8 @@ public class AnnouncementSearchMapper {
                 GuestSession.travelerNetOrNull(entity.getPricePerM3()),
                 pricePerKgDisplay(entity.getPricePerM3(), entity.getTravelerId())
         );
+        return withCarrier(response, entity, traveler,
+                entity.getCarrierId() == null ? null : userMap.get(entity.getCarrierId()));
     }
 
     /**
@@ -188,7 +205,7 @@ public class AnnouncementSearchMapper {
                 entity.getPricingMode() == PricingMode.MIXED
                         ? priceGridService.getAnnouncementGridItems(entity.getId(), entity.getTravelerId())
                         : List.of();
-        return new AnnouncementSearchResponse(
+        AnnouncementSearchResponse response = new AnnouncementSearchResponse(
                 entity.getId(), entity.getTravelerId(),
                 entity.getDepartureCity(), entity.getArrivalCity(),
                 entity.getDepartureDate(),
@@ -232,6 +249,9 @@ public class AnnouncementSearchMapper {
                 GuestSession.travelerNetOrNull(entity.getPricePerM3()),
                 pricePerKgDisplay(entity.getPricePerM3(), entity.getTravelerId())
         );
+        UserEntity carrier = entity.getCarrierId() == null ? null
+                : userRepository.findById(entity.getCarrierId()).orElse(null);
+        return withCarrier(response, entity, traveler, carrier);
     }
 
     /**
@@ -248,7 +268,11 @@ public class AnnouncementSearchMapper {
         if (entities.isEmpty()) return List.of();
 
         List<UUID> ids = entities.stream().map(AnnouncementEntity::getId).toList();
-        List<UUID> travelerIds = entities.stream().map(AnnouncementEntity::getTravelerId).distinct().toList();
+        // Voyageurs et porteurs des trajets de société, en une seule requête.
+        List<UUID> travelerIds = java.util.stream.Stream.concat(
+                        entities.stream().map(AnnouncementEntity::getTravelerId),
+                        entities.stream().map(AnnouncementEntity::getCarrierId).filter(java.util.Objects::nonNull))
+                .distinct().toList();
 
         Map<UUID, UserEntity> userMap = userRepository.findAllById(travelerIds).stream()
                 .collect(Collectors.toMap(UserEntity::getId, u -> u, (a, b) -> a));

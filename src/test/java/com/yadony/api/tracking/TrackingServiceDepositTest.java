@@ -82,7 +82,7 @@ class TrackingServiceDepositTest {
     void setUp() {
         service = new TrackingService(bidRepository, paymentRepository, userRepository, announcementRepository,
                 trackingEventRepository, auditService, eventPublisher, storageService, notificationDispatcher,
-                TestMessages.resolver(), recipientLinkRepository);
+                TestMessages.resolver(), recipientLinkRepository, new TrackingActorPolicy(new com.yadony.api.company.StoreRules(org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class), com.yadony.api.company.CompanyProperties.defaults(false, false)), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class)));
         ReflectionTestUtils.setField(service, "appBaseUrl", "https://yadony.app");
         service.setMediaUploadRepository(mediaUploads);
         lenient().when(notificationDispatcher.messagesFor(any())).thenReturn(TestMessages.fr());
@@ -451,5 +451,29 @@ class TrackingServiceDepositTest {
         } catch (IllegalAccessException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Test
+    @DisplayName("DEPART d'un colis DEPOSIT par le porteur avec sa photo : le versement va au créateur, jamais au porteur")
+    void carrierDepartOnDepositBid_paysTheCreator() {
+        UUID carrierId = UUID.randomUUID();
+        BidEntity bid = bid(BidStatus.ACCEPTED, PayoutTrigger.DEPOSIT);
+        stubScan(bid);
+        AnnouncementEntity trip = boatTrip();
+        ReflectionTestUtils.setField(trip, "carrierId", carrierId);
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(trip));
+        UserEntity carrier = new UserEntity();
+        setId(carrier, carrierId);
+        carrier.setKycStatus(com.yadony.api.auth.KycStatus.VERIFIED);
+        when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(carrier));
+        when(mediaUploads.existsByObjectKeyAndOwnerIdAndBidIdAndPurposeAndSizeBytesGreaterThan(
+                photo(), carrierId, bidId, com.yadony.api.common.media.MediaPurpose.TRACKING, 0L)).thenReturn(true);
+
+        assertThat(service.recordScan(depart(photo()), "uid-carrier").created()).isTrue();
+
+        ArgumentCaptor<ParcelDepositedEvent> event = ArgumentCaptor.forClass(ParcelDepositedEvent.class);
+        verify(eventPublisher, times(1)).publishEvent(event.capture());
+        assertThat(event.getValue()).isEqualTo(new ParcelDepositedEvent(bidId, senderId, travelerId));
+        verify(auditService).log(eq("BID"), eq(bidId), eq("TRACKING_SCAN_BY_CARRIER"), eq(carrierId), anyMap());
     }
 }

@@ -20,14 +20,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class GpProController {
 
     private final GpProApplicationService service;
+    private final CompanyProofService companyProofs;
 
-    public GpProController(GpProApplicationService service) {
+    public GpProController(GpProApplicationService service, CompanyProofService companyProofs) {
         this.service = service;
+        this.companyProofs = companyProofs;
     }
 
+    /** Statut GP Pro, avec l'état du justificatif de société exigé avant le premier versement. */
     @GetMapping("/me")
     public GpProStatusResponse me(@AuthenticationPrincipal String firebaseUid) {
-        return service.status(requireUid(firebaseUid));
+        String uid = requireUid(firebaseUid);
+        return companyProofs.withCompanyProofState(uid, service.status(uid));
     }
 
     @PostMapping("/applications")

@@ -110,6 +110,8 @@ class GpProLifecycleListenerTest {
 
         assertThat(app.getStatus()).isEqualTo(GpProApplicationStatus.CANCELLED);
         verify(documentService).purgeAll(appId);
+        // La demande de suppression ne touche pas aux justificatifs de société (RGPD à la finalisation).
+        verify(documentService, never()).purgeAllOfCompanyProofsOf(any());
         verify(audit).log("GP_PRO_APPLICATION", appId, "GP_PRO_APPLICATION_CANCELLED", userId,
                 Map.of("reason", "account_deletion"));
         verify(events, never()).publishEvent(any(Object.class));

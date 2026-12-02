@@ -20,16 +20,23 @@ public class ProfilePublicController {
     private final UserRepository userRepository;
 
     public ProfilePublicController(ProfilePublicService profilePublicService,
-                                   UserRepository userRepository) {
+                                   UserRepository userRepository,
+                                   PublicStoresPort publicStores) {
         this.profilePublicService = profilePublicService;
         this.userRepository = userRepository;
+        this.publicStores = publicStores;
     }
 
     @GetMapping("/{userId}/profile-public")
     @PreAuthorize("hasAnyRole('SENDER', 'TRAVELER')")
     public ResponseEntity<ProfilePublicResponse> getProfilePublic(@PathVariable UUID userId) {
-        return ResponseEntity.ok(profilePublicService.getProfilePublic(userId, viewerUserIdOrNull()));
+        ProfilePublicResponse profile = profilePublicService.getProfilePublic(userId, viewerUserIdOrNull());
+        // Section « Magasins » (société seulement, drapeau allumé), après le contrôle de blocage du service.
+        return ResponseEntity.ok(profile == null ? null : profile.withStores(publicStores.forProfile(userId)));
     }
+
+    /** Magasins d'une société ({@code company/StoreViews}). */
+    private final PublicStoresPort publicStores;
 
     /**
      * Identifiant de l'appelant, ou {@code null} s'il n'est pas identifiable.

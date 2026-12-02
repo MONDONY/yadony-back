@@ -308,6 +308,24 @@ class TripRescheduleServiceTest {
     }
 
     @Test
+    void rescheduleAfterCarrierReminderRestartsTheCarrierReminders() {
+        announcement.setCarrierReminderStage((short) 1);
+
+        service.reschedule(announcementId, "uid-traveler", request(newDate, LocalTime.of(23, 0)));
+
+        assertThat(announcement.getCarrierReminderStage()).isZero();
+    }
+
+    @Test
+    void rescheduleAfterCompanyFallbackRestartsTheCarrierReminders() {
+        announcement.setCarrierReminderStage((short) 2);
+
+        service.reschedule(announcementId, "uid-traveler", request(newDate, LocalTime.of(23, 0)));
+
+        assertThat(announcement.getCarrierReminderStage()).isZero();
+    }
+
+    @Test
     void rescheduleResetsBothSentColumns() {
         announcement.setDeparturePromptSentAt(java.time.OffsetDateTime.now());
         announcement.setArrivalPromptSentAt(java.time.OffsetDateTime.now());

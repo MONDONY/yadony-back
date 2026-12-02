@@ -26,6 +26,17 @@ public final class DisputeTypes {
             HANDOVER_DENIED, DELIVERY_DENIED_CONTESTED, HANDOVER_UNCONFIRMED,
             DELIVERY_UNCONFIRMED, SENDER_NO_SHOW_UNCONTESTED);
 
+    /**
+     * Types qui peuvent se reproduire sur un même colis (V408) : un nouveau démenti ou une nouvelle escalade ouvre un
+     * litige neuf, le précédent (tranché ou retiré) reste intact. Au plus un litige non résolu par colis et par type.
+     */
+    private static final Set<String> RENEWABLE_TYPES = Set.of(
+            HANDOVER_DENIED, DELIVERY_DENIED_CONTESTED, HANDOVER_UNCONFIRMED, DELIVERY_UNCONFIRMED);
+
+    /** Litiges de la livraison ouverts par une déclaration (contestation d'un démenti, silence à 48 h). */
+    public static final Set<String> DELIVERY_DECLARATION_TYPES = Set.of(
+            DELIVERY_DENIED_CONTESTED, DELIVERY_UNCONFIRMED);
+
     /** Préfixe des litiges ouverts par l'administration ({@code ADMIN_<motif>}). */
     public static final String ADMIN_PREFIX = "ADMIN_";
 
@@ -79,6 +90,11 @@ public final class DisputeTypes {
     /** Litige ouvert par une déclaration de remise ou de livraison (les cinq types ci-dessus). */
     public static boolean isDeclarationType(String type) {
         return type != null && DECLARATION_TYPES.contains(type);
+    }
+
+    /** Un nouveau démenti ou une nouvelle escalade de ce type ouvre un litige neuf ({@code RENEWABLE_TYPES}). */
+    public static boolean isRenewable(String type) {
+        return type != null && RENEWABLE_TYPES.contains(type);
     }
 
     /**

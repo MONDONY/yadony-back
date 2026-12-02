@@ -62,6 +62,8 @@ class BidContactRevealTest {
     @org.mockito.Spy private com.yadony.api.auth.DeclaredPhoneResolver declaredPhoneResolver =
             new com.yadony.api.auth.DeclaredPhoneResolver(new com.yadony.api.auth.DeclaredPhoneHasher(""));
 
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
+
     @InjectMocks private BidService bidService;
 
     private UserEntity sender;

@@ -645,6 +645,38 @@ class PendingConfirmationsServiceTest {
                 .extracting(PendingConfirmationDto::handoverDeadline).isNull();
     }
 
+    /**
+     * Recette du 01/12 (D-4) : l'app adapte ses textes au mode de paiement (en espèces, pas de « paiement versé »). Servi
+     * à chaque {@code kind}, valeur de la fiche du colis ; absent quand le colis n'en a pas.
+     */
+    @Test
+    void paymentMethod_isServedOnEveryKind_andLeftOutWhenUnknown() {
+        bid.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        Object[][] cases = {
+                {true, DeclarationStage.HANDOVER, DeclarationStatus.ASKED, BidStatus.ACCEPTED, "ASK_SENDER_HANDOVER"},
+                {false, DeclarationStage.HANDOVER, DeclarationStatus.PENDING, BidStatus.ACCEPTED, "CONFIRM_HANDOVER"},
+                {true, DeclarationStage.HANDOVER, DeclarationStatus.DENIED, BidStatus.ACCEPTED,
+                        "HANDOVER_DENIED_NOTICE"},
+                {false, DeclarationStage.DELIVERY, DeclarationStatus.ASKED, BidStatus.IN_TRANSIT,
+                        "ASK_TRAVELER_DELIVERY"},
+                {true, DeclarationStage.DELIVERY, DeclarationStatus.PENDING, BidStatus.ARRIVED, "CONFIRM_DELIVERY"},
+                {false, DeclarationStage.DELIVERY, DeclarationStatus.DENIED, BidStatus.ARRIVED, "DELIVERY_DENIED"}};
+        for (Object[] c : cases) {
+            meIsSender((Boolean) c[0]);
+            bid.setStatus((BidStatus) c[3]);
+            when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                    declaration((DeclarationStage) c[1], (DeclarationStatus) c[2])));
+            assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+                assertThat(dto.kind()).isEqualTo(c[4]);
+                assertThat(dto.paymentMethod()).as((String) c[4]).isEqualTo("CASH");
+            });
+        }
+
+        bid.setPaymentMethod(null);
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement()
+                .extracting(PendingConfirmationDto::paymentMethod).isNull();
+    }
+
     @Test
     void avatar_ofADeletedAccountOrUnsignable_isLeftOut_andTheListStillAnswers() {
         meIsSender(false);
@@ -676,6 +708,8 @@ class PendingConfirmationsServiceTest {
         BidEntity bid2 = otherBid(sender2, BidStatus.ACCEPTED, "Ibrahim Koné", "1.00");
         BidEntity bid3 = otherBid(sender3, BidStatus.ARRIVED, "Mariam Diop", "3.00");
         BidEntity bid4 = otherBid(sender2, BidStatus.IN_TRANSIT, "Aïssata Ba", "2.00");
+        bid2.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        bid3.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.MOBILE_MONEY);
         UserEntity ibrahim = user(sender2, "Ibrahim", "Koné");
         UserEntity fatou = user(sender3, "Fatou", "Sow");
         when(bidRepository.findAllById(any())).thenAnswer(inv -> List.of(bid, bid2, bid3, bid4));
@@ -699,6 +733,9 @@ class PendingConfirmationsServiceTest {
         // Destinataire retiré sur bid4 : masqué ; celui de bid3 reste.
         assertThat(list).extracting(PendingConfirmationDto::recipientName)
                 .containsExactly(null, null, null, "Mariam D.");
+        // Mode de paiement de chaque colis, lu sur les colis déjà chargés en lot (aucune requête de plus).
+        assertThat(list).extracting(PendingConfirmationDto::paymentMethod)
+                .containsExactly("STRIPE", "CASH", "STRIPE", "MOBILE_MONEY");
         // Une lecture par type d'entité pour toute la liste, et les liens destinataire des seules livraisons.
         verify(bidRepository).findAllById(Set.of(bidId, bid2.getId(), bid3.getId(), bid4.getId()));
         verify(announcementRepository).findAllById(Set.of(annId));

@@ -63,6 +63,8 @@ class BidBlockVisibilityTest {
     @Mock private StorageService storageService;
     @Mock private BidPhotoService bidPhotoService;
 
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
+
     @InjectMocks private BidService bidService;
 
     private UserEntity traveler;

@@ -209,11 +209,13 @@ class TripGroupIntegrationTest {
                 withCurrency(leg("Abidjan", "Douala", d.plusDays(4), 3500, false), "XOF")));
         assertThat(res.get("legs")).hasSize(2);
 
+        // Deux semaines plus tard : le premier voyage occupe déjà sa semaine (plafond hebdomadaire du profil test).
+        LocalDate later = d.plusWeeks(2);
         mockMvc.perform(post("/announcements/trips").with(authentication(as(OWNER)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(trip(
-                                withCurrency(leg("Paris", "Abidjan", d, 3000, false), "XOF"),
-                                withCurrency(leg("Abidjan", "Douala", d.plusDays(4), 400000, false), "XOF"))))
+                                withCurrency(leg("Paris", "Abidjan", later, 3000, false), "XOF"),
+                                withCurrency(leg("Abidjan", "Douala", later.plusDays(4), 400000, false), "XOF"))))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("price-out-of-bounds"))
                 .andExpect(jsonPath("$.legIndex").value(2));

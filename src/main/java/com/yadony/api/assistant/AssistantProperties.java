@@ -5,5 +5,5 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /** Assistant IA. Éteint par défaut (ASSISTANT_ENABLED) ; les fournisseurs sont en base, pas ici. */
 @ConfigurationProperties("yadony.assistant")
-public record AssistantProperties(boolean enabled, int dailyQuota, @DefaultValue("6.5") double minScore) {
+public record AssistantProperties(boolean enabled, int dailyQuota, @DefaultValue("7.0") double minScore) {
 }

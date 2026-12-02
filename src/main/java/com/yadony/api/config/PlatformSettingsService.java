@@ -43,6 +43,7 @@ public class PlatformSettingsService {
     private static final int MIN_ASSISTANT_QUOTA = 1;
     private static final int MAX_ASSISTANT_QUOTA = 1000;
 
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final PlatformSettingRepository repository;
     private final PlatformSettingsCache cache;
     private final AuditService auditService;
@@ -51,6 +52,15 @@ public class PlatformSettingsService {
     private final boolean proEnabledProperty;
     private final boolean kycDiditEnabledProperty;
     private final boolean criticalSmsFallbackEnabledProperty;
+
+    /**
+     * Injection par setter : le constructeur est partagé par de nombreux tests, et l'absence de
+     * publisher (tests unitaires) ne doit jamais empêcher l'enregistrement d'un réglage.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEventPublisher(org.springframework.context.ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
+    }
 
     public PlatformSettingsService(PlatformSettingRepository repository,
                                    PlatformSettingsCache cache,
@@ -189,6 +199,11 @@ public class PlatformSettingsService {
     /** Feature flag des billets d'avion — voir {@link PlatformSettingKey#FLIGHTS_ENABLED}. */
     public boolean flightsEnabled() {
         return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.FLIGHTS_ENABLED.key()));
+    }
+
+    /** Partage de numéro dans le chat — voir {@link PlatformSettingKey#CHAT_PHONE_SHARING_ENABLED}. */
+    public boolean chatPhoneSharingEnabled() {
+        return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED.key()));
     }
 
     /** Interrupteur du mode route — voir {@link PlatformSettingKey#TRANSPORT_ROAD_ENABLED}. */
@@ -430,6 +445,7 @@ public class PlatformSettingsService {
             case TRACKING_PHOTOS_MAX_PER_BID -> String.valueOf(trackingPhotosMaxPerBid());
             case PHOTO_PURGE_ENABLED -> String.valueOf(photoPurgeEnabled());
             case FLIGHTS_ENABLED -> String.valueOf(flightsEnabled());
+            case CHAT_PHONE_SHARING_ENABLED -> String.valueOf(chatPhoneSharingEnabled());
             case TRANSPORT_ROAD_ENABLED -> String.valueOf(transportRoadEnabled());
             case TRANSPORT_BOAT_ENABLED -> String.valueOf(transportBoatEnabled());
             case ASSISTANT_DAILY_QUOTA -> String.valueOf(assistantDailyQuota());
@@ -458,6 +474,7 @@ public class PlatformSettingsService {
     public PlatformSettingsSnapshot update(Map<PlatformSettingKey, String> changes, UUID adminId) {
         requireCollectionForReminders(changes);
         boolean touched = false;
+        Boolean chatPhoneSharingChange = null;
         for (Map.Entry<PlatformSettingKey, String> entry : changes.entrySet()) {
             PlatformSettingKey key = entry.getKey();
             String newValue = normalize(key, entry.getValue());
@@ -471,6 +488,12 @@ public class PlatformSettingsService {
                     .orElseGet(() -> repository.save(
                             new PlatformSettingEntity(key.key(), effectiveValue(key), key.type())));
             String oldValue = row.getSettingValue();
+            if (key == PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED) {
+                // Publié même sans changement : réenregistrer la valeur relance la recopie
+                // Firestore quand une écriture précédente a échoué (sans cela, il faudrait
+                // redémarrer le back pour resynchroniser).
+                chatPhoneSharingChange = Boolean.parseBoolean(newValue);
+            }
             if (oldValue.equals(newValue)) {
                 continue;
             }
@@ -489,6 +512,10 @@ public class PlatformSettingsService {
         }
         if (touched) {
             cache.evict();
+        }
+        if (chatPhoneSharingChange != null && eventPublisher != null) {
+            eventPublisher.publishEvent(
+                    new com.yadony.api.config.events.ChatPhoneSharingChangedEvent(chatPhoneSharingChange));
         }
         return snapshot();
     }
@@ -572,6 +599,12 @@ public class PlatformSettingsService {
             case FLIGHTS_ENABLED -> {
                 if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {
                     throw invalid("L'activation des billets d'avion attend true ou false");
+                }
+                yield String.valueOf(Boolean.parseBoolean(value));
+            }
+            case CHAT_PHONE_SHARING_ENABLED -> {
+                if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {
+                    throw invalid("Le partage de numéro dans le chat attend true ou false");
                 }
                 yield String.valueOf(Boolean.parseBoolean(value));
             }

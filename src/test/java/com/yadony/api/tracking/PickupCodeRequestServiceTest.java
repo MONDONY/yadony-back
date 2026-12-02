@@ -67,9 +67,7 @@ class PickupCodeRequestServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PickupCodeRequestService(bidRepository, announcementRepository, userRepository,
-                auditService, auditLogRepository, eventPublisher, TestMessages.resolver(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+        service = newService(new TrackingActorPolicy(new com.yadony.api.company.StoreRules(org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class), com.yadony.api.company.CompanyProperties.defaults(false, false)), org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class)));
 
         UserEntity traveler = new UserEntity();
         ReflectionTestUtils.setField(traveler, "id", travelerId);
@@ -94,6 +92,60 @@ class PickupCodeRequestServiceTest {
     @AfterEach
     void clearRequest() {
         TestMessages.clearRequest();
+    }
+
+    // ── Revue finale, point 11 : magasiniers ─────────────────────────────────────────────────────────────
+
+    /** Magasinier VERIFIED du magasin {@code storeId} de la société créatrice ; renvoie son identifiant Firebase. */
+    private String keeperOf(UUID storeId, com.yadony.api.company.CompanyMemberRepository members,
+                            com.yadony.api.company.StoreRepository stores) {
+        UserEntity keeper = new UserEntity();
+        ReflectionTestUtils.setField(keeper, "id", UUID.randomUUID());
+        keeper.setKycStatus(com.yadony.api.auth.KycStatus.VERIFIED);
+        String uid = "uid-keeper-" + storeId;
+        when(userRepository.findByFirebaseUid(uid)).thenReturn(Optional.of(keeper));
+        var link = new com.yadony.api.company.CompanyMemberEntity(travelerId, keeper.getId(), OffsetDateTime.now(),
+                com.yadony.api.company.CompanyMemberRole.STOREKEEPER, storeId);
+        link.moveTo(com.yadony.api.company.CompanyMemberStatus.ACCEPTED, OffsetDateTime.now());
+        when(members.findByMemberIdAndRoleAndStatus(keeper.getId(), com.yadony.api.company.CompanyMemberRole.STOREKEEPER,
+                com.yadony.api.company.CompanyMemberStatus.ACCEPTED)).thenReturn(java.util.List.of(link));
+        var store = new com.yadony.api.company.StoreEntity(travelerId, "Magasin", "1 rue X", "Abidjan", "CI",
+                new java.math.BigDecimal("5.300000"), new java.math.BigDecimal("-4.000000"), null, "Africa/Abidjan",
+                "{}");
+        ReflectionTestUtils.setField(store, "id", storeId);
+        lenient().when(stores.findAllById(any())).thenReturn(java.util.List.of(store));
+        lenient().when(stores.findById(storeId)).thenReturn(Optional.of(store));
+        return uid;
+    }
+
+    private PickupCodeRequestService newService(TrackingActorPolicy actorPolicy) {
+        return new PickupCodeRequestService(bidRepository, announcementRepository, userRepository,
+                auditService, auditLogRepository, eventPublisher, TestMessages.resolver(), actorPolicy,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void arrivalStorekeeper_mayRequestNewCode_departureStorekeeperMayNot() {
+        var members = org.mockito.Mockito.mock(com.yadony.api.company.CompanyMemberRepository.class);
+        var stores = org.mockito.Mockito.mock(com.yadony.api.company.StoreRepository.class);
+        service = newService(new TrackingActorPolicy(new com.yadony.api.company.StoreRules(members, stores, com.yadony.api.company.CompanyProperties.defaults(false, true)), stores));
+        UUID departureStore = UUID.randomUUID();
+        UUID arrivalStore = UUID.randomUUID();
+        AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId()).orElseThrow();
+        announcement.setDepartureStoreId(departureStore);
+        announcement.setArrivalStoreId(arrivalStore);
+
+        String departureKeeper = keeperOf(departureStore, members, stores);
+        assertThatThrownBy(() -> service.requestNewCode(bidId, departureKeeper))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(e.getErrorCode()).isEqualTo("wrong-store");
+                });
+        verify(eventPublisher, never()).publishEvent(any());
+
+        String arrivalKeeper = keeperOf(arrivalStore, members, stores);
+        service.requestNewCode(bidId, arrivalKeeper);
+        verify(eventPublisher).publishEvent(new ConfirmationCodeRequestedEvent(bidId, senderId));
     }
 
     @Test
@@ -225,5 +277,38 @@ class PickupCodeRequestServiceTest {
         when(auditLogRepository.findLastActionAt(
                 PickupCodeRequestService.AUDIT_ENTITY, bidId, PickupCodeRequestService.AUDIT_ACTION))
                 .thenReturn(Optional.of(at));
+    }
+
+    @Test
+    void carrier_with_verified_kyc_can_request() {
+        UUID carrierId = UUID.randomUUID();
+        setCarrier(carrierId, com.yadony.api.auth.KycStatus.VERIFIED);
+
+        service.requestNewCode(bidId, "uid-carrier");
+
+        verify(eventPublisher).publishEvent(new ConfirmationCodeRequestedEvent(bidId, senderId));
+    }
+
+    @Test
+    void carrier_without_verified_kyc_is_refused_403() {
+        setCarrier(UUID.randomUUID(), com.yadony.api.auth.KycStatus.NOT_STARTED);
+
+        assertThatThrownBy(() -> service.requestNewCode(bidId, "uid-carrier"))
+                .isInstanceOfSatisfying(com.yadony.api.common.YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("carrier-kyc-required");
+                    assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+                });
+        verify(eventPublisher, never()).publishEvent(any(ConfirmationCodeRequestedEvent.class));
+    }
+
+    private void setCarrier(UUID carrierId, com.yadony.api.auth.KycStatus kyc) {
+        UserEntity carrier = new UserEntity();
+        ReflectionTestUtils.setField(carrier, "id", carrierId);
+        carrier.setKycStatus(kyc);
+        when(userRepository.findByFirebaseUid("uid-carrier")).thenReturn(Optional.of(carrier));
+        AnnouncementEntity ann = new AnnouncementEntity();
+        ann.setTravelerId(travelerId);
+        ReflectionTestUtils.setField(ann, "carrierId", carrierId);
+        when(announcementRepository.findById(bid.getAnnouncementId())).thenReturn(Optional.of(ann));
     }
 }

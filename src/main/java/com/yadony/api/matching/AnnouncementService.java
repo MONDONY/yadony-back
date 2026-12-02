@@ -380,7 +380,8 @@ public class AnnouncementService {
             TripScoreCalculator tripScoreCalculator,
             TravelerParcelsNetPort travelerParcelsNet,
             TransportModeGuard transportModeGuard,
-            com.yadony.api.likes.TripLikeService tripLikeService
+            com.yadony.api.likes.TripLikeService tripLikeService,
+            TripStorePort tripStorePort
     ) {
         this.announcementRepository = announcementRepository;
         this.bidRepository = bidRepository;
@@ -407,6 +408,7 @@ public class AnnouncementService {
         this.travelerParcelsNet = travelerParcelsNet;
         this.transportModeGuard = transportModeGuard;
         this.tripLikeService = tripLikeService;
+        this.tripStorePort = tripStorePort;
     }
 
     // La clé porte la taille de page en plus du numéro : l'app compte les résultats
@@ -982,12 +984,23 @@ public class AnnouncementService {
         // Audience : seulement les trajets du lecteur, les autres restent à null.
         Map<UUID, Long> ownViewCounts = announcementViewService.ownerViewCounts(viewerId, entities);
 
+        // Porteurs des trajets de société de la page, en une requête, à côté des voyageurs.
+        Map<UUID, UserEntity> users = userMap;
+        List<UUID> missingCarriers = entities.stream().map(AnnouncementEntity::getCarrierId)
+                .filter(id -> id != null && !userMap.containsKey(id)).distinct().toList();
+        if (!missingCarriers.isEmpty()) {
+            users = new HashMap<>(userMap);
+            for (UserEntity carrier : userRepository.findAllById(missingCarriers)) {
+                users.putIfAbsent(carrier.getId(), carrier);
+            }
+        }
+
         // J'aime : non calculés ici (0 / faux). La page est mise en cache 5 min ; l'état frais
         // est recollé à chaque requête par withFreshLikes, hors cache.
         List<AnnouncementSearchResponse> result = new java.util.ArrayList<>(entities.size());
         for (AnnouncementEntity a : entities) {
             AnnouncementSearchResponse base = announcementSearchMapper.toSearchResponse(
-                    a, favIds.contains(a.getId()), userMap, bidCountMap, gridItemMap);
+                    a, favIds.contains(a.getId()), users, bidCountMap, gridItemMap);
             AnnouncementSearchResponse priced = !convertPrices
                     ? base
                     : base.withConvertedPrice(
@@ -1376,8 +1389,9 @@ public class AnnouncementService {
         }
 
         if (!isDraft) {
-            // Publication directe : mêmes contrôles que publishAnnouncement (DRAFT→ACTIVE).
-            assertCanPublish(user);
+            // Publication directe : mêmes contrôles que publishAnnouncement (DRAFT→ACTIVE). Sa date de départ
+            // prend une place dans sa semaine (plafond hebdomadaire).
+            assertCanPublish(user, java.util.Collections.singletonList(request.departureDate()), true);
         }
 
         if (!user.getRoles().contains(Role.TRAVELER)) {
@@ -1392,6 +1406,11 @@ public class AnnouncementService {
             // La capacité « carte » exige Stripe Connect ; le cash-only est libre.
             assertStripeCapability(user, paymentMethods);
         }
+
+        // Magasins d'un trajet de société : contrôlés (société, magasin ACTIVE) sous le verrou de la ligne société
+        // avant toute écriture ; posés après l'adresse libre, qu'ils remplacent de leur côté.
+        TripStoreSelection.Plan stores = TripStoreSelection.forCreate(tripStorePort, user.getId(),
+                request.departureStoreId(), request.arrivalStoreId());
 
         AnnouncementEntity announcement = new AnnouncementEntity();
         announcement.setTravelerId(user.getId());
@@ -1426,6 +1445,7 @@ public class AnnouncementService {
         announcement.setDeliveryAddressLabel(request.deliveryAddress().label());
         announcement.setDeliveryLat(java.math.BigDecimal.valueOf(request.deliveryAddress().lat()));
         announcement.setDeliveryLng(java.math.BigDecimal.valueOf(request.deliveryAddress().lng()));
+        stores.applyTo(announcement);
         boolean pricedPerM3 = isPricedPerM3(request);
         if (pricedPerM3) {
             // Trajet bateau au m³ : aucun kilo (ni capacité, ni prix au kilo, ni pivot), jamais de
@@ -1518,6 +1538,12 @@ public class AnnouncementService {
                 saved.getId(),
                 createdAudit
         );
+        if (stores.changed()) {
+            auditTripStores(saved, user.getId());
+        }
+
+        // Trajet de société : porteur demandé dès la création. Un refus annule toute la création.
+        tripCarrierPort.assignOnCreate(saved, request.carrierId());
 
         // Un brouillon est invisible des expéditeurs : pas de matching/notification/alerte
         // corridor tant qu'il n'a pas été explicitement publié (voir publishAnnouncement).
@@ -1840,6 +1866,8 @@ public class AnnouncementService {
                         com.yadony.api.common.GuestSession.travelerNetOrNull(announcement.getPricePerM3()),
                         pricePerM3Display(announcement))
                 .withHidden(announcement.isHidden());
+        detail = withCarrier(detail, announcement, traveler);
+        detail = withStores(detail, announcement);
         if (viewerId != null && viewerId.equals(announcement.getTravelerId())) {
             detail = detail.withCurrencyEditable(!isCurrencyLocked(id));
             detail = detail.withParcelsSummary(parcelsSummary(announcement));
@@ -1950,16 +1978,34 @@ public class AnnouncementService {
         // trajet à un fil (NegotiationService : lockForUpdate) prennent un verrou en conflit puis
         // relisent la devise. Sans lui, un bid créé entre le contrôle et l'écriture garderait
         // l'ancienne devise.
+        // Choisir un magasin verrouille la ligne société (TripStorePort#claim, comme l'archivage d'un magasin et
+        // l'affectation du porteur) : on la prend AVANT la ligne trajet, dans le même ordre que
+        // CarrierAssignmentService, sinon deux transactions s'interbloquent. Ligne de l'appelant : celle de la société
+        // s'il est le créateur ; sinon le refus 403 tombe plus bas, avant tout magasin.
+        java.util.Optional<UserEntity> caller = userRepository.findByFirebaseUid(firebaseUid);
+        boolean choosesStore = tripStorePort.enabled()
+                && (request.departureStoreId() != null || request.arrivalStoreId() != null);
+        if (choosesStore && caller.isPresent()) {
+            userRepository.lockForUpdate(caller.get().getId());
+        }
         announcementRepository.lockForUpdate(id);
         AnnouncementEntity announcement = announcementRepository.findById(id)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
-        
-        UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
+
+        UserEntity user = caller
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
 
         if (!announcement.getTravelerId().equals(user.getId())) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.modifier-cette-annonce");
         }
+
+        // Magasins : AVANT le refus général « colis en cours », pour qu'un changement de magasin d'un côté figé
+        // reçoive son propre code (departure-store-locked, arrival-store-locked). Avant toute écriture.
+        TripStoreSelection.Plan stores = TripStoreSelection.forUpdate(tripStorePort, announcement,
+                request.departureStoreId(), request.isRemoveDepartureStore(),
+                request.arrivalStoreId(), request.isRemoveArrivalStore(),
+                () -> announcementRepository.countRemittedBids(id),
+                () -> announcementRepository.countArrivedOrDeliveredBids(id));
 
         // ARRIVED inclus : un colis arrivé mais pas encore retiré est toujours un
         // engagement en cours, modifier le trajet sous ses pieds n'a pas de sens.
@@ -2045,6 +2091,14 @@ public class AnnouncementService {
         // date limite UTC (YADONY-FLUTTER-PROD-1R).
         validateHandoverDeadline(request.handoverDeadline(),
                 request.departureDate(), request.departureTime(), timezone);
+        assertWeeklyRoomOnMove(announcement, user, request.departureDate());
+        // Départ déplacé : les rappels de porteur (société sans porteur) repartent pour la nouvelle échéance.
+        boolean departureMoved = !java.util.Objects.equals(announcement.getDepartureDate(), request.departureDate())
+                || !java.util.Objects.equals(announcement.getDepartureTime(), request.departureTime())
+                || !java.util.Objects.equals(announcement.getTimezone(), timezone);
+        if (departureMoved) {
+            announcement.setCarrierReminderStage((short) 0);
+        }
         announcement.setDepartureCity(request.departureCity());
         announcement.setTimezone(timezone);
         announcement.setArrivalCity(request.arrivalCity());
@@ -2064,6 +2118,10 @@ public class AnnouncementService {
         announcement.setDeliveryAddressLabel(request.deliveryAddress().label());
         announcement.setDeliveryLat(java.math.BigDecimal.valueOf(request.deliveryAddress().lat()));
         announcement.setDeliveryLng(java.math.BigDecimal.valueOf(request.deliveryAddress().lng()));
+        stores.applyTo(announcement);
+        if (stores.changed()) {
+            auditTripStores(announcement, user.getId());
+        }
         announcement.setCurrency(newCurrency);
         if (pricedPerM3) {
             clearKgCapacityAndPrice(announcement);
@@ -2191,7 +2249,7 @@ public class AnnouncementService {
                         ? priceGridService.getAnnouncementGridItems(saved.getId(), saved.getTravelerId())
                         : List.of();
 
-        return new AnnouncementDetailResponse(
+        AnnouncementDetailResponse updatedDetail = new AnnouncementDetailResponse(
                 saved.getId(),
                 saved.getTravelerId(),
                 saved.getDepartureCity(),
@@ -2247,6 +2305,7 @@ public class AnnouncementService {
                         saved.getAvailableVolumeM3(), saved.getPricePerM3(),
                         pricePerM3Display(saved))
                 .withHidden(saved.isHidden());
+        return withStores(withCarrier(updatedDetail, saved, user), saved);
     }
 
     /**
@@ -2283,7 +2342,16 @@ public class AnnouncementService {
         // puis d'un compte encore vérifié (badge retiré depuis la création).
         transportModeGuard.assertTripModeAllowed(announcement.getTransportMode(), null);
         transportModeGuard.assertBoatCarrierAllowed(announcement.getTransportMode(), null, user);
-        assertCanPublish(user, !alreadyCountedThisMonth);
+        // Plafond hebdomadaire : un trajet déjà publié une fois (dépublié depuis) garde sa place dans sa semaine,
+        // le republier ne la reprend pas ; un brouillon jamais publié en prend une, pour son créateur et pour le
+        // porteur déjà associé (sinon associer un porteur à des brouillons puis les publier contournerait le plafond).
+        boolean neverPublished = announcement.getPublishedAt() == null;
+        assertCanPublish(user, neverPublished
+                ? java.util.Collections.singletonList(announcement.getDepartureDate()) : List.of(),
+                !alreadyCountedThisMonth);
+        if (neverPublished && announcement.getCarrierId() != null) {
+            tripCarrierPort.assertCarrierCanTake(announcement, announcement.getDepartureDate());
+        }
         assertStripeCapability(user, announcement.getAcceptedPaymentMethods());
 
         if (announcement.getDepartureDate() != null
@@ -2460,8 +2528,9 @@ public class AnnouncementService {
 
     /**
      * Charge le trajet verrouillé pour mise à jour et vérifie que l'appelant en
-     * est le voyageur propriétaire. Commun à {@link #markArrived} et
-     * {@link #updateArrivalInstructions}.
+     * est le voyageur propriétaire (créateur seul). Utilisé par
+     * {@link #updateArrivalInstructions} ; {@link #markArrived} accepte aussi le
+     * porteur ({@link #loadCreatorOrCarrierForUpdate}).
      */
     private OwnedAnnouncement loadOwnedAnnouncementForUpdate(UUID id, String firebaseUid) {
         UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
@@ -2478,6 +2547,35 @@ public class AnnouncementService {
     }
 
     /**
+     * Comme {@link #loadOwnedAnnouncementForUpdate}, en acceptant aussi le porteur du trajet de société (spec §6,
+     * passage 3 : « Je suis arrivé » sans magasin d'arrivée appelle {@code mark-arrived}), l'écran du porteur allumé
+     * seulement ({@link TripCarrierPort#carrierUiEnabled}). Le porteur doit avoir
+     * vérifié son identité, comme pour scanner (403 {@code carrier-kyc-required}). Un magasinier n'y a pas droit : il
+     * reçoit chaque colis par son scan. Réservé à {@link #markArrived} ; les instructions restent au créateur.
+     */
+    private OwnedAnnouncement loadCreatorOrCarrierForUpdate(UUID id, String firebaseUid) {
+        UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
+
+        AnnouncementEntity announcement = announcementRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
+
+        if (announcement.getTravelerId().equals(user.getId())) {
+            return new OwnedAnnouncement(user, announcement);
+        }
+        // Porteur : seulement l'écran du porteur allumé (revue finale, point 13) ; sinon créateur seul, comme avant.
+        if (tripCarrierPort.carrierUiEnabled()
+                && announcement.getCarrierId() != null && announcement.getCarrierId().equals(user.getId())) {
+            if (user.getKycStatus() != KycStatus.VERIFIED) {
+                throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "carrier-kyc-required",
+                        "problem.carrier-kyc-required.arrival");
+            }
+            return new OwnedAnnouncement(user, announcement);
+        }
+        throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.modifier-ce-trajet");
+    }
+
+    /**
      * Marque les colis récupérés sur ce trajet comme arrivés à destination
      * (HANDED_OVER ou IN_TRANSIT → ARRIVED), en une action groupée par le
      * voyageur. Le scan Transit est facultatif : seuls le départ (récupération du
@@ -2485,11 +2583,27 @@ public class AnnouncementService {
      * récupérés (ACCEPTED) restent tels quels ; relancer l'action plus tard marque
      * ceux récupérés entre-temps.
      *
+     * <p>Créateur ou porteur du trajet (spec §6). Sur un trajet avec magasin d'arrivée (drapeau allumé), des
+     * instructions vides prennent celles du magasin (nom et adresse ; les horaires restent servis vivants par la vue du
+     * magasin). Sans magasin d'arrivée, des instructions absentes ou vides gardent celles déjà posées.
+     *
      * <p>Refuse si aucun colis n'est pris en charge, ou si aucun n'a été récupéré.
      */
     @Transactional
     public AnnouncementDetailResponse markArrived(UUID id, String firebaseUid, String arrivalInstructions) {
-        OwnedAnnouncement owned = loadOwnedAnnouncementForUpdate(id, firebaseUid);
+        markArrivedAndCount(id, firebaseUid, arrivalInstructions);
+        return getAnnouncementDetail(id, firebaseUid);
+    }
+
+    /**
+     * {@link #markArrived} sans la fiche du trajet : « Je suis arrivé » d'un trajet sans magasin d'arrivée
+     * ({@code tracking/}, par {@code TripArrivalAdapter}).
+     *
+     * @return nombre de colis passés ARRIVED
+     */
+    @Transactional
+    public int markArrivedAndCount(UUID id, String firebaseUid, String arrivalInstructions) {
+        OwnedAnnouncement owned = loadCreatorOrCarrierForUpdate(id, firebaseUid);
         UserEntity user = owned.user();
         AnnouncementEntity announcement = owned.announcement();
 
@@ -2506,7 +2620,17 @@ public class AnnouncementService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "trip/no-parcel-departed", "problem.trip-no-parcel-departed");
         }
 
-        announcement.setArrivalInstructions(arrivalInstructions);
+        // Instructions fournies : elles remplacent. Sans instructions (absentes ou vides), celles du magasin d'arrivée
+        // remplacent comme avant ; sans magasin d'arrivée, les instructions déjà posées restent (correctifs app,
+        // points c et d : jamais d'écrasement par null).
+        if (normalizeInstructions(arrivalInstructions) != null) {
+            announcement.setArrivalInstructions(arrivalInstructions);
+        } else {
+            String storeInstructions = arrivalStoreInstructions(announcement);
+            if (storeInstructions != null) {
+                announcement.setArrivalInstructions(storeInstructions);
+            }
+        }
         // Heure de l'arrivée déclarée : point de départ du délai d'attente avant de pouvoir
         // signaler un destinataire absent (CancellationService#reportDeliveryNoShow).
         java.time.LocalDateTime arrivedAt = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
@@ -2538,7 +2662,53 @@ public class AnnouncementService {
             applyInProgressTransition(saved, "TRIP_ARRIVED");
         }
 
-        return getAnnouncementDetail(saved.getId(), firebaseUid);
+        return enRoute.size();
+    }
+
+    /**
+     * Premier colis reçu au magasin d'arrivée (point tranché 3, {@code StoreArrivalTripListener}) : ce que
+     * {@link #markArrived} fait au trajet, une fois. Instructions de retrait du magasin si elles sont vides, et trajet
+     * ACTIVE ou FULL passé IN_PROGRESS (déclencheur {@code STORE_ARRIVAL}). Idempotent : les arrivées suivantes ne
+     * trouvent ni instructions vides ni trajet encore ouvert. Le statut et l'{@code arrivedAt} de chaque colis, et
+     * son push d'arrivée, sont posés par le scan lui-même.
+     */
+    @Transactional
+    public void closeOnArrival(UUID announcementId) {
+        announcementRepository.findByIdForUpdate(announcementId).ifPresent(announcement -> {
+            if (normalizeInstructions(announcement.getArrivalInstructions()) == null) {
+                String fromStore = arrivalStoreInstructions(announcement);
+                if (fromStore != null) {
+                    announcement.setArrivalInstructions(fromStore);
+                    announcementRepository.save(announcement);
+                }
+            }
+            if (announcement.getStatus() == AnnouncementStatus.ACTIVE
+                    || announcement.getStatus() == AnnouncementStatus.FULL) {
+                applyInProgressTransition(announcement, "STORE_ARRIVAL");
+            }
+        });
+    }
+
+    /**
+     * Instructions de retrait tirées du magasin d'arrivée (« {nom}, {adresse}. ») ; {@code null} sans magasin
+     * d'arrivée, drapeau éteint ou magasin introuvable. Jamais d'horaires figés : la vue du magasin les sert vivants.
+     */
+    private String arrivalStoreInstructions(AnnouncementEntity announcement) {
+        if (announcement.getArrivalStoreId() == null) {
+            return null;
+        }
+        com.yadony.api.company.dto.StoreView view = tripStorePort.view(announcement.getArrivalStoreId(), false);
+        return view != null ? storeArrivalInstructions(view) : null;
+    }
+
+    /**
+     * Instructions de retrait par défaut d'un trajet avec magasin d'arrivée (spec §6, passage 3) : « {nom},
+     * {adresse}. ». Écrites une fois dans {@code announcements.arrival_instructions}, champ libre partagé par tous les
+     * lecteurs. Les horaires n'y sont jamais figés (ils changeraient le lendemain) : la vue du magasin d'arrivée les
+     * sert vivants ({@code openNow}, {@code nextChange}).
+     */
+    static String storeArrivalInstructions(com.yadony.api.company.dto.StoreView store) {
+        return store.name() + ", " + store.addressLabel() + ".";
     }
 
     /**
@@ -2603,20 +2773,85 @@ public class AnnouncementService {
     }
 
     /**
-     * Contrôles de publication partagés entre {@link #createAnnouncement} (chemin non-brouillon)
-     * et {@link #publishAnnouncement} (DRAFT→ACTIVE) : suspension de publication, KYC vérifié,
-     * limite mensuelle d'annonces (hors PRO, et seulement tant que l'offre PRO est ouverte —
-     * voir {@link PlatformSettingsService#hasProQuotas(boolean)}).
+     * Porteur des trajets de société, injecté par setter pour la même raison ; sans port (tests construits à la
+     * main), aucun porteur n'est associé ni montré.
      */
-    private void assertCanPublish(UserEntity user) {
-        assertCanPublish(user, true);
+    private TripCarrierPort tripCarrierPort = TripCarrierPort.NONE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTripCarrierPort(TripCarrierPort tripCarrierPort) {
+        this.tripCarrierPort = tripCarrierPort;
+    }
+
+    /** Magasins des trajets de société ({@code company/StoreViews}). */
+    private final TripStorePort tripStorePort;
+
+    /**
+     * Fiche d'un trajet : ses magasins (nom, adresse, horaires, ouvert ou fermé), jamais le téléphone, qui ne sort
+     * que dans la fiche colis de l'expéditeur. Inchangée sans magasin ou drapeau éteint.
+     */
+    private AnnouncementDetailResponse withStores(AnnouncementDetailResponse detail, AnnouncementEntity announcement) {
+        // Invité (session anonyme) : pas d'adresse précise, donc pas de magasin non plus (même règle que
+        // pickupAddress / deliveryAddress, GuestSession.exactAddressOrNull).
+        if ((announcement.getDepartureStoreId() == null && announcement.getArrivalStoreId() == null)
+                || com.yadony.api.common.GuestSession.isGuest()) {
+            return detail;
+        }
+        return detail.withStores(tripStorePort.view(announcement.getDepartureStoreId(), false),
+                tripStorePort.view(announcement.getArrivalStoreId(), false));
+    }
+
+    /** Audit du choix des magasins : leurs identifiants seulement (jamais de téléphone ni d'adresse). */
+    private void auditTripStores(AnnouncementEntity trip, UUID actorId) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("departureStoreId", trip.getDepartureStoreId() == null ? null : trip.getDepartureStoreId().toString());
+        payload.put("arrivalStoreId", trip.getArrivalStoreId() == null ? null : trip.getArrivalStoreId().toString());
+        auditService.log("ANNOUNCEMENT", trip.getId(), "TRIP_STORES_CHANGED", actorId, payload);
+    }
+
+    /** Fiche d'un trajet de société : son porteur et son état ; inchangée pour un trajet ordinaire. */
+    private AnnouncementDetailResponse withCarrier(AnnouncementDetailResponse detail, AnnouncementEntity announcement,
+                                                   UserEntity creator) {
+        UserEntity carrier = announcement.getCarrierId() == null ? null
+                : userRepository.findById(announcement.getCarrierId()).orElse(null);
+        TripCarrierPort.TripCarrier shown = tripCarrierPort.describe(announcement, creator, carrier);
+        return shown == null ? detail : detail.withCarrier(shown.carrier(), shown.state());
     }
 
     /**
-     * @param checkMonthlyLimit faux pour republier, dans le mois de sa première publication, un trajet déjà
-     *        compté : il a déjà consommé son quota de ce mois, le republier ne le fait pas augmenter
+     * Plafond hebdomadaire d'une modification : un trajet déjà publié une fois (actif, ou dépublié et repassé en
+     * brouillon, qui garde sa place) dont le départ change de semaine prend une place dans la nouvelle, pour son
+     * créateur (plafond seul, le mois n'est pas recompté) et pour son porteur. Sans lui, on publierait dans des
+     * semaines vides pour tout ramener ensuite dans une seule. À appeler AVANT toute écriture sur l'entité : la
+     * requête native de comptage déclenche un flush automatique, la ligne en base doit encore porter l'ancienne
+     * date pour que le +1 soit exact. Un brouillon jamais publié ne compte pas : il est contrôlé à sa publication. Le report d'un trajet qui
+     * a des colis réservés ({@code TripRescheduleService}) n'est pas contrôlé : les réservations restent intactes.
      */
-    private void assertCanPublish(UserEntity user, boolean checkMonthlyLimit) {
+    private void assertWeeklyRoomOnMove(AnnouncementEntity announcement, UserEntity creator, LocalDate newDate) {
+        if (announcement.getPublishedAt() == null || newDate == null
+                || com.yadony.api.travelerstatus.WeeklyTripCapService.sameWeek(announcement.getDepartureDate(), newDate)) {
+            return;
+        }
+        List<LocalDate> newWeek = java.util.Collections.singletonList(newDate);
+        if (publishingLimitGate != null) {
+            publishingLimitGate.assertWeeklyRoom(creator, newWeek);
+        }
+        tripCarrierPort.assertCarrierCanTake(announcement, newDate);
+    }
+
+    /**
+     * Contrôles de publication partagés entre {@link #createAnnouncement} (chemin non-brouillon)
+     * et {@link #publishAnnouncement} (DRAFT→ACTIVE) : suspension de publication, KYC vérifié,
+     * limite mensuelle d'annonces (hors PRO, et seulement tant que l'offre PRO est ouverte —
+     * voir {@link PlatformSettingsService#hasProQuotas(boolean)}), plafond hebdomadaire.
+     *
+     * @param departureDates places prises dans leur semaine par cette publication (plafond hebdomadaire) : la date
+     *        de départ d'un trajet jamais publié, rien pour un trajet qui garde déjà la sienne
+     * @param checkMonthlyLimit faux pour republier, dans le mois de sa première publication, un trajet déjà
+     *        compté : il a déjà consommé son quota de ce mois (et sa place dans sa semaine), le republier ne le
+     *        fait pas augmenter
+     */
+    private void assertCanPublish(UserEntity user, List<LocalDate> departureDates, boolean checkMonthlyLimit) {
         assertPublishingNotSuspended(user);
 
         if (enforceKyc && user.getKycStatus() != KycStatus.VERIFIED) {
@@ -2626,7 +2861,7 @@ public class AnnouncementService {
         // Après le KYC, avant la limite PRO. Jamais pour un brouillon : assertCanPublish n'est
         // appelé que pour une publication (directe ou DRAFT vers ACTIVE).
         if (checkMonthlyLimit && publishingLimitGate != null) {
-            publishingLimitGate.assertCanPublish(user);
+            publishingLimitGate.assertCanPublish(user, departureDates);
         }
 
         if (!settings.hasProQuotas(user.isProAccount()) && config.limits() != null) {

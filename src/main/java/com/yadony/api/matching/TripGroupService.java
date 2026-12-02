@@ -103,7 +103,7 @@ public class TripGroupService {
     }
 
     private TripResponse createTrip(String firebaseUid, TripRequest request, String idempotencyKey) {
-        List<AnnouncementRequest> legs = request.legs();
+        List<AnnouncementRequest> legs = sameCarrierForAllLegs(request.legs());
         TripLegRules.validate(legs);
         assertMonthlyLimitForAllLegs(firebaseUid, legs);
 
@@ -134,16 +134,31 @@ public class TripGroupService {
     }
 
     /**
-     * Chaque étape publiée compte pour un trajet : la limite mensuelle est évaluée UNE fois, en amont, pour
-     * toutes les étapes. Refus (403 {@code monthly-limit-reached} ou apparentés) avant la première création : rien
+     * Un voyage à étapes a un seul porteur : le premier indiqué (une étape suffit) vaut pour toutes les étapes.
+     * Sans porteur, les étapes passent telles quelles.
+     */
+    static List<AnnouncementRequest> sameCarrierForAllLegs(List<AnnouncementRequest> legs) {
+        if (legs == null) {
+            return null;
+        }
+        UUID carrierId = legs.stream().map(AnnouncementRequest::carrierId)
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        return carrierId == null ? legs : legs.stream().map(leg -> leg.withCarrierId(carrierId)).toList();
+    }
+
+    /**
+     * Chaque étape publiée compte pour un trajet : la limite mensuelle et le plafond hebdomadaire (une place dans la
+     * semaine du départ de chaque étape) sont évalués UNE fois, en amont, pour toutes les étapes. Refus (403
+     * {@code monthly-limit-reached}, {@code weekly-limit-reached} ou apparentés) avant la première création : rien
      * n'est créé et aucun événement n'est émis par une étape qui serait ensuite annulée. Brouillons exclus.
      */
     private void assertMonthlyLimitForAllLegs(String firebaseUid, List<AnnouncementRequest> legs) {
         if (publishingLimitGate == null || legs.get(0).isDraft()) {
             return;
         }
+        List<java.time.LocalDate> departures = legs.stream().map(AnnouncementRequest::departureDate).toList();
         userRepository.findByFirebaseUid(firebaseUid)
-                .ifPresent(user -> publishingLimitGate.assertCanPublish(user, legs.size()));
+                .ifPresent(user -> publishingLimitGate.assertCanPublish(user, departures));
     }
 
     /**

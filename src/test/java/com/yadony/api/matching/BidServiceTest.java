@@ -83,6 +83,7 @@ class BidServiceTest {
     /** Taux de change de la vraie règle douane : l'euro se convertit sans lecture, les autres devises sont bouchonnées. */
     private final com.yadony.api.payments.currency.ExchangeRateLookup exchangeRateLookup =
             mock(com.yadony.api.payments.currency.ExchangeRateLookup.class);
+    @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
 
     @InjectMocks private BidService bidService;
 

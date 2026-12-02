@@ -39,6 +39,8 @@ class AnnouncementControllerIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired UserRepository userRepository;
+    /** H2 ne connaît pas « FOR NO KEY UPDATE » (verrou du plafond hebdomadaire et de la limite mensuelle). */
+    @org.springframework.boot.test.mock.mockito.SpyBean UserRepository spyUsers;
     @Autowired ObjectMapper objectMapper;
     @Autowired PlatformSettingsService platformSettings;
     @Autowired org.springframework.cache.CacheManager cacheManager;
@@ -61,6 +63,9 @@ class AnnouncementControllerIntegrationTest {
 
     @BeforeEach
     void cleanDb() {
+        // H2 ne connaît pas « FOR NO KEY UPDATE » (verrou de la ligne utilisateur) : lecture simple à la place.
+        org.mockito.Mockito.doAnswer(inv -> spyUsers.findById(inv.getArgument(0)))
+                .when(spyUsers).findByIdForUpdate(org.mockito.ArgumentMatchers.any());
         // Recherche mise en cache 5 min : deux tests qui lancent la même requête se verraient l'un l'autre.
         var searchCache = cacheManager.getCache("announcements-search");
         if (searchCache != null) {
@@ -399,6 +404,47 @@ class AnnouncementControllerIntegrationTest {
                 .content(validBodyWithMode("TRAIN")))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.transportMode").value("TRAIN"));
+    }
+
+    /** Corps de création ou de modification d'un trajet avion partant le {@code departure}. */
+    private String planeBodyOn(LocalDate departure) {
+        return validBodyWithMode("PLANE").replace(LocalDate.now().plusDays(10).toString(), departure.toString());
+    }
+
+    private String createPlaneTripOn(String uid, LocalDate departure) throws Exception {
+        var res = mockMvc.perform(post("/announcements").with(authentication(authenticatedAs(uid)))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(departure)))
+                .andExpect(status().isCreated()).andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asText();
+    }
+
+    @Test
+    void updateAnnouncement_movingIntoAFullWeek_isRefused403_andTheCountIsTakenBeforeTheMove() throws Exception {
+        seedTraveler("uid-test-traveler");
+        LocalDate target = LocalDate.now().plusDays(10);
+        createPlaneTripOn("uid-test-traveler", target);
+        createPlaneTripOn("uid-test-traveler", target);
+        String moved = createPlaneTripOn("uid-test-traveler", target.plusWeeks(2));
+
+        // 2 dans la semaine visée + celui qu'on y déplace = 3 : passe. Le comptage lit encore l'ancienne date du
+        // trajet déplacé (sinon 3 + 1 > 3 et ce serait refusé).
+        mockMvc.perform(put("/announcements/" + moved).with(authentication(authenticatedAs("uid-test-traveler")))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(target)))
+                .andExpect(status().isOk());
+
+        // La semaine est pleine : un quatrième trajet publié ailleurs ne peut pas y être ramené.
+        String fourth = createPlaneTripOn("uid-test-traveler", target.plusWeeks(3));
+        mockMvc.perform(put("/announcements/" + fourth).with(authentication(authenticatedAs("uid-test-traveler")))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(target)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("weekly-limit-reached"));
+        org.assertj.core.api.Assertions.assertThat(announcementRepository.findById(UUID.fromString(fourth)).orElseThrow().getDepartureDate())
+                .isEqualTo(target.plusWeeks(3));
+
+        // Modifier un trajet sans changer de semaine reste possible, même semaine pleine.
+        mockMvc.perform(put("/announcements/" + moved).with(authentication(authenticatedAs("uid-test-traveler")))
+                        .contentType(MediaType.APPLICATION_JSON).content(planeBodyOn(target)))
+                .andExpect(status().isOk());
     }
 
     @Test

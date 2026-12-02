@@ -136,7 +136,7 @@ class AnnouncementSearchRankingTest {
                 props, scoreCalculator,
                 mock(TravelerParcelsNetPort.class),
                 org.mockito.Mockito.mock(com.yadony.api.matching.TransportModeGuard.class),
-                tripLikeService);
+                tripLikeService, org.mockito.Mockito.mock(TripStorePort.class));
     }
 
     // ─── Fabriques ────────────────────────────────────────────────────────────

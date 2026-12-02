@@ -52,6 +52,17 @@ stripe:
     billing-secret: whsec_test_billing
 
 yadony:
+  weekly-cap:
+    enabled: true
+    limit: 3
+    starts-on: 2000-01-01
+  company:
+    carrier-deadline-hours: 48
+    proof-reminder-days: 7
+    carrier-ui:
+      enabled: true
+    stores:
+      enabled: true
   # Aucun push admin ni Firebase pendant les tests : le répartiteur est testé directement.
   admin-push:
     enabled: false

@@ -195,6 +195,32 @@ class ConfigControllerPlatformSettingsIT {
         assertThat(settings.flightsEnabled()).isFalse();
     }
 
+    /** Partage de numéro dans le chat : éteint par défaut, allumé depuis le back-office. */
+    @Test
+    void chatPhoneSharing_isOffByDefault_andFollowsTheBackOffice() throws Exception {
+        mockMvc.perform(get("/config/chat-phone-sharing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+
+        settings.update(Map.of(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED, "true"), UUID.randomUUID());
+        try {
+            mockMvc.perform(get("/config/chat-phone-sharing"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.enabled").value(true));
+        } finally {
+            settings.update(Map.of(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED, "false"), UUID.randomUUID());
+        }
+        assertThat(settings.chatPhoneSharingEnabled()).isFalse();
+    }
+
+    @Test
+    void chatPhoneSharing_rejectsNonBooleanValue() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.yadony.api.common.YadonyBusinessException.class,
+                () -> settings.update(Map.of(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED, "oui"),
+                        UUID.randomUUID()));
+    }
+
     /** Modes de transport : route et bateau éteints par défaut, forme exacte {road, boat}. */
     @Test
     void transportModes_defaultsToBothDisabled() throws Exception {

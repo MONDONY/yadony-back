@@ -73,6 +73,7 @@ class HandoverDeclarationServiceHandoverTest {
     @Mock ApplicationEventPublisher eventPublisher;
     @Mock NotificationDispatcher notificationDispatcher;
     @Mock AbsenceReportLookup absenceReportLookup;
+    @Mock DeclarationDisputeLookup disputeLookup;
 
     private final UUID senderId = UUID.randomUUID();
     private final UUID travelerId = UUID.randomUUID();
@@ -166,6 +167,31 @@ class HandoverDeclarationServiceHandoverTest {
                 () -> service.declareHandedOver(bidId, "uid-sender"));
         assertThat(ex.getErrorCode()).isEqualTo("bid-not-accepted");
         assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(ex.getTitle()).isEqualTo("Colis plus en attente de remise");
+        assertThat(ex.getMessage()).isEqualTo("Ce colis n'est plus en attente de remise.");
+    }
+
+    /**
+     * Recette du 01/12 (D-7) : sur une demande jamais acceptée, le refus disait « Ce colis n'est plus en attente de
+     * remise » sous un titre anglais. Même code, message qui dit la vraie raison.
+     */
+    @Test
+    void declareHandedOver_onARequestNeverAccepted_saysItWasNotAccepted() {
+        for (BidStatus status : new BidStatus[]{BidStatus.PENDING, BidStatus.AWAITING_PAYMENT,
+                BidStatus.PAYMENT_ESCROWED, BidStatus.REJECTED, BidStatus.EXPIRED}) {
+            bid.setStatus(status);
+            YadonyBusinessException ex = catchThrowableOfType(YadonyBusinessException.class,
+                    () -> service.declareHandedOver(bidId, "uid-sender"));
+            assertThat(ex.getErrorCode()).as(status.name()).isEqualTo("bid-not-accepted");
+            assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+            assertThat(ex.getTitle()).as(status.name()).isEqualTo("Demande non acceptée");
+            assertThat(ex.getMessage()).as(status.name()).contains("n'a pas été acceptée par le voyageur");
+        }
+        bid.setStatus(BidStatus.CANCELLED);
+        YadonyBusinessException cancelled = catchThrowableOfType(YadonyBusinessException.class,
+                () -> service.declareHandedOver(bidId, "uid-sender"));
+        assertThat(cancelled.getTitle()).isEqualTo("Colis plus en attente de remise");
+        verify(declarations, never()).save(any());
     }
 
     @Test
@@ -697,7 +723,7 @@ class HandoverDeclarationServiceHandoverTest {
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new HandoverDeclarationService(declarations, bidRepository, announcementRepository, userRepository,
                 parcelTransitions, trackingEvents, auditService, eventPublisher, notificationDispatcher, props,
-                List.of(absenceReportLookup), Clock.fixed(now, ZoneOffset.UTC));
+                List.of(absenceReportLookup), List.of(disputeLookup), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private HandoverDeclarationEntity declaration(DeclarationStatus status) {

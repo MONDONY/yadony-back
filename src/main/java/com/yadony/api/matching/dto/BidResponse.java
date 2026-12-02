@@ -208,6 +208,13 @@ public record BidResponse(
         /** L'expéditeur est son propre destinataire : compte désigné = expéditeur, ou même numéro. Le nom seul ne
          * compte jamais. Toujours sérialisé, champ ajouté : absent chez un ancien back, l'app le lit {@code false}. */
         boolean recipientIsSender,
+        /** Fiche colis, rubrique Lieux : magasin de départ du trajet (nom, adresse, horaires, ouvert ou fermé). Son
+         * téléphone ({@code phoneE164}) n'est servi qu'à l'expéditeur du colis ; nul pour tout autre lecteur. Absent
+         * sans magasin, dans les listes, ou drapeau {@code yadony.company.stores.enabled} éteint. */
+        com.yadony.api.company.dto.StoreView departureStore,
+        /** Magasin d'arrivée du trajet, mêmes règles que {@code departureStore} et même visibilité que
+         * {@code deliveryAddress}. */
+        com.yadony.api.company.dto.StoreView arrivalStore,
         /** Déclarations de remise et de livraison du colis : en cours ou contestées, puis closes depuis moins de 7
          * jours, plus récentes d'abord. Servies à l'expéditeur et au voyageur du colis, sur sa fiche ({@code GET
          * /bids/{id}} et réponse d'une action sur ce colis) : liste vide sans déclaration ou interrupteur éteint. Absent

@@ -367,6 +367,21 @@ public final class NotificationTexts {
                 : m.get("notification.confirmation-code-ready.body", nom));
     }
 
+    /**
+     * Comme {@link #confirmationCodeReady}, quand le DEPART est la réception au magasin de départ (revue finale,
+     * point 8) : le colis n'est pas « remis » au voyageur. L'expéditeur qui retire lui-même garde son code pour le
+     * magasin d'arrivée ({@code arrivalStore}) ou pour le voyageur ; un destinataire tiers garde le texte d'avant.
+     */
+    public static NotificationText confirmationCodeReadyAtStore(Messages m, String recipientName,
+                                                                boolean recipientIsSender, boolean arrivalStore) {
+        if (!recipientIsSender) {
+            return confirmationCodeReady(m, recipientName, false);
+        }
+        return new NotificationText(m.get("notification.confirmation-code-ready.title.self.store"),
+                m.get(arrivalStore ? "notification.confirmation-code-ready.body.self.store"
+                        : "notification.confirmation-code-ready.body.self.store-traveler"));
+    }
+
     public static NotificationText confirmationCodeBlocked(Messages m) {
         return new NotificationText(m.get("notification.confirmation-code-blocked.title"),
                 m.get("notification.confirmation-code-blocked.body"));
@@ -1389,6 +1404,12 @@ public final class NotificationTexts {
 
     public static NotificationText recipientParcelDeparted(Messages m) {
         return new NotificationText(m.get("notification.recipient-departed.title"),
+                m.get("notification.recipient-departed.body"));
+    }
+
+    /** Destinataire, DEPART d'un trajet avec magasin de départ : le colis est au magasin, pas encore en route. */
+    public static NotificationText recipientParcelAtDepartureStore(Messages m) {
+        return new NotificationText(m.get("notification.recipient-departed.title.store"),
                 m.get("notification.recipient-departed.body"));
     }
 

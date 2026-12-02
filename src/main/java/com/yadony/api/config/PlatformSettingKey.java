@@ -67,6 +67,13 @@ import java.util.Arrays;
  * l'onglet Billets). Faux par défaut : on l'allume depuis le back-office, sans
  * redéploiement, une fois le compte Travelpayouts prêt.
  *
+ * <p>{@code CHAT_PHONE_SHARING_ENABLED} : vrai, les messages texte du chat peuvent contenir un
+ * numéro de téléphone (les e-mails, liens, messageries externes et coordonnées bancaires restent
+ * bloqués). Faux par défaut : le blocage actuel s'applique. Recopié dans Firestore
+ * ({@code config/chat.phoneSharing}) par {@code ChatConfigMirror}, car ce sont les règles
+ * Firestore qui font foi pour l'envoi ; exposé à l'application par
+ * {@code GET /config/chat-phone-sharing}.
+ *
  * <p>{@code TRANSPORT_ROAD_ENABLED} et {@code TRANSPORT_BOAT_ENABLED} sont les interrupteurs des
  * modes de transport route et bateau (l'avion reste le mode historique, toujours ouvert).
  * Faux par défaut : tant qu'un mode est éteint, l'application le masque. Route éteinte : les
@@ -108,6 +115,7 @@ public enum PlatformSettingKey {
     TRACKING_PHOTOS_MAX_PER_BID("tracking_photos_max_per_bid", PlatformSettingType.INTEGER),
     PHOTO_PURGE_ENABLED("photo_purge_enabled", PlatformSettingType.BOOLEAN),
     FLIGHTS_ENABLED("flights_enabled", PlatformSettingType.BOOLEAN),
+    CHAT_PHONE_SHARING_ENABLED("chat_phone_sharing_enabled", PlatformSettingType.BOOLEAN),
     TRANSPORT_ROAD_ENABLED("transport_road_enabled", PlatformSettingType.BOOLEAN),
     TRANSPORT_BOAT_ENABLED("transport_boat_enabled", PlatformSettingType.BOOLEAN),
     ASSISTANT_DAILY_QUOTA("assistant_daily_quota", PlatformSettingType.INTEGER),

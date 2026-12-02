@@ -111,4 +111,13 @@ public class HandoverDeclarationEntity extends BaseEntity {
     public void setDisputeType(String disputeType) { this.disputeType = disputeType; }
     public LocalDateTime getNoticeAcknowledgedAt() { return noticeAcknowledgedAt; }
     public void setNoticeAcknowledgedAt(LocalDateTime noticeAcknowledgedAt) { this.noticeAcknowledgedAt = noticeAcknowledgedAt; }
+
+    /**
+     * Aucune partie n'a fait cette déclaration ({@code declarerId} vide) : la tâche planifiée l'a créée, question posée
+     * ({@code ASKED}) ou escalade sans réponse ({@code HANDOVER_UNCONFIRMED}). {@code declaredBy} ne dit alors que la
+     * partie à qui la question est posée, pas un auteur (recette du 01/12, D-6).
+     */
+    public boolean noPartyDeclared() {
+        return declarerId == null;
+    }
 }

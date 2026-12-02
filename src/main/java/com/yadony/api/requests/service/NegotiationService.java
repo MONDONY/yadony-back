@@ -175,9 +175,10 @@ public class NegotiationService {
         this.publishingLimitGate = publishingLimitGate;
     }
 
-    private void assertCanPublish(UserEntity traveler) {
+    /** @param departureDate départ du trajet dédié, qui prend une place dans sa semaine (plafond hebdomadaire) */
+    private void assertCanPublish(UserEntity traveler, java.time.LocalDate departureDate) {
         if (publishingLimitGate != null) {
-            publishingLimitGate.assertCanPublish(traveler);
+            publishingLimitGate.assertCanPublish(traveler, java.util.Collections.singletonList(departureDate));
         }
     }
 
@@ -291,7 +292,7 @@ public class NegotiationService {
 
         if (req.createDedicatedTrip()) {
             assertPublishingNotSuspended(traveler);
-            assertCanPublish(traveler);
+            assertCanPublish(traveler, req.dedicatedTrip() == null ? null : req.dedicatedTrip().departureDate());
             if (req.dedicatedTrip() == null) {
                 throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "dedicated-trip-invalid");
             }
@@ -1195,7 +1196,7 @@ public class NegotiationService {
         UserEntity traveler = userRepository.findById(callerId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "user/not-found"));
         assertPublishingNotSuspended(traveler);
-        assertCanPublish(traveler);
+        assertCanPublish(traveler, req.departureDate());
         java.util.Set<PaymentMethod> available = computeAvailableMethods(request, traveler);
         assertNonEmptyOrThrow(available, request.getAcceptedPaymentMethods());
 
