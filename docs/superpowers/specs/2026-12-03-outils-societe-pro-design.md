@@ -195,3 +195,12 @@ Chaque lot : TDD, couverture 90 %, PR jumelles back puis clients, staging d'abor
 ## Mise à jour du 06/12
 
 Décision 11 remplacée : pas de code de retrait hors Yadony. Partout où ce document parle de code pour un colis hors Yadony (page de suivi, rattachement, messages, guichet), il faut lire : pas de code ; la page de suivi montre les étapes et le lieu de retrait ; la livraison est déclarée par « J'ai livré », avec question bloquante 24 h après l'arrivée puis relance toutes les 24 h tant que la réponse est « Pas encore ». La question « à quoi sert le code de retrait » est close.
+
+## Mise à jour du 06/12 (2) : SMS depuis le téléphone du voyageur
+
+Décision du propriétaire : **les SMS ne passent pas par Yadony** (ni Twilio, ni Africa's Talking, ni débit du solde). Le bouton « SMS » ouvre l'app SMS du téléphone du voyageur (`sms:<numéro>?body=<message>`) avec le message prêt ; le voyageur l'envoie avec son propre forfait. Même principe que le bouton WhatsApp.
+Conséquences :
+- Les décisions 9 bis et la section « SMS payants », le type `SMS_DEBIT`, les tarifs par pays, les plafonds SMS et le lot « SMS payants » sont **supprimés**.
+- Sur le web (Yadony Pro, ordinateur), le bouton SMS n'est proposé que si le navigateur sait ouvrir `sms:` (sinon : WhatsApp et Copier le lien).
+- « Prévenir les destinataires » au comptoir : WhatsApp ou SMS ouverts sur le téléphone du magasinier, un destinataire à la fois ; pas d'envoi groupé par Yadony.
+- Lots : 1. Back colis hors Yadony ; 2. App ; 3. Yadony Pro (nouveau colis web, comptoir, outils du patron) ; 4. Abonnement.
