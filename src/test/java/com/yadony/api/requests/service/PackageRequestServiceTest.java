@@ -35,12 +35,15 @@ import org.springframework.web.server.ResponseStatusException;
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.mockito.ArgumentCaptor;
+import org.assertj.core.api.ThrowableAssert;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -80,6 +83,8 @@ class PackageRequestServiceTest {
     @Mock private TravelerNegotiationLookup negotiationLookup;
     @Mock private com.yadony.api.common.commission.CommissionGridService commissionGridService;
     @Mock private com.yadony.api.matching.TransportModeGuard transportModeGuard;
+    /** Taux de change de la vraie règle douane : l'euro se convertit sans lecture, les autres devises sont bouchonnées. */
+    @Mock private com.yadony.api.payments.currency.ExchangeRateLookup exchangeRateLookup;
     /** Real record (not mocked) — threshold-days=3 mirrors application-test.yml (yadony.urgency.threshold-days). */
     private final YadonyConfigProperties yadonyConfig =
             new YadonyConfigProperties(null, null, new YadonyConfigProperties.Urgency(3), null);
@@ -148,7 +153,10 @@ class PackageRequestServiceTest {
                 yadonyConfig, announcementRepository, commissionRateResolver,
                 com.yadony.api.config.PlatformSettingsTestFactory.withProEnabled(proEnabled),
                 blockVisibility, TestMessages.resolver(), insightService, negotiationLookup,
-                commissionGridService, transportModeGuard);
+                commissionGridService, transportModeGuard,
+                // Vraie règle de valeur du colis (seuil 500 €), branchée sur un taux de change bouchonné.
+                new com.yadony.api.common.customs.CustomsValuePolicy(
+                        new com.yadony.api.payments.currency.ExchangeRateService(exchangeRateLookup)));
     }
 
     // ========== Task 12: create() tests ==========
@@ -3292,6 +3300,443 @@ class PackageRequestServiceTest {
             service.update(SENDER_ID, id, draftRequest(null));
 
             assertThat(e.getStatus()).isEqualTo(PackageRequestStatus.OPEN);
+        }
+    }
+
+    // ─── Valeur estimée du colis (signature du risque de saisie douanière) ──────
+
+    @Nested @DisplayName("valeur du colis et signature douane (création, brouillon, édition, publication)")
+    class ParcelValueTests {
+
+        /** Contrôles d'une création publiée qui précèdent la règle douane (KYC, quota de demandes ouvertes). */
+        private void stubPublishedCreateChecks() {
+            when(config.maxOpenRequestsPerSender()).thenReturn(10);
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+            when(repository.countBySenderIdAndStatusIn(eq(SENDER_ID), any())).thenReturn(0L);
+        }
+
+        private void stubPublishedCreateSaves() {
+            stubPublishedCreateChecks();
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
+        }
+
+        /** Demande portant une valeur ; devise de la demande et devise de la valeur facultatives (null = absentes). */
+        private PackageRequestCreateRequest withParcelValue(Boolean saveAsDraft, String currency, String value,
+                                                            String valueCurrency, Boolean acknowledged) {
+            return new PackageRequestCreateRequest(
+                "Paris", "Dakar", LocalDate.now().plusDays(7), 2,
+                new BigDecimal("5"), "vetements", "Cadeau pour ma mère", new BigDecimal("28.00"), null,
+                "10e arr", "Plateau", true, EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.CASH), List.of(),
+                saveAsDraft, null, currency, null, null, null, null, null,
+                value == null ? null : new BigDecimal(value), valueCurrency, acknowledged);
+        }
+
+        /** Demande déjà enregistrée, au statut donné, qui porte une valeur et, ou non, une signature douane. */
+        private PackageRequestEntity storedWithValue(PackageRequestStatus status, String amount, String currency,
+                                                     String eur, LocalDateTime signedAt) {
+            PackageRequestEntity e = buildEntity(SENDER_ID, status);
+            e.setCurrency(currency);
+            e.setTargetPriceEur(new BigDecimal("25.00"));
+            e.setNegotiable(true);
+            e.setAcceptedPaymentMethods(EnumSet.of(PaymentMethod.CASH));
+            e.setParcelValueAmount(new BigDecimal(amount));
+            e.setParcelValueCurrency(currency);
+            e.setParcelValueEur(new BigDecimal(eur));
+            e.setCustomsRiskAcknowledgedAt(signedAt);
+            return e;
+        }
+
+        private void stubEditable(PackageRequestEntity e) {
+            when(repository.findById(e.getId())).thenReturn(Optional.of(e));
+            when(threadRepository.findByPackageRequestId(e.getId())).thenReturn(List.of());
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
+        }
+
+        /** Charge de l'unique ligne d'audit {@code action} écrite pour la demande. */
+        @SuppressWarnings("unchecked")
+        private java.util.Map<String, Object> audit(String action) {
+            ArgumentCaptor<java.util.Map<String, Object>> payload = ArgumentCaptor.forClass(java.util.Map.class);
+            verify(auditService).log(eq("PACKAGE_REQUEST"), any(), eq(action), eq(SENDER_ID), payload.capture());
+            return payload.getValue();
+        }
+
+        private void assertCustomsRefusal(ThrowableAssert.ThrowingCallable call) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(
+                com.yadony.api.common.YadonyBusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(ex.getErrorCode()).isEqualTo("customs-risk-not-acknowledged");
+                });
+        }
+
+        // --- création ---
+
+        @Test @DisplayName("publication directe, valeur > 500 € sans case cochée → 422 customs-risk-not-acknowledged, rien d'écrit")
+        void create_publish_highValueWithoutAck_throws422() {
+            stubPublishedCreateChecks();
+
+            for (Boolean acknowledged : java.util.Arrays.asList(null, Boolean.FALSE)) {
+                assertCustomsRefusal(() -> service.createAndReturnEntity(SENDER_ID,
+                    withParcelValue(null, null, "500.01", null, acknowledged)));
+            }
+            verify(repository, never()).save(any());
+            verifyNoInteractions(eventPublisher, auditService);
+        }
+
+        @Test @DisplayName("publication directe, 750 € cochés → montant, devise, équivalent euros, signature à l'heure du disclaimer")
+        void create_publish_highValueWithAck_storesValueAndAckTimestamp() {
+            stubPublishedCreateSaves();
+            LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
+
+            PackageRequestEntity saved = service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(null, null, "750", null, true));
+
+            assertThat(saved.getStatus()).isEqualTo(PackageRequestStatus.OPEN);
+            assertThat(saved.getParcelValueAmount()).isEqualByComparingTo("750");
+            assertThat(saved.getParcelValueCurrency()).isEqualTo("EUR");
+            assertThat(saved.getParcelValueEur()).isEqualByComparingTo("750.0000");
+            assertThat(saved.getCustomsRiskAcknowledgedAt())
+                .isBetween(before, LocalDateTime.now(ZoneOffset.UTC))
+                .isEqualTo(saved.getDisclaimerSignedAt());
+            assertThat(audit("CREATED"))
+                .containsEntry("corridor", "Paris->Dakar")
+                .containsEntry("parcelValue", "750 EUR")
+                .containsEntry("customsRiskAcknowledgedAt", saved.getCustomsRiskAcknowledgedAt().toString());
+        }
+
+        @Test @DisplayName("500 € exactement : case cochée ignorée (pas de signature), sans case accepté")
+        void create_publish_valueAtThreshold_ackIgnored() {
+            stubPublishedCreateSaves();
+
+            PackageRequestEntity acked = service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(null, null, "500.00", null, true));
+            PackageRequestEntity notAcked = service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(null, null, "500", null, null));
+
+            assertThat(acked.getParcelValueEur()).isEqualByComparingTo("500.0000");
+            assertThat(acked.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(notAcked.getParcelValueAmount()).isEqualByComparingTo("500");
+            assertThat(notAcked.getCustomsRiskAcknowledgedAt()).isNull();
+        }
+
+        @Test @DisplayName("brouillon, valeur > 500 € sans case cochée → enregistré, sans signature")
+        void create_draft_highValueWithoutAck_savesWithoutAckTimestamp() {
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+            PackageRequestEntity saved = service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(true, null, "750", null, null));
+
+            assertThat(saved.getStatus()).isEqualTo(PackageRequestStatus.DRAFT);
+            assertThat(saved.getParcelValueAmount()).isEqualByComparingTo("750");
+            assertThat(saved.getParcelValueCurrency()).isEqualTo("EUR");
+            assertThat(saved.getParcelValueEur()).isEqualByComparingTo("750.0000");
+            assertThat(saved.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(saved.getDisclaimerSignedAt()).isNull();
+            assertThat(audit("DRAFT_CREATED"))
+                .containsEntry("parcelValue", "750 EUR")
+                .containsEntry("customsRiskAcknowledgedAt", "null");
+        }
+
+        @Test @DisplayName("brouillon, valeur > 500 € cochée → signature enregistrée (elle vaudra à la publication)")
+        void create_draft_highValueWithAck_storesAckTimestamp() {
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+            PackageRequestEntity saved = service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(true, null, "750", null, true));
+
+            assertThat(saved.getStatus()).isEqualTo(PackageRequestStatus.DRAFT);
+            assertThat(saved.getCustomsRiskAcknowledgedAt()).isNotNull();
+            assertThat(saved.getDisclaimerSignedAt()).isNull();
+        }
+
+        @Test @DisplayName("devise de la valeur absente → celle de la demande (400 000 F CFA = 609,7961 €)")
+        void create_parcelValueCurrencyDefaultsToRequestCurrency() {
+            stubPublishedCreateSaves();
+            when(exchangeRateLookup.unitsPerEur("XOF")).thenReturn(new BigDecimal("655.957"));
+
+            PackageRequestEntity saved = service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(null, "XOF", "400000", null, true));
+
+            assertThat(saved.getCurrency()).isEqualTo("XOF");
+            assertThat(saved.getParcelValueAmount()).isEqualByComparingTo("400000");
+            assertThat(saved.getParcelValueCurrency()).isEqualTo("XOF");
+            assertThat(saved.getParcelValueEur()).isEqualByComparingTo("609.7961");
+            assertThat(saved.getCustomsRiskAcknowledgedAt()).isNotNull();
+        }
+
+        @Test @DisplayName("devise de la valeur fournie → gardée (normalisée) ; hors catalogue → 422 currency-unsupported")
+        void create_parcelValueCurrencyGiven_isValidatedAndKept() {
+            stubPublishedCreateSaves();
+
+            PackageRequestEntity saved = service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(null, "XOF", "300", "eur", null));
+
+            assertThat(saved.getCurrency()).isEqualTo("XOF");
+            assertThat(saved.getParcelValueCurrency()).isEqualTo("EUR");
+            assertThat(saved.getParcelValueEur()).isEqualByComparingTo("300.0000");
+
+            assertThatThrownBy(() -> service.createAndReturnEntity(SENDER_ID,
+                withParcelValue(null, "XOF", "300", "JPY", null)))
+                .isInstanceOfSatisfying(com.yadony.api.common.YadonyBusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(ex.getErrorCode()).isEqualTo("currency-unsupported");
+                });
+            verify(repository, times(1)).save(any());
+            verifyNoInteractions(exchangeRateLookup);
+        }
+
+        @Test @DisplayName("ancienne app sans valeur → demande créée, quatre champs nuls, aucun taux lu")
+        void create_noParcelValue_legacyAccepted() {
+            stubPublishedCreateSaves();
+
+            PackageRequestEntity saved = service.createAndReturnEntity(SENDER_ID, validRequest());
+
+            assertThat(saved.getStatus()).isEqualTo(PackageRequestStatus.OPEN);
+            assertThat(saved.getParcelValueAmount()).isNull();
+            assertThat(saved.getParcelValueCurrency()).isNull();
+            assertThat(saved.getParcelValueEur()).isNull();
+            assertThat(saved.getCustomsRiskAcknowledgedAt()).isNull();
+            var response = service.toResponse(saved);
+            assertThat(response.parcelValue()).isNull();
+            assertThat(response.parcelValueCurrency()).isNull();
+            assertThat(response.highValueParcel()).isFalse();
+            assertThat(audit("CREATED"))
+                .containsEntry("parcelValue", "null")
+                .containsEntry("customsRiskAcknowledgedAt", "null");
+            verifyNoInteractions(exchangeRateLookup);
+        }
+
+        // --- publication d'un brouillon ---
+
+        @Test @DisplayName("publication d'un brouillon > 500 € sans signature enregistrée → 422, il reste brouillon")
+        void publish_highValueWithoutStoredAck_throws422CustomsRiskNotAcknowledged() {
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.DRAFT, "750", "EUR", "750.0000", null);
+            when(repository.findByIdForUpdate(e.getId())).thenReturn(Optional.of(e));
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+
+            assertCustomsRefusal(() -> service.publish(SENDER_ID, e.getId()));
+
+            assertThat(e.getStatus()).isEqualTo(PackageRequestStatus.DRAFT);
+            assertThat(e.getDisclaimerSignedAt()).isNull();
+            verify(repository, never()).save(any());
+            verifyNoInteractions(eventPublisher, exchangeRateLookup);
+        }
+
+        @Test @DisplayName("publication d'un brouillon > 500 € signé → OPEN, signature d'origine gardée, pastille dans la réponse")
+        void publish_highValueWithStoredAck_succeeds() {
+            LocalDateTime signedAt = LocalDateTime.of(2026, 11, 30, 18, 5);
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.DRAFT, "400000", "XOF", "609.7961", signedAt);
+            when(repository.findByIdForUpdate(e.getId())).thenReturn(Optional.of(e));
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+            when(config.maxOpenRequestsPerSender()).thenReturn(10);
+            when(repository.countBySenderIdAndStatusIn(eq(SENDER_ID), any())).thenReturn(0L);
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+            var response = service.publish(SENDER_ID, e.getId());
+
+            assertThat(e.getStatus()).isEqualTo(PackageRequestStatus.OPEN);
+            assertThat(e.getCustomsRiskAcknowledgedAt()).isEqualTo(signedAt);
+            assertThat(response.parcelValue()).isEqualByComparingTo("400000");
+            assertThat(response.parcelValueCurrency()).isEqualTo("XOF");
+            assertThat(response.highValueParcel()).isTrue();
+            assertThat(audit("PUBLISHED"))
+                .containsEntry("parcelValue", "400000 XOF")
+                .containsEntry("customsRiskAcknowledgedAt", signedAt.toString());
+            // Verdict relu tel qu'enregistré : aucun taux du jour n'est lu à la publication.
+            verifyNoInteractions(exchangeRateLookup);
+        }
+
+        @Test @DisplayName("publication : l'équivalent euros enregistré fait foi, sans reconversion au taux du jour")
+        void publish_storedEurAtOrBelowThreshold_publishesWithoutAck_noReconversion() {
+            // 327 000 F CFA enregistrés à 499,90 € : sous le seuil au taux de la saisie. Si le taux avait bougé
+            // depuis, une reconversion pourrait franchir 500 € ; la publication ne reconvertit pas.
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.DRAFT, "327000", "XOF", "499.9000", null);
+            when(repository.findByIdForUpdate(e.getId())).thenReturn(Optional.of(e));
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+            when(config.maxOpenRequestsPerSender()).thenReturn(10);
+            when(repository.countBySenderIdAndStatusIn(eq(SENDER_ID), any())).thenReturn(0L);
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+            service.publish(SENDER_ID, e.getId());
+
+            assertThat(e.getStatus()).isEqualTo(PackageRequestStatus.OPEN);
+            assertThat(e.getCustomsRiskAcknowledgedAt()).isNull();
+            verifyNoInteractions(exchangeRateLookup);
+        }
+
+        // --- édition ---
+
+        @Test @DisplayName("édition : valeur ramenée à 500 € → signature effacée, pastille retirée")
+        void update_valueLoweredToThreshold_clearsAckTimestamp() {
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "800", "EUR", "800.0000",
+                LocalDateTime.of(2026, 11, 30, 18, 5));
+            stubEditable(e);
+
+            var response = service.update(SENDER_ID, e.getId(), withParcelValue(null, null, "500", null, true));
+
+            assertThat(e.getParcelValueAmount()).isEqualByComparingTo("500");
+            assertThat(e.getParcelValueCurrency()).isEqualTo("EUR");
+            assertThat(e.getParcelValueEur()).isEqualByComparingTo("500.0000");
+            assertThat(e.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(response.highValueParcel()).isFalse();
+            assertThat(audit("UPDATED"))
+                .containsEntry("parcelValue", "500 EUR")
+                .containsEntry("customsRiskAcknowledgedAt", "null");
+        }
+
+        @Test @DisplayName("édition d'une demande publiée : valeur portée au-delà de 500 € → case exigée (422), puis acceptée signée")
+        void update_valueRaisedAboveThreshold_requiresAck() {
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "300", "EUR", "300.0000", null);
+            when(repository.findById(e.getId())).thenReturn(Optional.of(e));
+
+            assertCustomsRefusal(() -> service.update(SENDER_ID, e.getId(),
+                withParcelValue(null, null, "650", null, null)));
+            // Refus avant toute écriture : ancienne valeur intacte, offres en cours non rejetées.
+            assertThat(e.getParcelValueAmount()).isEqualByComparingTo("300");
+            assertThat(e.getParcelValueEur()).isEqualByComparingTo("300.0000");
+            verify(repository, never()).save(any());
+            verifyNoInteractions(threadRepository);
+
+            when(threadRepository.findByPackageRequestId(e.getId())).thenReturn(List.of());
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
+            LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
+
+            var response = service.update(SENDER_ID, e.getId(), withParcelValue(null, null, "650", null, true));
+
+            assertThat(e.getParcelValueAmount()).isEqualByComparingTo("650");
+            assertThat(e.getParcelValueEur()).isEqualByComparingTo("650.0000");
+            assertThat(e.getCustomsRiskAcknowledgedAt()).isBetween(before, LocalDateTime.now(ZoneOffset.UTC));
+            assertThat(response.highValueParcel()).isTrue();
+        }
+
+        @Test @DisplayName("édition d'un brouillon : valeur > 500 € sans case → enregistrée sans signature (exigée à la publication)")
+        void update_draft_highValueWithoutAck_savedWithoutAckTimestamp() {
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.DRAFT, "300", "EUR", "300.0000", null);
+            stubEditable(e);
+
+            service.update(SENDER_ID, e.getId(), withParcelValue(null, null, "900", null, null));
+
+            assertThat(e.getStatus()).isEqualTo(PackageRequestStatus.DRAFT);
+            assertThat(e.getParcelValueAmount()).isEqualByComparingTo("900");
+            assertThat(e.getParcelValueEur()).isEqualByComparingTo("900.0000");
+            assertThat(e.getCustomsRiskAcknowledgedAt()).isNull();
+        }
+
+        @Test @DisplayName("édition par une ancienne app (sans valeur) → valeur et signature enregistrées conservées")
+        void update_withoutParcelValue_keepsStoredValueAndAck() {
+            LocalDateTime signedAt = LocalDateTime.of(2026, 11, 30, 18, 5);
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "800", "EUR", "800.0000", signedAt);
+            stubEditable(e);
+
+            service.update(SENDER_ID, e.getId(), validRequest());
+
+            assertThat(e.getParcelValueAmount()).isEqualByComparingTo("800");
+            assertThat(e.getParcelValueCurrency()).isEqualTo("EUR");
+            assertThat(e.getParcelValueEur()).isEqualByComparingTo("800.0000");
+            assertThat(e.getCustomsRiskAcknowledgedAt()).isEqualTo(signedAt);
+            verifyNoInteractions(exchangeRateLookup);
+        }
+
+        // --- réponses ---
+
+        @Test @DisplayName("détail et recherche : valeur, devise et pastille « > 500 € » lues sur l'équivalent euros enregistré")
+        void toResponse_and_searchMapper_exposeParcelValueAndHighFlag() {
+            PackageRequestSearchMapper mapper = new PackageRequestSearchMapper(
+                userRepository, cityRepository, storageService, photoService,
+                com.yadony.api.config.PlatformSettingsTestFactory.withUrgencyThresholdDays(3),
+                commissionGridService);
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "400000", "XOF", "609.7961",
+                LocalDateTime.of(2026, 11, 30, 18, 5));
+
+            var detail = service.toResponse(e);
+            PackageRequestSearchResponse card = mapper.toSearchResponse(e, false, ViewerPaymentCapabilities.NONE,
+                java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
+
+            assertThat(detail.parcelValue()).isEqualByComparingTo("400000");
+            assertThat(detail.parcelValueCurrency()).isEqualTo("XOF");
+            assertThat(detail.highValueParcel()).isTrue();
+            // La copie convertie (détail lu par getById) garde la valeur et la pastille.
+            var converted = detail.withConvertedPrice(new BigDecimal("42.69"), "EUR");
+            assertThat(converted.parcelValue()).isEqualByComparingTo("400000");
+            assertThat(converted.parcelValueCurrency()).isEqualTo("XOF");
+            assertThat(converted.highValueParcel()).isTrue();
+            assertThat(card.parcelValue()).isEqualByComparingTo("400000");
+            assertThat(card.parcelValueCurrency()).isEqualTo("XOF");
+            assertThat(card.highValueParcel()).isTrue();
+
+            // 500 € pile : seuil strict, pas de pastille.
+            e.setParcelValueEur(new BigDecimal("500.0000"));
+            assertThat(service.toResponse(e).highValueParcel()).isFalse();
+            assertThat(mapper.toSearchResponse(e, false, ViewerPaymentCapabilities.NONE,
+                java.util.Map.of(), java.util.Map.of(), java.util.Map.of()).highValueParcel()).isFalse();
+
+            // Sans valeur (ancienne demande) : champs nuls, pas de pastille.
+            e.setParcelValueAmount(null);
+            e.setParcelValueCurrency(null);
+            e.setParcelValueEur(null);
+            var legacyDetail = service.toResponse(e);
+            var legacyCard = mapper.toSearchResponse(e, false, ViewerPaymentCapabilities.NONE,
+                java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
+            assertThat(legacyDetail.parcelValue()).isNull();
+            assertThat(legacyDetail.parcelValueCurrency()).isNull();
+            assertThat(legacyDetail.highValueParcel()).isFalse();
+            assertThat(legacyCard.parcelValue()).isNull();
+            assertThat(legacyCard.parcelValueCurrency()).isNull();
+            assertThat(legacyCard.highValueParcel()).isFalse();
+            verifyNoInteractions(exchangeRateLookup);
+        }
+
+        @Test @DisplayName("invité (session anonyme) : détail et carte de recherche servent valeur et devise nulles, sans pastille")
+        void toResponse_and_searchMapper_hideParcelValueFromGuest() {
+            PackageRequestSearchMapper mapper = new PackageRequestSearchMapper(
+                userRepository, cityRepository, storageService, photoService,
+                com.yadony.api.config.PlatformSettingsTestFactory.withUrgencyThresholdDays(3),
+                commissionGridService);
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "750", "EUR", "750.0000",
+                LocalDateTime.of(2026, 11, 30, 18, 5));
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("uid-invite", null,
+                    List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                        com.yadony.api.common.GuestSession.ROLE_GUEST))));
+            try {
+                var detail = service.toResponse(e);
+                PackageRequestSearchResponse card = mapper.toSearchResponse(e, false, ViewerPaymentCapabilities.NONE,
+                    java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
+
+                assertThat(detail.parcelValue()).isNull();
+                assertThat(detail.parcelValueCurrency()).isNull();
+                assertThat(detail.highValueParcel()).isFalse();
+                assertThat(card.parcelValue()).isNull();
+                assertThat(card.parcelValueCurrency()).isNull();
+                assertThat(card.highValueParcel()).isFalse();
+            } finally {
+                org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            }
+            // Même demande lue hors session anonyme : la valeur revient.
+            assertThat(service.toResponse(e).parcelValue()).isEqualByComparingTo("750");
+            assertThat(service.toResponse(e).highValueParcel()).isTrue();
+        }
+
+        @Test @DisplayName("recherche voyageur : la carte servie par search() porte la valeur et la pastille")
+        void search_cardCarriesParcelValue() {
+            PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "750", "EUR", "750.0000",
+                LocalDateTime.of(2026, 11, 30, 18, 5));
+            when(repository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                                    any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(e)));
+
+            // Lecteur : un voyageur, pas l'expéditeur.
+            var page = service.search(
+                org.springframework.data.jpa.domain.Specification.where(null),
+                org.springframework.data.domain.PageRequest.of(0, 20),
+                UUID.randomUUID());
+
+            assertThat(page.getContent()).singleElement().satisfies(card -> {
+                assertThat(card.parcelValue()).isEqualByComparingTo("750");
+                assertThat(card.parcelValueCurrency()).isEqualTo("EUR");
+                assertThat(card.highValueParcel()).isTrue();
+            });
         }
     }
 }

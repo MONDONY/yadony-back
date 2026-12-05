@@ -220,5 +220,18 @@ public record BidResponse(
          * /bids/{id}} et réponse d'une action sur ce colis) : liste vide sans déclaration ou interrupteur éteint. Absent
          * des listes de colis (une lecture de plus par colis) et pour tout autre lecteur. Champ ajouté : les anciennes
          * apps l'ignorent. */
-        java.util.List<BidDeclarationResponse> declarations
+        java.util.List<BidDeclarationResponse> declarations,
+        /** Valeur estimée du colis saisie par l'expéditeur, dans la devise {@code parcelValueCurrency} (celle du
+         * trajet pour une réservation directe, celle de la demande d'envoi pour un colis issu d'une demande) ; null pour une réservation d'avant ou d'une ancienne app. Servie aux deux parties : le voyageur
+         * sait ce qu'il accepte de porter. Toujours sérialisée (null explicite), champ ajouté. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+        java.math.BigDecimal parcelValue,
+        /** Devise de {@code parcelValue} ; null sans valeur. Toujours sérialisée (null explicite), champ ajouté. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+        String parcelValueCurrency,
+        /** Équivalent euros enregistré strictement supérieur à 500 €
+         * ({@link com.yadony.api.common.customs.CustomsValuePolicy#THRESHOLD_EUR}) : l'expéditeur a signé le risque
+         * de saisie douanière (pastille « Colis > 500 € »). false sans valeur. Champ ajouté : absent chez un ancien
+         * back, l'app le lit {@code false}. */
+        boolean highValueParcel
 ) {}

@@ -4,6 +4,7 @@ import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.city.CityEntity;
+import com.yadony.api.common.GuestSession;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.commission.CommissionCalculator;
 import com.yadony.api.common.commission.CommissionGridService;
@@ -164,7 +165,12 @@ public class PackageRequestSearchMapper {
                 // Négociation en cours : posée par le service, qui connaît le lecteur.
                 null,
                 entity.getCommissionGridId(),
-                entity.getItemSize() == null ? null : entity.getItemSize().name()
+                entity.getItemSize() == null ? null : entity.getItemSize().name(),
+                // Valeur du colis : le voyageur inscrit la voit avant de proposer, un invité lit null et pas de
+                // pastille (GuestSession). Pastille lue sur l'équivalent euros figé à la saisie, jamais reconverti.
+                GuestSession.parcelValueOrNull(entity.getParcelValueAmount()),
+                GuestSession.parcelValueOrNull(entity.getParcelValueCurrency()),
+                GuestSession.highValueParcelOrFalse(PackageRequestParcelValue.isHighValue(entity.getParcelValueEur()))
         );
     }
 

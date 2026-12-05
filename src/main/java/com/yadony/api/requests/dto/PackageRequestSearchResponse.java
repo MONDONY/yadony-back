@@ -85,8 +85,64 @@ public record PackageRequestSearchResponse(
      * Taille du colis (« S », « M », « L », « XL »), facultative. Toujours sérialisée, null compris :
      * null = taille non renseignée. Additif, en fin de record.
      */
-    @JsonInclude(JsonInclude.Include.ALWAYS) String itemSize
+    @JsonInclude(JsonInclude.Include.ALWAYS) String itemSize,
+    /**
+     * Valeur estimée du colis saisie par l'expéditeur, dans {@code parcelValueCurrency} ; null pour une demande
+     * d'avant ou d'une ancienne app. Le voyageur inscrit la voit sur la carte, avant de proposer ; un invité lit
+     * null, devise comprise, et pas de pastille ({@code GuestSession.parcelValueOrNull}). Toujours sérialisée
+     * (null explicite). Additif, en fin de record.
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS) BigDecimal parcelValue,
+    /** Devise de {@code parcelValue} ; null sans valeur. Toujours sérialisée (null explicite). */
+    @JsonInclude(JsonInclude.Include.ALWAYS) String parcelValueCurrency,
+    /**
+     * Équivalent euros enregistré strictement supérieur à 500 €
+     * ({@link com.yadony.api.common.customs.CustomsValuePolicy#THRESHOLD_EUR}) : pastille « Colis > 500 € ».
+     * false sans valeur. Absent chez un ancien back : l'app le lit {@code false}.
+     */
+    boolean highValueParcel
 ) {
+    /** Arité d'avant la valeur du colis : valeur et devise {@code null}, pas de pastille. */
+    public PackageRequestSearchResponse(
+            UUID id,
+            String departureCity, String arrivalCity,
+            BigDecimal departureLat, BigDecimal departureLng,
+            BigDecimal arrivalLat, BigDecimal arrivalLng,
+            LocalDate desiredDate, int dateToleranceDays,
+            BigDecimal weightKg, ParcelSize parcelSize,
+            TransportMode transportMode,
+            String contentCategory,
+            BigDecimal targetPriceEur, boolean negotiable, String photoUrl,
+            String pickupNeighborhood, String deliveryNeighborhood,
+            SenderPublicProfile sender,
+            Set<PaymentMethod> acceptedPaymentMethods,
+            List<PackageRequestPhotoResponse> photos,
+            boolean isFavorite,
+            boolean urgent,
+            Integer matchScore,
+            UUID matchedTripId,
+            LocalDate matchedTripDepartureDate,
+            String currency,
+            Set<PaymentMethod> availablePaymentMethods,
+            BigDecimal grossPriceEur,
+            BigDecimal convertedDisplayPrice,
+            String convertedCurrency,
+            Long uniqueViewerCount,
+            MyNegotiation myNegotiation,
+            UUID commissionGridId,
+            String itemSize) {
+        this(id, departureCity, arrivalCity,
+                departureLat, departureLng, arrivalLat, arrivalLng,
+                desiredDate, dateToleranceDays,
+                weightKg, parcelSize, transportMode, contentCategory,
+                targetPriceEur, negotiable, photoUrl,
+                pickupNeighborhood, deliveryNeighborhood,
+                sender, acceptedPaymentMethods, photos, isFavorite, urgent,
+                matchScore, matchedTripId, matchedTripDepartureDate, currency,
+                availablePaymentMethods, grossPriceEur, convertedDisplayPrice, convertedCurrency,
+                uniqueViewerCount, myNegotiation, commissionGridId, itemSize, null, null, false);
+    }
+
     /** Arité d'avant {@code itemSize} : le champ y vaut {@code null}. */
     public PackageRequestSearchResponse(
             UUID id,
@@ -237,7 +293,8 @@ public record PackageRequestSearchResponse(
                 sender, acceptedPaymentMethods, photos, isFavorite, urgent,
                 matchScore, matchedTripId, matchedTripDepartureDate, currency,
                 availablePaymentMethods, grossPriceEur, convertedDisplayPrice, convertedCurrency,
-                uniqueViewerCount, myNegotiation, commissionGridId, itemSize);
+                uniqueViewerCount, myNegotiation, commissionGridId, itemSize,
+                parcelValue, parcelValueCurrency, highValueParcel);
     }
 
     public record SenderPublicProfile(UUID id, String displayName, double averageRating, int totalRatings,
@@ -257,7 +314,8 @@ public record PackageRequestSearchResponse(
                 sender, acceptedPaymentMethods, photos, isFavorite, urgent,
                 matchScore, matchedTripId, matchedTripDepartureDate, currency,
                 availablePaymentMethods, grossPriceEur, convertedDisplayPrice, convertedCurrency,
-                uniqueViewerCount, myNegotiation, commissionGridId, itemSize);
+                uniqueViewerCount, myNegotiation, commissionGridId, itemSize,
+                parcelValue, parcelValueCurrency, highValueParcel);
     }
 
     /** Copie enrichie des informations de match. Utilisé uniquement quand matchingMyTrips est actif. */
@@ -272,7 +330,8 @@ public record PackageRequestSearchResponse(
                 sender, acceptedPaymentMethods, photos, isFavorite, urgent,
                 info.matchScore(), info.tripId(), info.tripDepartureDate(), currency,
                 availablePaymentMethods, grossPriceEur, convertedDisplayPrice, convertedCurrency,
-                uniqueViewerCount, myNegotiation, commissionGridId, itemSize);
+                uniqueViewerCount, myNegotiation, commissionGridId, itemSize,
+                parcelValue, parcelValueCurrency, highValueParcel);
     }
 
     /** Copie portant l'audience, posée par {@code PackageRequestService} sur les seules demandes du lecteur. */
@@ -287,6 +346,7 @@ public record PackageRequestSearchResponse(
                 sender, acceptedPaymentMethods, photos, isFavorite, urgent,
                 matchScore, matchedTripId, matchedTripDepartureDate, currency,
                 availablePaymentMethods, grossPriceEur, convertedDisplayPrice, convertedCurrency,
-                uniqueViewerCount, myNegotiation, commissionGridId, itemSize);
+                uniqueViewerCount, myNegotiation, commissionGridId, itemSize,
+                parcelValue, parcelValueCurrency, highValueParcel);
     }
 }

@@ -9,6 +9,7 @@ import com.yadony.api.common.commission.CommissionCalculator;
 import com.yadony.api.common.commission.CommissionGrid;
 import com.yadony.api.common.commission.CommissionGridService;
 import com.yadony.api.common.commission.CommissionReductions;
+import com.yadony.api.common.customs.CustomsValuePolicy;
 import com.yadony.api.matching.dto.BidCustomItemRequest;
 import com.yadony.api.matching.dto.BidCustomItemResponse;
 import com.yadony.api.matching.dto.BidGridItemLine;
@@ -83,6 +84,8 @@ public class BidNegotiationService {
     private final BidNegotiationMobileMoneyPort mobileMoneyPort;
     private final CommissionGridService commissionGridService;
     private final BidRecipientDesignation recipientDesignation;
+    /** Valeur estimée du colis : au-delà de 500 €, signature du risque de saisie douanière exigée. */
+    private final CustomsValuePolicy customsValuePolicy;
 
     public BidNegotiationService(BidRepository bidRepository,
                                  AnnouncementRepository announcementRepository,
@@ -99,8 +102,10 @@ public class BidNegotiationService {
                                  BidService bidService,
                                  BidNegotiationMobileMoneyPort mobileMoneyPort,
                                  CommissionGridService commissionGridService,
-                                 BidRecipientDesignation recipientDesignation) {
+                                 BidRecipientDesignation recipientDesignation,
+                                 CustomsValuePolicy customsValuePolicy) {
         this.recipientDesignation = recipientDesignation;
+        this.customsValuePolicy = customsValuePolicy;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.userRepository = userRepository;
@@ -151,6 +156,12 @@ public class BidNegotiationService {
         if (Boolean.FALSE.equals(request.disclaimerSigned())) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "disclaimer-not-signed", "problem.disclaimer-not-signed");
         }
+
+        // Valeur estimée du colis, lue dans la devise du trajet (celle du bid) : même règle que l'offre
+        // ferme, 422 customs-risk-not-acknowledged au-delà de 500 € sans la case cochée, avant tout fil.
+        CustomsValuePolicy.Assessment parcelValue =
+                customsValuePolicy.assess(request.parcelValue(), announcement.getCurrency());
+        customsValuePolicy.requireAcknowledgement(parcelValue, request.customsRiskAcknowledged());
 
         List<BidGridItemRequest> gridItems =
                 request.gridItems() != null ? request.gridItems() : List.of();
@@ -214,6 +225,7 @@ public class BidNegotiationService {
                 request.recipientName(), request.recipientPhone(), request.recipientUsername());
         bid.setDisclaimerSignedAt(LocalDateTime.now(ZoneOffset.UTC));
         bid.setDisclaimerSignedIp(bidService.resolveClientIp(httpRequest));
+        BidParcelValue.apply(bid, parcelValue, bid.getDisclaimerSignedAt());
         if (paymentMethod != null) {
             bid.setPaymentMethod(paymentMethod);
         }
@@ -243,10 +255,19 @@ public class BidNegotiationService {
         BidNegotiationMessageEntity message = postMessage(saved, sender.getId(),
                 BidNegotiationMessageKind.PROPOSAL, request.proposedTotalEur(), null);
 
-        auditService.log("BID", saved.getId(), "BID_NEGOTIATION_PROPOSED", sender.getId(),
-                Map.of("announcementId", announcementId.toString(),
-                        "proposedGrossEur", request.proposedTotalEur().toPlainString(),
-                        "round", "1"));
+        // Valeur estimée et signature du risque douanier : ajoutées seulement si présentes (pas de null).
+        Map<String, Object> proposalAudit = new java.util.HashMap<>();
+        proposalAudit.put("announcementId", announcementId.toString());
+        proposalAudit.put("proposedGrossEur", request.proposedTotalEur().toPlainString());
+        proposalAudit.put("round", "1");
+        if (saved.getParcelValueAmount() != null) {
+            proposalAudit.put("parcelValue",
+                    saved.getParcelValueAmount().toPlainString() + " " + saved.getParcelValueCurrency());
+        }
+        if (saved.getCustomsRiskAcknowledgedAt() != null) {
+            proposalAudit.put("customsRiskAcknowledgedAt", saved.getCustomsRiskAcknowledgedAt().toString());
+        }
+        auditService.log("BID", saved.getId(), "BID_NEGOTIATION_PROPOSED", sender.getId(), proposalAudit);
 
         publishPosted(saved, announcement, sender.getId(), BidNegotiationMessageKind.PROPOSAL,
                 request.proposedTotalEur());

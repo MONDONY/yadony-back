@@ -645,6 +645,22 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
+    void valeurColis_fichesMentionThe500EuroThresholdAndTheSeizureRisk() {
+        assertThat(body("fr", "valeur-declaree")).contains("Valeur estimée du colis").contains("500 €")
+                .contains("saisie douanière").doesNotContain("ne demande aucune valeur");
+        assertThat(body("en", "valeur-declaree")).contains("Estimated parcel value").contains("€500")
+                .contains("customs seizure").doesNotContain("does not ask for a declared value");
+        for (String id : new String[] {"douane", "ecran-nouvelle-offre", "objets-interdits"}) {
+            assertThat(body("fr", id)).as("fr " + id).contains("500 €").contains("saisie douanière");
+            assertThat(body("en", id)).as("en " + id).contains("€500").contains("customs seizure");
+        }
+        assertThat(body("fr", "objets-interdits")).contains("armes, drogues, liquides inflammables et espèces");
+        assertThat(body("en", "objets-interdits")).contains("weapons, drugs, flammable liquids and cash");
+        assertThat(body("fr", "ecran-nouvelle-demande")).contains("Valeur estimée du colis").contains("500 €");
+        assertThat(body("en", "ecran-nouvelle-demande")).contains("Estimated parcel value").contains("€500");
+    }
+
+    @Test
     void rechercherTrajet_describesTheTransportChipAndSection() {
         assertThat(body("fr", "rechercher-trajet")).contains("« Transport »");
         assertThat(body("en", "rechercher-trajet")).contains("\"Transport\"");

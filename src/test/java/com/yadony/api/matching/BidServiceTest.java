@@ -80,6 +80,9 @@ class BidServiceTest {
     private final com.yadony.api.common.RecipientAccountResolver recipientResolver =
             mock(com.yadony.api.common.RecipientAccountResolver.class);
 
+    /** Taux de change de la vraie règle douane : l'euro se convertit sans lecture, les autres devises sont bouchonnées. */
+    private final com.yadony.api.payments.currency.ExchangeRateLookup exchangeRateLookup =
+            mock(com.yadony.api.payments.currency.ExchangeRateLookup.class);
     @Mock private com.yadony.api.matching.TripStorePort tripStorePort;
 
     @InjectMocks private BidService bidService;
@@ -180,6 +183,10 @@ class BidServiceTest {
         // Vraie désignation (nom + numéro, ou identifiant) branchée sur les mocks du test.
         org.springframework.test.util.ReflectionTestUtils.setField(bidService, "recipientDesignation",
                 new BidRecipientDesignation(recipientResolver, auditService));
+        // Vraie règle de valeur du colis (seuil 500 €), branchée sur un taux de change bouchonné.
+        org.springframework.test.util.ReflectionTestUtils.setField(bidService, "customsValuePolicy",
+                new com.yadony.api.common.customs.CustomsValuePolicy(
+                        new com.yadony.api.payments.currency.ExchangeRateService(exchangeRateLookup)));
     }
 
     @BeforeEach
@@ -1383,6 +1390,177 @@ class BidServiceTest {
                     .isInstanceOf(YadonyBusinessException.class)
                     .satisfies(e -> assertThat(((YadonyBusinessException) e).getErrorCode())
                             .isEqualTo("content-type-refused"));
+        }
+    }
+
+    // ─── Valeur estimée du colis (signature du risque de saisie douanière) ─────
+
+    @Nested
+    @DisplayName("createBid() — valeur du colis et signature douane")
+    class ParcelValueTests {
+
+        @BeforeEach
+        void setupHttpRequest() {
+            lenient().when(httpRequest.getHeader("X-Forwarded-For")).thenReturn(null);
+            lenient().when(httpRequest.getRemoteAddr()).thenReturn("127.0.0.1");
+        }
+
+        private void stubCreatable(AnnouncementEntity announcement) {
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(buildSender()));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            lenient().when(bidRepository.existsBySenderIdAndAnnouncementIdAndStatusIn(any(), any(), any()))
+                    .thenReturn(false);
+            lenient().when(bidRepository.save(any(BidEntity.class))).thenAnswer(inv -> {
+                BidEntity b = inv.getArgument(0);
+                setId(b, BID_ID);
+                return b;
+            });
+        }
+
+        private BidRequest withParcelValue(String paymentMethod, String parcelValue, Boolean acknowledged) {
+            return new BidRequest(BigDecimal.valueOf(5), "Vêtements", "CLOTHING",
+                    "Aminata Diallo", "+221701234567", true, paymentMethod, null, null, null, null, null,
+                    null, null, null, null, null,
+                    parcelValue == null ? null : new BigDecimal(parcelValue), acknowledged);
+        }
+
+        private BidEntity savedBid() {
+            ArgumentCaptor<BidEntity> captor = ArgumentCaptor.forClass(BidEntity.class);
+            verify(bidRepository).save(captor.capture());
+            return captor.getValue();
+        }
+
+        @SuppressWarnings("unchecked")
+        private java.util.Map<String, Object> bidCreatedAudit() {
+            ArgumentCaptor<java.util.Map<String, Object>> details = ArgumentCaptor.forClass(java.util.Map.class);
+            verify(auditService).log(eq("BID"), eq(BID_ID), eq("BID_CREATED"), eq(SENDER_ID), details.capture());
+            return details.getValue();
+        }
+
+        @Test
+        @DisplayName("valeur > 500 € sans case cochée → 422 customs-risk-not-acknowledged, aucun colis")
+        void createBid_highValueWithoutAck_throws422CustomsRiskNotAcknowledged() {
+            stubCreatable(buildAnnouncement());
+
+            for (Boolean acknowledged : java.util.Arrays.asList(null, Boolean.FALSE)) {
+                assertThatThrownBy(() -> bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
+                        withParcelValue(null, "600", acknowledged), httpRequest))
+                        .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+                            assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                            assertThat(ex.getErrorCode()).isEqualTo("customs-risk-not-acknowledged");
+                        });
+            }
+            verify(bidRepository, never()).save(any());
+            verify(auditService, never()).log(any(), any(), eq("BID_CREATED"), any(), any());
+        }
+
+        @Test
+        @DisplayName("400 000 F CFA cochés → montant, devise du trajet, 609,7961 € et heure de signature enregistrés")
+        void createBid_highValueWithAck_savesParcelValueAndAckTimestamp() {
+            AnnouncementEntity announcement = buildAnnouncement();
+            announcement.setCurrency("XOF");
+            announcement.setAcceptedPaymentMethods(
+                    java.util.EnumSet.of(com.yadony.api.payments.cash.PaymentMethod.CASH));
+            stubCreatable(announcement);
+            when(exchangeRateLookup.unitsPerEur("XOF")).thenReturn(new BigDecimal("655.957"));
+            LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
+
+            BidResponse response = bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
+                    withParcelValue("CASH", "400000", true), httpRequest);
+
+            BidEntity bid = savedBid();
+            assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("400000");
+            assertThat(bid.getParcelValueCurrency()).isEqualTo("XOF").isEqualTo(announcement.getCurrency());
+            assertThat(bid.getParcelValueEur()).isEqualByComparingTo("609.7961");
+            assertThat(bid.getCustomsRiskAcknowledgedAt())
+                    .isBetween(before, LocalDateTime.now(ZoneOffset.UTC));
+            assertThat(response.parcelValue()).isEqualByComparingTo("400000");
+            assertThat(response.parcelValueCurrency()).isEqualTo("XOF");
+            assertThat(response.highValueParcel()).isTrue();
+            java.util.Map<String, Object> audit = bidCreatedAudit();
+            assertThat(audit).containsEntry("parcelValue", "400000 XOF")
+                    .containsEntry("customsRiskAcknowledgedAt", bid.getCustomsRiskAcknowledgedAt().toString());
+        }
+
+        @Test
+        @DisplayName("500 € exactement, case cochée → valeur enregistrée, signature ignorée (pas d'horodatage)")
+        void createBid_lowValue_savesValueAndNoAckTimestamp() {
+            stubCreatable(buildAnnouncement());
+
+            BidResponse response = bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
+                    withParcelValue(null, "500", true), httpRequest);
+
+            BidEntity bid = savedBid();
+            assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("500");
+            assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR");
+            assertThat(bid.getParcelValueEur()).isEqualByComparingTo("500.0000");
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(response.parcelValue()).isEqualByComparingTo("500");
+            assertThat(response.highValueParcel()).isFalse();
+            assertThat(bidCreatedAudit()).containsEntry("parcelValue", "500 EUR")
+                    .containsEntry("customsRiskAcknowledgedAt", "null");
+        }
+
+        @Test
+        @DisplayName("500 € exactement sans case cochée → accepté (seuil strict), aucune signature enregistrée")
+        void createBid_exactly500WithoutAck_accepted() {
+            stubCreatable(buildAnnouncement());
+
+            BidResponse response = bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
+                    withParcelValue(null, "500.00", null), httpRequest);
+
+            BidEntity bid = savedBid();
+            assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("500");
+            assertThat(bid.getParcelValueEur()).isEqualByComparingTo("500.0000");
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(response.highValueParcel()).isFalse();
+        }
+
+        @Test
+        @DisplayName("ancienne app sans valeur → colis créé, quatre champs nuls, highValueParcel=false")
+        void createBid_noParcelValue_legacyAccepted_fieldsNull() {
+            stubCreatable(buildAnnouncement());
+
+            BidResponse response = bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
+                    buildRequest(BigDecimal.valueOf(5)), httpRequest);
+
+            BidEntity bid = savedBid();
+            assertThat(bid.getParcelValueAmount()).isNull();
+            assertThat(bid.getParcelValueCurrency()).isNull();
+            assertThat(bid.getParcelValueEur()).isNull();
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(response.parcelValue()).isNull();
+            assertThat(response.parcelValueCurrency()).isNull();
+            assertThat(response.highValueParcel()).isFalse();
+            assertThat(bidCreatedAudit()).containsEntry("parcelValue", "null")
+                    .containsEntry("customsRiskAcknowledgedAt", "null");
+            verifyNoInteractions(exchangeRateLookup);
+        }
+
+        @Test
+        @DisplayName("réponse : valeur, devise et pastille « > 500 € » lues sur l'équivalent euros enregistré")
+        void toResponse_exposesParcelValueAndHighFlag() {
+            BidEntity high = buildBid();
+            high.setParcelValueAmount(new BigDecimal("750.00"));
+            high.setParcelValueCurrency("EUR");
+            high.setParcelValueEur(new BigDecimal("750.0000"));
+            BidEntity threshold = buildBid();
+            threshold.setParcelValueAmount(new BigDecimal("500.00"));
+            threshold.setParcelValueCurrency("EUR");
+            threshold.setParcelValueEur(new BigDecimal("500.0000"));
+
+            BidResponse highResponse = bidService.toResponse(high, buildSender());
+            BidResponse thresholdResponse = bidService.toResponse(threshold, buildSender());
+            BidResponse legacyResponse = bidService.toResponse(buildBid(), buildSender());
+
+            assertThat(highResponse.parcelValue()).isEqualByComparingTo("750.00");
+            assertThat(highResponse.parcelValueCurrency()).isEqualTo("EUR");
+            assertThat(highResponse.highValueParcel()).isTrue();
+            assertThat(thresholdResponse.parcelValue()).isEqualByComparingTo("500.00");
+            assertThat(thresholdResponse.highValueParcel()).isFalse();
+            assertThat(legacyResponse.parcelValue()).isNull();
+            assertThat(legacyResponse.parcelValueCurrency()).isNull();
+            assertThat(legacyResponse.highValueParcel()).isFalse();
         }
     }
 

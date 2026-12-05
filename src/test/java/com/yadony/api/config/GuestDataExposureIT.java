@@ -130,10 +130,17 @@ class GuestDataExposureIT {
     private static final String NUMERO_ENTREPRISE = "SENTINELLE-123456";
     private static final String RAISON_SOCIALE = "Acme Express";
 
+    /**
+     * Colonne {@code package_requests.parcel_value_amount} : valeur estimée du colis seedé, au-delà de 500 €
+     * et signée. Réservée aux comptes inscrits (ruling 8, {@code GuestSession.parcelValueOrNull}).
+     */
+    private static final BigDecimal VALEUR_COLIS = new BigDecimal("987654.32");
+
     private static final List<String> VALEURS_SENTINELLES = List.of(
             TEL_DESTINATAIRE, NOM_DESTINATAIRE, VILLE_DESTINATAIRE,
             ADRESSE_RETRAIT_EXACTE, ADRESSE_LIVRAISON_EXACTE,
-            IP_SIGNATURE, CODE_PROMO, COMPTE_STRIPE, INSTRUCTIONS_ARRIVEE, NUMERO_ENTREPRISE);
+            IP_SIGNATURE, CODE_PROMO, COMPTE_STRIPE, INSTRUCTIONS_ARRIVEE, NUMERO_ENTREPRISE,
+            VALEUR_COLIS.toPlainString());
 
     /**
      * Noms de champ REELS du depot, tous absents des quatre charges auditees.
@@ -282,6 +289,12 @@ class GuestDataExposureIT {
             // et itemSize, que le transporteur doit voir pour decider de la prendre. Aucune donnee
             // personnelle ; le volume est calcule par le serveur.
             "lengthCm", "widthCm", "heightCm", "volumeM3",
+            // Valeur estimee du colis, sa devise et la pastille « > 500 € » : reservees aux comptes inscrits
+            // (ruling 8, GuestSession.parcelValueOrNull). Champs ajoutes donc toujours serialises, mais a null et
+            // false pour un invite, comme pricePerM3 : la cle est servie, jamais la valeur (verifie par
+            // assertValeurDuColisMasquee et unInviteNeRecoitJamaisLaValeurDuColis). L'heure de signature
+            // douane n'est jamais servie.
+            "parcelValue", "parcelValueCurrency", "highValueParcel",
             // targetPriceEur est bien un net, mais AUCUN des deux motifs qui ont fait masquer le
             // net d'un trajet ne s'y applique, verification faite : la recherche de colis ne sert
             // aucun brut a cote (il n'y a donc pas de couple a lire, et le masquer priverait le
@@ -436,6 +449,11 @@ class GuestDataExposureIT {
         colis.setRecipientCity(VILLE_DESTINATAIRE);
         colis.setDisclaimerSignedAt(LocalDateTime.now().minusDays(1));
         colis.setDisclaimerSignedIp(IP_SIGNATURE);
+        // Valeur estimee au-dela de 500 €, signature douane posee : reservee aux comptes inscrits.
+        colis.setParcelValueAmount(VALEUR_COLIS);
+        colis.setParcelValueCurrency("EUR");
+        colis.setParcelValueEur(new BigDecimal("987654.3200"));
+        colis.setCustomsRiskAcknowledgedAt(LocalDateTime.now().minusDays(1));
         colis = packageRequestRepository.save(colis);
         colisId = colis.getId();
     }
@@ -698,6 +716,53 @@ class GuestDataExposureIT {
     }
 
     /**
+     * Valeur estimée du colis (ruling 8) : « visible du voyageur », pas d'un visiteur anonyme. Un invité lit
+     * les clés {@code parcelValue} et {@code parcelValueCurrency} à null et {@code highValueParcel} à false, en
+     * recherche comme en détail ; un voyageur inscrit et l'expéditeur propriétaire lisent la valeur, sa devise
+     * et la pastille.
+     */
+    @Test
+    @DisplayName("valeur du colis : un invité lit null et pas de pastille, un inscrit lit la valeur")
+    void unInviteNeRecoitJamaisLaValeurDuColis() throws Exception {
+        assertThat(packageRequestRepository.findById(colisId).orElseThrow().getParcelValueAmount())
+                .as("la fixture doit vraiment porter une valeur, sinon ce cas ne prouve rien")
+                .isEqualByComparingTo(VALEUR_COLIS);
+
+        JsonNode detail = lire(get("/package-requests/" + colisId), "valeur-detail");
+        JsonNode recherche = lire(get("/package-requests").param("page", "0").param("size", "20"), "valeur-recherche");
+        JsonNode carte = recherche.path("content").path(0);
+        assertThat(carte.path("id").asText()).as("la demande seedee doit ressortir").isEqualTo(colisId.toString());
+        for (JsonNode corps : List.of(detail, carte)) {
+            assertThat(corps.has("parcelValue")).as("la clé est toujours servie").isTrue();
+            assertThat(corps.get("parcelValue").isNull()).as("valeur nulle pour un invité").isTrue();
+            assertThat(corps.get("parcelValueCurrency").isNull()).as("devise nulle pour un invité").isTrue();
+            assertThat(corps.get("highValueParcel").isBoolean()).isTrue();
+            assertThat(corps.get("highValueParcel").asBoolean()).as("pas de pastille pour un invité").isFalse();
+        }
+        assertThat(detail.toString()).doesNotContain(VALEUR_COLIS.toPlainString());
+        assertThat(recherche.toString()).doesNotContain(VALEUR_COLIS.toPlainString());
+
+        JsonNode detailVoyageur = MAPPER.readTree(mockMvc.perform(get("/package-requests/" + colisId)
+                        .with(authentication(inscritVoyageur())))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode carteVoyageur = MAPPER.readTree(mockMvc.perform(get("/package-requests")
+                        .param("page", "0").param("size", "20").with(authentication(inscritVoyageur())))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8)).path("content").path(0);
+        var proprietaire = new UsernamePasswordAuthenticationToken(
+                "uid-expediteur-exposition", null, List.of(new SimpleGrantedAuthority("ROLE_SENDER")));
+        JsonNode detailProprietaire = MAPPER.readTree(mockMvc.perform(get("/package-requests/" + colisId)
+                        .with(authentication(proprietaire)))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+        for (JsonNode corps : List.of(detailVoyageur, carteVoyageur, detailProprietaire)) {
+            assertThat(corps.path("id").asText()).isEqualTo(colisId.toString());
+            assertThat(corps.path("parcelValue").decimalValue())
+                    .as("un inscrit lit la valeur du colis").isEqualByComparingTo(VALEUR_COLIS);
+            assertThat(corps.path("parcelValueCurrency").asText()).isEqualTo("EUR");
+            assertThat(corps.path("highValueParcel").asBoolean()).as("pastille au-delà de 500 €").isTrue();
+        }
+    }
+
+    /**
      * Retard annoncé (lot 3) : {@code latestTripDelay} sur la fiche d'un trajet est servi au seul voyageur
      * propriétaire. Un invité et un autre inscrit lisent la clé à null : le message libre du voyageur et ses
      * dates de retard ne sortent pas de la fiche publique.
@@ -852,6 +917,8 @@ class GuestDataExposureIT {
         // pricePerM3 est le NET au m³ : sa clé est autorisée (toujours sérialisée) mais sa valeur doit
         // rester nulle sur toute surface invité, comme pricePerKg l'est par la liste noire.
         assertPricePerM3Masque(corps, surface);
+        // Même règle pour la valeur du colis : clés servies, valeur et devise nulles, pastille fausse.
+        assertValeurDuColisMasquee(corps, surface);
 
         Set<String> inconnues = new TreeSet<>(cles);
         inconnues.removeAll(CLES_AUTORISEES);
@@ -887,6 +954,26 @@ class GuestDataExposureIT {
             }
         } else if (noeud.isArray()) {
             noeud.forEach(enfant -> assertPricePerM3Masque(enfant, surface));
+        }
+    }
+
+    private static void assertValeurDuColisMasquee(JsonNode noeud, String surface) {
+        if (noeud.isObject()) {
+            for (Map.Entry<String, JsonNode> propriete : noeud.properties()) {
+                String cle = propriete.getKey();
+                if ("parcelValue".equals(cle) || "parcelValueCurrency".equals(cle)) {
+                    assertThat(propriete.getValue().isNull())
+                            .as("%s : la valeur du colis (%s) doit etre nulle pour un invite", surface, cle)
+                            .isTrue();
+                } else if ("highValueParcel".equals(cle)) {
+                    assertThat(propriete.getValue().asBoolean())
+                            .as("%s : pas de pastille « Colis > 500 € » pour un invite", surface)
+                            .isFalse();
+                }
+                assertValeurDuColisMasquee(propriete.getValue(), surface);
+            }
+        } else if (noeud.isArray()) {
+            noeud.forEach(enfant -> assertValeurDuColisMasquee(enfant, surface));
         }
     }
 

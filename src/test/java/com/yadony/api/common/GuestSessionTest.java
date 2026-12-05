@@ -46,4 +46,29 @@ class GuestSessionTest {
         loginAs("ROLE_SENDER");
         assertThat(GuestSession.<String>exactAddressOrNull(null)).isNull();
     }
+
+    @Test
+    void parcelValue_invite_valeurEtDeviseNulles_pastilleFausse() {
+        loginAs("ROLE_GUEST");
+        assertThat(GuestSession.parcelValueOrNull(new java.math.BigDecimal("987654.32"))).isNull();
+        assertThat(GuestSession.parcelValueOrNull("EUR")).isNull();
+        assertThat(GuestSession.highValueParcelOrFalse(true)).isFalse();
+    }
+
+    @Test
+    void parcelValue_inscrit_valeurDeviseEtPastilleServies() {
+        loginAs("ROLE_TRAVELER");
+        assertThat(GuestSession.parcelValueOrNull(new java.math.BigDecimal("750.00"))).isEqualByComparingTo("750.00");
+        assertThat(GuestSession.parcelValueOrNull("XOF")).isEqualTo("XOF");
+        assertThat(GuestSession.highValueParcelOrFalse(true)).isTrue();
+        assertThat(GuestSession.highValueParcelOrFalse(false)).isFalse();
+        loginAs("ROLE_SENDER");
+        assertThat(GuestSession.highValueParcelOrFalse(true)).isTrue();
+    }
+
+    @Test
+    void parcelValue_horsRequete_valeurServie() {
+        assertThat(GuestSession.parcelValueOrNull("EUR")).isEqualTo("EUR");
+        assertThat(GuestSession.highValueParcelOrFalse(true)).isTrue();
+    }
 }

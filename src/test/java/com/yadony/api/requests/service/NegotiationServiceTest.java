@@ -6287,6 +6287,35 @@ class NegotiationServiceTest {
         }
 
         @Test
+        @DisplayName("l'événement d'acceptation porte la valeur du colis et la signature douane de la demande")
+        void finalize_eventCarriesRequestParcelValue() {
+            java.time.LocalDateTime ackAt = java.time.LocalDateTime.of(2026, 12, 1, 9, 0);
+            request.setParcelValueAmount(new BigDecimal("750.00"));
+            request.setParcelValueCurrency("EUR");
+            request.setParcelValueEur(new BigDecimal("750.00"));
+            request.setCustomsRiskAcknowledgedAt(ackAt);
+            when(threadRepo.findById(THREAD_ID)).thenReturn(Optional.of(thread));
+            lenient().when(requestRepo.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+            when(threadRepo.findByPackageRequestId(REQUEST_ID)).thenReturn(List.of());
+            when(threadRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(requestRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(messageRepo.findByThreadIdOrderByCreatedAtAsc(THREAD_ID)).thenReturn(List.of());
+            when(userRepository.findById(TRAVELER_ID)).thenReturn(Optional.of(traveler));
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(traveler));
+
+            service.finalizeAfterPayment(SENDER_ID, THREAD_ID, "pi_real_123");
+
+            org.mockito.ArgumentCaptor<PackageRequestAcceptedEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(PackageRequestAcceptedEvent.class);
+            verify(eventPublisher).publishEvent(captor.capture());
+            PackageRequestAcceptedEvent published = captor.getValue();
+            assertThat(published.parcelValueAmount()).isEqualByComparingTo("750.00");
+            assertThat(published.parcelValueCurrency()).isEqualTo("EUR");
+            assertThat(published.parcelValueEur()).isEqualByComparingTo("750.00");
+            assertThat(published.customsRiskAcknowledgedAt()).isEqualTo(ackAt);
+        }
+
+        @Test
         @DisplayName("finalize auto-rejette les threads concurrents OPEN/AWAITING_TRIP/AWAITING_PAYMENT et soft-delete leurs trajets dédiés orphelins")
         void finalize_autoRejectsCompetingThreads() {
             NegotiationThreadEntity competing = new NegotiationThreadEntity();

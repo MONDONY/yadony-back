@@ -58,8 +58,41 @@ public record PackageRequestAcceptedEvent(
      * Volume du colis de la demande (m³, calculé par le serveur depuis ses dimensions), {@code null} sans
      * dimensions : écrit sur le bid matérialisé quand le trajet lié est vendu au m³, où il prend la place.
      */
-    java.math.BigDecimal volumeM3
+    java.math.BigDecimal volumeM3,
+    /**
+     * Valeur estimée du colis saisie sur la demande, dans {@link #parcelValueCurrency} (la devise de
+     * la valeur, qui peut différer de celle du fil). {@code null} pour une demande d'avant la valeur.
+     */
+    BigDecimal parcelValueAmount,
+    String parcelValueCurrency,
+    /** Équivalent en euros de la valeur, figé à la saisie ; {@code null} sans valeur. */
+    BigDecimal parcelValueEur,
+    /** Heure de la signature douane (valeur au-dessus du seuil seulement) ; {@code null} sinon. */
+    LocalDateTime customsRiskAcknowledgedAt
 ) {
+    /** Sans valeur du colis : la forme d'avant la déclaration douane (anciens appelants de test). */
+    public PackageRequestAcceptedEvent(UUID threadId, UUID packageRequestId, UUID senderId,
+                                       UUID travelerId, BigDecimal agreedPriceEur,
+                                       UUID travelerAnnouncementId, BigDecimal weightKg,
+                                       String description, String contentCategory,
+                                       String paymentIntentId, String recipientName,
+                                       String recipientPhone, LocalDateTime disclaimerSignedAt,
+                                       String disclaimerSignedIp,
+                                       com.yadony.api.payments.cash.PaymentMethod paymentMethod,
+                                       java.util.List<String> photoObjectKeys,
+                                       String commissionChargedVia, String promoCode,
+                                       BigDecimal commissionRate, String currency,
+                                       UUID commissionGridId, BigDecimal senderGross,
+                                       com.yadony.api.matching.ItemSize itemSize,
+                                       java.math.BigDecimal volumeM3) {
+        this(threadId, packageRequestId, senderId, travelerId, agreedPriceEur,
+                travelerAnnouncementId, weightKg, description, contentCategory, paymentIntentId,
+                recipientName, recipientPhone, disclaimerSignedAt, disclaimerSignedIp,
+                paymentMethod, photoObjectKeys, commissionChargedVia, promoCode, commissionRate,
+                currency, commissionGridId, senderGross, itemSize, volumeM3,
+                null, null, null, null);
+    }
+
     /** Sans volume : la forme d'avant le bateau au m³ (anciens appelants de test). */
     public PackageRequestAcceptedEvent(UUID threadId, UUID packageRequestId, UUID senderId,
                                        UUID travelerId, BigDecimal agreedPriceEur,

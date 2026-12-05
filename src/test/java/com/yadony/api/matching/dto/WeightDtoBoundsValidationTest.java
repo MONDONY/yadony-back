@@ -138,6 +138,94 @@ class WeightDtoBoundsValidationTest {
         assertThat(violatesWeight(negotiationWithSize("huge"), "itemSize")).isTrue();
     }
 
+    // Valeur estimée du colis : 0,01 à 100 000 000 (NUMERIC(14,2), V420), facultative (ancienne app).
+
+    @Test
+    void bid_parcelValueBounds() {
+        assertThat(violatesWeight(bidWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(bidWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(bidWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(bidWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(bidWithValue("-5"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(bidWithValue("100000000.01"), "parcelValue")).isTrue();
+    }
+
+    @Test
+    void bidCheckout_parcelValueBounds() {
+        assertThat(violatesWeight(checkoutWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(checkoutWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(checkoutWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(checkoutWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(checkoutWithValue("100000000.01"), "parcelValue")).isTrue();
+    }
+
+    @Test
+    void bidNegotiationStart_parcelValueBounds() {
+        assertThat(violatesWeight(negotiationWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(negotiationWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(negotiationWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(negotiationWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(negotiationWithValue("100000000.01"), "parcelValue")).isTrue();
+    }
+
+    // Deux décimales au plus : la colonne NUMERIC(14,2) arrondirait 500,004 à 500,00 alors que la règle
+    // douane l'aurait jugé au-dessus de 500 € (signature exigée pour une valeur enregistrée à 500 € pile).
+
+    @Test
+    void parcelValue_moreThanTwoDecimals_rejected() {
+        for (String value : List.of("500.004", "1.999", "99999999.999")) {
+            assertThat(violatesWeight(bidWithValue(value), "parcelValue")).as("bid %s", value).isTrue();
+            assertThat(violatesWeight(checkoutWithValue(value), "parcelValue")).as("checkout %s", value).isTrue();
+            assertThat(violatesWeight(negotiationWithValue(value), "parcelValue")).as("negotiation %s", value)
+                    .isTrue();
+            assertThat(violatesWeight(packageRequestWithValue(value), "parcelValue")).as("request %s", value)
+                    .isTrue();
+        }
+    }
+
+    @Test
+    void packageRequest_parcelValueBounds() {
+        assertThat(violatesWeight(packageRequestWithValue(null), "parcelValue")).isFalse();
+        assertThat(violatesWeight(packageRequestWithValue("0.01"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(packageRequestWithValue("100000000"), "parcelValue")).isFalse();
+        assertThat(violatesWeight(packageRequestWithValue("0"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(packageRequestWithValue("-5"), "parcelValue")).isTrue();
+        assertThat(violatesWeight(packageRequestWithValue("100000000.01"), "parcelValue")).isTrue();
+    }
+
+    @Test
+    void parcelValue_atMostTwoDecimals_accepted() {
+        for (String value : List.of("500.00", "500.5", "500")) {
+            assertThat(violatesWeight(bidWithValue(value), "parcelValue")).as("bid %s", value).isFalse();
+            assertThat(violatesWeight(checkoutWithValue(value), "parcelValue")).as("checkout %s", value).isFalse();
+            assertThat(violatesWeight(negotiationWithValue(value), "parcelValue")).as("negotiation %s", value)
+                    .isFalse();
+            assertThat(violatesWeight(packageRequestWithValue(value), "parcelValue")).as("request %s", value)
+                    .isFalse();
+        }
+    }
+
+    private static BigDecimal amount(String value) {
+        return value == null ? null : new BigDecimal(value);
+    }
+
+    private static BidRequest bidWithValue(String value) {
+        return new BidRequest(BigDecimal.TEN, "Vêtements", "CLOTHING", "Aminata Diallo", "+221701234567", true,
+                null, null, null, null, null, null, null, null, null, null, null, amount(value), true);
+    }
+
+    private static BidCheckoutRequest checkoutWithValue(String value) {
+        return new BidCheckoutRequest(UUID.randomUUID(), BigDecimal.TEN, "Vêtements", "CLOTHING",
+                "Aminata Diallo", "+221701234567", true, null, null, null, null, null, null, null, null,
+                amount(value), true);
+    }
+
+    private static BidNegotiationStartRequest negotiationWithValue(String value) {
+        return new BidNegotiationStartRequest(BigDecimal.TEN, "Vêtements", "CLOTHING",
+                "Aminata Diallo", "+221701234567", true, "CASH", null, null, null, new BigDecimal("45.00"),
+                null, null, null, null, null, null, null, amount(value), true);
+    }
+
     private static CreateAmendmentRequest amendment(BigDecimal kg) {
         return new CreateAmendmentRequest(kg, null, PaymentMethod.CASH);
     }
@@ -161,6 +249,14 @@ class WeightDtoBoundsValidationTest {
         return new BidNegotiationStartRequest(BigDecimal.TEN, "Vêtements", "CLOTHING",
                 "Aminata Diallo", "+221701234567", true,
                 "CASH", null, null, null, new BigDecimal("45.00"), null, null, itemSize);
+    }
+
+    private static PackageRequestCreateRequest packageRequestWithValue(String value) {
+        return new PackageRequestCreateRequest(
+                "Paris", "Dakar", LocalDate.now().plusDays(7), 2,
+                BigDecimal.TEN, "vetements", "Cadeau", new BigDecimal("28.00"), null,
+                "10e", "Plateau", true, EnumSet.of(PaymentMethod.STRIPE), List.of(), null,
+                null, null, "CAR", null, null, null, null, amount(value), null, true);
     }
 
     private static PackageRequestCreateRequest packageRequest(BigDecimal kg) {

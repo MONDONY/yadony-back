@@ -43,6 +43,8 @@ class PackageRequestControllerIT {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
+    /** Vraie règle de valeur du colis du contexte (le service, lui, est bouchonné). */
+    @Autowired private com.yadony.api.common.customs.CustomsValuePolicy customsValuePolicy;
 
     @MockBean private PackageRequestService service;
     @MockBean private PriceEstimationService estimationService;
@@ -1030,5 +1032,161 @@ class PackageRequestControllerIT {
                 .with(authentication(authAs("uid-sender", "SENDER")))
                 .contentType(MediaType.APPLICATION_JSON))
             .andExpect(status().isForbidden());
+    }
+
+    // ─── Valeur estimée du colis (signature du risque de saisie douanière) ─────
+
+    private static final String BODY_WITH_PARCEL_VALUE = """
+        {"departureCity":"Paris","arrivalCity":"Dakar","weightKg":5,"contentCategory":"vetements",
+         "totalBudgetEur":28.00,"negotiable":true,"acceptedPaymentMethods":["STRIPE"]%s}
+        """;
+
+    /** Copie du détail portant une valeur du colis (trois champs ajoutés en fin de record). */
+    private static PackageRequestResponse withParcelValue(PackageRequestResponse b, String value, String currency,
+                                                          boolean high) {
+        return new PackageRequestResponse(
+            b.id(), b.senderId(), b.departureCity(), b.arrivalCity(), b.desiredDate(), b.dateToleranceDays(),
+            b.weightKg(), b.parcelSize(), b.transportMode(), b.contentCategory(), b.description(),
+            b.targetPriceEur(), b.photoUrl(), b.pickupNeighborhood(), b.deliveryNeighborhood(), b.status(),
+            b.createdAt(), b.negotiable(), b.acceptedPaymentMethods(), b.grossPriceEur(), b.photos(),
+            b.viewerThreadId(), b.viewerThreadStatus(), b.promoCode(), b.currency(), b.availablePaymentMethods(),
+            b.convertedDisplayPrice(), b.convertedCurrency(), b.moderationRemoved(), b.commissionGridId(),
+            b.itemSize(), b.lengthCm(), b.widthCm(), b.heightCm(), b.volumeM3(),
+            new BigDecimal(value), currency, high);
+    }
+
+    @Test
+    void post_create_parcelValueFields_reachService() throws Exception {
+        when(service.create(eq(SENDER_UUID), any())).thenReturn(fakeResponse(UUID.randomUUID()));
+
+        mockMvc.perform(post("/package-requests")
+                .with(authentication(authAs("uid-sender", "SENDER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(BODY_WITH_PARCEL_VALUE.formatted(
+                    ",\"parcelValue\":750.50,\"parcelValueCurrency\":\"EUR\",\"customsRiskAcknowledged\":true")))
+            .andExpect(status().isCreated());
+
+        verify(service).create(eq(SENDER_UUID), argThat(r -> r.parcelValue() != null
+            && r.parcelValue().compareTo(new BigDecimal("750.50")) == 0
+            && "EUR".equals(r.parcelValueCurrency())
+            && Boolean.TRUE.equals(r.customsRiskAcknowledged())));
+    }
+
+    @Test
+    void post_create_highValueWithoutAck_returns422ProblemJson() throws Exception {
+        when(service.create(eq(SENDER_UUID), any())).thenAnswer(inv -> {
+            PackageRequestCreateRequest received = inv.getArgument(1);
+            customsValuePolicy.requireAcknowledgement(
+                customsValuePolicy.assess(received.parcelValue(), "EUR"), received.customsRiskAcknowledged());
+            throw new AssertionError("la règle douane aurait dû refuser " + received.parcelValue());
+        });
+
+        mockMvc.perform(post("/package-requests")
+                .with(authentication(authAs("uid-sender", "SENDER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(BODY_WITH_PARCEL_VALUE.formatted(",\"parcelValue\":750.00")))
+            .andExpect(status().isUnprocessableEntity())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.code").value("customs-risk-not-acknowledged"))
+            .andExpect(jsonPath("$.status").value(422))
+            .andExpect(jsonPath("$.type").value(org.hamcrest.Matchers.endsWith("/customs-risk-not-acknowledged")))
+            .andExpect(jsonPath("$.detail").value(
+                "Pour un colis de plus de 500 €, vous devez cocher la case sur le risque de saisie douanière."));
+    }
+
+    /** Trois décimales : refus Bean Validation (la colonne NUMERIC(14,2) arrondirait), service jamais appelé. */
+    @Test
+    void post_create_parcelValueWithThreeDecimals_rejected422() throws Exception {
+        mockMvc.perform(post("/package-requests")
+                .with(authentication(authAs("uid-sender", "SENDER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(BODY_WITH_PARCEL_VALUE.formatted(
+                    ",\"parcelValue\":500.004,\"customsRiskAcknowledged\":true")))
+            .andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.type").value("https://yadony.app/errors/validation"))
+            .andExpect(jsonPath("$.violations.parcelValue").exists());
+        verify(service, org.mockito.Mockito.never()).create(any(), any());
+    }
+
+    @Test
+    void put_update_parcelValueFields_reachService() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(service.update(eq(SENDER_UUID), eq(id), any())).thenReturn(fakeResponse(id));
+
+        mockMvc.perform(put("/package-requests/" + id)
+                .with(authentication(authAs("uid-sender", "SENDER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(BODY_WITH_PARCEL_VALUE.formatted(",\"parcelValue\":400000,\"parcelValueCurrency\":\"XOF\"")))
+            .andExpect(status().isOk());
+
+        verify(service).update(eq(SENDER_UUID), eq(id), argThat(r -> r.parcelValue() != null
+            && r.parcelValue().compareTo(new BigDecimal("400000")) == 0
+            && "XOF".equals(r.parcelValueCurrency())
+            && r.customsRiskAcknowledged() == null));
+    }
+
+    /** Valeur et devise toujours sérialisées (null compris) ; pastille vraie au-delà de 500 €. */
+    @Test
+    void response_exposesParcelValueAndHighFlag() throws Exception {
+        UUID highId = UUID.randomUUID();
+        UUID legacyId = UUID.randomUUID();
+        when(service.getById(eq(TRAVELER_UUID), eq(highId)))
+            .thenReturn(withParcelValue(fakeResponse(highId), "400000", "XOF", true));
+        when(service.getById(eq(TRAVELER_UUID), eq(legacyId))).thenReturn(fakeResponse(legacyId));
+
+        mockMvc.perform(get("/package-requests/" + highId)
+                .with(authentication(authAs("uid-traveler", "TRAVELER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.parcelValue").value(400000))
+            .andExpect(jsonPath("$.parcelValueCurrency").value("XOF"))
+            .andExpect(jsonPath("$.highValueParcel").value(true));
+
+        mockMvc.perform(get("/package-requests/" + legacyId)
+                .with(authentication(authAs("uid-traveler", "TRAVELER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", org.hamcrest.Matchers.hasKey("parcelValue")))
+            .andExpect(jsonPath("$.parcelValue").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$", org.hamcrest.Matchers.hasKey("parcelValueCurrency")))
+            .andExpect(jsonPath("$.highValueParcel").value(false));
+    }
+
+    @Test
+    void get_search_exposesParcelValueAndHighFlagToTraveler() throws Exception {
+        var b = new PackageRequestSearchResponse(
+            UUID.randomUUID(), "Paris", "Dakar",
+            new BigDecimal("48.85"), new BigDecimal("2.35"),
+            new BigDecimal("14.69"), new BigDecimal("-17.44"),
+            LocalDate.now().plusDays(5), 2,
+            new BigDecimal("5"), ParcelSize.SMALL,
+            com.yadony.api.matching.TransportMode.PLANE,
+            "vetements",
+            new BigDecimal("25"), true, null, "10e", "Plateau",
+            new PackageRequestSearchResponse.SenderPublicProfile(
+                UUID.randomUUID(), "Sender", 4.5, 12, true, false, null),
+            java.util.Set.of(com.yadony.api.payments.cash.PaymentMethod.STRIPE),
+            List.of(), false, false, null, null, null, "EUR",
+            java.util.Set.of(com.yadony.api.payments.cash.PaymentMethod.CASH),
+            new BigDecimal("28.00"), null, null, null);
+        var card = new PackageRequestSearchResponse(
+            b.id(), b.departureCity(), b.arrivalCity(), b.departureLat(), b.departureLng(), b.arrivalLat(),
+            b.arrivalLng(), b.desiredDate(), b.dateToleranceDays(), b.weightKg(), b.parcelSize(), b.transportMode(),
+            b.contentCategory(), b.targetPriceEur(), b.negotiable(), b.photoUrl(), b.pickupNeighborhood(),
+            b.deliveryNeighborhood(), b.sender(), b.acceptedPaymentMethods(), b.photos(), b.isFavorite(), b.urgent(),
+            b.matchScore(), b.matchedTripId(), b.matchedTripDepartureDate(), b.currency(),
+            b.availablePaymentMethods(), b.grossPriceEur(), b.convertedDisplayPrice(), b.convertedCurrency(),
+            b.uniqueViewerCount(), b.myNegotiation(), b.commissionGridId(), b.itemSize(),
+            new BigDecimal("750.00"), "EUR", true);
+        var pageable = org.springframework.data.domain.PageRequest.of(0, 20);
+        when(service.search(any(), any(), any())).thenReturn(new PageImpl<>(List.of(card, b), pageable, 2));
+
+        mockMvc.perform(get("/package-requests")
+                .with(authentication(authAs("uid-traveler", "TRAVELER"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.content[0].parcelValue").value(750.00))
+            .andExpect(jsonPath("$.content[0].parcelValueCurrency").value("EUR"))
+            .andExpect(jsonPath("$.content[0].highValueParcel").value(true))
+            .andExpect(jsonPath("$.content[1]", org.hamcrest.Matchers.hasKey("parcelValue")))
+            .andExpect(jsonPath("$.content[1].parcelValue").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.content[1].highValueParcel").value(false));
     }
 }
