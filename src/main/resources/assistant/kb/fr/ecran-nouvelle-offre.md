@@ -1,7 +1,7 @@
 ---
 id: ecran-nouvelle-offre
 title: L'écran Faire une demande
-keywords: écran faire une demande, à quoi sert cet écran, demander un trajet, réserver des kilos, proposer un prix, envoyer ma proposition, payer mon envoi
+keywords: écran faire une demande, à quoi sert cet écran, demander un trajet, réserver des kilos, proposer un prix, envoyer ma proposition, envoyer ma demande, payer mon envoi, étape, étapes, barre de progression, barre, Suivant, Précédent, Autre, champ en orange, il manque quelque chose
 screens:
   - /bids/new
 questions:
@@ -9,4 +9,4 @@ questions:
   - Quels moyens de paiement puis-je utiliser ?
   - Quels objets sont interdits ?
 ---
-Vous faites une demande sur le trajet d'un voyageur. Indiquez le poids ou « Choisir mes articles », le contenu, la « Valeur estimée du colis » (obligatoire), une photo au moins et le destinataire, puis « Continuer ». Au-dessus de 500 € (ou l'équivalent), cochez la case sur le risque de saisie douanière avant d'envoyer. Choisissez ensuite « Comment voulez-vous payer ? » : par carte, le montant est bloqué par Yadony et versé au voyageur à la confirmation de livraison. Pour votre prix, remplissez « VOTRE PROPOSITION » puis « Envoyer ma proposition ».
+Faire une demande se fait en 4 écrans, une barre en haut montre votre avancée. 1. Le poids (ou les articles), prix frais inclus. 2. Une photo, puis le contenu : touchez-le, ou « Autre » pour l'écrire. 3. Le destinataire (cochez « Le destinataire a un compte Yadony » si besoin), la valeur estimée et la case douane ; au-delà de 500 €, vous signez le risque de saisie douanière. 4. Le récapitulatif : touchez une tuile pour la modifier, choisissez comment payer, puis « Payer », « Envoyer ma demande » ou « Envoyer ma proposition ». S'il manque un champ, « Suivant » le montre en orange.
