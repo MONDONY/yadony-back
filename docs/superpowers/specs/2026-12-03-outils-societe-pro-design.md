@@ -30,7 +30,7 @@ Conversation du 05/12 (remplace ce qui contredit) :
 9. Envoi du lien à l'expéditeur par le voyageur : bouton **WhatsApp** (message prêt), **Copier le lien**, ou **SMS** envoyé par Yadony **si le voyageur a des crédits** (payé par lui, jamais par Yadony). Le message contient le lien de suivi et un lien pour télécharger l'app.
 9 bis. (05/12, précision) **SMS : Yadony paie l'opérateur, puis débite le solde Yadony de l'utilisateur** à chaque envoi, au prix fixé par Yadony. C'est le même solde rechargeable qui sert à payer la commission de Yadony : un seul solde pour la commission et les SMS.
 10. **À l'arrivée, rien d'automatique** : le voyageur (ou la société, ou le magasinier) décide d'envoyer un SMS ou un WhatsApp au destinataire.
-11. **Code de retrait à 6 chiffres** pour livrer, visible sur la page de suivi.
+11. (06/12, remplace la version du 05/12) **Pas de code de retrait pour un colis hors Yadony.** À l'arrivée, le voyageur (ou le magasinier, la société) appuie sur **« J'ai livré »**. S'il ne l'a pas fait, Yadony lui pose la question **24 h après l'arrivée**, dans une **fenêtre bloquante** comme celle de la remise et livraison confirmées : **Livré**, **Pas encore**, **Rendu à l'expéditeur**. « Pas encore » : nouvelle question **24 h plus tard**, et ainsi de suite (délais réglables dans l'admin). Le lien de suivi reste, sans code.
 12. L'expéditeur **et le destinataire** peuvent retrouver le colis dans l'app (Suivi, « J'ai un colis en cours », saisie du numéro), et le voient dans Colis comme un colis Yadony, **sans prix ni paiement**.
 13. Les colis hors Yadony **comptent dans les kilos du trajet**.
 14. Approche **A** : une table à part (voir Approches).
@@ -40,7 +40,7 @@ Conversation du 05/12 (remplace ce qui contredit) :
 **Buts**
 - Un voyageur enregistre un colis confié en main propre en moins d'une minute, depuis son téléphone.
 - L'expéditeur reçoit en un geste du voyageur un lien de suivi et une invitation à installer l'app.
-- Le destinataire retire avec un code ; le voyageur a une preuve de la remise.
+- Le voyageur déclare la livraison ; Yadony le relance tant qu'il ne l'a pas fait.
 - Les kilos publiés restent exacts : l'app ne vend pas des kilos déjà pris.
 - Expéditeur et destinataire qui installent l'app retrouvent leur colis.
 
@@ -91,7 +91,7 @@ Table `external_parcels` (paquet dédié, par exemple `externalparcels/`, soft d
 - `public_token` : 32 octets aléatoires base64url, unique ; sert au QR et au lien de suivi.
 - `photo_key` (R2, `external-parcels/{id}/{ts}_photo.jpg`, servie par URL signée), `weight_kg`, `content_category` (catégories existantes), `description` facultative.
 - `sender_phone_e164` (obligatoire), `sender_first_name` (facultatif), `recipient_phone_e164` (obligatoire), `recipient_first_name` (facultatif). Téléphones chiffrés au repos.
-- `pickup_code` : 6 chiffres, **chiffré** (pas haché : la page doit l'afficher), compteur d'essais, bloqué à 3, régénérable par le créateur ou la société (5 par 24 h), audité.
+- Pas de code de retrait (décision 11).
 - `sender_user_id`, `recipient_user_id` : nuls tant que personne n'a rattaché le colis.
 - `status` et horodatages.
 
@@ -109,7 +109,7 @@ Table `external_parcels` (paquet dédié, par exemple `externalparcels/`, soft d
 | Au magasin de départ (si magasin) | magasinier départ, société | `AT_DEPARTURE_STORE` |
 | Remis au voyageur | voyageur, porteur, magasinier départ, société | `WITH_TRAVELER` |
 | Arrivé (au magasin d'arrivée ou « Je suis arrivé ») | voyageur, porteur, magasinier arrivée, société | `ARRIVED` |
-| Livré avec le code (3 essais) | voyageur, porteur, magasinier arrivée, société | `DELIVERED` |
+| Livré (« J'ai livré », ou réponse à la question bloquante) | voyageur, porteur, magasinier arrivée, société | `DELIVERED` |
 | Rendu à l'expéditeur (avant arrivée) | voyageur, porteur, société | `RETURNED` |
 
 Événements dans `external_parcel_events` (auteur, magasin, horodatage, type) et audit_log pour chaque geste. Droits calculés par la même politique que les bids (`TrackingActorPolicy`, étendue à ce type).
@@ -191,3 +191,7 @@ Chaque lot : TDD, couverture 90 %, PR jumelles back puis clients, staging d'abor
 ## Questions ouvertes pour le propriétaire
 
 - Durée et règles de l'essai Yadony Pro pour les sociétés (proposition : 3 mois, sans trajet réalisé exigé, carte au départ).
+
+## Mise à jour du 06/12
+
+Décision 11 remplacée : pas de code de retrait hors Yadony. Partout où ce document parle de code pour un colis hors Yadony (page de suivi, rattachement, messages, guichet), il faut lire : pas de code ; la page de suivi montre les étapes et le lieu de retrait ; la livraison est déclarée par « J'ai livré », avec question bloquante 24 h après l'arrivée puis relance toutes les 24 h tant que la réponse est « Pas encore ». La question « à quoi sert le code de retrait » est close.
