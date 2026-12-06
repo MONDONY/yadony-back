@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -65,7 +66,13 @@ import java.util.stream.Collectors;
  * <p>Une question reportée par « Pas encore » reste listée (relances, escalade et validation d'office inchangées) ;
  * {@code snoozedUntil} dit seulement à l'app de ne pas rouvrir la fenêtre avant la relance suivante.
  *
- * <p>Tri par date de déclaration croissante (date de création pour une question pas encore répondue).
+ * <p>S'y ajoute {@code ASK_EXTERNAL_DELIVERY} : un colis hors Yadony arrivé dont l'échéance de la question « Avez-vous
+ * livré ? » est passée, posée au créateur du trajet et à son porteur (jamais au magasinier), lue par
+ * {@link PendingExternalQuestions}. Il n'a ni déclaration ni offre ({@code declarationId} et {@code bidId} nuls) ; il a
+ * son propre drapeau ({@code yadony.external-parcels.enabled}) : déclarations éteintes, il reste servi.
+ *
+ * <p>Tri par date de déclaration croissante (date de création pour une question pas encore répondue ; échéance de la
+ * question pour un colis hors Yadony).
  *
  * <p>Chaque ligne porte aussi ce que son écran affiche ({@link ScreenField}) et, quel que soit l'écran, le mode de
  * paiement du colis ({@code paymentMethod}) : l'app ne lit pas la fiche de chaque colis. Tout est chargé par lots,
@@ -84,6 +91,8 @@ public class PendingConfirmationsService {
     static final String ASK_TRAVELER_DELIVERY = "ASK_TRAVELER_DELIVERY";
     static final String CONFIRM_DELIVERY = "CONFIRM_DELIVERY";
     static final String DELIVERY_DENIED = "DELIVERY_DENIED";
+    /** Colis hors Yadony arrivé : « Avez-vous livré ? » au créateur du trajet et à son porteur. */
+    static final String ASK_EXTERNAL_DELIVERY = "ASK_EXTERNAL_DELIVERY";
 
     /** Durée de l'URL présignée de la photo : le temps d'afficher l'écran, pas davantage. */
     static final Duration PHOTO_URL_EXPIRY = Duration.ofMinutes(15);
@@ -124,6 +133,7 @@ public class PendingConfirmationsService {
     private final StorageService storageService;
     private final DeclarationProperties properties;
     private final RecipientVisibilityPort recipientVisibility;
+    private final PendingExternalQuestions externalQuestions;
     private final Clock clock;
 
     @Autowired
@@ -133,9 +143,10 @@ public class PendingConfirmationsService {
                                        UserRepository userRepository,
                                        StorageService storageService,
                                        DeclarationProperties properties,
-                                       RecipientVisibilityPort recipientVisibility) {
+                                       RecipientVisibilityPort recipientVisibility,
+                                       PendingExternalQuestions externalQuestions) {
         this(declarations, bidRepository, announcementRepository, userRepository, storageService, properties,
-                recipientVisibility, Clock.systemUTC());
+                recipientVisibility, externalQuestions, Clock.systemUTC());
     }
 
     PendingConfirmationsService(HandoverDeclarationRepository declarations,
@@ -145,6 +156,7 @@ public class PendingConfirmationsService {
                                 StorageService storageService,
                                 DeclarationProperties properties,
                                 RecipientVisibilityPort recipientVisibility,
+                                PendingExternalQuestions externalQuestions,
                                 Clock clock) {
         this.declarations = declarations;
         this.bidRepository = bidRepository;
@@ -153,19 +165,41 @@ public class PendingConfirmationsService {
         this.storageService = storageService;
         this.properties = properties;
         this.recipientVisibility = recipientVisibility;
+        this.externalQuestions = externalQuestions;
         this.clock = clock;
     }
 
-    /** Liste de l'appelant, et marque la liste comme consultée. */
+    /**
+     * Liste de l'appelant, et marque la liste comme consultée (déclarations seulement : c'est la lecture qui autorise
+     * leur validation d'office). Les deux familles ont chacune leur drapeau : déclarations éteintes et colis hors
+     * Yadony allumés, la liste ne porte que les questions de livraison hors Yadony ; les deux éteints, 404
+     * {@code feature-disabled} comme avant.
+     */
     @Transactional
     public List<PendingConfirmationDto> listAndMarkSeen(String firebaseUid) {
-        properties.requireEnabled();
+        boolean declarationsOn = properties.enabled();
+        boolean externalOn = externalQuestions.enabled();
+        if (!declarationsOn && !externalOn) {
+            properties.requireEnabled();
+        }
         UUID userId = userRepository.findIdByFirebaseUid(firebaseUid)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",
                         "problem.user-not-found"));
         LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
-        userRepository.markPendingConfirmationsSeen(userId, now);
+        List<Item> items = new ArrayList<>();
+        if (declarationsOn) {
+            userRepository.markPendingConfirmationsSeen(userId, now);
+            items.addAll(declarationItems(userId, now));
+        }
+        if (externalOn) {
+            items.addAll(externalItems(userId, now));
+        }
+        // Tri stable : les déclarations (déjà par date de déclaration) gardent leur ordre entre elles.
+        items.sort(Comparator.comparing(Item::sortKey, Comparator.nullsLast(Comparator.naturalOrder())));
+        return items.stream().map(Item::dto).toList();
+    }
 
+    private List<Item> declarationItems(UUID userId, LocalDateTime now) {
         List<HandoverDeclarationEntity> rows = declarations.findPendingFor(userId);
         if (rows.isEmpty()) {
             return List.of();
@@ -194,8 +228,59 @@ public class PendingConfirmationsService {
                 : byId(userRepository.findAllByIdIncludingDeleted(counterpartIds), UserEntity::getId);
         Set<UUID> recipientHidden = recipientsHiddenFromTraveler(listed);
         return listed.stream()
-                .map(r -> toDto(r, counterparts.get(r.counterpartId()), recipientHidden, now))
+                .map(r -> new Item(sortKey(r), toDto(r, counterparts.get(r.counterpartId()), recipientHidden, now)))
                 .toList();
+    }
+
+    /**
+     * Questions « Avez-vous livré ? » des colis hors Yadony arrivés, triées par échéance : une ligne par colis, sans
+     * déclaration ni offre ({@code declarationId} et {@code bidId} nuls). Les trajets de la liste sont lus en un lot.
+     */
+    private List<Item> externalItems(UUID userId, LocalDateTime now) {
+        List<PendingExternalQuestions.Question> questions = externalQuestions.pendingFor(userId, now);
+        if (questions.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, AnnouncementEntity> trips = byId(announcementRepository.findAllById(
+                questions.stream().map(PendingExternalQuestions.Question::announcementId)
+                        .collect(Collectors.toSet())), AnnouncementEntity::getId);
+        List<Item> items = new ArrayList<>();
+        for (PendingExternalQuestions.Question q : questions) {
+            AnnouncementEntity trip = trips.get(q.announcementId());
+            if (trip != null) {
+                items.add(new Item(q.dueAt(), externalDto(q, trip)));
+            }
+        }
+        return items;
+    }
+
+    /**
+     * Ce que l'écran de la question montre : l'arrivée du trajet, le destinataire et le point de livraison (comme
+     * l'écran 6 des colis Yadony), l'expéditeur en « Prénom N. » et le contenu. Noms saisis par l'équipe du trajet,
+     * que le lecteur voit déjà sur la fiche du colis.
+     */
+    private static PendingConfirmationDto externalDto(PendingExternalQuestions.Question q, AnnouncementEntity trip) {
+        String sender = PublicNameFormatter.shortName(q.senderName());
+        boolean senderKnown = !PublicNameFormatter.UNKNOWN.equals(sender);
+        String recipient = PublicNameFormatter.shortName(q.recipientName());
+        return new PendingConfirmationDto(null, ASK_EXTERNAL_DELIVERY, null, q.announcementId(),
+                MatchingTextUtil.corridorLabel(trip.getDepartureCity(), trip.getArrivalCity()),
+                senderKnown ? sender : UserEntity.UNKNOWN_DISPLAY_NAME, senderKnown ? initials(sender) : "?",
+                summary(q.contentCategory(), q.weightKg()), q.trackingNumber(), null, null, null, null, null,
+                blankToNull(trip.getArrivalCity()), arrivalDay(trip),
+                PublicNameFormatter.UNKNOWN.equals(recipient) ? null : recipient,
+                blankToNull(trip.getDeliveryAddressLabel()), null, null, null, null, q.parcelId());
+    }
+
+    /** « Awa D. » donne « AD » : initiales des deux premiers mots. */
+    private static String initials(String shortName) {
+        StringBuilder initials = new StringBuilder();
+        for (String word : shortName.split("\\s+")) {
+            if (!word.isEmpty() && initials.length() < 2) {
+                initials.appendCodePoint(word.codePointAt(0));
+            }
+        }
+        return initials.toString().toUpperCase();
     }
 
     /**
@@ -294,7 +379,7 @@ public class PendingConfirmationsService {
                 parcelDetail ? blankToNull(bid.getContentCategory()) : null,
                 shows(r, ScreenField.COUNTERPART_AVATAR) ? avatarUrl(counterpart) : null,
                 // Colis déjà lu dans le lot : aucune requête de plus par ligne.
-                bid.getPaymentMethod() == null ? null : bid.getPaymentMethod().name());
+                bid.getPaymentMethod() == null ? null : bid.getPaymentMethod().name(), null);
     }
 
     private static boolean shows(Row r, ScreenField field) {
@@ -337,9 +422,12 @@ public class PendingConfirmationsService {
 
     /** « Vêtements &amp; tissus · 5 kg » : contenu déclaré et poids, ce que le voyageur a devant lui. */
     static String parcelSummary(BidEntity bid) {
-        String category = bid.getContentCategory() == null ? "" : bid.getContentCategory().replace(",", ", ").trim();
-        String weight = bid.getWeightKg() == null ? ""
-                : bid.getWeightKg().stripTrailingZeros().toPlainString() + " kg";
+        return summary(bid.getContentCategory(), bid.getWeightKg());
+    }
+
+    private static String summary(String contentCategory, BigDecimal weightKg) {
+        String category = contentCategory == null ? "" : contentCategory.replace(",", ", ").trim();
+        String weight = weightKg == null ? "" : weightKg.stripTrailingZeros().toPlainString() + " kg";
         if (category.isEmpty() || weight.isEmpty()) {
             return category + weight;
         }
@@ -382,6 +470,10 @@ public class PendingConfirmationsService {
         Map<UUID, T> map = new HashMap<>();
         items.forEach(i -> map.put(id.apply(i), i));
         return map;
+    }
+
+    /** Une ligne de la liste avec sa clé de tri (déclaration : date de déclaration ; question hors Yadony : échéance). */
+    private record Item(LocalDateTime sortKey, PendingConfirmationDto dto) {
     }
 
     private record Row(HandoverDeclarationEntity declaration, String kind, BidEntity bid,

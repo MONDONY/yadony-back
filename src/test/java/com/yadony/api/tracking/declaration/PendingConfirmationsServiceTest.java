@@ -55,6 +55,7 @@ class PendingConfirmationsServiceTest {
     @Mock UserRepository userRepository;
     @Mock StorageService storageService;
     @Mock RecipientVisibilityPort recipientVisibility;
+    @Mock PendingExternalQuestions externalQuestions;
 
     private final UUID meId = UUID.randomUUID();
     private final UUID otherId = UUID.randomUUID();
@@ -400,6 +401,116 @@ class PendingConfirmationsServiceTest {
         assertThat(ex.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(ex.getErrorCode()).isEqualTo("feature-disabled");
         verify(userRepository, never()).markPendingConfirmationsSeen(any(), any());
+    }
+
+    // ── Colis hors Yadony : « Avez-vous livré ? » ────────────────────────────
+
+    @Test
+    void externalQuestion_isListedWithItsOwnKind_andNoDeclarationNorBid() {
+        externalOn();
+        UUID parcelId = UUID.randomUUID();
+        announcement.setArrivalCity("Dakar");
+        announcement.setDeliveryAddressLabel("Dakar Centre");
+        announcement.setArrivalDate(LocalDate.of(2026, 11, 29));
+        when(declarations.findPendingFor(meId)).thenReturn(List.of());
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenReturn(List.of(question(parcelId, NOW_UTC.minusHours(3))));
+
+        List<PendingConfirmationDto> list = service.listAndMarkSeen("uid-me");
+
+        assertThat(list).singleElement().satisfies(dto -> {
+            assertThat(dto.kind()).isEqualTo("ASK_EXTERNAL_DELIVERY");
+            assertThat(dto.externalParcelId()).isEqualTo(parcelId);
+            assertThat(dto.declarationId()).isNull();
+            assertThat(dto.bidId()).isNull();
+            assertThat(dto.announcementId()).isEqualTo(annId);
+            assertThat(dto.tripLabel()).isEqualTo("Paris → Dakar");
+            assertThat(dto.counterpartName()).isEqualTo("Awa D.");
+            assertThat(dto.counterpartInitials()).isEqualTo("AD");
+            assertThat(dto.recipientName()).isEqualTo("Moussa T.");
+            assertThat(dto.parcelSummary()).isEqualTo("Vêtements & tissus · 2 kg");
+            assertThat(dto.trackingNumber()).isEqualTo("DNY999999999");
+            assertThat(dto.arrivalCity()).isEqualTo("Dakar");
+            assertThat(dto.arrivalDate()).isEqualTo(LocalDate.of(2026, 11, 29));
+            assertThat(dto.deliveryPlace()).isEqualTo("Dakar Centre");
+            assertThat(dto.declaredAt()).isNull();
+            assertThat(dto.paymentMethod()).isNull();
+        });
+    }
+
+    @Test
+    void externalQuestion_withoutNames_fallsBackToUnknown() {
+        externalOn();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of());
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenReturn(List.of(new PendingExternalQuestions.Question(
+                UUID.randomUUID(), annId, "DNY1", null, null, null, null, NOW_UTC.minusHours(1))));
+
+        assertThat(service.listAndMarkSeen("uid-me")).singleElement().satisfies(dto -> {
+            assertThat(dto.counterpartName()).isEqualTo(UserEntity.UNKNOWN_DISPLAY_NAME);
+            assertThat(dto.counterpartInitials()).isEqualTo("?");
+            assertThat(dto.recipientName()).isNull();
+            assertThat(dto.parcelSummary()).isEmpty();
+        });
+    }
+
+    @Test
+    void externalQuestion_ofATripThatNoLongerExists_isDropped() {
+        externalOn();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of());
+        when(announcementRepository.findAllById(any())).thenAnswer(inv -> List.of());
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenReturn(List.of(question(UUID.randomUUID(), NOW_UTC)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).isEmpty();
+    }
+
+    @Test
+    void externalQuestions_areSortedWithTheDeclarations_oldestFirst() {
+        externalOn();
+        // Déclaration faite il y a 2 h ; questions échues il y a 5 h et 1 h : la plus ancienne passe devant.
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED)));
+        UUID older = UUID.randomUUID();
+        UUID newer = UUID.randomUUID();
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenReturn(List.of(
+                question(older, NOW_UTC.minusHours(5)), question(newer, NOW_UTC.minusHours(1))));
+
+        List<PendingConfirmationDto> list = service.listAndMarkSeen("uid-me");
+
+        assertThat(list).extracting(PendingConfirmationDto::kind)
+                .containsExactly("ASK_EXTERNAL_DELIVERY", "ASK_SENDER_HANDOVER", "ASK_EXTERNAL_DELIVERY");
+        assertThat(list.get(0).externalParcelId()).isEqualTo(older);
+        assertThat(list.get(2).externalParcelId()).isEqualTo(newer);
+    }
+
+    @Test
+    void declarationsOff_externalOn_servesOnlyTheExternalQuestions_andMarksNothingSeen() {
+        externalOn();
+        UUID parcelId = UUID.randomUUID();
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenReturn(List.of(question(parcelId, NOW_UTC)));
+
+        List<PendingConfirmationDto> list = newService(false).listAndMarkSeen("uid-me");
+
+        assertThat(list).singleElement().extracting(PendingConfirmationDto::externalParcelId).isEqualTo(parcelId);
+        // La lecture ne vaut pas consultation des déclarations : la validation d'office ne s'y appuie pas.
+        verify(userRepository, never()).markPendingConfirmationsSeen(any(), any());
+        verifyNoInteractions(declarations);
+    }
+
+    @Test
+    void declarationsOn_externalOff_neverAsksTheExternalPort() {
+        when(declarations.findPendingFor(meId)).thenReturn(List.of());
+
+        assertThat(service.listAndMarkSeen("uid-me")).isEmpty();
+
+        verify(externalQuestions, never()).pendingFor(any(), any());
+    }
+
+    private void externalOn() {
+        when(externalQuestions.enabled()).thenReturn(true);
+    }
+
+    private PendingExternalQuestions.Question question(UUID parcelId, LocalDateTime dueAt) {
+        return new PendingExternalQuestions.Question(parcelId, annId, "DNY999999999", "Awa Diallo", "Moussa Traore",
+                "Vêtements & tissus", new BigDecimal("2.00"), dueAt);
     }
 
     @Test
@@ -825,7 +936,8 @@ class PendingConfirmationsServiceTest {
                 Duration.ofHours(1), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new PendingConfirmationsService(declarations, bidRepository, announcementRepository, userRepository,
-                storageService, props, recipientVisibility, Clock.fixed(NOW, ZoneOffset.UTC));
+                storageService, props, recipientVisibility, externalQuestions,
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private HandoverDeclarationEntity declaration(DeclarationStage stage, DeclarationStatus status) {

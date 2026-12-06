@@ -312,6 +312,11 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     @Query("UPDATE AnnouncementEntity a SET a.carrierId = :carrierId WHERE a.id = :id")
     int assignCarrier(@Param("id") UUID id, @Param("carrierId") UUID carrierId);
 
+    /** Trajets créés ou portés par ce compte (colis hors Yadony : qui est interrogé à l'arrivée), supprimés exclus. */
+    @Query("SELECT a.id FROM AnnouncementEntity a WHERE a.travelerId = :userId OR a.carrierId = :userId "
+            + "ORDER BY a.createdAt DESC")
+    List<UUID> findIdsByTravelerOrCarrier(@Param("userId") UUID userId);
+
     /** Colis du trajet déjà remis au voyageur : au moins un scan DEPART. Au-delà de 0, le porteur est figé. */
     @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "
            + "AND EXISTS (SELECT 1 FROM TrackingEventEntity t WHERE t.bidId = b.id "

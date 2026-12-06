@@ -92,6 +92,10 @@ public class ExternalParcelEntity extends BaseEntity {
     @Column(name = "delivery_question_due_at")
     private LocalDateTime deliveryQuestionDueAt;
 
+    /** Dernier push de la question de livraison ; inférieur à l'échéance (ou nul) : une relance est à envoyer. */
+    @Column(name = "delivery_question_notified_at")
+    private LocalDateTime deliveryQuestionNotifiedAt;
+
     @Column(name = "anonymized_at")
     private LocalDateTime anonymizedAt;
 
@@ -170,6 +174,12 @@ public class ExternalParcelEntity extends BaseEntity {
 
     public void setDeliveryQuestionDueAt(LocalDateTime deliveryQuestionDueAt) {
         this.deliveryQuestionDueAt = deliveryQuestionDueAt;
+    }
+
+    public LocalDateTime getDeliveryQuestionNotifiedAt() { return deliveryQuestionNotifiedAt; }
+
+    public void setDeliveryQuestionNotifiedAt(LocalDateTime deliveryQuestionNotifiedAt) {
+        this.deliveryQuestionNotifiedAt = deliveryQuestionNotifiedAt;
     }
 
     public LocalDateTime getAnonymizedAt() { return anonymizedAt; }

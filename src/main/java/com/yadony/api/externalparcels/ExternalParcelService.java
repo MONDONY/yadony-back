@@ -11,6 +11,7 @@ import com.yadony.api.common.media.MediaPurpose;
 import com.yadony.api.common.tracking.TrackingNumberAllocator;
 import com.yadony.api.config.ContentCategoryNormalizer;
 import com.yadony.api.externalparcels.dto.CreateExternalParcelRequest;
+import com.yadony.api.externalparcels.dto.DeliveryAnswer;
 import com.yadony.api.externalparcels.dto.ExternalParcelPhotoResponse;
 import com.yadony.api.externalparcels.dto.ExternalParcelResponse;
 import com.yadony.api.externalparcels.dto.ShareLinksResponse;
@@ -228,6 +229,12 @@ public class ExternalParcelService {
         ScanRight right = rightFor(parcelId, userId, Side.ARRIVAL);
         ExternalParcelEntity parcel = lockParcel(parcelId);
         requireStatus(parcel, Set.of(ExternalParcelStatus.ARRIVED));
+        deliverLocked(parcel, right);
+        return toResponse(parcel);
+    }
+
+    /** {@code ARRIVED} → {@code DELIVERED} sous le verrou du colis ; la question en attente disparaît. */
+    private void deliverLocked(ExternalParcelEntity parcel, ScanRight right) {
         ExternalParcelStatus from = parcel.getStatus();
         LocalDateTime at = now();
         parcel.setStatus(ExternalParcelStatus.DELIVERED);
@@ -236,7 +243,6 @@ public class ExternalParcelService {
         parcels.save(parcel);
         recordStep(parcel, from, ExternalParcelEventType.DELIVERED, right.actorId(), right, at,
                 ExternalParcelStepEvent.DELIVERED);
-        return toResponse(parcel);
     }
 
     /**
@@ -251,11 +257,16 @@ public class ExternalParcelService {
         ExternalParcelEntity parcel = lockParcel(parcelId);
         requireStatus(parcel, Set.of(ExternalParcelStatus.AT_DEPARTURE_STORE, ExternalParcelStatus.WITH_TRAVELER,
                 ExternalParcelStatus.ARRIVED));
+        returnLocked(parcel, right);
+        return toResponse(parcel);
+    }
+
+    /** Colis rendu à l'expéditeur sous le verrou du colis, depuis un état qui le permet (déjà vérifié). */
+    private void returnLocked(ExternalParcelEntity parcel, ScanRight right) {
         ExternalParcelStatus from = parcel.getStatus();
         boolean beforeArrival = from != ExternalParcelStatus.ARRIVED;
         if (beforeArrival && STOREKEEPER.equals(right.kind())) {
-            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
-                    "problem.forbidden.autorise-effectuer-action");
+            throw forbidden();
         }
         parcel.setStatus(ExternalParcelStatus.RETURNED);
         parcel.setDeliveryQuestionDueAt(null);
@@ -265,7 +276,41 @@ public class ExternalParcelService {
         }
         recordStep(parcel, from, ExternalParcelEventType.RETURNED, right.actorId(), right, now(),
                 ExternalParcelStepEvent.RETURNED);
+    }
+
+    /**
+     * Réponse à la question « Avez-vous livré le colis ? » : seulement le créateur du trajet et le porteur (403 pour
+     * un magasinier, qui n'est jamais interrogé), seulement sur un colis arrivé (409
+     * {@code external-parcel-invalid-transition} sinon : celui qui répond ferme la question pour l'autre).
+     * {@code DELIVERED} et {@code RETURNED} font ce que font « J'ai livré » et « Rendu à l'expéditeur » ;
+     * {@code NOT_YET} repousse l'échéance de {@code deliveryQuestionDelay}, la tâche reposera alors la question.
+     */
+    @Transactional
+    public ExternalParcelResponse answerDeliveryQuestion(UUID parcelId, UUID userId, DeliveryAnswer answer) {
+        ScanRight right = rightFor(parcelId, userId, Side.ARRIVAL);
+        if (STOREKEEPER.equals(right.kind())) {
+            throw forbidden();
+        }
+        ExternalParcelEntity parcel = lockParcel(parcelId);
+        requireStatus(parcel, Set.of(ExternalParcelStatus.ARRIVED));
+        switch (answer) {
+            case DELIVERED -> deliverLocked(parcel, right);
+            case RETURNED -> returnLocked(parcel, right);
+            case NOT_YET -> postponeQuestion(parcel, right);
+        }
         return toResponse(parcel);
+    }
+
+    private void postponeQuestion(ExternalParcelEntity parcel, ScanRight right) {
+        LocalDateTime dueAt = now().plus(properties.deliveryQuestionDelay());
+        parcel.setDeliveryQuestionDueAt(dueAt);
+        parcels.save(parcel);
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("announcementId", parcel.getAnnouncementId().toString());
+        payload.put("trackingNumber", parcel.getTrackingNumber());
+        payload.put("dueAt", dueAt.toString());
+        payload.put("actorKind", right.kind());
+        audit.log(ENTITY, parcel.getId(), "DELIVERY_QUESTION_POSTPONED", right.actorId(), payload);
     }
 
     /**
@@ -467,6 +512,11 @@ public class ExternalParcelService {
 
     private static String nameOf(String name) {
         return name == null ? "" : name;
+    }
+
+    private static YadonyBusinessException forbidden() {
+        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                "problem.forbidden.autorise-effectuer-action");
     }
 
     private static YadonyBusinessException notFound() {

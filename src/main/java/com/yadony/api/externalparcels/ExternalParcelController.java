@@ -1,6 +1,7 @@
 package com.yadony.api.externalparcels;
 
 import com.yadony.api.externalparcels.dto.CreateExternalParcelRequest;
+import com.yadony.api.externalparcels.dto.DeliveryAnswerRequest;
 import com.yadony.api.externalparcels.dto.ExternalParcelPhotoResponse;
 import com.yadony.api.externalparcels.dto.ExternalParcelResponse;
 import com.yadony.api.externalparcels.dto.ShareLinksResponse;
@@ -90,6 +91,18 @@ public class ExternalParcelController {
                                                  @PathVariable UUID parcelId) {
         properties.requireEnabled();
         return service.returnToSender(parcelId, service.callerId(firebaseUid));
+    }
+
+    /**
+     * Réponse à la question « Avez-vous livré le colis de X ? » (créateur du trajet ou porteur) : livré, pas encore
+     * (la question revient 24 h plus tard) ou rendu à l'expéditeur. Colis pas arrivé : 409.
+     */
+    @PostMapping("/external-parcels/{parcelId}/delivery-answer")
+    public ExternalParcelResponse answerDelivery(@AuthenticationPrincipal String firebaseUid,
+                                                 @PathVariable UUID parcelId,
+                                                 @Valid @RequestBody DeliveryAnswerRequest request) {
+        properties.requireEnabled();
+        return service.answerDeliveryQuestion(parcelId, service.callerId(firebaseUid), request.answer());
     }
 
     /** Annulé avant le départ du trajet (côté départ) ; les kilos reviennent au trajet. */

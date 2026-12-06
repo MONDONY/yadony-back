@@ -49,6 +49,13 @@ public final class NotificationTypes {
      */
     public static final String HANDOVER_CONFIRMATION_PENDING = "HANDOVER_CONFIRMATION_PENDING";
 
+    /**
+     * « Avez-vous livré le colis de X ? » d'un colis hors Yadony arrivé : créateur du trajet et porteur, relancé par
+     * {@code externalparcels.ExternalDeliveryQuestionScheduler}. Pas critique : Yadony n'envoie aucun SMS pour ces
+     * colis (l'équipe prévient elle-même les parties), et la question reste dans la liste « à confirmer ».
+     */
+    public static final String EXTERNAL_DELIVERY_QUESTION = "EXTERNAL_DELIVERY_QUESTION";
+
     static final String KYC_ACTION_REQUIRED = "KYC_ACTION_REQUIRED";
     static final String REMINDER_FLAG = "reminder";
 

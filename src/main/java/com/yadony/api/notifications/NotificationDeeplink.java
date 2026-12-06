@@ -124,6 +124,9 @@ public final class NotificationDeeplink {
             case "request_expired" -> packageRequestId.map(id -> "package-requests/" + id);
             case "TRAVELER_INVITE", "PACKAGE_MATCH", "SENDER_INVITE" ->
                     requestId.map(id -> "package-requests/" + id + "/public");
+            // Question « Avez-vous livré le colis de X ? » d'un colis hors Yadony : le trajet de l'équipe, d'où la liste
+            // « à confirmer » s'ouvre en fenêtre bloquante.
+            case NotificationTypes.EXTERNAL_DELIVERY_QUESTION -> announcementId.map(id -> "traveler/" + id);
             case "TRAVELER_NEW_ANNOUNCEMENT", "CORRIDOR_ALERT", "TRIP_SPACE_FREED", "automation_loyal_sender",
                  "SEARCH_SUGGESTION" ->
                     announcementId.map(id -> "traveler/" + id);

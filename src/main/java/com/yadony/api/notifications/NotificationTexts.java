@@ -317,6 +317,20 @@ public final class NotificationTexts {
                 m.get("notification.delivery-question.body", who));
     }
 
+    /**
+     * Au créateur du trajet et au porteur : un colis hors Yadony est arrivé depuis plus de 24 h, l'a-t-on livré ?
+     * Prénom de l'expéditeur seul. Sans prénom, le numéro de suivi dit de quel colis il s'agit.
+     */
+    public static NotificationText externalDeliveryQuestion(Messages m, String senderFirstName, String trackingNumber) {
+        String title = m.get("notification.external-delivery-question.title");
+        if (senderFirstName == null || senderFirstName.isBlank()) {
+            return new NotificationText(title,
+                    m.get("notification.external-delivery-question.body-unnamed", trackingNumber));
+        }
+        return new NotificationText(title,
+                m.get("notification.external-delivery-question.body", shortDisplayName(senderFirstName)));
+    }
+
     /** À l'expéditeur : le voyageur dit ne pas avoir reçu le colis déclaré donné, un litige est ouvert. */
     public static NotificationText handoverDenied(Messages m, String travelerName) {
         String who = travelerName == null || travelerName.isBlank()

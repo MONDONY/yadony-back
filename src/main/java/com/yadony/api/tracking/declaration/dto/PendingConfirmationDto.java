@@ -41,6 +41,11 @@ import java.util.UUID;
  *                             {@code BidResponse.paymentMethod} ({@code STRIPE}, {@code CASH}, {@code MOBILE_MONEY}…),
  *                             pour que l'app adapte ses textes (un colis payé en espèces n'a pas de « paiement versé
  *                             au voyageur » : recette du 01/12, D-4). Absent du JSON quand il est inconnu
+ * @param externalParcelId     {@code ASK_EXTERNAL_DELIVERY} : colis hors Yadony dont l'équipe du trajet (créateur et
+ *                             porteur) doit dire s'il est livré ({@code POST /external-parcels/{id}/delivery-answer}).
+ *                             Pour ce {@code kind}, {@code declarationId} et {@code bidId} sont nuls,
+ *                             {@code counterpartName} est l'expéditeur en « Prénom N. », {@code recipientName} le
+ *                             destinataire, et {@code declaredAt} est vide. Absent du JSON pour les autres
  */
 public record PendingConfirmationDto(UUID declarationId, String kind, UUID bidId, UUID announcementId,
                                      String tripLabel, String counterpartName, String counterpartInitials,
@@ -55,5 +60,6 @@ public record PendingConfirmationDto(UUID declarationId, String kind, UUID bidId
                                      @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal weightKg,
                                      @JsonInclude(JsonInclude.Include.NON_NULL) String contentCategory,
                                      @JsonInclude(JsonInclude.Include.NON_NULL) String counterpartAvatarUrl,
-                                     @JsonInclude(JsonInclude.Include.NON_NULL) String paymentMethod) {
+                                     @JsonInclude(JsonInclude.Include.NON_NULL) String paymentMethod,
+                                     @JsonInclude(JsonInclude.Include.NON_NULL) UUID externalParcelId) {
 }

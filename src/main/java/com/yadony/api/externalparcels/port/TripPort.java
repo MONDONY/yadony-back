@@ -2,6 +2,7 @@ package com.yadony.api.externalparcels.port;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -61,4 +62,10 @@ public interface TripPort {
      * magasins : la règle de lecture du suivi des colis. Faux si le trajet ou le compte n'existe pas. Lecture seule.
      */
     boolean isTeamMember(UUID announcementId, UUID userId);
+
+    /**
+     * Identifiants des trajets que ce compte a créés ou porte (créateur ou porteur), les plus récents d'abord ; ni
+     * magasinier ni autre lecteur. Sert la liste « à confirmer » : la question de livraison n'est posée qu'à eux.
+     */
+    List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId);
 }

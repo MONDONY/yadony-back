@@ -85,4 +85,24 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
     @Query("SELECT p FROM ExternalParcelEntity p WHERE (p.senderUserId = :userId OR p.recipientUserId = :userId) "
             + "AND p.anonymizedAt IS NULL ORDER BY p.createdAt DESC, p.id")
     List<ExternalParcelEntity> findLinkedTo(@Param("userId") UUID userId, Pageable pageable);
+
+    /**
+     * Colis arrivés dont la question de livraison est due et n'a pas encore été poussée pour cette échéance (tâche
+     * planifiée). Le plus ancien d'abord, identifiants seuls : chaque colis est relu sous verrou, dans sa transaction.
+     */
+    @Query("SELECT p.id FROM ExternalParcelEntity p WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
+            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now "
+            + "AND (p.deliveryQuestionNotifiedAt IS NULL OR p.deliveryQuestionNotifiedAt < p.deliveryQuestionDueAt) "
+            + "ORDER BY p.deliveryQuestionDueAt, p.id")
+    List<UUID> findIdsToAsk(@Param("now") LocalDateTime now, Pageable pageable);
+
+    /**
+     * Questions de livraison dues sur ces trajets : colis arrivés dont l'échéance est passée, la plus ancienne
+     * d'abord (liste « à confirmer » du créateur et du porteur).
+     */
+    @Query("SELECT p FROM ExternalParcelEntity p WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
+            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now AND p.announcementId IN :announcementIds "
+            + "ORDER BY p.deliveryQuestionDueAt, p.id")
+    List<ExternalParcelEntity> findQuestionsDue(@Param("announcementIds") Collection<UUID> announcementIds,
+                                                @Param("now") LocalDateTime now, Pageable pageable);
 }
