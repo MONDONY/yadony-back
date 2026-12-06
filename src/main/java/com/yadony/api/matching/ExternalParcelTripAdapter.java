@@ -49,7 +49,8 @@ public class ExternalParcelTripAdapter implements TripPort {
         return new TripView(trip.getId(), trip.getTravelerId(), trip.getCarrierId(), trip.getStatus().name(),
                 !trip.isPricedPerM3(), trip.getCapacityUnit() == CapacityUnit.KG_FREE,
                 trip.getLinkedPackageRequestId() != null, trip.getDepartureStoreId(), trip.getArrivalStoreId(),
-                trip.getDepartureCity(), trip.getArrivalCity(), departureAt);
+                trip.getDepartureCity(), trip.getArrivalCity(), departureAt, trip.getDepartureCountryCode(),
+                trip.getArrivalCountryCode());
     }
 
     @Override

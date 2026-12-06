@@ -13,6 +13,9 @@ import java.util.List;
 public final class CompanyTestData {
 
     private static final List<String> STATEMENTS = List.of(
+            // colis hors Yadony : leurs étapes d'abord (clés étrangères vers colis, magasins et trajets)
+            "DELETE FROM external_parcel_events",
+            "DELETE FROM external_parcels",
             "DELETE FROM company_proof_reminders",
             "UPDATE gp_pro_documents SET company_proof_id = NULL",
             "DELETE FROM company_proofs",

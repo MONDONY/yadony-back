@@ -11,10 +11,15 @@ import java.util.UUID;
  */
 public interface TripPort {
 
-    /** Le trajet tel que les colis hors Yadony le lisent. */
+    /**
+     * Le trajet tel que les colis hors Yadony le lisent. Les codes pays (ISO 3166-1 alpha-2, nuls sur un ancien trajet)
+     * donnent l'indicatif des numéros saisis sans « + » : celui du départ pour l'expéditeur, celui de l'arrivée pour
+     * le destinataire.
+     */
     record TripView(UUID id, UUID creatorId, UUID carrierIdOrNull, String status, boolean perKg, boolean kgFree,
                     boolean dedicated, UUID departureStoreId, UUID arrivalStoreId, String departureCity,
-                    String arrivalCity, LocalDateTime departureAt) {}
+                    String arrivalCity, LocalDateTime departureAt, String departureCountryCode,
+                    String arrivalCountryCode) {}
 
     /** Côté du trajet où a lieu le geste. */
     enum Side { DEPARTURE, ARRIVAL }

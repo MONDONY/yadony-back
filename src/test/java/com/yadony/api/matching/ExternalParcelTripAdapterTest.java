@@ -94,11 +94,14 @@ class ExternalParcelTripAdapterTest {
         AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
         a.setDepartureStoreId(departureStoreId);
         a.setArrivalStoreId(arrivalStoreId);
+        a.setDepartureCountryCode("FR");
+        a.setArrivalCountryCode("SN");
 
         TripView view = port.lockForExternalParcel(tripId);
 
         assertThat(view).isEqualTo(new TripView(tripId, creatorId, null, "ACTIVE", true, false, false,
-                departureStoreId, arrivalStoreId, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30)));
+                departureStoreId, arrivalStoreId, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30),
+                "FR", "SN"));
     }
 
     @Test

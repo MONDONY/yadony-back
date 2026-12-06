@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,6 +34,9 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
 
     /** Colis du trajet qui ne sont pas dans cet état (plafond par trajet : tout sauf CANCELLED). */
     long countByAnnouncementIdAndStatusNot(UUID announcementId, ExternalParcelStatus status);
+
+    /** Tous les colis du trajet, le plus récent d'abord (liste de l'équipe). */
+    List<ExternalParcelEntity> findByAnnouncementIdOrderByCreatedAtDesc(UUID announcementId);
 
     boolean existsByAnnouncementIdAndStatusIn(UUID announcementId, Collection<ExternalParcelStatus> statuses);
 
