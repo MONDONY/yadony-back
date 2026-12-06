@@ -241,6 +241,20 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    @DisplayName("page publique d'un colis hors Yadony : comptée par IP sans compte, une autre IP passe, un POST non")
+    void externalParcelPagePerIp() {
+        limit(properties, RateLimitRule.EXTERNAL_PARCEL_PAGE_IP, 2);
+        assertThat(pass(request("GET", "/c/" + "A".repeat(43), "7.7.7.7"))).isTrue();
+        assertThat(pass(request("GET", "/c/" + "B".repeat(43), "7.7.7.7"))).isTrue();
+        assertThatThrownBy(() -> pass(request("GET", "/c/" + "C".repeat(43), "7.7.7.7")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", "/c/" + "A".repeat(43), "7.7.7.8"))).isTrue();
+        assertThat(pass(request("POST", "/c/" + "A".repeat(43), "7.7.7.7"))).isTrue();
+        // Les autres pages à jeton ne sont pas concernées.
+        assertThat(pass(request("GET", "/i/" + "A".repeat(43), "7.7.7.7"))).isTrue();
+    }
+
+    @Test
     @DisplayName("supplément et avenant : création et paiement comptés, devis et options libres")
     void supplementAndAmendmentWrites() {
         limit(properties, RateLimitRule.PAYMENT_MINUTE, 3);

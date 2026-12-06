@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -45,7 +46,16 @@ public class ExternalParcelTripAdapter implements TripPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public TripView lockForExternalParcel(UUID announcementId) {
-        AnnouncementEntity trip = lock(announcementId);
+        return view(lock(announcementId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<TripView> findForPublicPage(UUID announcementId) {
+        return announcements.findById(announcementId).map(ExternalParcelTripAdapter::view);
+    }
+
+    private static TripView view(AnnouncementEntity trip) {
         // Heure de départ inconnue : minuit, le jour de départ compte seul.
         LocalTime time = trip.getDepartureTime() != null ? trip.getDepartureTime() : LocalTime.MIDNIGHT;
         LocalDateTime departureAt = trip.getDepartureDate() != null ? trip.getDepartureDate().atTime(time) : null;

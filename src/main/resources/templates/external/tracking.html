@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html th:lang="${lang}" lang="fr" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <!-- L'URL donne accès au colis : ni les stores ni les polices ne la reçoivent. -->
+  <meta name="referrer" content="no-referrer">
+  <title th:text="#{externalparcel.page.title}">Suivi de colis - Yadony</title>
+  <!-- Polices, couleurs et composants communs : fragments/public-page.html. -->
+  <th:block th:replace="~{fragments/public-page :: head}"></th:block>
+  <style>
+    .empty { text-align: center; padding: 24px 8px; }
+    .empty h1 { margin: 0; font-family: var(--f-display); font-size: 22px; font-weight: 800; }
+    .status-panel { text-align: center; justify-items: center; }
+    .status-panel h1 { margin: 0; font-family: var(--f-display); font-size: 26px; font-weight: 800; line-height: 1.2; text-wrap: balance; }
+    .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+    .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; text-align: left; }
+    .data-cell { min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+    .data-cell strong { display: block; margin-top: 4px; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+    .data-cell .muted { display: block; margin-top: 2px; }
+    .parcel-photo { width: 100%; max-height: 260px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); display: block; }
+    .pickup-name { font-size: 15px; }
+    .pickup-state { color: var(--success); font-weight: 700; }
+    .pickup-state.closed { color: var(--danger); }
+    @media (max-width: 380px) {
+      .data-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main class="page">
+  <div th:replace="~{fragments/public-page :: brand}"></div>
+
+  <section th:unless="${valid}" class="card empty">
+    <h1 th:text="#{externalparcel.page.gone.title}">Ce lien n'est plus valable</h1>
+    <p class="muted" th:text="#{externalparcel.page.gone.body}">Ce lien de suivi est invalide ou n'est plus disponible.</p>
+  </section>
+
+  <th:block th:if="${valid}">
+    <section class="card status-panel">
+      <span class="badge" th:text="#{externalparcel.page.badge}">Hors Yadony</span>
+      <span class="label" th:text="#{externalparcel.page.status.label}">Statut</span>
+      <h1 class="status-text" th:text="${statusLabel}">Remis au voyageur</h1>
+      <p th:if="${recipientFirstName != null}" th:text="#{externalparcel.page.recipient(${recipientFirstName})}">Pour Moussa</p>
+
+      <div class="data-grid">
+        <div class="data-cell" th:if="${departureCity != null or arrivalCity != null}">
+          <span class="label" th:text="#{externalparcel.page.route.label}">Trajet</span>
+          <strong>
+            <span th:text="${departureCity}">Paris</span><span class="arrow" aria-hidden="true">&rarr;</span><span th:text="${arrivalCity}">Dakar</span>
+          </strong>
+          <span class="muted" th:if="${departureDate != null}" th:text="${departureDate}">Départ le 20 décembre 2026</span>
+        </div>
+        <div class="data-cell">
+          <span class="label" th:text="#{externalparcel.page.number.label}">Numéro</span>
+          <strong th:text="${trackingNumber}">DON-XXXXXX</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" th:if="${photoUrl != null}">
+      <h2 th:text="#{externalparcel.page.photo.title}">Photo du colis</h2>
+      <img class="parcel-photo" th:src="${photoUrl}" th:alt="#{externalparcel.page.photo.alt}" alt="Photo du colis"
+           loading="lazy" referrerpolicy="no-referrer">
+    </section>
+
+    <section class="card">
+      <h2 th:text="#{externalparcel.page.pickup.title}">Lieu de retrait</h2>
+      <th:block th:if="${pickup != null}">
+        <strong class="pickup-name" th:text="${pickup.name}">Boutique Sandaga</strong>
+        <p th:if="${pickup.address != null}" th:text="${pickup.address}">12 rue Sandaga, Dakar</p>
+        <p th:class="${pickup.open} ? 'pickup-state' : 'pickup-state closed'"
+           th:text="${pickup.open} ? #{externalparcel.page.pickup.open} : #{externalparcel.page.pickup.closed}">Ouvert maintenant</p>
+        <p class="muted" th:if="${pickup.nextChange != null}" th:text="${pickup.nextChange}">Ouvert jusqu'à 18 h</p>
+      </th:block>
+      <p th:if="${pickup == null}" th:text="#{externalparcel.page.pickup.agreed}">Comme convenu avec le voyageur</p>
+    </section>
+
+    <section class="card">
+      <h2 th:text="#{externalparcel.page.steps.title}">Étapes</h2>
+      <div class="timeline" th:if="${not #lists.isEmpty(steps)}">
+        <div class="step" th:each="step : ${steps}">
+          <span class="rail" aria-hidden="true"></span>
+          <div class="body">
+            <strong th:text="${step.label}">Remis au voyageur</strong>
+            <time th:text="${step.at}">19/12/2026 16:40 UTC</time>
+          </div>
+        </div>
+      </div>
+      <p th:if="${#lists.isEmpty(steps)}" th:text="#{externalparcel.page.steps.empty}">Aucune étape pour le moment.</p>
+    </section>
+
+    <section class="card">
+      <h2 th:text="#{externalparcel.page.app.title}">Suivez ce colis dans l'app Yadony</h2>
+      <div class="actions">
+        <!-- Le jeton ne figure que dans ce lien (th:href encodé), jamais en texte affiché. -->
+        <a class="btn btn-primary" th:href="@{'yadony://external-parcel'(token=${appToken})}" rel="noopener noreferrer"
+           th:text="#{externalparcel.page.app.open}">Ouvrir dans Yadony</a>
+        <a class="btn btn-secondary" th:href="${downloadUrl}" rel="noopener noreferrer"
+           th:text="#{externalparcel.page.app.download}">Télécharger l'app</a>
+      </div>
+    </section>
+  </th:block>
+
+  <p class="foot" th:text="#{externalparcel.page.footer}">Les numéros de téléphone ne sont jamais affichés sur cette page.</p>
+</main>
+</body>
+</html>

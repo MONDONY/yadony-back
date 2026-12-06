@@ -95,4 +95,15 @@ class ExternalParcelFlagOffIntegrationTest {
                         .param("announcementId", UUID.randomUUID().toString()).with(user()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("feature-disabled"));
     }
+
+    /** Page publique {@code /c/{token}} : drapeau éteint, 404 {@code feature-disabled} même pour un navigateur (Accept HTML). */
+    @Test
+    void page_flagOff_returns404() throws Exception {
+        String token = "A".repeat(43);
+
+        mockMvc.perform(get("/c/{token}", token))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("feature-disabled"));
+        mockMvc.perform(get("/c/{token}", token).accept("text/html,application/xhtml+xml,*/*;q=0.8"))
+                .andExpect(status().isNotFound());
+    }
 }

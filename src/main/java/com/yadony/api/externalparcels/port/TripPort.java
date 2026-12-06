@@ -2,6 +2,7 @@ package com.yadony.api.externalparcels.port;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -29,6 +30,12 @@ public interface TripPort {
 
     /** Verrouille le trajet (verrou pessimiste) et le décrit ; 404 {@code announcement-not-found} s'il n'existe pas. */
     TripView lockForExternalParcel(UUID announcementId);
+
+    /**
+     * Le trajet tel que la page publique d'un colis le montre : lecture seule, sans verrou ni droit (la page est
+     * ouverte par le jeton du colis, pas par un compte). Vide si le trajet n'existe plus.
+     */
+    Optional<TripView> findForPublicPage(UUID announcementId);
 
     /**
      * Prend {@code kg} sur le trajet (sous son verrou) ; 422 {@code weight-exceeds-capacity} avec la propriété

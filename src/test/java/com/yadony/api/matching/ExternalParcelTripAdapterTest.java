@@ -108,6 +108,24 @@ class ExternalParcelTripAdapterTest {
     }
 
     @Test
+    @DisplayName("findForPublicPage : décrit le trajet sans verrou ni relecture ; vide si le trajet n'existe plus")
+    void findForPublicPage_describesTripWithoutLock() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setArrivalStoreId(arrivalStoreId);
+
+        Optional<TripView> view = port.findForPublicPage(tripId);
+
+        assertThat(view).isPresent();
+        assertThat(view.get().departureCity()).isEqualTo("Paris");
+        assertThat(view.get().arrivalCity()).isEqualTo("Dakar");
+        assertThat(view.get().arrivalStoreId()).isEqualTo(arrivalStoreId);
+        assertThat(view.get().departureAt()).isEqualTo(LocalDateTime.of(2026, 12, 20, 14, 30));
+        verify(announcements, never()).findByIdForUpdate(any());
+        verify(entityManager, never()).refresh(any());
+        assertThat(port.findForPublicPage(UUID.randomUUID())).isEmpty();
+    }
+
+    @Test
     @DisplayName("lockForExternalParcel : le trajet est relu après le verrou (jamais l'instance périmée de la session)")
     void lockForExternalParcel_refreshesTripAfterTheLock() {
         AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
