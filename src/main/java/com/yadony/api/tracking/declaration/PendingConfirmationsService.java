@@ -192,7 +192,7 @@ public class PendingConfirmationsService {
             items.addAll(declarationItems(userId, now));
         }
         if (externalOn) {
-            items.addAll(externalItems(userId, now));
+            items.addAll(externalItemsOrNone(userId, now));
         }
         // Tri stable : les déclarations (déjà par date de déclaration) gardent leur ordre entre elles.
         items.sort(Comparator.comparing(Item::sortKey, Comparator.nullsLast(Comparator.naturalOrder())));
@@ -230,6 +230,21 @@ public class PendingConfirmationsService {
         return listed.stream()
                 .map(r -> new Item(sortKey(r), toDto(r, counterparts.get(r.counterpartId()), recipientHidden, now)))
                 .toList();
+    }
+
+    /**
+     * Isolement : une panne côté colis hors Yadony (lecture, port des trajets) ne doit jamais casser la fenêtre
+     * bloquante des déclarations, déjà en service. Elle est journalisée en ERROR et la liste ne porte alors que les
+     * déclarations.
+     */
+    private List<Item> externalItemsOrNone(UUID userId, LocalDateTime now) {
+        try {
+            return externalItems(userId, now);
+        } catch (RuntimeException e) {
+            log.error("Questions de livraison des colis hors Yadony indisponibles pour le compte {} : {}", userId,
+                    e.toString(), e);
+            return List.of();
+        }
     }
 
     /**

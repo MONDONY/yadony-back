@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -118,8 +119,11 @@ public class ExternalParcelTripAdapter implements TripPort {
 
     @Override
     @Transactional(readOnly = true)
-    public List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId) {
-        return announcements.findIdsByTravelerOrCarrier(userId);
+    public List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId, Collection<UUID> candidateAnnouncementIds) {
+        if (candidateAnnouncementIds.isEmpty()) {
+            return List.of();
+        }
+        return announcements.findIdsByTravelerOrCarrierAmong(userId, candidateAnnouncementIds);
     }
 
     /** Erreur de programmation, pas une erreur d'API : l'appelant valide le poids en amont. */

@@ -68,6 +68,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -346,10 +347,12 @@ class ExternalDeliveryQuestionIT {
         UUID id = arrivedParcel();
         mockMvc.perform(post("/external-parcels/{id}/delivery-answer", id).with(as(OWNER_UID))
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().is4xxClientError());
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         mockMvc.perform(post("/external-parcels/{id}/delivery-answer", id).with(as(OWNER_UID))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"answer\":\"MAYBE\"}"))
-                .andExpect(status().is4xxClientError());
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
     }
 
     // ── Relance push ────────────────────────────────────────────────────────

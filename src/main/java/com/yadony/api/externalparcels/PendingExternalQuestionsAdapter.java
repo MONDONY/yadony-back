@@ -13,8 +13,10 @@ import java.util.UUID;
 /**
  * Les questions de livraison dues vues par la liste « à confirmer » ({@link PendingExternalQuestions}) : colis arrivés
  * dont l'échéance est passée, sur les trajets que le compte a créés ou porte. Un magasinier n'est jamais interrogé.
- * Deux lectures quel que soit le nombre de colis (trajets du compte, puis ses colis dus), plafonnées à
- * {@link #MAX_QUESTIONS} : l'écran bloquant les pose une par une, la plus ancienne d'abord.
+ * Lecture inversée, trois requêtes quel que soit le nombre de colis : d'abord les trajets qui ont une question due
+ * (petit ensemble, index partiel), puis ceux de ces trajets que le compte a créés ou porte ({@link TripPort}, jamais
+ * tous les trajets du compte), puis les colis dus de ces trajets, plafonnés à {@link #MAX_QUESTIONS} : l'écran
+ * bloquant les pose une par une, la plus ancienne d'abord.
  */
 @Component
 class PendingExternalQuestionsAdapter implements PendingExternalQuestions {
@@ -43,7 +45,11 @@ class PendingExternalQuestionsAdapter implements PendingExternalQuestions {
         if (!properties.enabled()) {
             return List.of();
         }
-        List<UUID> announcementIds = trips.announcementIdsOfCreatorOrCarrier(userId);
+        List<UUID> dueTrips = parcels.findAnnouncementIdsWithQuestionDue(now);
+        if (dueTrips.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> announcementIds = trips.announcementIdsOfCreatorOrCarrier(userId, dueTrips);
         if (announcementIds.isEmpty()) {
             return List.of();
         }

@@ -1,0 +1,11 @@
+---
+id: colis-hors-yadony
+title: Les colis hors Yadony
+keywords: colis hors Yadony, hors Yadony, colis confié sans offre, colis déposé en magasin, lien de suivi, lien de suivi du colis, partager le lien, WhatsApp, j'ai livré, avez-vous livré, question de livraison, numéro DON, retrouver mon colis, ajouter à mes colis, anonymisation, 12 mois
+---
+Un colis hors Yadony est un colis qu'un voyageur (ou le magasin d'une société) prend sur son trajet sans passer par une offre : pas de prix ni de paiement sur Yadony, pas de commission, pas de code de retrait, ni avis, ni litige. Yadony ne voit pas l'argent éventuellement échangé entre les personnes.
+Le voyageur enregistre le colis sur son trajet : photo, poids, nature, nom et téléphone de l'expéditeur et du destinataire. Les kilos comptent dans ceux du trajet : le poids est déduit de ce qui reste, et refusé s'il dépasse (le nombre de kilos disponibles est alors indiqué). Un trajet porte au plus 50 colis hors Yadony.
+Le suivi se fait par un lien public. Yadony n'envoie aucun SMS : le voyageur partage le lien, depuis son propre téléphone, par WhatsApp, par SMS ou en le copiant, d'abord à l'expéditeur, puis au destinataire à l'arrivée. Le lien montre les étapes, le trajet, le lieu de retrait et la photo, jamais de téléphone ni de nom complet.
+À l'arrivée, le voyageur (ou le magasinier) touche « J'ai livré » quand le colis est remis. S'il ne l'a pas fait, Yadony lui pose la question 24 h après l'arrivée : « Livré », « Pas encore » (la question revient 24 h plus tard) ou « Rendu à l'expéditeur ». Cette question est posée au créateur du trajet et à son porteur, jamais à un magasinier. Un trajet ne s'annule pas tant que des colis hors Yadony ne sont ni livrés ni rendus.
+Expéditeur et destinataire retrouvent leur colis dans l'app : un colis en cours se rattache tout seul à leur compte si son téléphone vérifié est celui donné au voyageur. Sinon, ils saisissent le numéro de suivi DON-… dans « Ajouter à mes colis » ; cela ne marche que si leur téléphone vérifié est celui du colis, et le numéro seul ne suffit jamais. Un numéro de suivi non lié au téléphone du compte est refusé, quelle que soit la raison.
+Douze mois après la livraison, le retour ou l'annulation, Yadony efface les noms, téléphones et la photo ; le lien ne s'ouvre plus. Le numéro de suivi et les étapes restent.

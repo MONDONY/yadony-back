@@ -323,6 +323,8 @@ yadony:
     public-base-url: https://yadony.com
     app-download-url: https://yadony.com/app
     cron: "0 0/15 * * * *"
+    # Anonymisation quotidienne des colis clos depuis plus de `retention` (3 h 30 UTC).
+    retention-cron: "0 30 3 * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès
   # qu'il est envoyé ; exigé seulement si ce réglage est vrai (allumer une fois l'app à jour).
   tracking:

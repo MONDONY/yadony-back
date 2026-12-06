@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -312,10 +313,14 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     @Query("UPDATE AnnouncementEntity a SET a.carrierId = :carrierId WHERE a.id = :id")
     int assignCarrier(@Param("id") UUID id, @Param("carrierId") UUID carrierId);
 
-    /** Trajets créés ou portés par ce compte (colis hors Yadony : qui est interrogé à l'arrivée), supprimés exclus. */
-    @Query("SELECT a.id FROM AnnouncementEntity a WHERE a.travelerId = :userId OR a.carrierId = :userId "
-            + "ORDER BY a.createdAt DESC")
-    List<UUID> findIdsByTravelerOrCarrier(@Param("userId") UUID userId);
+    /**
+     * Parmi ces trajets, ceux créés ou portés par ce compte (colis hors Yadony : qui est interrogé à l'arrivée),
+     * supprimés exclus. Les candidats sont bornés par l'appelant : jamais tous les trajets du compte.
+     */
+    @Query("SELECT a.id FROM AnnouncementEntity a WHERE a.id IN :candidateIds "
+            + "AND (a.travelerId = :userId OR a.carrierId = :userId) ORDER BY a.createdAt DESC")
+    List<UUID> findIdsByTravelerOrCarrierAmong(@Param("userId") UUID userId,
+                                               @Param("candidateIds") Collection<UUID> candidateIds);
 
     /** Colis du trajet déjà remis au voyageur : au moins un scan DEPART. Au-delà de 0, le porteur est figé. */
     @Query("SELECT COUNT(b) FROM BidEntity b WHERE b.announcementId = :announcementId "

@@ -2,6 +2,7 @@ package com.yadony.api.externalparcels.port;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -64,8 +65,10 @@ public interface TripPort {
     boolean isTeamMember(UUID announcementId, UUID userId);
 
     /**
-     * Identifiants des trajets que ce compte a créés ou porte (créateur ou porteur), les plus récents d'abord ; ni
-     * magasinier ni autre lecteur. Sert la liste « à confirmer » : la question de livraison n'est posée qu'à eux.
+     * Parmi ces trajets candidats, ceux que ce compte a créés ou porte (créateur ou porteur) ; ni magasinier ni autre
+     * lecteur. Sert la liste « à confirmer » : la question de livraison n'est posée qu'à eux. Les candidats viennent
+     * des colis dont la question est due (un petit ensemble) : le port ne lit jamais tous les trajets du compte.
+     * Candidats vides : vide, sans lecture.
      */
-    List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId);
+    List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId, Collection<UUID> candidateAnnouncementIds);
 }

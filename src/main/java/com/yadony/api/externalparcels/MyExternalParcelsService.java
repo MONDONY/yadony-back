@@ -43,9 +43,8 @@ import java.util.regex.Pattern;
  * <p>Fenêtre : un numéro de téléphone réattribué à une autre personne ne doit pas lui rendre les colis de l'ancien
  * titulaire. Un nouveau rattachement n'est donc accepté que pour un colis créé depuis moins de
  * {@code claimMaxAge} (90 jours) et ouvert, ou clos depuis moins de {@code claimClosedGrace} (30 jours). Instant de
- * clôture : celui de la dernière étape {@code DELIVERED} / {@code RETURNED} / {@code CANCELLED} (la table des étapes),
- * à défaut {@code delivered_at}, à défaut {@code updated_at}. Pas {@code updated_at} d'abord : un rattachement le
- * ferait avancer et prolongerait la fenêtre à chaque essai. Un compte déjà rattaché au colis le retrouve toujours
+ * clôture : {@link ExternalParcelClosing} (dernière étape de clôture, à défaut {@code delivered_at}, à défaut
+ * {@code updated_at}), la même source que la rétention. Un compte déjà rattaché au colis le retrouve toujours
  * (idempotent). Le rattrapage automatique ({@link ExternalParcelLinker#catchUp}) est plus strict : colis ouverts de
  * moins de 30 jours.
  */
@@ -67,13 +66,13 @@ public class MyExternalParcelsService {
     private final UserRepository users;
     private final StorageService storage;
     private final MessagesResolver messagesResolver;
-    private final ExternalParcelEventRepository events;
+    private final ExternalParcelClosing closing;
     private final Clock clock;
 
     public MyExternalParcelsService(ExternalParcelRepository parcels, ExternalParcelLinker linker,
                                     ExternalParcelTimeline timeline, ExternalParcelsProperties properties,
                                     PhonePort phones, TripPort trips, UserRepository users, StorageService storage,
-                                    MessagesResolver messagesResolver, ExternalParcelEventRepository events,
+                                    MessagesResolver messagesResolver, ExternalParcelClosing closing,
                                     Clock clock) {
         this.parcels = parcels;
         this.linker = linker;
@@ -84,7 +83,7 @@ public class MyExternalParcelsService {
         this.users = users;
         this.storage = storage;
         this.messagesResolver = messagesResolver;
-        this.events = events;
+        this.closing = closing;
         this.clock = clock;
     }
 
@@ -151,15 +150,7 @@ public class MyExternalParcelsService {
         if (!ExternalParcelLinker.CLOSED.contains(parcel.getStatus())) {
             return true;
         }
-        return !closedAt(parcel).isBefore(now.minus(properties.claimClosedGrace()));
-    }
-
-    private LocalDateTime closedAt(ExternalParcelEntity parcel) {
-        ExternalParcelEventType closing = ExternalParcelEventType.valueOf(parcel.getStatus().name());
-        return events.findFirstByExternalParcelIdAndTypeOrderByOccurredAtDesc(parcel.getId(), closing)
-                .map(ExternalParcelEventEntity::getOccurredAt)
-                .orElseGet(() -> parcel.getStatus() == ExternalParcelStatus.DELIVERED
-                        && parcel.getDeliveredAt() != null ? parcel.getDeliveredAt() : parcel.getUpdatedAt());
+        return !closing.closedAt(parcel).isBefore(now.minus(properties.claimClosedGrace()));
     }
 
     /** « don 77b1mn3p » → {@code DON-77B1MN3P} ; vide si ce n'est pas un numéro de suivi. */

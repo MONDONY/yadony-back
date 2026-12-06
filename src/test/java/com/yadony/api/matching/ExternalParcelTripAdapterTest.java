@@ -468,6 +468,24 @@ class ExternalParcelTripAdapterTest {
     }
 
     @Test
+    @DisplayName("announcementIdsOfCreatorOrCarrier : seuls les trajets candidats du compte, jamais tous ses trajets")
+    void announcementIdsOfCreatorOrCarrier_looksOnlyAmongTheCandidates() {
+        UUID other = UUID.randomUUID();
+        when(announcements.findIdsByTravelerOrCarrierAmong(creatorId, List.of(tripId, other)))
+                .thenReturn(List.of(tripId));
+
+        assertThat(port.announcementIdsOfCreatorOrCarrier(creatorId, List.of(tripId, other))).containsExactly(tripId);
+    }
+
+    @Test
+    @DisplayName("announcementIdsOfCreatorOrCarrier : aucun candidat, vide sans lecture")
+    void announcementIdsOfCreatorOrCarrier_noCandidate_isEmptyWithoutRead() {
+        assertThat(port.announcementIdsOfCreatorOrCarrier(creatorId, List.of())).isEmpty();
+
+        verify(announcements, never()).findIdsByTravelerOrCarrierAmong(any(), any());
+    }
+
+    @Test
     @DisplayName("trustedPhoneOf : numéro déclaré seulement, vide ; déclaré validé par Yadony, retenu")
     void trustedPhoneOf_declaredOnly_isEmpty() {
         PhonePort phones = phones();

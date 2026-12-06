@@ -97,6 +97,28 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
     List<UUID> findIdsToAsk(@Param("now") LocalDateTime now, Pageable pageable);
 
     /**
+     * Candidats à l'anonymisation : colis clos, pas encore anonymisés, créés avant {@code createdBefore}, par
+     * identifiant croissant à partir de {@code afterId} (lecture par pages sans saut : les colis anonymisés sortent du
+     * résultat). {@code createdBefore} est un préfiltre sûr (un colis ne se clôt jamais avant sa création) ; l'instant
+     * de clôture exact vient de {@link ExternalParcelClosing}, qu'une requête ne peut pas répéter sans le dupliquer.
+     */
+    @Query("SELECT p.id FROM ExternalParcelEntity p WHERE p.anonymizedAt IS NULL AND p.status IN :closed "
+            + "AND p.createdAt < :createdBefore AND p.id > :afterId ORDER BY p.id")
+    List<UUID> findRetentionCandidates(@Param("closed") Collection<ExternalParcelStatus> closed,
+                                       @Param("createdBefore") LocalDateTime createdBefore,
+                                       @Param("afterId") UUID afterId, Pageable pageable);
+
+    /**
+     * Trajets qui ont au moins un colis arrivé dont la question est due : la première lecture de la liste « à
+     * confirmer » (petit ensemble, index partiel {@code idx_external_parcels_delivery_question_due}), que le port des
+     * trajets réduit ensuite à ceux du compte.
+     */
+    @Query("SELECT DISTINCT p.announcementId FROM ExternalParcelEntity p "
+            + "WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
+            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now")
+    List<UUID> findAnnouncementIdsWithQuestionDue(@Param("now") LocalDateTime now);
+
+    /**
      * Questions de livraison dues sur ces trajets : colis arrivés dont l'échéance est passée, la plus ancienne
      * d'abord (liste « à confirmer » du créateur et du porteur).
      */

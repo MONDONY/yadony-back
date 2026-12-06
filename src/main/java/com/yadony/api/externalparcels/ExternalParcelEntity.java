@@ -18,7 +18,8 @@ import java.util.UUID;
  * Colis hors Yadony : confié à un voyageur d'un trajet sans passer par une offre. Les noms et téléphones des deux
  * parties sont chiffrés ; les {@code *PhoneKey} (HMAC du numéro en chiffres seuls) servent à rattacher le colis à un
  * compte sans déchiffrer. Le jeton public n'est conservé chiffré que pour pouvoir repartager le lien ; la recherche
- * passe par son empreinte.
+ * passe par son empreinte. L'anonymisation ({@link #anonymize}) efface noms, téléphones, clés, jeton chiffré et photo :
+ * ils sont donc nullables en base (V424) ; seuls le numéro de suivi, l'empreinte du jeton, les étapes et l'audit restent.
  */
 @Entity
 @Table(name = "external_parcels")
@@ -35,14 +36,14 @@ public class ExternalParcelEntity extends BaseEntity {
     private String trackingNumber;
 
     @Convert(converter = EncryptedStringConverter.class)
-    @Column(name = "public_token_enc", nullable = false, columnDefinition = "TEXT", updatable = false)
+    @Column(name = "public_token_enc", columnDefinition = "TEXT")
     private String publicToken;
 
     /** SHA-256 du jeton public en hexadécimal minuscule. */
     @Column(name = "public_token_hash", nullable = false, length = 64, unique = true, updatable = false)
     private String publicTokenHash;
 
-    @Column(name = "photo_key", nullable = false, length = 500)
+    @Column(name = "photo_key", length = 500)
     private String photoKey;
 
     @Column(name = "weight_kg", nullable = false, precision = 6, scale = 2)
@@ -185,6 +186,21 @@ public class ExternalParcelEntity extends BaseEntity {
     public LocalDateTime getAnonymizedAt() { return anonymizedAt; }
 
     public void setAnonymizedAt(LocalDateTime anonymizedAt) { this.anonymizedAt = anonymizedAt; }
+
+    /**
+     * Efface les données personnelles du colis (rétention écoulée) et le marque anonymisé : noms, téléphones et clés de
+     * rattachement des deux côtés, comptes rattachés, jeton chiffré (l'empreinte reste : la page répond 410) et clé de
+     * la photo (la suppression de l'objet est faite par l'appelant). Numéro de suivi, poids, catégorie et étapes restent.
+     */
+    public void anonymize(LocalDateTime at) {
+        setSender(null, null, null);
+        setRecipient(null, null, null);
+        this.senderUserId = null;
+        this.recipientUserId = null;
+        this.publicToken = null;
+        this.photoKey = null;
+        this.anonymizedAt = at;
+    }
 
     /** Expéditeur : nom, téléphone chiffré et clé de rattachement (nuls si non renseignés). */
     public void setSender(String name, String phone, String phoneKey) {

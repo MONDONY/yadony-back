@@ -170,11 +170,17 @@ public class ExternalParcelService {
 
     /**
      * Lien public de suivi, lien de l'app et textes à envoyer, dans la langue de la requête. Réservé à l'équipe du
-     * trajet ; un colis inconnu donne 404 {@code external-parcel-not-found}.
+     * trajet ; un colis inconnu donne 404 {@code external-parcel-not-found}, un colis anonymisé 410
+     * {@code external-parcel-anonymized} (son lien n'existe plus).
      */
     public ShareLinksResponse share(UUID parcelId, UUID userId) {
         ExternalParcelEntity parcel = parcels.findById(parcelId).orElseThrow(ExternalParcelService::notFound);
         assertTeamMember(parcel.getAnnouncementId(), userId);
+        if (parcel.getAnonymizedAt() != null || parcel.getPublicToken() == null) {
+            // Jeton effacé avec le reste à l'anonymisation : pas de lien « /c/null », même famille que la page (410).
+            throw YadonyBusinessException.localized(HttpStatus.GONE, "external-parcel-anonymized",
+                    "problem.external-parcel-anonymized");
+        }
         String trackingUrl = properties.trackingUrl(parcel.getPublicToken());
         String appUrl = properties.appDownloadUrl();
         Messages messages = messagesResolver.forRequest();

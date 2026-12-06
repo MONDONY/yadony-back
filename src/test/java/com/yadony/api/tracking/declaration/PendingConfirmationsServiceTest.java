@@ -1,5 +1,9 @@
 package com.yadony.api.tracking.declaration;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.StorageService;
@@ -16,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -502,6 +507,39 @@ class PendingConfirmationsServiceTest {
         assertThat(service.listAndMarkSeen("uid-me")).isEmpty();
 
         verify(externalQuestions, never()).pendingFor(any(), any());
+    }
+
+    @Test
+    void externalQuestionsFailing_neverBreakTheDeclarations_andIsLoggedAtError() {
+        externalOn();
+        when(declarations.findPendingFor(meId)).thenReturn(List.of(
+                declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED)));
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenThrow(new IllegalStateException("panne externe"));
+        Logger serviceLogger = (Logger) LoggerFactory.getLogger(PendingConfirmationsService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        serviceLogger.addAppender(logs);
+        try {
+            List<PendingConfirmationDto> list = service.listAndMarkSeen("uid-me");
+
+            // La fenêtre bloquante des déclarations est servie telle quelle, la consultation reste comptée.
+            assertThat(list).singleElement().extracting(PendingConfirmationDto::kind).isEqualTo("ASK_SENDER_HANDOVER");
+            verify(userRepository).markPendingConfirmationsSeen(meId, NOW_UTC);
+            assertThat(logs.list).anySatisfy(e -> {
+                assertThat(e.getLevel()).isEqualTo(Level.ERROR);
+                assertThat(e.getFormattedMessage()).contains("colis hors Yadony").contains(meId.toString());
+            });
+        } finally {
+            serviceLogger.detachAppender(logs);
+        }
+    }
+
+    @Test
+    void externalQuestionsFailing_withDeclarationsOff_returnsAnEmptyList() {
+        externalOn();
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenThrow(new IllegalStateException("panne externe"));
+
+        assertThat(newService(false).listAndMarkSeen("uid-me")).isEmpty();
     }
 
     private void externalOn() {
