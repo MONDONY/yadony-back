@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -98,6 +99,79 @@ class ExternalParcelTripAdapterTest {
 
         assertThat(view).isEqualTo(new TripView(tripId, creatorId, null, "ACTIVE", true, false, false,
                 departureStoreId, arrivalStoreId, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30)));
+    }
+
+    @Test
+    @DisplayName("lockForExternalParcel : bateau vendu au m³, perKg faux")
+    void lockForExternalParcel_boatPerM3_isNotPerKg() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, null);
+        a.setTransportMode(TransportMode.BOAT);
+        a.setPricePerM3(new BigDecimal("600"));
+
+        TripView view = port.lockForExternalParcel(tripId);
+
+        assertThat(view.perKg()).isFalse();
+        assertThat(view.kgFree()).isFalse();
+        assertThat(view.dedicated()).isFalse();
+    }
+
+    @Test
+    @DisplayName("lockForExternalParcel : kilo libre, kgFree vrai et perKg vrai")
+    void lockForExternalParcel_kgFree_isFlagged() {
+        trip(CapacityUnit.KG_FREE, "20");
+
+        TripView view = port.lockForExternalParcel(tripId);
+
+        assertThat(view.kgFree()).isTrue();
+        assertThat(view.perKg()).isTrue();
+        assertThat(view.dedicated()).isFalse();
+    }
+
+    @Test
+    @DisplayName("lockForExternalParcel : trajet lié à une demande, dedicated vrai")
+    void lockForExternalParcel_linkedPackageRequest_isDedicated() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setLinkedPackageRequestId(UUID.randomUUID());
+
+        TripView view = port.lockForExternalParcel(tripId);
+
+        assertThat(view.dedicated()).isTrue();
+        assertThat(view.kgFree()).isFalse();
+        assertThat(view.perKg()).isTrue();
+    }
+
+    @Test
+    @DisplayName("lockForExternalParcel : le porteur apparaît dans carrierIdOrNull")
+    void lockForExternalParcel_carrier_isExposed() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        UUID carrierId = UUID.randomUUID();
+        ReflectionTestUtils.setField(a, "carrierId", carrierId);
+
+        assertThat(port.lockForExternalParcel(tripId).carrierIdOrNull()).isEqualTo(carrierId);
+    }
+
+    @Test
+    @DisplayName("lockForExternalParcel : heure absente, départ à minuit ; date absente, départ inconnu")
+    void lockForExternalParcel_missingTimeOrDate_fallsBack() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setDepartureTime(null);
+        assertThat(port.lockForExternalParcel(tripId).departureAt()).isEqualTo(LocalDateTime.of(2026, 12, 20, 0, 0));
+
+        a.setDepartureDate(null);
+        assertThat(port.lockForExternalParcel(tripId).departureAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("reserveKg et releaseKg : kilos nuls, nuls ou négatifs, IllegalArgumentException sans rien écrire")
+    void reserveAndReleaseKg_nonPositive_throwsIllegalArgument() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+
+        for (BigDecimal bad : new BigDecimal[] {null, BigDecimal.ZERO, new BigDecimal("-1")}) {
+            assertThatThrownBy(() -> port.reserveKg(tripId, bad)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> port.releaseKg(tripId, bad)).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(a.getAvailableKg()).isEqualByComparingTo("20");
+        verify(announcements, never()).save(any());
     }
 
     @Test

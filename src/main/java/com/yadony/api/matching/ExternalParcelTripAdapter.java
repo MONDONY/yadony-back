@@ -55,6 +55,7 @@ public class ExternalParcelTripAdapter implements TripPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void reserveKg(UUID announcementId, BigDecimal kg) {
+        requirePositive(kg);
         AnnouncementEntity trip = lock(announcementId);
         TripCapacity.assertWeightBookableExternal(trip, kg);
         if (trip.reserveCapacity(kg)) {
@@ -65,6 +66,7 @@ public class ExternalParcelTripAdapter implements TripPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void releaseKg(UUID announcementId, BigDecimal kg) {
+        requirePositive(kg);
         AnnouncementEntity trip = lock(announcementId);
         if (trip.releaseCapacity(kg)) {
             announcements.save(trip);
@@ -81,6 +83,13 @@ public class ExternalParcelTripAdapter implements TripPort {
                 side == Side.ARRIVAL ? TrackingSide.ARRIVAL : TrackingSide.DEPARTURE,
                 "forbidden", "problem.forbidden.autorise-effectuer-action");
         return new ScanRight(actor.actorId(), actor.storeIdOrNull(), actor.kind().name());
+    }
+
+    /** Erreur de programmation, pas une erreur d'API : l'appelant valide le poids en amont. */
+    private static void requirePositive(BigDecimal kg) {
+        if (kg == null || kg.signum() <= 0) {
+            throw new IllegalArgumentException("Les kilos d'un colis hors Yadony doivent être strictement positifs : " + kg);
+        }
     }
 
     private AnnouncementEntity lock(UUID announcementId) {
