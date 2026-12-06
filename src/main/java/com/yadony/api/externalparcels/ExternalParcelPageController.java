@@ -20,7 +20,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /**
  * Page publique de suivi d'un colis hors Yadony, ouverte par le lien partagé à l'expéditeur et au destinataire
@@ -38,7 +37,6 @@ public class ExternalParcelPageController {
 
     private static final String VIEW = "external/tracking";
     /** 32 octets en base64url sans remplissage ({@link ExternalParcelTokens#newToken}) : un autre format ne mène nulle part. */
-    private static final Pattern TOKEN_FORMAT = Pattern.compile("[A-Za-z0-9_-]{43}");
     private static final Duration PHOTO_TTL = Duration.ofHours(1);
     private static final DateTimeFormatter STEP_FR = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private static final DateTimeFormatter STEP_EN = DateTimeFormatter.ofPattern("MMM d, yyyy HH:mm",
@@ -79,7 +77,7 @@ public class ExternalParcelPageController {
         Messages messages = messagesResolver.forRequest();
         model.addAttribute("lang", messages.language().name().toLowerCase(Locale.ROOT));
 
-        Optional<ExternalParcelEntity> found = TOKEN_FORMAT.matcher(token).matches()
+        Optional<ExternalParcelEntity> found = ExternalParcelTokens.isWellFormed(token)
                 ? parcels.findByPublicTokenHash(ExternalParcelTokens.hash(token)) : Optional.empty();
         if (found.isEmpty() || found.get().getAnonymizedAt() != null) {
             response.setStatus(HttpServletResponse.SC_GONE);

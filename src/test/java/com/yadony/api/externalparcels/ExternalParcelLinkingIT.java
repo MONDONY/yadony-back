@@ -498,12 +498,115 @@ class ExternalParcelLinkingIT {
                 .andExpect(jsonPath("$.length()").value(0));
     }
 
+    // ── « Ajouter à mes colis » par le jeton du lien ───────────────────────
+
+    @Test
+    void claimByToken_attachesWhenVerifiedPhoneMatches() throws Exception {
+        ExternalParcelEntity parcel = saveParcel("DON-ABCD1234", ExternalParcelStatus.ARRIVED);
+        smsPhone(moussa, RECIPIENT_PHONE);
+
+        claimByToken(moussa, parcel.getPublicToken())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(parcel.getId().toString()))
+                .andExpect(jsonPath("$.trackingNumber").value("DON-ABCD1234"))
+                .andExpect(jsonPath("$.role").value("RECIPIENT"))
+                .andExpect(jsonPath("$.counterpartFirstName").value("Awa"));
+
+        ExternalParcelEntity saved = parcels.findById(parcel.getId()).orElseThrow();
+        assertThat(saved.getRecipientUserId()).isEqualTo(moussa.getId());
+        assertThat(saved.getSenderUserId()).isNull();
+        // Idempotent.
+        claimByToken(moussa, parcel.getPublicToken()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("RECIPIENT"));
+    }
+
+    @Test
+    void claimByToken_unknownToken_is403NotYours() throws Exception {
+        ExternalParcelEntity parcel = saveParcel("DON-ABCD1234", ExternalParcelStatus.ARRIVED);
+        smsPhone(moussa, RECIPIENT_PHONE);
+
+        String wrongPhone = claimByToken(stranger, parcel.getPublicToken()).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("external-parcel-not-yours"))
+                .andReturn().getResponse().getContentAsString();
+        String unknown = claimByToken(moussa, ExternalParcelTokens.newToken()).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("external-parcel-not-yours"))
+                .andReturn().getResponse().getContentAsString();
+        String malformed = claimByToken(moussa, "trop-court").andExpect(status().isForbidden())
+                .andReturn().getResponse().getContentAsString();
+        String byNumber = claim(moussa, "DON-ZZZZ9999").andExpect(status().isForbidden())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(unknown).isEqualTo(wrongPhone).isEqualTo(malformed).isEqualTo(byNumber);
+        assertThat(parcels.findById(parcel.getId()).orElseThrow().getRecipientUserId()).isNull();
+    }
+
+    @Test
+    void claimByToken_otherPhone_is403NotYours() throws Exception {
+        ExternalParcelEntity parcel = saveParcel("DON-ABCD1234", ExternalParcelStatus.ARRIVED);
+        smsPhone(stranger, "+221779999999");
+
+        claimByToken(stranger, parcel.getPublicToken()).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("external-parcel-not-yours"));
+
+        ExternalParcelEntity saved = parcels.findById(parcel.getId()).orElseThrow();
+        assertThat(saved.getSenderUserId()).isNull();
+        assertThat(saved.getRecipientUserId()).isNull();
+    }
+
+    @Test
+    void claimByToken_appliesTheSameWindowAsTheNumber() throws Exception {
+        ExternalParcelEntity old = saveParcel("DON-OLDD0091", ExternalParcelStatus.ARRIVED);
+        ageBy(old, 91);
+        smsPhone(moussa, RECIPIENT_PHONE);
+
+        claimByToken(moussa, old.getPublicToken()).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("external-parcel-not-yours"));
+    }
+
+    @Test
+    void claim_bothFieldsOrNone_isRefusedAsValidation() throws Exception {
+        ExternalParcelEntity parcel = saveParcel("DON-ABCD1234", ExternalParcelStatus.ARRIVED);
+        smsPhone(moussa, RECIPIENT_PHONE);
+
+        for (java.util.Map<String, String> body : List.of(
+                java.util.Map.of("trackingNumber", "DON-ABCD1234", "token", parcel.getPublicToken()),
+                java.util.Map.<String, String>of(),
+                java.util.Map.of("trackingNumber", "  "),
+                java.util.Map.of("token", ""),
+                java.util.Map.of("trackingNumber", "", "token", " "))) {
+            mockMvc.perform(post("/me/external-parcels/claim").with(as(moussa))
+                            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.type").value("https://yadony.app/errors/validation"));
+        }
+        assertThat(parcels.findById(parcel.getId()).orElseThrow().getRecipientUserId()).isNull();
+    }
+
+    @Test
+    void claimByToken_countsInHourlyLimit() throws Exception {
+        UserEntity limited = persistUser("uid-link-limited", "linklimited", "Limite");
+        // 20 essais par heure et par compte, les deux formes confondues (un seul compteur).
+        for (int i = 0; i < 10; i++) {
+            claim(limited, "DON-ZZZZ99" + String.format("%02d", i)).andExpect(status().isForbidden());
+            claimByToken(limited, ExternalParcelTokens.newToken()).andExpect(status().isForbidden());
+        }
+        claimByToken(limited, ExternalParcelTokens.newToken()).andExpect(status().isTooManyRequests());
+        claim(limited, "DON-ZZZZ9999").andExpect(status().isTooManyRequests());
+    }
+
     // ── Aides ───────────────────────────────────────────────────────────────
 
     private org.springframework.test.web.servlet.ResultActions claim(UserEntity user, String number) throws Exception {
         return mockMvc.perform(post("/me/external-parcels/claim").with(as(user))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(java.util.Map.of("trackingNumber", number))));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions claimByToken(UserEntity user, String token)
+            throws Exception {
+        return mockMvc.perform(post("/me/external-parcels/claim").with(as(user))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(java.util.Map.of("token", token))));
     }
 
     /** Colis clos dont l'étape de clôture date de {@code closedDaysAgo} jours, créé 35 jours avant (sous les 90). */

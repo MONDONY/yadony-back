@@ -14,6 +14,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -104,15 +105,18 @@ public class MyExternalParcelsService {
     }
 
     /**
-     * Rattache au compte les côtés du colis qui portent son numéro de confiance. Idempotent. Refus : 403
-     * {@code external-parcel-not-yours}, toujours la même réponse.
+     * Rattache au compte les côtés du colis qui portent son numéro de confiance. Le colis est désigné par son numéro
+     * de suivi ou par le jeton de son lien public (exactement un des deux, vérifié par la requête), puis les mêmes
+     * règles s'appliquent. Idempotent. Refus : 403 {@code external-parcel-not-yours}, toujours la même réponse, que
+     * le numéro ou le jeton existe ou non.
      */
     @Transactional
-    public MyExternalParcelResponse claim(UUID userId, String rawTrackingNumber) {
+    public MyExternalParcelResponse claim(UUID userId, String rawTrackingNumber, String rawToken) {
         Optional<String> trusted = phones.trustedPhoneOf(userId);
         String key = trusted.map(phones::digitsKey).orElse(null);
-        Optional<String> number = normalize(rawTrackingNumber);
-        Optional<ExternalParcelEntity> found = number.flatMap(parcels::findByTrackingNumber);
+        Optional<ExternalParcelEntity> found = StringUtils.hasText(rawToken)
+                ? findByToken(rawToken.strip())
+                : normalize(rawTrackingNumber).flatMap(parcels::findByTrackingNumber);
         if (key == null || key.isBlank() || found.isEmpty() || found.get().getAnonymizedAt() != null) {
             throw notYours();
         }
@@ -135,6 +139,12 @@ public class MyExternalParcelsService {
             throw notYours();
         }
         return toResponse(parcel, userId, messagesResolver.forRequest(), new HashMap<>(), new HashMap<>());
+    }
+
+    /** Le colis du lien {@code /c/{token}} ; vide pour un jeton mal formé ou inconnu. */
+    private Optional<ExternalParcelEntity> findByToken(String token) {
+        return ExternalParcelTokens.isWellFormed(token)
+                ? parcels.findByPublicTokenHash(ExternalParcelTokens.hash(token)) : Optional.empty();
     }
 
     private static boolean isLinkedTo(ExternalParcelEntity parcel, UUID userId) {
