@@ -107,6 +107,8 @@ Paquet `externalparcels/` (une feature = un paquet ; aucun service d'un autre pa
 
 ## Fiche assistant à publier à l'allumage (FR et EN)
 
+> Mise à jour (lot 2 app) : la fiche est publiée dans `src/main/resources/assistant/kb/{fr,en}/colis-hors-yadony.md`, avec les routes `/tracking` et `/envois` et la phrase du lien reçu. Le texte y est resserré (le corps d'une fiche est limité à 2000 caractères) : la version de référence est celle des fichiers, pas celle ci-dessous. `POST /me/external-parcels/claim` accepte aussi `{"token": "<jeton du lien>"}` (exactement un des deux champs, 422 sinon).
+
 Retirée de cette PR (le parcours n'existe pour personne tant que l'app et le drapeau ne sont pas là). À créer dans la PR back jumelle du lot app, en `src/main/resources/assistant/kb/fr/colis-hors-yadony.md` et `src/main/resources/assistant/kb/en/colis-hors-yadony.md` (même `id`), en y ajoutant les `routes` des écrans de l'app une fois construits (liste blanche des boutons « Y aller »). Texte déjà à jour des Rulings 15 et 17 (colis jamais clos effacés à 13 mois, notification regroupée par trajet hors pause de nuit).
 
 ### FR

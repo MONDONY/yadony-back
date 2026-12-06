@@ -83,6 +83,21 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
+    void colisHorsYadony_existeEnFrEtEn_avecLesRoutesDeLApp_etLeLienRecu() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, String> sentences = Map.of(
+                "fr", "Le lien reçu ouvre aussi l'app : le colis s'ajoute à vos colis si votre téléphone vérifié est celui donné au voyageur.",
+                "en", "The link you received also opens the app: the parcel is added to your parcels if your verified phone is the one given to the traveler.");
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("colis-hors-yadony")).findFirst().orElseThrow();
+            // Routes statiques de l'app (liste blanche des boutons « Y aller »), déjà portées par d'autres fiches.
+            assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/tracking", "/envois");
+            assertThat(fiche.body()).as(locale).contains(sentences.get(locale));
+        }
+    }
+
+    @Test
     void lesQuestionsFrequentesTrouventUneFiche() {
         KnowledgeBase kb = productionKb();
         assertThat(kb.search("fr", "Comment envoyer un colis ?", null, 4)).isNotEmpty();

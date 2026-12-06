@@ -38,11 +38,14 @@ public class MyExternalParcelsController {
         return service.list(service.callerId(firebaseUid));
     }
 
-    /** 200 avec le colis, ou 403 {@code external-parcel-not-yours} (même réponse pour un numéro inconnu). */
+    /**
+     * 200 avec le colis, ou 403 {@code external-parcel-not-yours} (même réponse pour un numéro ou un jeton inconnu).
+     * Le corps porte {@code trackingNumber} ou {@code token}, exactement un des deux (422 sinon).
+     */
     @PostMapping("/claim")
     public MyExternalParcelResponse claim(@AuthenticationPrincipal String firebaseUid,
                                           @Valid @RequestBody ClaimExternalParcelRequest request) {
         properties.requireEnabled();
-        return service.claim(service.callerId(firebaseUid), request.trackingNumber());
+        return service.claim(service.callerId(firebaseUid), request.trackingNumber(), request.token());
     }
 }
