@@ -12,6 +12,9 @@ import com.yadony.api.common.AuditLogRepository;
 import com.yadony.api.common.CompanyTestData;
 import com.yadony.api.city.GeoNamesDataLoader;
 import com.yadony.api.common.StorageService;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.externalparcels.dto.CreateExternalParcelRequest;
+import org.springframework.http.HttpStatus;
 import com.yadony.api.company.CompanyMemberEntity;
 import com.yadony.api.company.CompanyMemberRepository;
 import com.yadony.api.company.CompanyMemberRole;
@@ -56,6 +59,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
@@ -117,6 +121,7 @@ class ExternalParcelControllerIntegrationTest {
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired StoreRepository storeRepository;
     @Autowired CompanyMemberRepository memberRepository;
+    @Autowired ExternalParcelService service;
     @Autowired ExternalParcelRepository parcels;
     @Autowired ExternalParcelEventRepository events;
     @Autowired AuditLogRepository auditLogs;
@@ -169,7 +174,7 @@ class ExternalParcelControllerIntegrationTest {
                 .andExpect(jsonPath("$.trackingNumber").value(org.hamcrest.Matchers.matchesPattern("DON-[A-Z0-9]{8}")))
                 .andExpect(jsonPath("$.status").value("WITH_TRAVELER"))
                 .andExpect(jsonPath("$.weightKg").value(2.5))
-                .andExpect(jsonPath("$.contentCategory").value("CLOTHING"))
+                .andExpect(jsonPath("$.contentCategory").value("Vêtements & tissus"))
                 .andExpect(jsonPath("$.photoUrl").value("https://signed.test/" + photoKey()))
                 .andExpect(jsonPath("$.senderName").value("Awa Diallo"))
                 .andExpect(jsonPath("$.senderPhone").value(SENDER_PHONE))
@@ -251,6 +256,38 @@ class ExternalParcelControllerIntegrationTest {
     }
 
     @Test
+    void create_legacyCategories_areNormalizedLikeEveryOtherWritePoint() throws Exception {
+        Map<String, Object> legacy = body("1");
+        legacy.put("contentCategory", "VETEMENTS");
+        create(OWNER_UID, trip.getId(), legacy).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.contentCategory").value("Vêtements & tissus"));
+
+        legacy.put("contentCategory", " hi-fi ");
+        create(OWNER_UID, trip.getId(), legacy).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.contentCategory").value("Téléphone & électronique"));
+
+        // Saisie libre inconnue : gardée telle quelle (comme les offres et les trajets), jamais rejetée.
+        legacy.put("contentCategory", "Poissons");
+        create(OWNER_UID, trip.getId(), legacy).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.contentCategory").value("Poissons"));
+    }
+
+    @Test
+    void create_blankCategoryReachingTheService_isRefusedWith422() {
+        CreateExternalParcelRequest blank = new CreateExternalParcelRequest(photoKey(), new BigDecimal("1"), "  ",
+                "Awa Diallo", SENDER_PHONE, "Moussa Traore", RECIPIENT_PHONE);
+
+        assertThatThrownBy(() -> service.create(trip.getId(), owner.getId(), blank))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("invalid-content-category");
+                });
+        assertThat(parcels.findAll()).isEmpty();
+        assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getAvailableKg())
+                .isEqualByComparingTo("10.00");
+    }
+
+    @Test
     void create_withTooLightOrNegativeWeight_returns422() throws Exception {
         create(OWNER_UID, trip.getId(), body("0.05")).andExpect(status().isUnprocessableEntity());
         create(OWNER_UID, trip.getId(), body("-2")).andExpect(status().isUnprocessableEntity());
@@ -314,7 +351,7 @@ class ExternalParcelControllerIntegrationTest {
             String token = UUID.randomUUID().toString();
             ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), owner.getId(),
                     String.format("DON-LIM%05d", i), token, ExternalParcelTokens.hash(token),
-                    "external_parcels/" + trip.getId() + "/x.jpg", new BigDecimal("0.50"), "CLOTHING");
+                    "external_parcels/" + trip.getId() + "/x.jpg", new BigDecimal("0.50"), "Vêtements & tissus");
             parcels.save(p);
         }
 
@@ -329,7 +366,7 @@ class ExternalParcelControllerIntegrationTest {
             String token = UUID.randomUUID().toString();
             ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), owner.getId(),
                     String.format("DON-CAN%05d", i), token, ExternalParcelTokens.hash(token),
-                    "external_parcels/" + trip.getId() + "/x.jpg", new BigDecimal("0.50"), "CLOTHING");
+                    "external_parcels/" + trip.getId() + "/x.jpg", new BigDecimal("0.50"), "Vêtements & tissus");
             p.setStatus(ExternalParcelStatus.CANCELLED);
             parcels.save(p);
         }
@@ -552,7 +589,7 @@ class ExternalParcelControllerIntegrationTest {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("photoKey", photoKey());
         body.put("weightKg", new BigDecimal(weightKg));
-        body.put("contentCategory", "CLOTHING");
+        body.put("contentCategory", "Vêtements & tissus");
         body.put("senderName", "Awa Diallo");
         body.put("senderPhone", SENDER_PHONE);
         body.put("recipientName", "Moussa Traore");

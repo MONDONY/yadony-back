@@ -10,6 +10,7 @@ import com.yadony.api.common.CompanyTestData;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.externalparcels.dto.CreateExternalParcelRequest;
+import com.yadony.api.externalparcels.port.TripPort;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
@@ -84,6 +85,7 @@ class ExternalParcelCreationConcurrencyIT {
     }
 
     @Autowired ExternalParcelService service;
+    @Autowired TripPort trips;
     @Autowired ExternalParcelRepository parcels;
     @Autowired UserRepository userRepository;
     @Autowired AnnouncementRepository announcementRepository;
@@ -156,6 +158,54 @@ class ExternalParcelCreationConcurrencyIT {
         assertOneParcelAndKilosLeft("1.00");
     }
 
+    /**
+     * Le trajet est déjà dans la session de la seconde transaction (droits lus avant la création) : après l'attente
+     * du verrou, le port doit relire les kilos, pas rendre l'instance d'avant. Sans cela, 2 kg + 2 kg sur 3 kg passent.
+     */
+    @Test
+    void creationAfterAssertCanAct_stillSeesTheKilosTakenWhileWaiting() throws Exception {
+        CountDownLatch created = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = pool.submit(() -> {
+                TransactionTemplate tx = new TransactionTemplate(transactionManager);
+                tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                tx.executeWithoutResult(status -> {
+                    service.create(trip.getId(), owner.getId(), request("2.00"));
+                    created.countDown();
+                    await(release);
+                });
+            });
+            assertThat(created.await(60, TimeUnit.SECONDS)).isTrue();
+            Future<Object> second = pool.submit(() -> {
+                TransactionTemplate tx = new TransactionTemplate(transactionManager);
+                tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                try {
+                    tx.executeWithoutResult(status -> {
+                        // Charge le trajet dans la session AVANT le verrou, comme le ferait n'importe quel appelant du port.
+                        trips.assertCanAct(trip.getId(), owner.getId(), TripPort.Side.DEPARTURE);
+                        service.create(trip.getId(), owner.getId(), request("2.00"));
+                    });
+                    return "OK";
+                } catch (YadonyBusinessException e) {
+                    return e;
+                }
+            });
+            awaitBlockedOnLock(second);
+            assertThat(second.isDone()).as("la seconde création attend le verrou du trajet").isFalse();
+            release.countDown();
+            first.get(60, TimeUnit.SECONDS);
+
+            assertThat(second.get(60, TimeUnit.SECONDS)).isInstanceOfSatisfying(YadonyBusinessException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo("weight-exceeds-capacity"));
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertOneParcelAndKilosLeft("1.00");
+    }
+
     /** Deux threads lancés ensemble : quel que soit l'ordre, un colis passe et l'autre est refusé. */
     @Test
     void twoSimultaneousCreations_neverOversellTheLastKilos() throws Exception {
@@ -208,7 +258,7 @@ class ExternalParcelCreationConcurrencyIT {
 
     private CreateExternalParcelRequest request(String kg) {
         return new CreateExternalParcelRequest("external_parcels/" + trip.getId() + "/1_abc.jpg", new BigDecimal(kg),
-                "CLOTHING", "Awa Diallo", "+33612345678", "Moussa Traore", "+221771234567");
+                "Vêtements & tissus", "Awa Diallo", "+33612345678", "Moussa Traore", "+221771234567");
     }
 
     private AnnouncementEntity persistTrip(String kg) {

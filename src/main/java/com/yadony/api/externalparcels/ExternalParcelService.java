@@ -9,6 +9,7 @@ import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.common.media.MediaPurpose;
 import com.yadony.api.common.tracking.TrackingNumberAllocator;
+import com.yadony.api.config.ContentCategoryNormalizer;
 import com.yadony.api.externalparcels.dto.CreateExternalParcelRequest;
 import com.yadony.api.externalparcels.dto.ExternalParcelPhotoResponse;
 import com.yadony.api.externalparcels.dto.ExternalParcelResponse;
@@ -53,6 +54,7 @@ public class ExternalParcelService {
     static final String PHOTO_PREFIX = "external_parcels/";
 
     private static final Set<String> ELIGIBLE_TRIP_STATUSES = Set.of("ACTIVE", "FULL", "IN_PROGRESS");
+    private static final int MAX_CATEGORY_LENGTH = 40;
     private static final Duration PHOTO_TTL = Duration.ofHours(1);
 
     private final ExternalParcelRepository parcels;
@@ -94,14 +96,14 @@ public class ExternalParcelService {
     /**
      * Enregistre un colis sur le trajet. Refus : 403 (hors équipe de départ), 404 (trajet), 422
      * {@code external-parcel-trip-not-eligible}, {@code external-parcel-trip-limit}, {@code invalid-photo-key},
-     * {@code invalid-phone}, {@code weight-exceeds-capacity}.
+     * {@code invalid-content-category}, {@code invalid-phone}, {@code weight-exceeds-capacity}.
      */
     @Transactional
     public ExternalParcelResponse create(UUID announcementId, UUID userId, CreateExternalParcelRequest request) {
-        // Verrou d'abord : tout chargement du trajet avant lui (droits, par exemple) resterait dans la session et la
-        // lecture sous verrou rendrait cet état périmé, donc des kilos vendus deux fois.
-        TripView trip = trips.lockForExternalParcel(announcementId);
+        // Droits avant le verrou : un tiers non autorisé ne tient jamais le verrou du trajet. Le port relit le trajet
+        // après son verrou, donc cet ordre ne périme pas les kilos.
         ScanRight right = trips.assertCanAct(announcementId, userId, Side.DEPARTURE);
+        TripView trip = trips.lockForExternalParcel(announcementId);
         assertEligible(trip);
         if (parcels.countByAnnouncementIdAndStatusNot(announcementId, ExternalParcelStatus.CANCELLED)
                 >= properties.maxPerTrip()) {
@@ -113,6 +115,11 @@ public class ExternalParcelService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key",
                     "problem.invalid-photo-key");
         }
+        String category = ContentCategoryNormalizer.normalizeOne(request.contentCategory());
+        if (category == null || category.isBlank() || category.length() > MAX_CATEGORY_LENGTH) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-content-category",
+                    "problem.invalid-content-category");
+        }
         String senderPhone = e164(request.senderPhone(), trip.departureCountryCode());
         String recipientPhone = e164(request.recipientPhone(), trip.arrivalCountryCode());
         // Poids arrondi comme la colonne (2 décimales) : les kilos pris sur le trajet sont ceux du colis.
@@ -121,7 +128,7 @@ public class ExternalParcelService {
 
         String token = ExternalParcelTokens.newToken();
         ExternalParcelEntity parcel = new ExternalParcelEntity(announcementId, userId, trackingNumbers.allocate(),
-                token, ExternalParcelTokens.hash(token), photoKey, weight, request.contentCategory().trim());
+                token, ExternalParcelTokens.hash(token), photoKey, weight, category);
         parcel.setSender(request.senderName().trim(), senderPhone, phones.digitsKey(senderPhone));
         parcel.setRecipient(request.recipientName().trim(), recipientPhone, phones.digitsKey(recipientPhone));
         parcel.setStatus(initialStatus(right));

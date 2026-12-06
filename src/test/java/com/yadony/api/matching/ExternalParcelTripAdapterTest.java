@@ -15,6 +15,7 @@ import com.yadony.api.externalparcels.port.TripPort.TripView;
 import com.yadony.api.matching.reception.ExternalParcelPhoneAdapter;
 import com.yadony.api.tracking.StorekeeperPort;
 import com.yadony.api.tracking.TrackingActorPolicy;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,7 @@ class ExternalParcelTripAdapterTest {
     private AnnouncementRepository announcements;
     private UserRepository users;
     private StorekeeperPort keepers;
+    private EntityManager entityManager;
     private TripPort port;
 
     @BeforeEach
@@ -58,7 +60,8 @@ class ExternalParcelTripAdapterTest {
         users = mock(UserRepository.class);
         keepers = mock(StorekeeperPort.class);
         TrackingActorPolicy policy = new TrackingActorPolicy(keepers, mock(StoreRepository.class));
-        port = new ExternalParcelTripAdapter(announcements, users, policy);
+        entityManager = mock(EntityManager.class);
+        port = new ExternalParcelTripAdapter(announcements, users, policy, entityManager);
     }
 
     private AnnouncementEntity trip(CapacityUnit unit, String availableKg) {
@@ -102,6 +105,31 @@ class ExternalParcelTripAdapterTest {
         assertThat(view).isEqualTo(new TripView(tripId, creatorId, null, "ACTIVE", true, false, false,
                 departureStoreId, arrivalStoreId, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30),
                 "FR", "SN"));
+    }
+
+    @Test
+    @DisplayName("lockForExternalParcel : le trajet est relu après le verrou (jamais l'instance périmée de la session)")
+    void lockForExternalParcel_refreshesTripAfterTheLock() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+
+        port.lockForExternalParcel(tripId);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(entityManager, announcements);
+        order.verify(entityManager).flush();
+        order.verify(announcements).findByIdForUpdate(tripId);
+        order.verify(entityManager).refresh(a);
+    }
+
+    @Test
+    @DisplayName("reserveKg et releaseKg : même verrou suivi d'une relecture")
+    void reserveAndRelease_refreshTripAfterTheLock() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+
+        port.reserveKg(tripId, new BigDecimal("2"));
+        port.releaseKg(tripId, new BigDecimal("2"));
+
+        verify(entityManager, org.mockito.Mockito.times(2)).refresh(a);
+        verify(entityManager, org.mockito.Mockito.times(2)).flush();
     }
 
     @Test

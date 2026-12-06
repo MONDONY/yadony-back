@@ -7,6 +7,7 @@ import com.yadony.api.externalparcels.port.TripPort;
 import com.yadony.api.tracking.TrackingActorPolicy;
 import com.yadony.api.tracking.TrackingActorPolicy.ScanActor;
 import com.yadony.api.tracking.TrackingSide;
+import jakarta.persistence.EntityManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,12 +32,14 @@ public class ExternalParcelTripAdapter implements TripPort {
     private final AnnouncementRepository announcements;
     private final UserRepository users;
     private final TrackingActorPolicy actorPolicy;
+    private final EntityManager entityManager;
 
     ExternalParcelTripAdapter(AnnouncementRepository announcements, UserRepository users,
-                              TrackingActorPolicy actorPolicy) {
+                              TrackingActorPolicy actorPolicy, EntityManager entityManager) {
         this.announcements = announcements;
         this.users = users;
         this.actorPolicy = actorPolicy;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -93,8 +96,19 @@ public class ExternalParcelTripAdapter implements TripPort {
         }
     }
 
+    /**
+     * Verrouille le trajet et le rend À JOUR, quel que soit l'ordre des appels de l'appelant. Si le trajet est déjà dans
+     * la session (chargé par {@link #assertCanAct}, par exemple), la requête verrouillée rend l'instance gérée avec ses
+     * kilos d'avant l'attente du verrou : deux colis se partageraient les mêmes kilos. D'où le
+     * {@code refresh} après le verrou, précédé d'un {@code flush} pour ne pas perdre un changement déjà fait dans
+     * cette transaction (deux réservations successives).
+     */
     private AnnouncementEntity lock(UUID announcementId) {
-        return announcements.findByIdForUpdate(announcementId).orElseThrow(ExternalParcelTripAdapter::tripNotFound);
+        entityManager.flush();
+        AnnouncementEntity trip = announcements.findByIdForUpdate(announcementId)
+                .orElseThrow(ExternalParcelTripAdapter::tripNotFound);
+        entityManager.refresh(trip);
+        return trip;
     }
 
     private static YadonyBusinessException tripNotFound() {

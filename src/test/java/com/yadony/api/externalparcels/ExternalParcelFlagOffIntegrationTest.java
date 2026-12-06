@@ -74,7 +74,7 @@ class ExternalParcelFlagOffIntegrationTest {
     void create_flagOff_returns404FeatureDisabled() throws Exception {
         UUID trip = UUID.randomUUID();
         String body = "{\"photoKey\":\"external_parcels/" + trip + "/1.jpg\",\"weightKg\":2,"
-                + "\"contentCategory\":\"CLOTHING\",\"senderName\":\"Awa\",\"senderPhone\":\"+33612345678\","
+                + "\"contentCategory\":\"Vêtements & tissus\",\"senderName\":\"Awa\",\"senderPhone\":\"+33612345678\","
                 + "\"recipientName\":\"Moussa\",\"recipientPhone\":\"+221771234567\"}";
 
         mockMvc.perform(post("/announcements/{id}/external-parcels", trip).with(user())
