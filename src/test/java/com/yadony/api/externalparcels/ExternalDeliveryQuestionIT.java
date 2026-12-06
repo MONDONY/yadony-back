@@ -18,6 +18,7 @@ import com.yadony.api.company.CompanyMemberStatus;
 import com.yadony.api.company.StoreEntity;
 import com.yadony.api.company.StoreRepository;
 import com.yadony.api.externalparcels.events.ExternalDeliveryQuestionEvent;
+import com.yadony.api.externalparcels.port.TripPort;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
@@ -255,6 +256,45 @@ class ExternalDeliveryQuestionIT {
             offMvc.perform(get("/me/pending-confirmations").with(as(OWNER_UID)))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.code").value("feature-disabled"));
+        }
+    }
+
+    /**
+     * Isolement en vraie transaction : le port des trajets échoue (le mock lève hors de toute transaction, mais
+     * l'adaptateur des questions est lu sous le proxy transactionnel de {@code listAndMarkSeen}). Si la lecture
+     * rejoignait la transaction englobante, l'exception la marquerait rollback-only : le commit lèverait
+     * {@code UnexpectedRollbackException} (500) et la consultation serait annulée.
+     */
+    @Nested
+    @TestPropertySource(properties = {"yadony.handover-declarations.enabled=true",
+            "yadony.external-parcels.enabled=true"})
+    class PortFailure {
+
+        @Autowired MockMvc failingMvc;
+        @MockitoBean TripPort failingTrips;
+
+        @Test
+        void pending_externalPortFailing_stillReturns200_andMarksTheListAsSeen() throws Exception {
+            // Un colis arrivé et à échéance, posé en SQL : la lecture des trajets à question due le trouve, puis le
+            // port des trajets (qui lève) est interrogé.
+            jdbc.update("INSERT INTO external_parcels (id, announcement_id, created_by, tracking_number, "
+                    + "public_token_hash, photo_key, weight_kg, content_category, status, delivery_question_due_at, "
+                    + "created_at, updated_at) VALUES (gen_random_uuid(), ?, ?, 'DON-PORTFAL1', ?, 'external_parcels/x.jpg', "
+                    + "1, 'Vêtements', 'ARRIVED', ?, ?, ?)",
+                    trip.getId(), owner.getId(), "a".repeat(64), LocalDateTime.now(ZoneOffset.UTC).minusHours(1),
+                    LocalDateTime.now(ZoneOffset.UTC), LocalDateTime.now(ZoneOffset.UTC));
+            when(failingTrips.announcementIdsOfCreatorOrCarrier(any(), any()))
+                    .thenThrow(new IllegalStateException("port des trajets indisponible"));
+            assertThat(jdbc.queryForObject("SELECT pending_confirmations_seen_at FROM users WHERE id = ?",
+                    LocalDateTime.class, owner.getId())).isNull();
+
+            failingMvc.perform(get("/me/pending-confirmations").with(as(OWNER_UID)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(0));
+
+            // La consultation n'est pas annulée : la validation d'office des déclarations s'appuie sur elle.
+            assertThat(jdbc.queryForObject("SELECT pending_confirmations_seen_at FROM users WHERE id = ?",
+                    LocalDateTime.class, owner.getId())).isNotNull();
         }
     }
 

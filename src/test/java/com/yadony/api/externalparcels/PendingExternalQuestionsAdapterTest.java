@@ -29,6 +29,9 @@ class PendingExternalQuestionsAdapterTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 6, 12, 0);
 
+    private static final org.springframework.data.domain.PageRequest CANDIDATES =
+            org.springframework.data.domain.PageRequest.of(0, PendingExternalQuestionsAdapter.MAX_CANDIDATE_TRIPS);
+
     private final UUID userId = UUID.randomUUID();
     private final UUID tripId = UUID.randomUUID();
     private final UUID otherTripId = UUID.randomUUID();
@@ -66,7 +69,7 @@ class PendingExternalQuestionsAdapterTest {
 
     @Test
     void noQuestionDueAnywhere_isEmpty_andNeverAsksTheTripPort() {
-        when(parcels.findAnnouncementIdsWithQuestionDue(NOW)).thenReturn(List.of());
+        when(parcels.findAnnouncementIdsWithQuestionDue(NOW, CANDIDATES)).thenReturn(List.of());
 
         assertThat(adapter.pendingFor(userId, NOW)).isEmpty();
 
@@ -75,7 +78,7 @@ class PendingExternalQuestionsAdapterTest {
 
     @Test
     void dueQuestionsOnTripsOfOthers_areNotListed() {
-        when(parcels.findAnnouncementIdsWithQuestionDue(NOW)).thenReturn(List.of(otherTripId));
+        when(parcels.findAnnouncementIdsWithQuestionDue(NOW, CANDIDATES)).thenReturn(List.of(otherTripId));
         when(trips.announcementIdsOfCreatorOrCarrier(userId, List.of(otherTripId))).thenReturn(List.of());
 
         assertThat(adapter.pendingFor(userId, NOW)).isEmpty();
@@ -85,7 +88,7 @@ class PendingExternalQuestionsAdapterTest {
 
     @Test
     void dueQuestions_areNarrowedToTheCallersTrips_thenRead() {
-        when(parcels.findAnnouncementIdsWithQuestionDue(NOW)).thenReturn(List.of(tripId, otherTripId));
+        when(parcels.findAnnouncementIdsWithQuestionDue(NOW, CANDIDATES)).thenReturn(List.of(tripId, otherTripId));
         when(trips.announcementIdsOfCreatorOrCarrier(userId, List.of(tripId, otherTripId))).thenReturn(List.of(tripId));
         ExternalParcelEntity parcel = new ExternalParcelEntity(tripId, userId, "DON-AAAA1111", "tok", "hash",
                 "external_parcels/x.jpg", new BigDecimal("2.00"), "Vêtements");

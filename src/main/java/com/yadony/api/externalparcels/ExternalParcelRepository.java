@@ -110,13 +110,14 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
 
     /**
      * Trajets qui ont au moins un colis arrivé dont la question est due : la première lecture de la liste « à
-     * confirmer » (petit ensemble, index partiel {@code idx_external_parcels_delivery_question_due}), que le port des
-     * trajets réduit ensuite à ceux du compte.
+     * confirmer » (petit ensemble, index partiel {@code idx_external_parcels_delivery_question_due}), le plus
+     * anciennement échu d'abord et borné par {@code pageable}, que le port des trajets réduit ensuite à ceux du compte.
      */
-    @Query("SELECT DISTINCT p.announcementId FROM ExternalParcelEntity p "
+    @Query("SELECT p.announcementId FROM ExternalParcelEntity p "
             + "WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
-            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now")
-    List<UUID> findAnnouncementIdsWithQuestionDue(@Param("now") LocalDateTime now);
+            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now "
+            + "GROUP BY p.announcementId ORDER BY MIN(p.deliveryQuestionDueAt), p.announcementId")
+    List<UUID> findAnnouncementIdsWithQuestionDue(@Param("now") LocalDateTime now, Pageable pageable);
 
     /**
      * Questions de livraison dues sur ces trajets : colis arrivés dont l'échéance est passée, la plus ancienne

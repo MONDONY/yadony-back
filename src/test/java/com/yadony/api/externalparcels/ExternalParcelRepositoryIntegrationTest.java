@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -109,6 +110,39 @@ class ExternalParcelRepositoryIntegrationTest {
 
         assertThat(parcels.findById(p.getId())).isEmpty();
         assertThat(registry.isTaken("DON-SOFTDEL1")).isFalse();
+    }
+
+    @Test
+    void announcementIdsWithQuestionDue_areDistinct_oldestDueFirst_andBounded() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 12, 0);
+        UUID oldest = UUID.randomUUID();
+        UUID middle = UUID.randomUUID();
+        UUID recent = UUID.randomUUID();
+        UUID notDue = UUID.randomUUID();
+        UUID anonymized = UUID.randomUUID();
+        saveArrived(recent, "DON-DUE00001", now.minusHours(1), false);
+        saveArrived(oldest, "DON-DUE00002", now.minusHours(30), false);
+        // Deux colis dus sur le même trajet : un seul identifiant, à la plus ancienne échéance.
+        saveArrived(middle, "DON-DUE00003", now.minusHours(10), false);
+        saveArrived(middle, "DON-DUE00004", now.minusHours(40), false);
+        saveArrived(notDue, "DON-DUE00005", now.plusHours(2), false);
+        saveArrived(anonymized, "DON-DUE00006", now.minusHours(50), true);
+        save(UUID.randomUUID(), "DON-DUE00007", ExternalParcelStatus.WITH_TRAVELER);
+
+        assertThat(parcels.findAnnouncementIdsWithQuestionDue(now, PageRequest.of(0, 10)))
+                .containsExactly(middle, oldest, recent);
+        // Le plafond garde les trajets échus depuis le plus longtemps.
+        assertThat(parcels.findAnnouncementIdsWithQuestionDue(now, PageRequest.of(0, 2)))
+                .containsExactly(middle, oldest);
+    }
+
+    private void saveArrived(UUID announcementId, String trackingNumber, LocalDateTime dueAt, boolean anonymized) {
+        ExternalParcelEntity p = save(announcementId, trackingNumber, ExternalParcelStatus.ARRIVED);
+        p.setDeliveryQuestionDueAt(dueAt);
+        if (anonymized) {
+            p.setAnonymizedAt(dueAt);
+        }
+        parcels.saveAndFlush(p);
     }
 
     @Test
