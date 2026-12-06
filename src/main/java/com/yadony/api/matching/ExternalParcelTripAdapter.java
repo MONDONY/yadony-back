@@ -89,6 +89,14 @@ public class ExternalParcelTripAdapter implements TripPort {
         return new ScanRight(actor.actorId(), actor.storeIdOrNull(), actor.kind().name());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isTeamMember(UUID announcementId, UUID userId) {
+        AnnouncementEntity trip = announcements.findById(announcementId).orElse(null);
+        UserEntity user = trip == null ? null : users.findById(userId).orElse(null);
+        return user != null && actorPolicy.readAccess(trip, user) != TrackingActorPolicy.ReadAccess.NONE;
+    }
+
     /** Erreur de programmation, pas une erreur d'API : l'appelant valide le poids en amont. */
     private static void requirePositive(BigDecimal kg) {
         if (kg == null || kg.signum() <= 0) {

@@ -41,4 +41,10 @@ public interface TripPort {
 
     /** Contrôle qui peut agir sur ce côté du trajet (mêmes règles que le suivi des colis) ; 403 sinon. */
     ScanRight assertCanAct(UUID announcementId, UUID userId, Side side);
+
+    /**
+     * Le lecteur fait-il partie de l'équipe du trajet ? Créateur, porteur ou magasinier (KYC vérifié) d'un des deux
+     * magasins : la règle de lecture du suivi des colis. Faux si le trajet ou le compte n'existe pas. Lecture seule.
+     */
+    boolean isTeamMember(UUID announcementId, UUID userId);
 }

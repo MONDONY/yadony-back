@@ -106,6 +106,31 @@ class AnnouncementDetailExternalCountsIT {
                 .andExpect(jsonPath("$.externalParcelKg").doesNotExist());
     }
 
+    @Test
+    void detail_ofCarrier_includesExternalCountAndKg() throws Exception {
+        UserEntity carrier = persistUser("uid-extcounts-carrier", "extcountscarrier");
+        jdbc.update("UPDATE announcements SET carrier_id = ? WHERE id = ?", carrier.getId(), trip.getId());
+        parcel(trip, "DON-CNT00030", "2.00", ExternalParcelStatus.WITH_TRAVELER);
+
+        mockMvc.perform(get("/announcements/{id}", trip.getId()).with(as("uid-extcounts-carrier")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.externalParcelCount").value(1))
+                .andExpect(jsonPath("$.externalParcelKg").value(2.0));
+    }
+
+    /** Un invité (session anonyme) n'a pas d'équipe, même sous l'identifiant du créateur. */
+    @Test
+    void detail_ofGuest_hasNullExternalFields() throws Exception {
+        parcel(trip, "DON-CNT00040", "2.50", ExternalParcelStatus.WITH_TRAVELER);
+
+        mockMvc.perform(get("/announcements/{id}", trip.getId()).with(authentication(
+                        new UsernamePasswordAuthenticationToken(OWNER_UID, null,
+                                List.of(new SimpleGrantedAuthority("ROLE_GUEST"))))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.externalParcelCount").doesNotExist())
+                .andExpect(jsonPath("$.externalParcelKg").doesNotExist());
+    }
+
     /** Drapeau éteint : la fiche du trajet reste servie (jamais de 404), sans les deux champs. */
     @Nested
     @NestedTestConfiguration(NestedTestConfiguration.EnclosingConfiguration.OVERRIDE)

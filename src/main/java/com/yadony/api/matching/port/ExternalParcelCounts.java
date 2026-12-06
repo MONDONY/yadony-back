@@ -1,6 +1,7 @@
 package com.yadony.api.matching.port;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -15,9 +16,10 @@ public interface ExternalParcelCounts {
     record Counts(int count, BigDecimal kg) {}
 
     /**
-     * Compteurs des colis hors Yadony du trajet : tous sauf les annulés et les rendus à l'expéditeur (un colis livré
-     * compte : il a voyagé sur ce trajet). {@code null} quand le drapeau {@code yadony.external-parcels.enabled} est
-     * éteint : l'appelant n'ajoute alors aucun champ. Aucun colis : {@code Counts(0, 0)}.
+     * Compteurs des colis hors Yadony du trajet pour un lecteur de l'équipe du trajet : tous les colis sauf les
+     * annulés et les rendus à l'expéditeur (un colis livré compte : il a voyagé sur ce trajet). Aucun colis :
+     * {@code Counts(0, 0)}. Vide, sans aucune autre lecture, quand le drapeau {@code yadony.external-parcels.enabled}
+     * est éteint (testé en premier) ; vide aussi si {@code viewerId} est nul ou si le lecteur n'est pas de l'équipe.
      */
-    Counts forTrip(UUID announcementId);
+    Optional<Counts> forTripTeam(UUID announcementId, UUID viewerId);
 }

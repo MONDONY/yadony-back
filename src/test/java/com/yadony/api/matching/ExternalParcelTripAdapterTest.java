@@ -330,6 +330,57 @@ class ExternalParcelTripAdapterTest {
         assertThat(e.getErrorCode()).isEqualTo("user-not-found");
     }
 
+    // ── Équipe du trajet ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("isTeamMember : le créateur et le porteur font partie de l'équipe")
+    void isTeamMember_creatorAndCarrier_areTeam() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        UUID carrierId = UUID.randomUUID();
+        ReflectionTestUtils.setField(a, "carrierId", carrierId);
+        user(creatorId);
+        user(carrierId);
+
+        assertThat(port.isTeamMember(tripId, creatorId)).isTrue();
+        assertThat(port.isTeamMember(tripId, carrierId)).isTrue();
+    }
+
+    @Test
+    @DisplayName("isTeamMember : magasinier de départ vérifié, oui ; sans KYC vérifié, non")
+    void isTeamMember_storekeeper_needsVerifiedKyc() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setDepartureStoreId(departureStoreId);
+        UUID keeperId = UUID.randomUUID();
+        UserEntity keeper = user(keeperId);
+        when(keepers.keeperStores(keeperId)).thenReturn(List.of(
+                new StorekeeperPort.KeeperStore(creatorId, departureStoreId)));
+
+        assertThat(port.isTeamMember(tripId, keeperId)).isTrue();
+
+        keeper.setKycStatus(KycStatus.PENDING);
+        assertThat(port.isTeamMember(tripId, keeperId)).isFalse();
+    }
+
+    @Test
+    @DisplayName("isTeamMember : magasinier d'un autre magasin, inconnu, trajet ou compte introuvable : non")
+    void isTeamMember_strangers_areNotTeam() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setDepartureStoreId(departureStoreId);
+        UUID otherKeeper = UUID.randomUUID();
+        user(otherKeeper);
+        when(keepers.keeperStores(otherKeeper)).thenReturn(List.of(
+                new StorekeeperPort.KeeperStore(creatorId, UUID.randomUUID())));
+        UUID strangerId = UUID.randomUUID();
+        user(strangerId);
+        UUID ghost = UUID.randomUUID();
+        when(users.findById(ghost)).thenReturn(Optional.empty());
+
+        assertThat(port.isTeamMember(tripId, otherKeeper)).isFalse();
+        assertThat(port.isTeamMember(tripId, strangerId)).isFalse();
+        assertThat(port.isTeamMember(tripId, ghost)).isFalse();
+        assertThat(port.isTeamMember(UUID.randomUUID(), creatorId)).isFalse();
+    }
+
     // ── Téléphone ──────────────────────────────────────────────────────────────
 
     private FirebaseContactService firebase;
