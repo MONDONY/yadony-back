@@ -1,0 +1,94 @@
+package com.yadony.api.matching;
+
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.externalparcels.port.TripPort;
+import com.yadony.api.tracking.TrackingActorPolicy;
+import com.yadony.api.tracking.TrackingActorPolicy.ScanActor;
+import com.yadony.api.tracking.TrackingSide;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.UUID;
+
+/**
+ * Le trajet vu depuis {@code externalparcels/} ({@link TripPort}) : verrou pessimiste du trajet, kilos pris et rendus
+ * par la règle de l'entité ({@link AnnouncementEntity#reserveCapacity} / {@link AnnouncementEntity#releaseCapacity},
+ * via {@link TripCapacity}), droits d'agir par {@link TrackingActorPolicy}, la règle unique du suivi des colis.
+ *
+ * <p>L'appelant tient la transaction : verrou, contrôle et écriture se font sous le même verrou, comme les
+ * acceptations de colis. Hors transaction, {@code MANDATORY} refuse plutôt que de prendre des kilos sans verrou.
+ */
+@Component
+public class ExternalParcelTripAdapter implements TripPort {
+
+    private final AnnouncementRepository announcements;
+    private final UserRepository users;
+    private final TrackingActorPolicy actorPolicy;
+
+    ExternalParcelTripAdapter(AnnouncementRepository announcements, UserRepository users,
+                              TrackingActorPolicy actorPolicy) {
+        this.announcements = announcements;
+        this.users = users;
+        this.actorPolicy = actorPolicy;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public TripView lockForExternalParcel(UUID announcementId) {
+        AnnouncementEntity trip = lock(announcementId);
+        // Heure de départ inconnue : minuit, le jour de départ compte seul.
+        LocalTime time = trip.getDepartureTime() != null ? trip.getDepartureTime() : LocalTime.MIDNIGHT;
+        LocalDateTime departureAt = trip.getDepartureDate() != null ? trip.getDepartureDate().atTime(time) : null;
+        return new TripView(trip.getId(), trip.getTravelerId(), trip.getCarrierId(), trip.getStatus().name(),
+                !trip.isPricedPerM3(), trip.getCapacityUnit() == CapacityUnit.KG_FREE,
+                trip.getLinkedPackageRequestId() != null, trip.getDepartureStoreId(), trip.getArrivalStoreId(),
+                trip.getDepartureCity(), trip.getArrivalCity(), departureAt);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reserveKg(UUID announcementId, BigDecimal kg) {
+        AnnouncementEntity trip = lock(announcementId);
+        TripCapacity.assertWeightBookableExternal(trip, kg);
+        if (trip.reserveCapacity(kg)) {
+            announcements.save(trip);
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void releaseKg(UUID announcementId, BigDecimal kg) {
+        AnnouncementEntity trip = lock(announcementId);
+        if (trip.releaseCapacity(kg)) {
+            announcements.save(trip);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ScanRight assertCanAct(UUID announcementId, UUID userId, Side side) {
+        AnnouncementEntity trip = announcements.findById(announcementId).orElseThrow(ExternalParcelTripAdapter::tripNotFound);
+        UserEntity user = users.findById(userId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
+        ScanActor actor = actorPolicy.assertCanScan(trip, user,
+                side == Side.ARRIVAL ? TrackingSide.ARRIVAL : TrackingSide.DEPARTURE,
+                "forbidden", "problem.forbidden.autorise-effectuer-action");
+        return new ScanRight(actor.actorId(), actor.storeIdOrNull(), actor.kind().name());
+    }
+
+    private AnnouncementEntity lock(UUID announcementId) {
+        return announcements.findByIdForUpdate(announcementId).orElseThrow(ExternalParcelTripAdapter::tripNotFound);
+    }
+
+    private static YadonyBusinessException tripNotFound() {
+        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found",
+                "problem.announcement-not-found");
+    }
+}

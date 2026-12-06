@@ -1,0 +1,39 @@
+package com.yadony.api.externalparcels.port;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+/**
+ * Le trajet vu depuis {@code externalparcels/} : verrou, kilos et droits d'agir. Implémenté dans {@code matching/}
+ * ({@code ExternalParcelTripAdapter}), comme {@code tracking/TripArrivalPort} : le paquet n'injecte aucun service
+ * d'un autre paquet. L'appelant tient la transaction (verrou du trajet puis écriture sous le même verrou).
+ */
+public interface TripPort {
+
+    /** Le trajet tel que les colis hors Yadony le lisent. */
+    record TripView(UUID id, UUID creatorId, UUID carrierIdOrNull, String status, boolean perKg, boolean kgFree,
+                    boolean dedicated, UUID departureStoreId, UUID arrivalStoreId, String departureCity,
+                    String arrivalCity, LocalDateTime departureAt) {}
+
+    /** Côté du trajet où a lieu le geste. */
+    enum Side { DEPARTURE, ARRIVAL }
+
+    /** Droit d'agir : l'auteur, le magasin du côté (s'il y en a un) et sa qualité (CREATOR, CARRIER, STOREKEEPER). */
+    record ScanRight(UUID actorId, UUID storeIdOrNull, String kind) {}
+
+    /** Verrouille le trajet (verrou pessimiste) et le décrit ; 404 {@code announcement-not-found} s'il n'existe pas. */
+    TripView lockForExternalParcel(UUID announcementId);
+
+    /**
+     * Prend {@code kg} sur le trajet (sous son verrou) ; 422 {@code weight-exceeds-capacity} avec la propriété
+     * {@code remainingKg} si le poids dépasse le reste. Kilo libre ou trajet sans kilos : rien ne change.
+     */
+    void reserveKg(UUID announcementId, BigDecimal kg);
+
+    /** Rend {@code kg} au trajet (sous son verrou) et rouvre un trajet plein. */
+    void releaseKg(UUID announcementId, BigDecimal kg);
+
+    /** Contrôle qui peut agir sur ce côté du trajet (mêmes règles que le suivi des colis) ; 403 sinon. */
+    ScanRight assertCanAct(UUID announcementId, UUID userId, Side side);
+}
