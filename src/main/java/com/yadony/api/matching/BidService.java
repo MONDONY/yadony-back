@@ -20,6 +20,7 @@ import com.yadony.api.common.commission.CommissionReductions;
 import com.yadony.api.common.commission.CommissionResult;
 import com.yadony.api.common.customs.CustomsValuePolicy;
 import com.yadony.api.common.i18n.MessagesResolver;
+import com.yadony.api.common.tracking.TrackingNumbers;
 import com.yadony.api.config.ContentCategoryNormalizer;
 import com.yadony.api.matching.dto.AddressDto;
 import com.yadony.api.matching.dto.BidGridItemRequest;
@@ -1102,7 +1103,7 @@ public class BidService {
             bid.setQrToken(UUID.randomUUID().toString());
         }
         if (bid.getTrackingNumber() == null) {
-            bid.setTrackingNumber(generateTrackingNumber());
+            bid.setTrackingNumber(TrackingNumbers.random());
         }
         if (bid.getTrackingToken() == null) {
             bid.setTrackingToken(java.util.UUID.randomUUID().toString());
@@ -1519,17 +1520,6 @@ public class BidService {
             return parts[parts.length - 1].trim();
         }
         return request.getRemoteAddr();
-    }
-
-    private static final String TRACKING_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    private static final java.security.SecureRandom SECURE_RNG = new java.security.SecureRandom();
-
-    public static String generateTrackingNumber() {
-        StringBuilder sb = new StringBuilder("DON-");
-        for (int i = 0; i < 8; i++) {
-            sb.append(TRACKING_CHARS.charAt(SECURE_RNG.nextInt(TRACKING_CHARS.length())));
-        }
-        return sb.toString();
     }
 
     BidResponse toResponse(BidEntity bid, UserEntity sender) {

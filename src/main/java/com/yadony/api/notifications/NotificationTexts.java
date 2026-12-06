@@ -317,6 +317,21 @@ public final class NotificationTexts {
                 m.get("notification.delivery-question.body", who));
     }
 
+    /**
+     * Au créateur du trajet et au porteur : {@code count} colis hors Yadony arrivés depuis plus de 24 h attendent la
+     * réponse « livré ? » sur ce trajet. Un seul push par trajet, ni nom ni numéro de suivi. Sans ville d'arrivée
+     * connue, le trajet n'est pas nommé.
+     */
+    public static NotificationText externalDeliveryQuestion(Messages m, int count, String arrivalCity) {
+        String title = m.get("notification.external-delivery-question.title");
+        if (arrivalCity == null || arrivalCity.isBlank()) {
+            return new NotificationText(title,
+                    m.plural("notification.external-delivery-question.body-no-city", count, String.valueOf(count)));
+        }
+        return new NotificationText(title, m.plural("notification.external-delivery-question.body", count,
+                String.valueOf(count), arrivalCity.trim()));
+    }
+
     /** À l'expéditeur : le voyageur dit ne pas avoir reçu le colis déclaré donné, un litige est ouvert. */
     public static NotificationText handoverDenied(Messages m, String travelerName) {
         String who = travelerName == null || travelerName.isBlank()

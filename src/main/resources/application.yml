@@ -313,6 +313,22 @@ yadony:
     delivery-reminders: PT24H,PT44H
     unconfirmed-handover-after-departure: PT24H
     cron: "0 0/15 * * * *"
+  # Colis hors Yadony (colis déposé en magasin et confié à un voyageur sans offre, suivi par lien public).
+  # ÉTEINT par défaut (points d'accès 404 feature-disabled) ; allumer avec YADONY_EXTERNAL_PARCELS_ENABLED=true.
+  external-parcels:
+    enabled: ${YADONY_EXTERNAL_PARCELS_ENABLED:false}
+    max-per-trip: 50
+    delivery-question-delay: PT24H
+    retention: P365D
+    public-base-url: https://yadony.com
+    app-download-url: https://yadony.com/app
+    cron: "0 0/15 * * * *"
+    # Colis jamais clos : anonymisés quel que soit leur statut une fois créés depuis plus de
+    # `retention` + `open-retention-grace` (13 mois).
+    open-retention-grace: P30D
+    # Anonymisation quotidienne des colis clos depuis plus de `retention` (3 h 30 UTC), et des colis
+    # jamais clos créés depuis plus de `retention` + `open-retention-grace`.
+    retention-cron: "0 30 3 * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès
   # qu'il est envoyé ; exigé seulement si ce réglage est vrai (allumer une fois l'app à jour).
   tracking:

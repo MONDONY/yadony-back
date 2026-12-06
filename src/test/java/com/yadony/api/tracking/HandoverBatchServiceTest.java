@@ -47,9 +47,11 @@ class HandoverBatchServiceTest {
     private final TrackingActorPolicy policy = mock(TrackingActorPolicy.class);
     private final TrackingService tracking = mock(TrackingService.class);
     private final AuditService audit = mock(AuditService.class);
+    private final org.springframework.context.ApplicationEventPublisher publisher =
+            mock(org.springframework.context.ApplicationEventPublisher.class);
     private final HandoverBatchService service =
             new HandoverBatchService(new TripParcelBatch(announcements, bids, users, policy, tracking, audit,
-                    mock(jakarta.persistence.EntityManager.class)), tracking);
+                    mock(jakarta.persistence.EntityManager.class)), tracking, publisher);
 
     private AnnouncementEntity trip;
     private UserEntity caller;
@@ -143,5 +145,30 @@ class HandoverBatchServiceTest {
                 .isInstanceOfSatisfying(YadonyBusinessException.class,
                         e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
         verify(tracking, never()).handOverToCarrier(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void every_batch_announces_itself_once_for_external_parcels_even_without_yadony_parcel() {
+        when(bids.findByAnnouncementId(trip.getId())).thenReturn(List.of());
+        when(policy.assertCanScan(any(), any(), any(), anyString(), anyString())).thenReturn(
+                new TrackingActorPolicy.ScanActor(caller.getId(), UUID.randomUUID(),
+                        TrackingActorPolicy.ActorKind.STOREKEEPER));
+
+        assertThat(service.handOver(trip.getId(), null, "uid").handedOver()).isZero();
+
+        verify(publisher).publishEvent(
+                new com.yadony.api.tracking.events.TripHandoverBatchEvent(trip.getId(), caller.getId()));
+    }
+
+    @Test
+    void refused_batch_announces_nothing() {
+        when(policy.assertCanScan(any(), any(), any(), anyString(), anyString()))
+                .thenThrow(YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                        "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner"));
+
+        assertThatThrownBy(() -> service.handOver(trip.getId(), null, "uid"))
+                .isInstanceOf(YadonyBusinessException.class);
+
+        verify(publisher, never()).publishEvent(any(Object.class));
     }
 }

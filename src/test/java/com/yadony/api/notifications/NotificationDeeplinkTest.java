@@ -205,6 +205,9 @@ class NotificationDeeplinkTest {
                 .contains("yadony://package-requests/" + requestId + "/public");
         assertThat(NotificationDeeplink.of("TRAVELER_NEW_ANNOUNCEMENT", Map.of("announcementId", annId)))
                 .contains("yadony://traveler/" + annId);
+        assertThat(NotificationDeeplink.of("EXTERNAL_DELIVERY_QUESTION", Map.of("announcementId", annId)))
+                .contains("yadony://traveler/" + annId);
+        assertThat(NotificationDeeplink.of("EXTERNAL_DELIVERY_QUESTION", Map.of())).isEmpty();
         assertThat(NotificationDeeplink.of("CORRIDOR_ALERT", Map.of("announcementId", annId)))
                 .contains("yadony://traveler/" + annId);
         assertThat(NotificationDeeplink.of("automation_loyal_sender", Map.of("announcementId", annId)))

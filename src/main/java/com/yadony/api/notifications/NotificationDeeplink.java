@@ -124,6 +124,9 @@ public final class NotificationDeeplink {
             case "request_expired" -> packageRequestId.map(id -> "package-requests/" + id);
             case "TRAVELER_INVITE", "PACKAGE_MATCH", "SENDER_INVITE" ->
                     requestId.map(id -> "package-requests/" + id + "/public");
+            // Question « Avez-vous livré le colis de X ? » d'un colis hors Yadony : le trajet de l'équipe, d'où la liste
+            // « à confirmer » s'ouvre en fenêtre bloquante.
+            case NotificationTypes.EXTERNAL_DELIVERY_QUESTION -> announcementId.map(id -> "traveler/" + id);
             case "TRAVELER_NEW_ANNOUNCEMENT", "CORRIDOR_ALERT", "TRIP_SPACE_FREED", "automation_loyal_sender",
                  "SEARCH_SUGGESTION" ->
                     announcementId.map(id -> "traveler/" + id);
@@ -152,6 +155,10 @@ public final class NotificationDeeplink {
             // Recharge du portefeuille par mobile money, confirmée ou non : l'écran du portefeuille
             // (le solde à jour, ou le bouton pour réessayer). Aucun identifiant dans le lien.
             case "wallet_topup_confirmed", "wallet_topup_failed" -> Optional.of("payments/wallet");
+
+            // Colis hors Yadony, pour l'expéditeur ou le destinataire rattaché : pas encore d'écran du colis pour
+            // eux dans l'app (traveler/{trajet} est l'écran du voyageur). Sans lien, la ligne ouvre l'écran générique.
+            case "EXTERNAL_PARCEL_UPDATE", "EXTERNAL_PARCEL_RECIPIENT_UPDATE" -> Optional.empty();
 
             default -> Optional.empty();
         };

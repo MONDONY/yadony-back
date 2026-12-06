@@ -228,6 +228,9 @@ public class SecurityConfig {
                     // un seul segment, HTML seulement. L'aperçu et l'acceptation par le jeton
                     // (/company/invite-links/by-token/**) restent authentifiés.
                     "/i/*",
+                    // Page publique de suivi d'un colis hors Yadony (ExternalParcelPageController) :
+                    // un seul segment, HTML seulement, accès par le jeton du lien partagé.
+                    "/c/*",
                     // Admin bootstrap: initial configuration without auth
                     "/admin/bootstrap",
                     // Sentry webhook: no Firebase token (server-to-server call). Security is

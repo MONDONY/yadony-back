@@ -94,6 +94,17 @@ public class CancellationService {
         this.depositPayouts = depositPayouts;
     }
 
+    /**
+     * Colis hors Yadony du trajet ({@code externalparcels/}, port défini dans {@code matching/port}). Branché par
+     * Spring ; absent (tests de tranche, hors Spring) : aucun contrôle, le comportement d'avant.
+     */
+    private com.yadony.api.matching.port.ExternalParcelCounts externalParcels;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setExternalParcels(com.yadony.api.matching.port.ExternalParcelCounts externalParcels) {
+        this.externalParcels = externalParcels;
+    }
+
     public CancellationService(CancellationRepository cancellationRepository,
                                 RematchSuggestionRepository rematchSuggestionRepository,
                                 BidRepository bidRepository,
@@ -170,6 +181,18 @@ public class CancellationService {
         if (bidRepository.existsByAnnouncementIdAndStatusIn(announcement.getId(), List.copyOf(BidStatus.IN_FLIGHT))) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, TRIP_HAS_PARCELS,
                     "problem.trip-has-parcels");
+        }
+
+        // Même règle pour les colis hors Yadony vivants (au magasin de départ, chez le voyageur, arrivés) : le voyageur
+        // les rend à l'expéditeur ou les annule d'abord. Verrou du trajet pris ICI, après celui des colis : l'ordre
+        // colis puis trajet que suivait déjà l'écriture du trajet plus bas, rien d'inversé. Une création de colis hors
+        // Yadony (qui verrouille le trajet) passe donc entièrement avant (vue ici) ou après (trajet relu annulé, refusée).
+        if (externalParcels != null) {
+            announcementRepository.findByIdForUpdate(announcement.getId());
+            if (externalParcels.blocksTripRemoval(announcement.getId())) {
+                throw YadonyBusinessException.localized(HttpStatus.CONFLICT, TRIP_HAS_PARCELS,
+                        "problem.trip-has-parcels.external");
+            }
         }
 
         // Colis déjà remis, relus sous ce verrou, avant toute écriture. Un colis payé au dépôt dont le transporteur a

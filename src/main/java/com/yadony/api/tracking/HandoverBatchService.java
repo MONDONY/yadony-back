@@ -3,6 +3,8 @@ package com.yadony.api.tracking;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.tracking.dto.HandoverBatchResponse;
+import com.yadony.api.tracking.events.TripHandoverBatchEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +20,9 @@ import java.util.UUID;
  * <p>Ordre et contrôles du squelette commun ({@link TripParcelBatch}) : le droit de l'appelant est vérifié une fois,
  * du côté du départ (créateur, porteur ou magasinier du magasin de départ). Ouvert aussi aux trajets sans magasin
  * (« J'ai pris les colis ») ; drapeau éteint, l'endpoint n'existe pas (404).
+ *
+ * <p>Chaque lot passé publie {@link TripHandoverBatchEvent}, même sans colis Yadony à remettre : les colis hors Yadony
+ * du magasin de départ suivent ({@code externalparcels/}, après le commit). Un refus (403, 422) ne publie rien.
  */
 @Service
 public class HandoverBatchService {
@@ -29,10 +34,13 @@ public class HandoverBatchService {
 
     private final TripParcelBatch batch;
     private final TrackingService trackingService;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public HandoverBatchService(TripParcelBatch batch, TrackingService trackingService) {
+    public HandoverBatchService(TripParcelBatch batch, TrackingService trackingService,
+                                ApplicationEventPublisher eventPublisher) {
         this.batch = batch;
         this.trackingService = trackingService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -40,6 +48,7 @@ public class HandoverBatchService {
         UserEntity user = batch.caller(firebaseUid);
         TripParcelBatch.Result result = batch.run(announcementId, null, user, offlineTimestamp, SPEC,
                 trackingService::handOverToCarrier);
+        eventPublisher.publishEvent(new TripHandoverBatchEvent(announcementId, user.getId()));
         return new HandoverBatchResponse(result.done(), result.alreadyDone());
     }
 }

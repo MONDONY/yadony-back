@@ -241,6 +241,34 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    @DisplayName("page publique d'un colis hors Yadony : comptée par IP sans compte, une autre IP passe, un POST non")
+    void externalParcelPagePerIp() {
+        limit(properties, RateLimitRule.EXTERNAL_PARCEL_PAGE_IP, 2);
+        assertThat(pass(request("GET", "/c/" + "A".repeat(43), "7.7.7.7"))).isTrue();
+        assertThat(pass(request("GET", "/c/" + "B".repeat(43), "7.7.7.7"))).isTrue();
+        assertThatThrownBy(() -> pass(request("GET", "/c/" + "C".repeat(43), "7.7.7.7")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", "/c/" + "A".repeat(43), "7.7.7.8"))).isTrue();
+        assertThat(pass(request("POST", "/c/" + "A".repeat(43), "7.7.7.7"))).isTrue();
+        // Les autres pages à jeton ne sont pas concernées.
+        assertThat(pass(request("GET", "/i/" + "A".repeat(43), "7.7.7.7"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("« Ajouter à mes colis » : compté par compte (un autre compte passe), ni le GET ni les autres POST")
+    void externalParcelClaimPerAccount() {
+        limit(properties, RateLimitRule.EXTERNAL_PARCEL_CLAIM, 2);
+        loggedInAs("uid-claim-1");
+        assertThat(pass(request("POST", "/me/external-parcels/claim", "8.8.8.8"))).isTrue();
+        assertThat(pass(request("POST", "/me/external-parcels/claim", "9.9.9.9"))).isTrue();
+        assertThatThrownBy(() -> pass(request("POST", "/me/external-parcels/claim", "8.8.8.8")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", "/me/external-parcels", "8.8.8.8"))).isTrue();
+        loggedInAs("uid-claim-2");
+        assertThat(pass(request("POST", "/me/external-parcels/claim", "8.8.8.8"))).isTrue();
+    }
+
+    @Test
     @DisplayName("supplément et avenant : création et paiement comptés, devis et options libres")
     void supplementAndAmendmentWrites() {
         limit(properties, RateLimitRule.PAYMENT_MINUTE, 3);

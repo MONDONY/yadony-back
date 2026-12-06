@@ -2,6 +2,7 @@ package com.yadony.api.matching;
 
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.StorageService;
+import com.yadony.api.common.tracking.TrackingNumbers;
 import com.yadony.api.matching.events.BidMaterializedEvent;
 import com.yadony.api.promo.PromoService;
 import com.yadony.api.requests.event.PackageRequestAcceptedEvent;
@@ -133,7 +134,7 @@ public class ThreadAcceptedBidListener {
         // classic bid (sender's "Mes envois" screen relies on these to render the
         // QR card and the recipient tracking link).
         bid.setQrToken(UUID.randomUUID().toString());
-        bid.setTrackingNumber(BidService.generateTrackingNumber());
+        bid.setTrackingNumber(TrackingNumbers.random());
         bid.setTrackingToken(UUID.randomUUID().toString());
         // Carry the negotiation thread's payment method onto the materialised bid so
         // the app shows the correct payment UI (a CASH bid must NOT prompt the sender

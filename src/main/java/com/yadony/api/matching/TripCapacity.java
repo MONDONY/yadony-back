@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 /**
  * Capacité d'un trajet prise et rendue par un colis : point d'écriture unique de la place d'un colis, appelé par
@@ -41,11 +42,27 @@ public final class TripCapacity {
      * dont seul le volume compte) ne bloquent rien.
      */
     public static void assertWeightBookable(AnnouncementEntity trip, BigDecimal weightKg) {
-        if (trip != null && trip.getCapacityUnit() != CapacityUnit.KG_FREE && weightKg != null
-                && trip.getAvailableKg() != null && weightKg.compareTo(trip.getAvailableKg()) > 0) {
+        if (exceedsRemainingKg(trip, weightKg)) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "weight-exceeds-capacity",
                     "problem.weight-exceeds-capacity");
         }
+    }
+
+    /**
+     * Même règle que {@link #assertWeightBookable} pour un colis hors Yadony (sans bid) : le refus porte en plus la
+     * propriété {@code remainingKg}, les kilos restants, pour que l'écran dise ce qui tient encore. La place se prend
+     * ensuite par {@link AnnouncementEntity#reserveCapacity} et se rend par {@link AnnouncementEntity#releaseCapacity}.
+     */
+    public static void assertWeightBookableExternal(AnnouncementEntity trip, BigDecimal weightKg) {
+        if (exceedsRemainingKg(trip, weightKg)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "weight-exceeds-capacity",
+                    "problem.weight-exceeds-capacity", Map.<String, Object>of("remainingKg", trip.getAvailableKg()));
+        }
+    }
+
+    private static boolean exceedsRemainingKg(AnnouncementEntity trip, BigDecimal weightKg) {
+        return trip != null && trip.getCapacityUnit() != CapacityUnit.KG_FREE && weightKg != null
+                && trip.getAvailableKg() != null && weightKg.compareTo(trip.getAvailableKg()) > 0;
     }
 
     /**

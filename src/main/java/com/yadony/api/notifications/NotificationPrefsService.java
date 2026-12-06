@@ -133,6 +133,10 @@ public class NotificationPrefsService {
             // FLUTTER-GB : arrivée du trajet (instructions de retrait, à l'expéditeur) et
             // demande de colis retirée par la modération, suivies comme le reste du colis.
             Map.entry("TRIP_ARRIVED",                 "pushActivityBids"),
+            // Colis hors Yadony : étapes vues par l'expéditeur rattaché (suivi de ses envois) et par le destinataire
+            // rattaché (colis qu'il attend).
+            Map.entry("EXTERNAL_PARCEL_UPDATE",       "pushActivityBids"),
+            Map.entry("EXTERNAL_PARCEL_RECIPIENT_UPDATE", "pushRecipientParcels"),
             // Retard annoncé par le voyageur (bateau surtout) : l'expéditeur suit son colis en route.
             Map.entry("TRIP_DELAYED",                 "pushActivityBids"),
             Map.entry("PACKAGE_REQUEST_REMOVED",      "pushActivityBids"),
@@ -246,6 +250,9 @@ public class NotificationPrefsService {
             // Remise ou livraison à confirmer : écran bloquant, action attendue avant la validation ou le litige
             // à 48 h ; un réglage ne doit pas la faire taire (la tâche des relances a sa propre pause de nuit)
             NotificationTypes.HANDOVER_CONFIRMATION_PENDING,
+            // Colis hors Yadony arrivé : « Avez-vous livré ? » au créateur du trajet et au porteur, une fenêtre
+            // bloquante dans l'app ; même règle que la confirmation de remise ou de livraison
+            NotificationTypes.EXTERNAL_DELIVERY_QUESTION,
             // Modération et plateforme
             "ADMIN_BROADCAST", "SYSTEM", "ADMIN_WARNING", "MESSAGING_MUTED",
             "ACCOUNT_SUSPENDED", "ACCOUNT_DELETION_CANCELLED", "REPORT_RESOLVED",
