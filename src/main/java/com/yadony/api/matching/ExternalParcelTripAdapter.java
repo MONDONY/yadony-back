@@ -8,16 +8,18 @@ import com.yadony.api.tracking.TrackingActorPolicy;
 import com.yadony.api.tracking.TrackingActorPolicy.ScanActor;
 import com.yadony.api.tracking.TrackingSide;
 import jakarta.persistence.EntityManager;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.util.Collection;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,6 +34,14 @@ import java.util.UUID;
  */
 @Component
 public class ExternalParcelTripAdapter implements TripPort {
+
+    /**
+     * Borne des trajets portés lus pour la liste « à confirmer » : un porteur est un membre d'équipe désigné pour un
+     * voyage ; au-delà de 90 jours après le départ, la question reste posée au créateur du trajet (copie
+     * {@code trip_creator_id} des colis, sans borne), et la liste du porteur ne grossit pas avec son historique.
+     */
+    static final int CARRIED_TRIPS_MAX_AGE_DAYS = 90;
+    static final int CARRIED_TRIPS_MAX = 200;
 
     private final AnnouncementRepository announcements;
     private final UserRepository users;
@@ -136,11 +146,10 @@ public class ExternalParcelTripAdapter implements TripPort {
 
     @Override
     @Transactional(readOnly = true)
-    public List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId, Collection<UUID> candidateAnnouncementIds) {
-        if (candidateAnnouncementIds.isEmpty()) {
-            return List.of();
-        }
-        return announcements.findIdsByTravelerOrCarrierAmong(userId, candidateAnnouncementIds);
+    public List<UUID> announcementIdsCarriedBy(UUID userId) {
+        return announcements.findIdsCarriedSince(userId,
+                LocalDate.now(ZoneOffset.UTC).minusDays(CARRIED_TRIPS_MAX_AGE_DAYS),
+                PageRequest.of(0, CARRIED_TRIPS_MAX));
     }
 
     /** Erreur de programmation, pas une erreur d'API : l'appelant valide le poids en amont. */

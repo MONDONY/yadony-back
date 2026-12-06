@@ -502,21 +502,13 @@ class ExternalParcelTripAdapterTest {
     }
 
     @Test
-    @DisplayName("announcementIdsOfCreatorOrCarrier : seuls les trajets candidats du compte, jamais tous ses trajets")
-    void announcementIdsOfCreatorOrCarrier_looksOnlyAmongTheCandidates() {
-        UUID other = UUID.randomUUID();
-        when(announcements.findIdsByTravelerOrCarrierAmong(creatorId, List.of(tripId, other)))
+    @DisplayName("announcementIdsCarriedBy : trajets portés partis depuis 90 jours au plus, 200 au plus")
+    void announcementIdsCarriedBy_isBoundedByDepartureAgeAndCount() {
+        LocalDate since = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(90);
+        when(announcements.findIdsCarriedSince(creatorId, since, org.springframework.data.domain.PageRequest.of(0, 200)))
                 .thenReturn(List.of(tripId));
 
-        assertThat(port.announcementIdsOfCreatorOrCarrier(creatorId, List.of(tripId, other))).containsExactly(tripId);
-    }
-
-    @Test
-    @DisplayName("announcementIdsOfCreatorOrCarrier : aucun candidat, vide sans lecture")
-    void announcementIdsOfCreatorOrCarrier_noCandidate_isEmptyWithoutRead() {
-        assertThat(port.announcementIdsOfCreatorOrCarrier(creatorId, List.of())).isEmpty();
-
-        verify(announcements, never()).findIdsByTravelerOrCarrierAmong(any(), any());
+        assertThat(port.announcementIdsCarriedBy(creatorId)).containsExactly(tripId);
     }
 
     @Test

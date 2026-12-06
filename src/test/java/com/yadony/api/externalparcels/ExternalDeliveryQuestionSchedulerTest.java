@@ -73,7 +73,7 @@ class ExternalDeliveryQuestionSchedulerTest {
 
     private ExternalParcelRepository.ParcelToAsk due(UUID trip, Instant at) {
         UUID id = UUID.randomUUID();
-        ExternalParcelEntity p = new ExternalParcelEntity(trip, creator, "DON-" + id.toString().substring(0, 8),
+        ExternalParcelEntity p = new ExternalParcelEntity(trip, creator, creator, "DON-" + id.toString().substring(0, 8),
                 "tok", "hash", "external_parcels/x.jpg", new BigDecimal("2.00"), "Vêtements");
         p.setStatus(ExternalParcelStatus.ARRIVED);
         p.setDeliveryQuestionDueAt(LocalDateTime.ofInstant(at, ZoneOffset.UTC).minusHours(1));

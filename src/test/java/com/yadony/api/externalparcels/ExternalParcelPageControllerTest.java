@@ -115,7 +115,8 @@ class ExternalParcelPageControllerTest {
 
     private ExternalParcelEntity saveParcel(ExternalParcelStatus status) {
         token = ExternalParcelTokens.newToken();
-        ExternalParcelEntity p = new ExternalParcelEntity(announcementId, UUID.randomUUID(), "DON-PAGE0001", token,
+        ExternalParcelEntity p = new ExternalParcelEntity(announcementId, UUID.randomUUID(), UUID.randomUUID(), "DON-PAGE0001",
+                token,
                 ExternalParcelTokens.hash(token), "external_parcels/trip/photo.jpg", new BigDecimal("4.50"),
                 "CLOTHING");
         p.setSender("Awa Diallo", SENDER_PHONE, "k".repeat(64));

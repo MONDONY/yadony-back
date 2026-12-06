@@ -278,15 +278,15 @@ class ExternalDeliveryQuestionIT {
 
         @Test
         void pending_externalPortFailing_stillReturns200_andMarksTheListAsSeen() throws Exception {
-            // Un colis arrivé et à échéance, posé en SQL : la lecture des trajets à question due le trouve, puis le
-            // port des trajets (qui lève) est interrogé.
-            jdbc.update("INSERT INTO external_parcels (id, announcement_id, created_by, tracking_number, "
+            // Un colis arrivé et à échéance, posé en SQL ; le port des trajets (qui lève) est interrogé pour les
+            // trajets portés par le lecteur.
+            jdbc.update("INSERT INTO external_parcels (id, announcement_id, created_by, trip_creator_id, tracking_number, "
                     + "public_token_hash, photo_key, weight_kg, content_category, status, delivery_question_due_at, "
-                    + "created_at, updated_at) VALUES (gen_random_uuid(), ?, ?, 'DON-PORTFAL1', ?, 'external_parcels/x.jpg', "
+                    + "created_at, updated_at) VALUES (gen_random_uuid(), ?, ?, ?, 'DON-PORTFAL1', ?, 'external_parcels/x.jpg', "
                     + "1, 'Vêtements', 'ARRIVED', ?, ?, ?)",
-                    trip.getId(), owner.getId(), "a".repeat(64), LocalDateTime.now(ZoneOffset.UTC).minusHours(1),
+                    trip.getId(), owner.getId(), owner.getId(), "a".repeat(64), LocalDateTime.now(ZoneOffset.UTC).minusHours(1),
                     LocalDateTime.now(ZoneOffset.UTC), LocalDateTime.now(ZoneOffset.UTC));
-            when(failingTrips.announcementIdsOfCreatorOrCarrier(any(), any()))
+            when(failingTrips.announcementIdsCarriedBy(any()))
                     .thenThrow(new IllegalStateException("port des trajets indisponible"));
             assertThat(jdbc.queryForObject("SELECT pending_confirmations_seen_at FROM users WHERE id = ?",
                     LocalDateTime.class, owner.getId())).isNull();

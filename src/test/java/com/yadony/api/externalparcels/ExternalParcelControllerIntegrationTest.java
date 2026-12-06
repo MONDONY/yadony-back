@@ -352,7 +352,7 @@ class ExternalParcelControllerIntegrationTest {
     void create_51stParcel_returns422TripLimit() throws Exception {
         for (int i = 0; i < properties.maxPerTrip(); i++) {
             String token = UUID.randomUUID().toString();
-            ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), owner.getId(),
+            ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), owner.getId(), owner.getId(),
                     String.format("DON-LIM%05d", i), token, ExternalParcelTokens.hash(token),
                     "external_parcels/" + trip.getId() + "/x.jpg", new BigDecimal("0.50"), "Vêtements & tissus");
             parcels.save(p);
@@ -367,7 +367,7 @@ class ExternalParcelControllerIntegrationTest {
     void create_cancelledParcelsDoNotCountForTheLimit() throws Exception {
         for (int i = 0; i < properties.maxPerTrip(); i++) {
             String token = UUID.randomUUID().toString();
-            ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), owner.getId(),
+            ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), owner.getId(), owner.getId(),
                     String.format("DON-CAN%05d", i), token, ExternalParcelTokens.hash(token),
                     "external_parcels/" + trip.getId() + "/x.jpg", new BigDecimal("0.50"), "Vêtements & tissus");
             p.setStatus(ExternalParcelStatus.CANCELLED);

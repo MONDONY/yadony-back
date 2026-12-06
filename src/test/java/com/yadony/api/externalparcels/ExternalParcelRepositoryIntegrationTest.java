@@ -37,7 +37,7 @@ class ExternalParcelRepositoryIntegrationTest {
 
     private ExternalParcelEntity save(UUID announcementId, String trackingNumber, ExternalParcelStatus status) {
         UUID token = UUID.randomUUID();
-        ExternalParcelEntity p = new ExternalParcelEntity(announcementId, UUID.randomUUID(), trackingNumber,
+        ExternalParcelEntity p = new ExternalParcelEntity(announcementId, UUID.randomUUID(), UUID.randomUUID(), trackingNumber,
                 token.toString(), token.toString().replace("-", "") + token.toString().replace("-", ""),
                 "external-parcels/x.jpg", new BigDecimal("2.50"), "CLOTHING");
         p.setStatus(status);
@@ -46,7 +46,7 @@ class ExternalParcelRepositoryIntegrationTest {
 
     @Test
     void personalFields_areEncryptedAtRestAndReadBack() {
-        ExternalParcelEntity p = new ExternalParcelEntity(UUID.randomUUID(), UUID.randomUUID(), "DON-ENCRYPT1",
+        ExternalParcelEntity p = new ExternalParcelEntity(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "DON-ENCRYPT1",
                 "tok-en-clair", "h".repeat(64), "external-parcels/x.jpg", new BigDecimal("3.00"), "FOOD");
         p.setSender("Awa Diallo", "+33612345678", "k".repeat(64));
         p.setRecipient("Moussa Traoré", "+22370000000", "r".repeat(64));
@@ -113,63 +113,38 @@ class ExternalParcelRepositoryIntegrationTest {
     }
 
     @Test
-    void tripsWithQuestionDue_areDistinct_oldestDueFirst_boundedAndPagedByKey() {
+    void questionsDueForTripCreator_readOnlyThatAccountsParcels_oldestFirst_andBounded() {
         LocalDateTime now = LocalDateTime.of(2026, 12, 6, 12, 0);
-        UUID oldest = UUID.randomUUID();
-        UUID middle = UUID.randomUUID();
-        UUID recent = UUID.randomUUID();
-        UUID notDue = UUID.randomUUID();
-        UUID anonymized = UUID.randomUUID();
-        saveArrived(recent, "DON-DUE00001", now.minusHours(1), false);
-        saveArrived(oldest, "DON-DUE00002", now.minusHours(30), false);
-        // Deux colis dus sur le même trajet : un seul identifiant, à la plus ancienne échéance.
-        saveArrived(middle, "DON-DUE00003", now.minusHours(10), false);
-        saveArrived(middle, "DON-DUE00004", now.minusHours(40), false);
-        saveArrived(notDue, "DON-DUE00005", now.plusHours(2), false);
-        saveArrived(anonymized, "DON-DUE00006", now.minusHours(50), true);
-        save(UUID.randomUUID(), "DON-DUE00007", ExternalParcelStatus.WITH_TRAVELER);
+        UUID me = UUID.randomUUID();
+        UUID myTrip = UUID.randomUUID();
+        // Arriéré d'un autre compte, plus ancien que tout : jamais lu pour moi.
+        for (int i = 0; i < 30; i++) {
+            saveArrived(UUID.randomUUID(), UUID.randomUUID(), String.format("DON-OTH%05d", i),
+                    now.minusDays(400 + i), false);
+        }
+        ExternalParcelEntity recent = saveArrived(myTrip, me, "DON-ME000001", now.minusHours(1), false);
+        ExternalParcelEntity oldest = saveArrived(myTrip, me, "DON-ME000002", now.minusHours(30), false);
+        saveArrived(myTrip, me, "DON-ME000003", now.plusHours(2), false);
+        saveArrived(myTrip, me, "DON-ME000004", now.minusHours(50), true);
 
-        assertThat(parcels.findTripsWithQuestionDue(now, PageRequest.of(0, 10)))
-                .extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
-                .containsExactly(middle, oldest, recent);
-        // L'échéance la plus ancienne du trajet est renvoyée : c'est la clé de la page suivante.
-        List<ExternalParcelRepository.QuestionDueTrip> first = parcels.findTripsWithQuestionDue(now, PageRequest.of(0, 2));
-        assertThat(first).extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
-                .containsExactly(middle, oldest);
-        assertThat(first.get(1).getMinDue()).isEqualTo(now.minusHours(30));
-        // Page suivante par clé : strictement après (échéance, trajet) du dernier lu, sans doublon ni saut.
-        ExternalParcelRepository.QuestionDueTrip last = first.get(1);
-        assertThat(parcels.findTripsWithQuestionDueAfter(now, last.getMinDue(), last.getAnnouncementId(),
-                PageRequest.of(0, 2)))
-                .extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
-                .containsExactly(recent);
+        assertThat(parcels.findQuestionsDueForTripCreator(me, now, PageRequest.of(0, 10)))
+                .extracting(ExternalParcelEntity::getId).containsExactly(oldest.getId(), recent.getId());
+        assertThat(parcels.findQuestionsDueForTripCreator(me, now, PageRequest.of(0, 1)))
+                .extracting(ExternalParcelEntity::getId).containsExactly(oldest.getId());
     }
 
-    @Test
-    void tripsWithQuestionDueAfter_sameOldestDue_isOrderedByTripId() {
-        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 12, 0);
-        LocalDateTime due = now.minusHours(5);
-        UUID a = UUID.randomUUID();
-        UUID b = UUID.randomUUID();
-        saveArrived(a, "DON-TIE00001", due, false);
-        saveArrived(b, "DON-TIE00002", due, false);
-
-        List<ExternalParcelRepository.QuestionDueTrip> first = parcels.findTripsWithQuestionDue(now, PageRequest.of(0, 1));
-        assertThat(first).hasSize(1);
-        UUID firstId = first.get(0).getAnnouncementId();
-
-        assertThat(parcels.findTripsWithQuestionDueAfter(now, due, firstId, PageRequest.of(0, 10)))
-                .extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
-                .containsExactly(firstId.equals(a) ? b : a);
-    }
-
-    private void saveArrived(UUID announcementId, String trackingNumber, LocalDateTime dueAt, boolean anonymized) {
-        ExternalParcelEntity p = save(announcementId, trackingNumber, ExternalParcelStatus.ARRIVED);
+    private ExternalParcelEntity saveArrived(UUID announcementId, UUID tripCreatorId, String trackingNumber,
+                                             LocalDateTime dueAt, boolean anonymized) {
+        UUID token = UUID.randomUUID();
+        ExternalParcelEntity p = new ExternalParcelEntity(announcementId, tripCreatorId, tripCreatorId, trackingNumber,
+                token.toString(), token.toString().replace("-", "") + token.toString().replace("-", ""),
+                "external-parcels/x.jpg", new BigDecimal("2.50"), "CLOTHING");
+        p.setStatus(ExternalParcelStatus.ARRIVED);
         p.setDeliveryQuestionDueAt(dueAt);
         if (anonymized) {
             p.setAnonymizedAt(dueAt);
         }
-        parcels.saveAndFlush(p);
+        return parcels.saveAndFlush(p);
     }
 
     @Test

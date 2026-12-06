@@ -355,9 +355,9 @@ class ExternalParcelRetentionJobTest {
                 LocalDateTime.now(ZoneOffset.UTC).minusDays(390), recent);
         int extra = ExternalParcelRetentionJob.BATCH_SIZE + 5;
         // Colis livrés il y a 400 jours, sans ligne d'étape (repli sur delivered_at), clés uniques, sans jeton chiffré.
-        jdbc.update("INSERT INTO external_parcels (id, announcement_id, created_by, tracking_number, "
+        jdbc.update("INSERT INTO external_parcels (id, announcement_id, created_by, trip_creator_id, tracking_number, "
                 + "public_token_hash, photo_key, weight_kg, content_category, status, delivered_at, created_at, updated_at) "
-                + "SELECT gen_random_uuid(), announcement_id, created_by, 'DON-' || substr(md5(g::text), 1, 8), "
+                + "SELECT gen_random_uuid(), announcement_id, created_by, trip_creator_id, 'DON-' || substr(md5(g::text), 1, 8), "
                 + "md5(g::text) || md5(g::text || 'h'), 'external_parcels/bulk/' || g || '.jpg', 1, 'Vêtements', "
                 + "'DELIVERED', now() - interval '400 days', now() - interval '500 days', now() - interval '400 days' "
                 + "FROM external_parcels CROSS JOIN generate_series(1, ?) g WHERE id = ?", extra, template);

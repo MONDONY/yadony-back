@@ -121,45 +121,20 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
                                        @Param("openCreatedBefore") LocalDateTime openCreatedBefore,
                                        @Param("afterId") UUID afterId, Pageable pageable);
 
-    /** Un trajet qui a au moins une question de livraison due, et l'échéance la plus ancienne de ses colis. */
-    interface QuestionDueTrip {
-        UUID getAnnouncementId();
-
-        LocalDateTime getMinDue();
-    }
-
     /**
-     * Première page des trajets qui ont au moins un colis arrivé dont la question est due (index partiel
-     * {@code idx_external_parcels_delivery_question_due}), le plus anciennement échu d'abord, bornée par
-     * {@code pageable} ; le port des trajets la réduit ensuite à ceux du compte. Les pages suivantes passent par
-     * {@link #findTripsWithQuestionDueAfter} (clé (échéance la plus ancienne, trajet)).
+     * Questions de livraison dues sur les trajets créés par ce compte (copie {@code trip_creator_id}, index partiel
+     * {@code idx_external_parcels_creator_question_due}) : la plus ancienne d'abord, bornée par {@code pageable}. Le
+     * travail dépend des colis du compte seulement, jamais des questions sans réponse des autres.
      */
-    @Query("SELECT p.announcementId AS announcementId, MIN(p.deliveryQuestionDueAt) AS minDue "
-            + "FROM ExternalParcelEntity p "
-            + "WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
-            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now "
-            + "GROUP BY p.announcementId ORDER BY MIN(p.deliveryQuestionDueAt), p.announcementId")
-    List<QuestionDueTrip> findTripsWithQuestionDue(@Param("now") LocalDateTime now, Pageable pageable);
-
-    /**
-     * Page suivante de {@link #findTripsWithQuestionDue}, strictement après la clé (échéance la plus ancienne
-     * {@code afterDue}, trajet {@code afterId}) : pagination par clé, sans décalage, même ordre.
-     */
-    @Query("SELECT p.announcementId AS announcementId, MIN(p.deliveryQuestionDueAt) AS minDue "
-            + "FROM ExternalParcelEntity p "
-            + "WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
-            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now "
-            + "GROUP BY p.announcementId "
-            + "HAVING MIN(p.deliveryQuestionDueAt) > :afterDue "
-            + "OR (MIN(p.deliveryQuestionDueAt) = :afterDue AND p.announcementId > :afterId) "
-            + "ORDER BY MIN(p.deliveryQuestionDueAt), p.announcementId")
-    List<QuestionDueTrip> findTripsWithQuestionDueAfter(@Param("now") LocalDateTime now,
-                                                        @Param("afterDue") LocalDateTime afterDue,
-                                                        @Param("afterId") UUID afterId, Pageable pageable);
+    @Query("SELECT p FROM ExternalParcelEntity p WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
+            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now AND p.tripCreatorId = :userId "
+            + "ORDER BY p.deliveryQuestionDueAt, p.id")
+    List<ExternalParcelEntity> findQuestionsDueForTripCreator(@Param("userId") UUID userId,
+                                                              @Param("now") LocalDateTime now, Pageable pageable);
 
     /**
      * Questions de livraison dues sur ces trajets : colis arrivés dont l'échéance est passée, la plus ancienne
-     * d'abord (liste « à confirmer » du créateur et du porteur).
+     * d'abord (liste « à confirmer » du porteur, sur les trajets qu'il porte).
      */
     @Query("SELECT p FROM ExternalParcelEntity p WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
             + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now AND p.announcementId IN :announcementIds "

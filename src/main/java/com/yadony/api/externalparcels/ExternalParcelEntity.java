@@ -32,6 +32,13 @@ public class ExternalParcelEntity extends BaseEntity {
     @Column(name = "created_by", nullable = false, updatable = false)
     private UUID createdBy;
 
+    /**
+     * Créateur du trajet, recopié à la création (V425) : la liste « à confirmer » lit les questions dues d'un compte
+     * directement, sans parcourir celles des autres. Le créateur d'un trajet ne change jamais.
+     */
+    @Column(name = "trip_creator_id", nullable = false, updatable = false)
+    private UUID tripCreatorId;
+
     @Column(name = "tracking_number", nullable = false, length = 12, updatable = false)
     private String trackingNumber;
 
@@ -104,11 +111,12 @@ public class ExternalParcelEntity extends BaseEntity {
         // Hibernate
     }
 
-    public ExternalParcelEntity(UUID announcementId, UUID createdBy, String trackingNumber, String publicToken,
-                                String publicTokenHash, String photoKey, BigDecimal weightKg,
+    public ExternalParcelEntity(UUID announcementId, UUID createdBy, UUID tripCreatorId, String trackingNumber,
+                                String publicToken, String publicTokenHash, String photoKey, BigDecimal weightKg,
                                 String contentCategory) {
         this.announcementId = announcementId;
         this.createdBy = createdBy;
+        this.tripCreatorId = tripCreatorId;
         this.trackingNumber = trackingNumber;
         this.publicToken = publicToken;
         this.publicTokenHash = publicTokenHash;
@@ -120,6 +128,8 @@ public class ExternalParcelEntity extends BaseEntity {
     public UUID getAnnouncementId() { return announcementId; }
 
     public UUID getCreatedBy() { return createdBy; }
+
+    public UUID getTripCreatorId() { return tripCreatorId; }
 
     public String getTrackingNumber() { return trackingNumber; }
 

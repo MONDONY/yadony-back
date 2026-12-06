@@ -176,7 +176,8 @@ class AnnouncementDetailExternalCountsIT {
     private static ExternalParcelEntity newParcel(AnnouncementEntity forTrip, String trackingNumber, String kg,
                                                   ExternalParcelStatus status) {
         UUID token = UUID.randomUUID();
-        ExternalParcelEntity p = new ExternalParcelEntity(forTrip.getId(), forTrip.getTravelerId(), trackingNumber,
+        ExternalParcelEntity p = new ExternalParcelEntity(forTrip.getId(), forTrip.getTravelerId(), forTrip.getTravelerId(),
+                trackingNumber,
                 token.toString(), token.toString().replace("-", "") + token.toString().replace("-", ""),
                 "external-parcels/x.jpg", new BigDecimal(kg), "CLOTHING");
         p.setStatus(status);

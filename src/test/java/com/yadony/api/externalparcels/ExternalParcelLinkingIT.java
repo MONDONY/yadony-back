@@ -528,7 +528,8 @@ class ExternalParcelLinkingIT {
 
     private ExternalParcelEntity saveParcel(String trackingNumber, ExternalParcelStatus status) {
         String token = ExternalParcelTokens.newToken();
-        ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), carrier.getId(), trackingNumber, token,
+        ExternalParcelEntity p = new ExternalParcelEntity(trip.getId(), carrier.getId(), trip.getTravelerId(), trackingNumber,
+                token,
                 ExternalParcelTokens.hash(token), "external_parcels/" + trip.getId() + "/1.jpg",
                 new BigDecimal("4.50"), "CLOTHING");
         p.setSender("Awa Diallo", SENDER_PHONE, phones.digitsKey(SENDER_PHONE));

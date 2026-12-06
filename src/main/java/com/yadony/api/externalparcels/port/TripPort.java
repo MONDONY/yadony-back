@@ -3,7 +3,6 @@ package com.yadony.api.externalparcels.port;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -65,12 +64,11 @@ public interface TripPort {
     boolean isTeamMember(UUID announcementId, UUID userId);
 
     /**
-     * Parmi ces trajets candidats, ceux que ce compte a créés ou porte (créateur ou porteur) ; ni magasinier ni autre
-     * lecteur. Sert la liste « à confirmer » : la question de livraison n'est posée qu'à eux. Les candidats viennent
-     * des colis dont la question est due (un petit ensemble) : le port ne lit jamais tous les trajets du compte.
-     * Candidats vides : vide, sans lecture.
+     * Trajets que ce compte porte (porteur désigné, pas créateur), bornés : départ depuis au plus 90 jours, 200 au plus,
+     * les plus récents d'abord. Sert la liste « à confirmer » côté porteur ; le créateur, lui, est toujours interrogé
+     * par la copie {@code trip_creator_id} des colis, sans borne de date.
      */
-    List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId, Collection<UUID> candidateAnnouncementIds);
+    List<UUID> announcementIdsCarriedBy(UUID userId);
 
     /**
      * Fuseau du lieu d'arrivée du trajet (ville, sinon pays d'arrivée, sinon fuseau du trajet), celui de la pause de

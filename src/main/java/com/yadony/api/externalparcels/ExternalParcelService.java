@@ -139,8 +139,8 @@ public class ExternalParcelService {
         trips.reserveKg(announcementId, weight);
 
         String token = ExternalParcelTokens.newToken();
-        ExternalParcelEntity parcel = new ExternalParcelEntity(announcementId, userId, trackingNumbers.allocate(),
-                token, ExternalParcelTokens.hash(token), photoKey, weight, category);
+        ExternalParcelEntity parcel = new ExternalParcelEntity(announcementId, userId, trip.creatorId(),
+                trackingNumbers.allocate(), token, ExternalParcelTokens.hash(token), photoKey, weight, category);
         parcel.setSender(request.senderName().trim(), senderPhone, phones.digitsKey(senderPhone));
         parcel.setRecipient(request.recipientName().trim(), recipientPhone, phones.digitsKey(recipientPhone));
         parcel.setStatus(initialStatus(right));
