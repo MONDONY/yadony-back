@@ -1,0 +1,38 @@
+package com.yadony.api.externalparcels;
+
+import com.yadony.api.common.YadonyBusinessException;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.http.HttpStatus;
+
+import java.time.Duration;
+
+/**
+ * Réglages des colis hors Yadony. Détecté par {@code @ConfigurationPropertiesScan}.
+ *
+ * @param enabled               interrupteur ({@code YADONY_EXTERNAL_PARCELS_ENABLED}) ; éteint, les points d'accès
+ *                              répondent 404 {@code feature-disabled}
+ * @param maxPerTrip            plafond de colis hors Yadony par trajet
+ * @param deliveryQuestionDelay délai entre l'arrivée et la question « le colis est-il livré ? »
+ * @param retention             durée de conservation des données personnelles avant anonymisation
+ * @param publicBaseUrl         base des liens publics de suivi
+ * @param appDownloadUrl        page de téléchargement de l'app, citée dans les messages aux parties
+ * @param cron                  rythme de la tâche planifiée
+ */
+@ConfigurationProperties(prefix = "yadony.external-parcels")
+public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
+                                        @DefaultValue("50") int maxPerTrip,
+                                        @DefaultValue("PT24H") Duration deliveryQuestionDelay,
+                                        @DefaultValue("P365D") Duration retention,
+                                        @DefaultValue("https://yadony.com") String publicBaseUrl,
+                                        @DefaultValue("https://yadony.com/app") String appDownloadUrl,
+                                        @DefaultValue("0 0/15 * * * *") String cron) {
+
+    /** Interrupteur éteint : 404 {@code feature-disabled} sur tous les points d'accès des colis hors Yadony. */
+    public void requireEnabled() {
+        if (!enabled) {
+            throw YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "feature-disabled",
+                    "problem.feature-disabled.external-parcels");
+        }
+    }
+}

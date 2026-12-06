@@ -1,0 +1,44 @@
+package com.yadony.api.externalparcels;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEntity, UUID> {
+
+    /**
+     * Verrou exclusif de la ligne du colis, tenu jusqu'à la fin de la transaction, par un UPDATE neutre : même verrou
+     * de ligne qu'un {@code SELECT … FOR UPDATE} sous Postgres, et exécutable sous H2 (qui refuse le
+     * {@code FOR NO KEY UPDATE} produit pour {@code PESSIMISTIC_WRITE}, cf. {@code InviteLinkRepository}). Deux
+     * changements d'étape simultanés passent l'un après l'autre ; le second relit la ligne à jour.
+     *
+     * @return 1 si le colis existe (et n'est pas supprimé), 0 sinon
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE ExternalParcelEntity p SET p.publicTokenHash = p.publicTokenHash WHERE p.id = :id")
+    int lockById(@Param("id") UUID id);
+
+    /** Le colis, verrouillé ({@link #lockById}) puis relu depuis la base (changements d'étape, anonymisation). */
+    default Optional<ExternalParcelEntity> findByIdForUpdate(UUID id) {
+        if (lockById(id) == 0) {
+            return Optional.empty();
+        }
+        return findById(id);
+    }
+
+    /** Colis du trajet qui ne sont pas dans cet état (plafond par trajet : tout sauf CANCELLED). */
+    long countByAnnouncementIdAndStatusNot(UUID announcementId, ExternalParcelStatus status);
+
+    boolean existsByAnnouncementIdAndStatusIn(UUID announcementId, Collection<ExternalParcelStatus> statuses);
+
+    Optional<ExternalParcelEntity> findByPublicTokenHash(String publicTokenHash);
+
+    Optional<ExternalParcelEntity> findByTrackingNumber(String trackingNumber);
+
+    boolean existsByTrackingNumber(String trackingNumber);
+}
