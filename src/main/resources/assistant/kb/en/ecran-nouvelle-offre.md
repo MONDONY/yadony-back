@@ -1,7 +1,7 @@
 ---
 id: ecran-nouvelle-offre
 title: The Make a request screen
-keywords: make a request screen, what is this screen for, request a trip, book kilos, propose a price, send my proposal, pay for my shipment
+keywords: make a request screen, what is this screen for, request a trip, book kilos, propose a price, send my proposal, send my request, pay for my shipment, step, steps, progress bar, bar, Next, Previous, Other, orange field, something is missing
 screens:
   - /bids/new
 questions:
@@ -9,4 +9,4 @@ questions:
   - Which payment methods can I use?
   - Which items are forbidden?
 ---
-You are making a request on a traveler's trip. Enter the weight or "Choose my items", the content, the "Estimated parcel value" (required), at least one photo and the recipient, then "Continue". Above €500 (or the equivalent), tick the customs seizure risk box before sending. Then answer "How do you want to pay?": by card, the amount is locked by Yadony and paid to the traveler once delivery is confirmed. For your own price, fill in "YOUR PROPOSAL" then tap "Send my proposal".
+Making a request takes 4 screens, and a bar at the top shows where you are. 1. The weight (or the items), price with fees included. 2. A photo of the parcel and its content: tap the contents, or "Other" to write it. 3. The recipient (tick "The recipient has a Yadony account" if they have one), the "Estimated parcel value" and the customs box; above €500, you sign the customs seizure risk. 4. The summary: tap a tile to edit it, choose how to pay, then "Pay", "Send my request" or "Send my proposal". If something is missing, "Next" shows the field to fill in, in orange.

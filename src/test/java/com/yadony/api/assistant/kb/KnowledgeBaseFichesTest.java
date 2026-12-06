@@ -661,6 +661,20 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
+    void ecranNouvelleOffre_describesTheFourStepFlow() {
+        assertThat(body("fr", "ecran-nouvelle-offre")).contains("4 écrans").contains("Le destinataire a un compte Yadony")
+                .contains("« Autre »").contains("« Suivant »").contains("en orange").contains("« Payer »")
+                .contains("« Envoyer ma demande »").contains("« Envoyer ma proposition »")
+                .doesNotContain("VOTRE PROPOSITION").doesNotContain("Choisir mes articles").doesNotContain("minimum")
+                .doesNotContain("—");
+        assertThat(body("en", "ecran-nouvelle-offre")).contains("4 screens")
+                .contains("The recipient has a Yadony account").contains("\"Other\"").contains("\"Next\"")
+                .contains("in orange").contains("\"Pay\"").contains("\"Send my request\"")
+                .contains("\"Send my proposal\"").doesNotContain("YOUR PROPOSAL").doesNotContain("Choose my items")
+                .doesNotContain("minimum").doesNotContain("—");
+    }
+
+    @Test
     void rechercherTrajet_describesTheTransportChipAndSection() {
         assertThat(body("fr", "rechercher-trajet")).contains("« Transport »");
         assertThat(body("en", "rechercher-trajet")).contains("\"Transport\"");
