@@ -186,8 +186,11 @@ class ExternalParcelControllerIntegrationTest {
         ExternalParcelEntity saved = parcels.findById(UUID.fromString(objectMapper.readTree(json).get("id").asText()))
                 .orElseThrow();
         assertThat(saved.getCreatedBy()).isEqualTo(owner.getId());
-        assertThat(saved.getSenderPhoneKey()).isNotBlank().doesNotContain("+");
-        assertThat(saved.getRecipientPhoneKey()).isNotBlank().isNotEqualTo(saved.getSenderPhoneKey());
+        // Clés de rattachement : empreintes HMAC, jamais les chiffres du numéro en clair.
+        assertThat(saved.getSenderPhoneKey()).matches("[0-9a-f]{64}").doesNotContain("33612345678")
+                .doesNotContain("612345678");
+        assertThat(saved.getRecipientPhoneKey()).matches("[0-9a-f]{64}").doesNotContain("221771234567")
+                .doesNotContain("771234567").isNotEqualTo(saved.getSenderPhoneKey());
         // Jeton : 43 caractères, seule son empreinte sert à chercher, jamais renvoyé par la création.
         assertThat(saved.getPublicToken()).matches("[A-Za-z0-9_-]{43}");
         assertThat(saved.getPublicTokenHash()).isEqualTo(ExternalParcelTokens.hash(saved.getPublicToken()));

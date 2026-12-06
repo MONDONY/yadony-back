@@ -15,7 +15,10 @@ public interface PhonePort {
      */
     Optional<String> toE164(String raw, String defaultCountryIso);
 
-    /** Clé de comparaison d'un numéro : chiffres seuls, « 00 » initial retiré. */
+    /**
+     * Clé de comparaison d'un numéro : empreinte HMAC des chiffres seuls (« 00 » initial retiré), jamais le numéro en
+     * clair. Deux écritures d'un même numéro donnent la même clé.
+     */
     String digitsKey(String e164);
 
     /**

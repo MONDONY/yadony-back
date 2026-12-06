@@ -1,5 +1,6 @@
 package com.yadony.api.matching.reception;
 
+import com.yadony.api.auth.DeclaredPhoneHasher;
 import com.yadony.api.auth.FirebaseContactService;
 import com.yadony.api.auth.PhoneLookupService;
 import com.yadony.api.auth.UserEntity;
@@ -14,7 +15,8 @@ import java.util.regex.Pattern;
 
 /**
  * Les numéros vus depuis {@code externalparcels/} ({@link PhonePort}), avec les règles du destinataire d'un colis :
- * normalisation et clé de comparaison de {@link ReceptionPhones}, confiance de {@link PhoneLookupService} (numéro
+ * normalisation de {@link ReceptionPhones}, clé de comparaison = HMAC ({@link DeclaredPhoneHasher}) des chiffres seuls
+ * (le numéro en clair n'est jamais stocké hors des colonnes chiffrées), confiance de {@link PhoneLookupService} (numéro
  * vérifié par SMS, sinon numéro déclaré validé par Yadony, jamais un simple déclaré).
  */
 @Component
@@ -32,12 +34,14 @@ public class ExternalParcelPhoneAdapter implements PhonePort {
     private final UserRepository users;
     private final FirebaseContactService firebaseContact;
     private final PhoneLookupService phoneLookup;
+    private final DeclaredPhoneHasher hasher;
 
     public ExternalParcelPhoneAdapter(UserRepository users, FirebaseContactService firebaseContact,
-                                      PhoneLookupService phoneLookup) {
+                                      PhoneLookupService phoneLookup, DeclaredPhoneHasher hasher) {
         this.users = users;
         this.firebaseContact = firebaseContact;
         this.phoneLookup = phoneLookup;
+        this.hasher = hasher;
     }
 
     @Override
@@ -60,9 +64,13 @@ public class ExternalParcelPhoneAdapter implements PhonePort {
         return ReceptionPhones.toE164("+" + code + national);
     }
 
+    /**
+     * HMAC-SHA256 (64 caractères hexadécimaux) des chiffres seuls du numéro : la même fonction côté colis et côté numéro
+     * de confiance du compte, donc le rattachement compare deux empreintes sans jamais stocker le numéro en clair.
+     */
     @Override
     public String digitsKey(String e164) {
-        return ReceptionPhones.digitsKey(e164);
+        return hasher.hash(ReceptionPhones.digitsKey(e164));
     }
 
     @Override

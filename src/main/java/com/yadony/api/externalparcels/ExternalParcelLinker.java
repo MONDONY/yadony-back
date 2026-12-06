@@ -20,7 +20,7 @@ import java.util.UUID;
 /**
  * Rattache les colis hors Yadony à un compte, sur son numéro de confiance ({@link PhonePort#trustedPhoneOf} : SMS
  * Firebase, sinon numéro déclaré validé par Yadony, jamais un simple déclaré), par comparaison de clés
- * ({@code digitsKey}) sans déchiffrer aucun numéro.
+ * ({@code digitsKey}, empreintes HMAC des numéros) sans déchiffrer aucun numéro.
  *
  * <p>Règles : un côté déjà rattaché (à n'importe quel compte, même le même) n'est jamais réécrit ; un compte peut
  * porter les deux côtés seulement si les deux numéros sont les siens ; le rattrapage automatique ne touche que les

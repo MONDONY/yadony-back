@@ -1,5 +1,6 @@
 package com.yadony.api.matching;
 
+import com.yadony.api.auth.DeclaredPhoneHasher;
 import com.yadony.api.auth.FirebaseContactService;
 import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.PhoneLookupService;
@@ -425,7 +426,8 @@ class ExternalParcelTripAdapterTest {
     private PhonePort phones() {
         firebase = mock(FirebaseContactService.class);
         lookup = mock(PhoneLookupService.class);
-        return new ExternalParcelPhoneAdapter(users, firebase, lookup);
+        return new ExternalParcelPhoneAdapter(users, firebase, lookup,
+                new DeclaredPhoneHasher("test-only-declared-phone-hash-key"));
     }
 
     @Test
@@ -444,12 +446,24 @@ class ExternalParcelTripAdapterTest {
     }
 
     @Test
-    @DisplayName("digitsKey : chiffres seuls, sans le 00 initial")
-    void digitsKey_keepsDigitsOnly() {
+    @DisplayName("digitsKey : HMAC des chiffres seuls, jamais le numéro en clair")
+    void digitsKey_isKeyedHashOfDigits() {
         PhonePort phones = phones();
 
-        assertThat(phones.digitsKey("+221771234567")).isEqualTo("221771234567");
-        assertThat(phones.digitsKey("00221 77 123 45 67")).isEqualTo("221771234567");
+        String key = phones.digitsKey("+221771234567");
+
+        assertThat(key).hasSize(64).matches("[0-9a-f]{64}")
+                .doesNotContain("221771234567").doesNotContain("771234567");
+        assertThat(key).isEqualTo(new DeclaredPhoneHasher("test-only-declared-phone-hash-key").hash("221771234567"));
+    }
+
+    @Test
+    @DisplayName("digitsKey : deux écritures d'un même numéro donnent la même clé, deux numéros deux clés")
+    void digitsKey_sameNumberSameKey_otherNumberOtherKey() {
+        PhonePort phones = phones();
+
+        assertThat(phones.digitsKey("00221 77 123 45 67")).isEqualTo(phones.digitsKey("+221771234567"));
+        assertThat(phones.digitsKey("+221771234568")).isNotEqualTo(phones.digitsKey("+221771234567"));
     }
 
     @Test
