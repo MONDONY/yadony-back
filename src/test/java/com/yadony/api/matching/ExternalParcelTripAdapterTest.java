@@ -126,6 +126,24 @@ class ExternalParcelTripAdapterTest {
     }
 
     @Test
+    @DisplayName("travelerFirstName : prénom du créateur du trajet ; vide sans trajet, sans compte ou sans prénom")
+    void travelerFirstName_readsTheCreatorFirstName() {
+        trip(CapacityUnit.KG_EXACT, "20");
+        UserEntity creator = user(creatorId);
+        creator.setFirstName("  Ibrahima ");
+
+        assertThat(port.travelerFirstName(tripId)).contains("Ibrahima");
+
+        creator.setFirstName("   ");
+        assertThat(port.travelerFirstName(tripId)).isEmpty();
+        creator.setFirstName(null);
+        assertThat(port.travelerFirstName(tripId)).isEmpty();
+        assertThat(port.travelerFirstName(UUID.randomUUID())).isEmpty();
+        when(users.findById(creatorId)).thenReturn(Optional.empty());
+        assertThat(port.travelerFirstName(tripId)).isEmpty();
+    }
+
+    @Test
     @DisplayName("lockForExternalParcel : le trajet est relu après le verrou (jamais l'instance périmée de la session)")
     void lockForExternalParcel_refreshesTripAfterTheLock() {
         AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");

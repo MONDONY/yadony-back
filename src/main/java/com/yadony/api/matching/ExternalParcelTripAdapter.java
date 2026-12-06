@@ -55,6 +55,14 @@ public class ExternalParcelTripAdapter implements TripPort {
         return announcements.findById(announcementId).map(ExternalParcelTripAdapter::view);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<String> travelerFirstName(UUID announcementId) {
+        return announcements.findById(announcementId).map(AnnouncementEntity::getTravelerId)
+                .flatMap(users::findById).map(UserEntity::getFirstName)
+                .map(String::trim).filter(name -> !name.isEmpty());
+    }
+
     private static TripView view(AnnouncementEntity trip) {
         // Heure de départ inconnue : minuit, le jour de départ compte seul.
         LocalTime time = trip.getDepartureTime() != null ? trip.getDepartureTime() : LocalTime.MIDNIGHT;

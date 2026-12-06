@@ -1,10 +1,12 @@
 package com.yadony.api.externalparcels;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -59,4 +61,25 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
     Optional<ExternalParcelEntity> findByTrackingNumber(String trackingNumber);
 
     boolean existsByTrackingNumber(String trackingNumber);
+
+    /**
+     * Colis à rattacher côté expéditeur : clé du numéro égale, côté encore libre, colis ni clos ni anonymisé, créé
+     * depuis {@code since}. Identifiants par ordre croissant : l'ordre unique des verrous ({@code findByIdForUpdate}).
+     */
+    @Query("SELECT p.id FROM ExternalParcelEntity p WHERE p.senderPhoneKey = :key AND p.senderUserId IS NULL "
+            + "AND p.anonymizedAt IS NULL AND p.status NOT IN :closed AND p.createdAt >= :since ORDER BY p.id")
+    List<UUID> findLinkableAsSender(@Param("key") String key, @Param("closed") Collection<ExternalParcelStatus> closed,
+                                    @Param("since") LocalDateTime since);
+
+    /** Même chose côté destinataire. */
+    @Query("SELECT p.id FROM ExternalParcelEntity p WHERE p.recipientPhoneKey = :key AND p.recipientUserId IS NULL "
+            + "AND p.anonymizedAt IS NULL AND p.status NOT IN :closed AND p.createdAt >= :since ORDER BY p.id")
+    List<UUID> findLinkableAsRecipient(@Param("key") String key,
+                                       @Param("closed") Collection<ExternalParcelStatus> closed,
+                                       @Param("since") LocalDateTime since);
+
+    /** Les colis rattachés au compte (expéditeur ou destinataire), le plus récent d'abord, bornés à 100. */
+    @Query("SELECT p FROM ExternalParcelEntity p WHERE p.senderUserId = :userId OR p.recipientUserId = :userId "
+            + "ORDER BY p.createdAt DESC, p.id")
+    List<ExternalParcelEntity> findLinkedTo(@Param("userId") UUID userId, Pageable pageable);
 }

@@ -255,6 +255,20 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    @DisplayName("« Ajouter à mes colis » : compté par compte (un autre compte passe), ni le GET ni les autres POST")
+    void externalParcelClaimPerAccount() {
+        limit(properties, RateLimitRule.EXTERNAL_PARCEL_CLAIM, 2);
+        loggedInAs("uid-claim-1");
+        assertThat(pass(request("POST", "/me/external-parcels/claim", "8.8.8.8"))).isTrue();
+        assertThat(pass(request("POST", "/me/external-parcels/claim", "9.9.9.9"))).isTrue();
+        assertThatThrownBy(() -> pass(request("POST", "/me/external-parcels/claim", "8.8.8.8")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", "/me/external-parcels", "8.8.8.8"))).isTrue();
+        loggedInAs("uid-claim-2");
+        assertThat(pass(request("POST", "/me/external-parcels/claim", "8.8.8.8"))).isTrue();
+    }
+
+    @Test
     @DisplayName("supplément et avenant : création et paiement comptés, devis et options libres")
     void supplementAndAmendmentWrites() {
         limit(properties, RateLimitRule.PAYMENT_MINUTE, 3);

@@ -38,6 +38,13 @@ public interface TripPort {
     Optional<TripView> findForPublicPage(UUID announcementId);
 
     /**
+     * Prénom du créateur du trajet, tel que « Mes colis » le montre à l'expéditeur et au destinataire ; vide si le
+     * trajet ou son créateur n'existe plus, ou si le compte n'a pas de prénom. Lecture seule, rien d'autre du compte
+     * ne sort.
+     */
+    Optional<String> travelerFirstName(UUID announcementId);
+
+    /**
      * Prend {@code kg} sur le trajet (sous son verrou) ; 422 {@code weight-exceeds-capacity} avec la propriété
      * {@code remainingKg} si le poids dépasse le reste. Kilo libre ou trajet sans kilos : rien ne change.
      */

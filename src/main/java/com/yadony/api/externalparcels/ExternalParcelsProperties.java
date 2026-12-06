@@ -35,4 +35,11 @@ public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
                     "problem.feature-disabled.external-parcels");
         }
     }
+
+    /** Lien public de suivi d'un colis : {@code publicBaseUrl/c/{jeton}}, sans barre finale en double. */
+    public String trackingUrl(String token) {
+        String base = publicBaseUrl.endsWith("/") ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1)
+                : publicBaseUrl;
+        return base + "/c/" + token;
+    }
 }

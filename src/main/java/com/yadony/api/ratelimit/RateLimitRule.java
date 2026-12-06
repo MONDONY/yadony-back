@@ -105,7 +105,15 @@ public enum RateLimitRule {
      * (43 caractères, hors de portée du hasard, mais la page reste ouverte à tous) et le moissonnage. Large à cause
      * du CGNAT : 60 ouvertures par 10 min et par IP.
      */
-    EXTERNAL_PARCEL_PAGE_IP(Key.IP, Set.of("GET"), List.of("/c/*"), 60, Duration.ofMinutes(10));
+    EXTERNAL_PARCEL_PAGE_IP(Key.IP, Set.of("GET"), List.of("/c/*"), 60, Duration.ofMinutes(10)),
+
+    /**
+     * « Ajouter à mes colis » ({@code POST /me/external-parcels/claim}) par compte : le numéro de suivi seul ne
+     * rattache rien (le téléphone de confiance doit correspondre), mais sans limite le point d'accès servirait à
+     * énumérer des numéros {@code DON-}. Un utilisateur légitime en ajoute un ou deux : 20 essais par heure.
+     */
+    EXTERNAL_PARCEL_CLAIM(Key.ACCOUNT, Set.of("POST"), List.of("/me/external-parcels/claim"), 20,
+            Duration.ofHours(1));
 
     /** Ce qui identifie le demandeur pour une règle. */
     enum Key { ACCOUNT, IP }

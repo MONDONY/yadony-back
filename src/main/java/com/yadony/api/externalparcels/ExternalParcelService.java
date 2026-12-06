@@ -174,7 +174,7 @@ public class ExternalParcelService {
     public ShareLinksResponse share(UUID parcelId, UUID userId) {
         ExternalParcelEntity parcel = parcels.findById(parcelId).orElseThrow(ExternalParcelService::notFound);
         assertTeamMember(parcel.getAnnouncementId(), userId);
-        String trackingUrl = trimTrailingSlash(properties.publicBaseUrl()) + "/c/" + parcel.getPublicToken();
+        String trackingUrl = properties.trackingUrl(parcel.getPublicToken());
         String appUrl = properties.appDownloadUrl();
         Messages messages = messagesResolver.forRequest();
         return new ShareLinksResponse(trackingUrl, appUrl,
@@ -467,10 +467,6 @@ public class ExternalParcelService {
 
     private static String nameOf(String name) {
         return name == null ? "" : name;
-    }
-
-    private static String trimTrailingSlash(String base) {
-        return base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
     }
 
     private static YadonyBusinessException notFound() {

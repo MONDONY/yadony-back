@@ -45,18 +45,18 @@ public class ExternalParcelPageController {
             Locale.ENGLISH);
 
     private final ExternalParcelRepository parcels;
-    private final ExternalParcelEventRepository events;
+    private final ExternalParcelTimeline timeline;
     private final ExternalParcelsProperties properties;
     private final TripPort trips;
     private final TripStorePort stores;
     private final StorageService storage;
     private final MessagesResolver messagesResolver;
 
-    public ExternalParcelPageController(ExternalParcelRepository parcels, ExternalParcelEventRepository events,
+    public ExternalParcelPageController(ExternalParcelRepository parcels, ExternalParcelTimeline timeline,
                                         ExternalParcelsProperties properties, TripPort trips, TripStorePort stores,
                                         StorageService storage, MessagesResolver messagesResolver) {
         this.parcels = parcels;
-        this.events = events;
+        this.timeline = timeline;
         this.properties = properties;
         this.trips = trips;
         this.stores = stores;
@@ -109,9 +109,8 @@ public class ExternalParcelPageController {
 
     private List<Step> steps(ExternalParcelEntity parcel, Messages messages) {
         DateTimeFormatter format = messages.language() == AppLanguage.EN ? STEP_EN : STEP_FR;
-        return events.findByExternalParcelIdOrderByOccurredAtAsc(parcel.getId()).stream()
-                .map(e -> new Step(messages.get("externalparcel.page.event." + e.getType().name()),
-                        e.getOccurredAt().format(format) + " UTC"))
+        return timeline.of(parcel.getId(), messages).stream()
+                .map(e -> new Step(e.label(), e.at().format(format) + " UTC"))
                 .toList();
     }
 

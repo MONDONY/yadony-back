@@ -33,7 +33,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Drapeau {@code yadony.external-parcels.enabled} éteint : les quatre points d'accès répondent 404 {@code feature-disabled}. */
+/** Drapeau {@code yadony.external-parcels.enabled} éteint : les points d'accès répondent 404 {@code feature-disabled}. */
 @SpringBootTest(properties = "yadony.external-parcels.enabled=false")
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
@@ -93,6 +93,15 @@ class ExternalParcelFlagOffIntegrationTest {
         mockMvc.perform(multipart("/external-parcels/photos")
                         .file(new MockMultipartFile("file", "a.jpg", "image/jpeg", new byte[] {1}))
                         .param("announcementId", UUID.randomUUID().toString()).with(user()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("feature-disabled"));
+    }
+
+    @Test
+    void myParcels_andClaim_flagOff_return404FeatureDisabled() throws Exception {
+        mockMvc.perform(get("/me/external-parcels").with(user()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("feature-disabled"));
+        mockMvc.perform(post("/me/external-parcels/claim").with(user()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"trackingNumber\":\"DON-ABCD1234\"}"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("feature-disabled"));
     }
 

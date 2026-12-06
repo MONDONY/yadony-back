@@ -51,6 +51,17 @@ class ExternalParcelsPropertiesTest {
     }
 
     @Test
+    void trackingUrl_joinsBaseAndTokenWithoutDoubleSlash() {
+        ExternalParcelsProperties plain = new ExternalParcelsProperties(true, 50, Duration.ofHours(24),
+                Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "0 0/15 * * * *");
+        ExternalParcelsProperties slash = new ExternalParcelsProperties(true, 50, Duration.ofHours(24),
+                Duration.ofDays(365), "https://yadony.com/", "https://yadony.com/app", "0 0/15 * * * *");
+
+        assertThat(plain.trackingUrl("abc")).isEqualTo("https://yadony.com/c/abc");
+        assertThat(slash.trackingUrl("abc")).isEqualTo("https://yadony.com/c/abc");
+    }
+
+    @Test
     void mainApplicationYmlKeepsTheFlagOff() throws IOException {
         ExternalParcelsProperties props = binderOf("application.yml")
                 .bindOrCreate("yadony.external-parcels", ExternalParcelsProperties.class);
