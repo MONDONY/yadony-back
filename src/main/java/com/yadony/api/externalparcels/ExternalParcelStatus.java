@@ -13,5 +13,9 @@ public enum ExternalParcelStatus {
     /** Rendu à l'expéditeur. */
     RETURNED,
     /** Annulé avant le départ. */
-    CANCELLED
+    CANCELLED;
+
+    /** Colis encore à solder sur son trajet : ils interdisent d'annuler ou de supprimer le trajet. */
+    public static final java.util.List<ExternalParcelStatus> LIVE = java.util.List.of(AT_DEPARTURE_STORE,
+            WITH_TRAVELER, ARRIVED);
 }

@@ -63,6 +63,42 @@ public class ExternalParcelController {
         return service.share(parcelId, service.callerId(firebaseUid));
     }
 
+    /** Remis au voyageur (côté départ). Transition refusée : 409 {@code external-parcel-invalid-transition}. */
+    @PostMapping("/external-parcels/{parcelId}/handover")
+    public ExternalParcelResponse handOver(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID parcelId) {
+        properties.requireEnabled();
+        return service.handOver(parcelId, service.callerId(firebaseUid));
+    }
+
+    /** Arrivé (côté arrivée) ; la question de livraison est posée {@code deliveryQuestionDelay} plus tard. */
+    @PostMapping("/external-parcels/{parcelId}/arrive")
+    public ExternalParcelResponse arrive(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID parcelId) {
+        properties.requireEnabled();
+        return service.arrive(parcelId, service.callerId(firebaseUid));
+    }
+
+    /** « J'ai livré » (côté arrivée), depuis un colis arrivé seulement. */
+    @PostMapping("/external-parcels/{parcelId}/deliver")
+    public ExternalParcelResponse deliver(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID parcelId) {
+        properties.requireEnabled();
+        return service.deliver(parcelId, service.callerId(firebaseUid));
+    }
+
+    /** Rendu à l'expéditeur (côté arrivée) ; avant l'arrivée, les kilos reviennent au trajet. */
+    @PostMapping("/external-parcels/{parcelId}/return")
+    public ExternalParcelResponse returnToSender(@AuthenticationPrincipal String firebaseUid,
+                                                 @PathVariable UUID parcelId) {
+        properties.requireEnabled();
+        return service.returnToSender(parcelId, service.callerId(firebaseUid));
+    }
+
+    /** Annulé avant le départ du trajet (côté départ) ; les kilos reviennent au trajet. */
+    @PostMapping("/external-parcels/{parcelId}/cancel")
+    public ExternalParcelResponse cancel(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID parcelId) {
+        properties.requireEnabled();
+        return service.cancel(parcelId, service.callerId(firebaseUid));
+    }
+
     @PostMapping(value = "/external-parcels/photos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ExternalParcelPhotoResponse uploadPhoto(@AuthenticationPrincipal String firebaseUid,
                                                    @RequestParam("announcementId") UUID announcementId,

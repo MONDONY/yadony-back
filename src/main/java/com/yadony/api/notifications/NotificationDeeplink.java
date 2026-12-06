@@ -153,6 +153,10 @@ public final class NotificationDeeplink {
             // (le solde à jour, ou le bouton pour réessayer). Aucun identifiant dans le lien.
             case "wallet_topup_confirmed", "wallet_topup_failed" -> Optional.of("payments/wallet");
 
+            // Colis hors Yadony, pour l'expéditeur ou le destinataire rattaché : pas encore d'écran du colis pour
+            // eux dans l'app (traveler/{trajet} est l'écran du voyageur). Sans lien, la ligne ouvre l'écran générique.
+            case "EXTERNAL_PARCEL_UPDATE", "EXTERNAL_PARCEL_RECIPIENT_UPDATE" -> Optional.empty();
+
             default -> Optional.empty();
         };
     }

@@ -43,6 +43,7 @@ import com.yadony.api.matching.events.AnnouncementInProgressEvent;
 import com.yadony.api.matching.events.BidExpiredOnDepartureEvent;
 import com.yadony.api.matching.events.BidRejectedEvent;
 import com.yadony.api.matching.events.TripArrivedEvent;
+import com.yadony.api.matching.port.ExternalParcelCounts;
 import com.yadony.api.matching.AnnouncementPublishedEvent;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.requests.entity.PackageRequestStatus;
@@ -350,10 +351,10 @@ public class AnnouncementService {
     }
 
     /** Compteurs des colis hors Yadony du trajet ({@code externalparcels/}) ; absent tant que Spring ne l'a pas injecté. */
-    private com.yadony.api.matching.port.ExternalParcelCounts externalParcelCounts;
+    private ExternalParcelCounts externalParcelCounts;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setExternalParcelCounts(com.yadony.api.matching.port.ExternalParcelCounts externalParcelCounts) {
+    void setExternalParcelCounts(ExternalParcelCounts externalParcelCounts) {
         this.externalParcelCounts = externalParcelCounts;
     }
 
@@ -2597,7 +2598,10 @@ public class AnnouncementService {
      * instructions vides prennent celles du magasin (nom et adresse ; les horaires restent servis vivants par la vue du
      * magasin). Sans magasin d'arrivée, des instructions absentes ou vides gardent celles déjà posées.
      *
-     * <p>Refuse si aucun colis n'est pris en charge, ou si aucun n'a été récupéré.
+     * <p>Refuse si aucun colis n'est pris en charge, ou si aucun n'a été récupéré. Les colis hors Yadony comptent
+     * ({@link ExternalParcelCounts#arrivalFacts}, drapeau allumé) : un colis au magasin de départ évite
+     * {@code trip/no-active-parcel}, un colis chez le voyageur évite aussi {@code trip/no-parcel-departed}. Un trajet
+     * qui ne porte que des colis hors Yadony arrive donc ; {@code TripArrivedEvent} part alors sans cible.
      */
     @Transactional
     public AnnouncementDetailResponse markArrived(UUID id, String firebaseUid, String arrivalInstructions) {
@@ -2618,15 +2622,18 @@ public class AnnouncementService {
         AnnouncementEntity announcement = owned.announcement();
 
         List<BidEntity> activeBids = bidRepository.findByAnnouncementIdAndStatusNotIn(id, INACTIVE_BID_STATUSES);
+        // Colis hors Yadony (lus sous le verrou du trajet) : un trajet qui ne porte qu'eux arrive aussi. Ils passent
+        // ARRIVED par TripArrivedEvent (externalparcels/), après le commit. Drapeau éteint : NONE, rien ne change.
+        ExternalParcelCounts.ArrivalFacts external = externalArrivalFacts(id);
 
-        if (activeBids.isEmpty()) {
+        if (activeBids.isEmpty() && !external.live()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "trip/no-active-parcel", "problem.trip-no-active-parcel");
         }
 
         List<BidEntity> enRoute = activeBids.stream()
                 .filter(b -> b.getStatus() == BidStatus.HANDED_OVER || b.getStatus() == BidStatus.IN_TRANSIT)
                 .toList();
-        if (enRoute.isEmpty()) {
+        if (enRoute.isEmpty() && !external.withTraveler()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "trip/no-parcel-departed", "problem.trip-no-parcel-departed");
         }
 
@@ -3074,6 +3081,27 @@ public class AnnouncementService {
         return saved;
     }
 
+    /**
+     * Colis hors Yadony vivants (au magasin de départ, chez le voyageur, arrivés) : le trajet ne se supprime pas, ils
+     * resteraient orphelins. 409 {@code deletion-impossible}, avant toute écriture. Port absent (tests de tranche) :
+     * aucun contrôle.
+     */
+    private void assertNoLiveExternalParcel(UUID announcementId) {
+        if (externalParcelCounts != null && externalParcelCounts.blocksTripRemoval(announcementId)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "deletion-impossible",
+                    "problem.deletion-impossible.colis-hors-yadony");
+        }
+    }
+
+    /** Ce que « Je suis arrivé » sait des colis hors Yadony ; port absent ou réponse nulle : aucun. */
+    private ExternalParcelCounts.ArrivalFacts externalArrivalFacts(UUID announcementId) {
+        if (externalParcelCounts == null) {
+            return ExternalParcelCounts.ArrivalFacts.NONE;
+        }
+        ExternalParcelCounts.ArrivalFacts facts = externalParcelCounts.arrivalFacts(announcementId);
+        return facts != null ? facts : ExternalParcelCounts.ArrivalFacts.NONE;
+    }
+
     /** Colis vivants qui interdisent la suppression d'un brouillon : engagés + demandes en cours. */
     static final List<BidStatus> DRAFT_BLOCKING_BID_STATUSES = List.of(
             BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED, BidStatus.AWAITING_PAYMENT,
@@ -3125,6 +3153,7 @@ public class AnnouncementService {
                 throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "deletion-impossible",
                         "problem.deletion-impossible.brouillon-avec-colis");
             }
+            assertNoLiveExternalParcel(id);
             announcement.softDelete();
             announcementRepository.save(announcement);
 
@@ -3150,6 +3179,7 @@ public class AnnouncementService {
                 id, List.copyOf(BidStatus.IN_FLIGHT))) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "deletion-impossible", "problem.deletion-impossible.pour-ce-trajet");
         }
+        assertNoLiveExternalParcel(id);
 
         // Correction round 4 (revue) : alignée sur removeByAdmin — PENDING/PAYMENT_ESCROWED
         // (round 1) + AWAITING_PAYMENT/NEGOTIATING (oubliés initialement ici aussi, même

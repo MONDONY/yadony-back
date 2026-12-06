@@ -47,4 +47,22 @@ public class ExternalParcelCountsAdapter implements ExternalParcelCounts {
         BigDecimal kg = weights.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         return Optional.of(new Counts(weights.size(), kg));
     }
+
+    /** Pas de {@code @Transactional} : lu dans la transaction de {@code markArrived}, sous le verrou du trajet. */
+    @Override
+    public ArrivalFacts arrivalFacts(UUID announcementId) {
+        if (!properties.enabled()) {
+            return ArrivalFacts.NONE;
+        }
+        boolean withTraveler = parcels.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(ExternalParcelStatus.WITH_TRAVELER));
+        boolean live = withTraveler || parcels.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(ExternalParcelStatus.AT_DEPARTURE_STORE));
+        return new ArrivalFacts(live, withTraveler);
+    }
+
+    @Override
+    public boolean blocksTripRemoval(UUID announcementId) {
+        return parcels.existsByAnnouncementIdAndStatusIn(announcementId, ExternalParcelStatus.LIVE);
+    }
 }

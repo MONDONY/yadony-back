@@ -133,6 +133,10 @@ public class NotificationPrefsService {
             // FLUTTER-GB : arrivée du trajet (instructions de retrait, à l'expéditeur) et
             // demande de colis retirée par la modération, suivies comme le reste du colis.
             Map.entry("TRIP_ARRIVED",                 "pushActivityBids"),
+            // Colis hors Yadony : étapes vues par l'expéditeur rattaché (suivi de ses envois) et par le destinataire
+            // rattaché (colis qu'il attend).
+            Map.entry("EXTERNAL_PARCEL_UPDATE",       "pushActivityBids"),
+            Map.entry("EXTERNAL_PARCEL_RECIPIENT_UPDATE", "pushRecipientParcels"),
             // Retard annoncé par le voyageur (bateau surtout) : l'expéditeur suit son colis en route.
             Map.entry("TRIP_DELAYED",                 "pushActivityBids"),
             Map.entry("PACKAGE_REQUEST_REMOVED",      "pushActivityBids"),

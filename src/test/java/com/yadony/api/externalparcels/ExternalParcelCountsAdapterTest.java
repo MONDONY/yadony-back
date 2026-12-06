@@ -87,4 +87,47 @@ class ExternalParcelCountsAdapterTest {
             assertThat(c.kg()).isEqualByComparingTo("0");
         });
     }
+
+    @Test
+    @DisplayName("arrivée, drapeau éteint : aucun colis vu, aucune lecture")
+    void arrivalFacts_flagOff_isNoneAndReadsNothing() {
+        assertThat(adapter(false).arrivalFacts(tripId))
+                .isEqualTo(com.yadony.api.matching.port.ExternalParcelCounts.ArrivalFacts.NONE);
+
+        verifyNoInteractions(trips, parcels);
+    }
+
+    @Test
+    @DisplayName("arrivée : un colis chez le voyageur est vivant et en route")
+    void arrivalFacts_withTraveler_isLiveAndDeparted() {
+        when(parcels.existsByAnnouncementIdAndStatusIn(tripId, List.of(ExternalParcelStatus.WITH_TRAVELER)))
+                .thenReturn(true);
+
+        var facts = adapter(true).arrivalFacts(tripId);
+
+        assertThat(facts.live()).isTrue();
+        assertThat(facts.withTraveler()).isTrue();
+    }
+
+    @Test
+    @DisplayName("arrivée : un colis encore au magasin de départ est vivant mais pas en route")
+    void arrivalFacts_atDepartureStoreOnly_isLiveNotDeparted() {
+        when(parcels.existsByAnnouncementIdAndStatusIn(tripId, List.of(ExternalParcelStatus.AT_DEPARTURE_STORE)))
+                .thenReturn(true);
+
+        var facts = adapter(true).arrivalFacts(tripId);
+
+        assertThat(facts.live()).isTrue();
+        assertThat(facts.withTraveler()).isFalse();
+    }
+
+    @Test
+    @DisplayName("annulation ou suppression du trajet : colis au magasin, chez le voyageur ou arrivés, même drapeau éteint")
+    void blocksTripRemoval_readsLiveStatusesWhateverTheFlag() {
+        when(parcels.existsByAnnouncementIdAndStatusIn(tripId, List.of(ExternalParcelStatus.AT_DEPARTURE_STORE,
+                ExternalParcelStatus.WITH_TRAVELER, ExternalParcelStatus.ARRIVED))).thenReturn(true);
+
+        assertThat(adapter(false).blocksTripRemoval(tripId)).isTrue();
+        assertThat(adapter(true).blocksTripRemoval(UUID.randomUUID())).isFalse();
+    }
 }

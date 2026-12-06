@@ -45,6 +45,13 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
     /** Tous les colis du trajet, le plus récent d'abord (liste de l'équipe). */
     List<ExternalParcelEntity> findByAnnouncementIdOrderByCreatedAtDesc(UUID announcementId);
 
+    /**
+     * Colis du trajet dans cet état, par identifiant croissant : les lots (arrivée du trajet, remise au voyageur) les
+     * verrouillent dans cet ordre, toujours le même, pour que deux lots simultanés ne s'attendent pas en croix.
+     */
+    List<ExternalParcelEntity> findByAnnouncementIdAndStatusOrderByIdAsc(UUID announcementId,
+                                                                          ExternalParcelStatus status);
+
     boolean existsByAnnouncementIdAndStatusIn(UUID announcementId, Collection<ExternalParcelStatus> statuses);
 
     Optional<ExternalParcelEntity> findByPublicTokenHash(String publicTokenHash);

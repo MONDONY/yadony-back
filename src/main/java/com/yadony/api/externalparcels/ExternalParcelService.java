@@ -14,13 +14,16 @@ import com.yadony.api.externalparcels.dto.CreateExternalParcelRequest;
 import com.yadony.api.externalparcels.dto.ExternalParcelPhotoResponse;
 import com.yadony.api.externalparcels.dto.ExternalParcelResponse;
 import com.yadony.api.externalparcels.dto.ShareLinksResponse;
+import com.yadony.api.externalparcels.events.ExternalParcelStepEvent;
 import com.yadony.api.externalparcels.port.PhonePort;
 import com.yadony.api.externalparcels.port.TripPort;
 import com.yadony.api.externalparcels.port.TripPort.ScanRight;
 import com.yadony.api.externalparcels.port.TripPort.Side;
 import com.yadony.api.externalparcels.port.TripPort.TripView;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -37,7 +40,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Colis confiés hors Yadony, côté transport : création, liste et liens de partage.
+ * Colis confiés hors Yadony, côté transport : création, liste, liens de partage et étapes (remise au voyageur,
+ * arrivée, livraison, retour à l'expéditeur, annulation), unitaires ou par lot du trajet.
  *
  * <p>Qui peut agir ({@link TripPort#assertCanAct}, mêmes règles que le suivi des colis) : le créateur du trajet (la
  * société), le porteur, et le magasinier du magasin du côté concerné. À la création, un créateur ou un porteur a le
@@ -53,7 +57,12 @@ public class ExternalParcelService {
     static final String ENTITY = "EXTERNAL_PARCEL";
     static final String PHOTO_PREFIX = "external_parcels/";
 
+    static final String INVALID_TRANSITION = "external-parcel-invalid-transition";
+    private static final String STOREKEEPER = "STOREKEEPER";
+
     private static final Set<String> ELIGIBLE_TRIP_STATUSES = Set.of("ACTIVE", "FULL", "IN_PROGRESS");
+    /** Trajet parti : un colis ne s'y annule plus (il se rend à l'expéditeur). */
+    private static final Set<String> DEPARTED_TRIP_STATUSES = Set.of("IN_PROGRESS", "COMPLETED");
     private static final int MAX_CATEGORY_LENGTH = 40;
     private static final Duration PHOTO_TTL = Duration.ofHours(1);
 
@@ -67,13 +76,15 @@ public class ExternalParcelService {
     private final UserRepository users;
     private final ExternalParcelsProperties properties;
     private final MessagesResolver messagesResolver;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public ExternalParcelService(ExternalParcelRepository parcels, ExternalParcelEventRepository events,
                                  TripPort trips, PhonePort phones, TrackingNumberAllocator trackingNumbers,
                                  AuditService audit, StorageService storage, UserRepository users,
                                  ExternalParcelsProperties properties, MessagesResolver messagesResolver,
-                                 Clock clock) {
+                                 ApplicationEventPublisher eventPublisher, Clock clock) {
+        this.eventPublisher = eventPublisher;
         this.parcels = parcels;
         this.events = events;
         this.trips = trips;
@@ -182,6 +193,231 @@ public class ExternalParcelService {
         return new ExternalParcelPhotoResponse(key, storage.generatePresignedUrl(key, PHOTO_TTL));
     }
 
+    // ── Étapes ──────────────────────────────────────────────────────────────
+    //
+    // Ordre des verrous, le même partout : la ligne du colis d'abord (findByIdForUpdate), puis le trajet (seulement
+    // quand des kilos sont rendus, par TripPort). La création verrouille le trajet seul et n'attend jamais un colis ;
+    // les lots verrouillent leurs colis par identifiant croissant et jamais le trajet. Aucun cycle d'attente possible.
+
+    /** Remis au voyageur : {@code AT_DEPARTURE_STORE} → {@code WITH_TRAVELER}, côté départ. */
+    @Transactional
+    public ExternalParcelResponse handOver(UUID parcelId, UUID userId) {
+        ScanRight right = rightFor(parcelId, userId, Side.DEPARTURE);
+        ExternalParcelEntity parcel = lockParcel(parcelId);
+        requireStatus(parcel, Set.of(ExternalParcelStatus.AT_DEPARTURE_STORE));
+        handOverLocked(parcel, right);
+        return toResponse(parcel);
+    }
+
+    /**
+     * Arrivé : {@code WITH_TRAVELER} → {@code ARRIVED}, côté arrivée. La question « le colis est-il livré ? » est
+     * due {@code deliveryQuestionDelay} après l'arrivée.
+     */
+    @Transactional
+    public ExternalParcelResponse arrive(UUID parcelId, UUID userId) {
+        ScanRight right = rightFor(parcelId, userId, Side.ARRIVAL);
+        ExternalParcelEntity parcel = lockParcel(parcelId);
+        requireStatus(parcel, Set.of(ExternalParcelStatus.WITH_TRAVELER));
+        arriveLocked(parcel, now(), right.actorId(), right);
+        return toResponse(parcel);
+    }
+
+    /** « J'ai livré » : {@code ARRIVED} → {@code DELIVERED}, côté arrivée ; la question en attente disparaît. */
+    @Transactional
+    public ExternalParcelResponse deliver(UUID parcelId, UUID userId) {
+        ScanRight right = rightFor(parcelId, userId, Side.ARRIVAL);
+        ExternalParcelEntity parcel = lockParcel(parcelId);
+        requireStatus(parcel, Set.of(ExternalParcelStatus.ARRIVED));
+        ExternalParcelStatus from = parcel.getStatus();
+        LocalDateTime at = now();
+        parcel.setStatus(ExternalParcelStatus.DELIVERED);
+        parcel.setDeliveredAt(at);
+        parcel.setDeliveryQuestionDueAt(null);
+        parcels.save(parcel);
+        recordStep(parcel, from, ExternalParcelEventType.DELIVERED, right.actorId(), right, at,
+                ExternalParcelStepEvent.DELIVERED);
+        return toResponse(parcel);
+    }
+
+    /**
+     * Rendu à l'expéditeur : depuis le magasin de départ, chez le voyageur ou arrivé → {@code RETURNED}, côté arrivée
+     * ({@link TripPort#assertCanAct}). Avant l'arrivée, les kilos reviennent au trajet, et seuls le créateur et le
+     * porteur peuvent le rendre (spec : « voyageur, porteur, société ») : un magasinier d'arrivée n'a jamais eu ce
+     * colis en main, 403.
+     */
+    @Transactional
+    public ExternalParcelResponse returnToSender(UUID parcelId, UUID userId) {
+        ScanRight right = rightFor(parcelId, userId, Side.ARRIVAL);
+        ExternalParcelEntity parcel = lockParcel(parcelId);
+        requireStatus(parcel, Set.of(ExternalParcelStatus.AT_DEPARTURE_STORE, ExternalParcelStatus.WITH_TRAVELER,
+                ExternalParcelStatus.ARRIVED));
+        ExternalParcelStatus from = parcel.getStatus();
+        boolean beforeArrival = from != ExternalParcelStatus.ARRIVED;
+        if (beforeArrival && STOREKEEPER.equals(right.kind())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                    "problem.forbidden.autorise-effectuer-action");
+        }
+        parcel.setStatus(ExternalParcelStatus.RETURNED);
+        parcel.setDeliveryQuestionDueAt(null);
+        parcels.save(parcel);
+        if (beforeArrival) {
+            trips.releaseKg(parcel.getAnnouncementId(), parcel.getWeightKg());
+        }
+        recordStep(parcel, from, ExternalParcelEventType.RETURNED, right.actorId(), right, now(),
+                ExternalParcelStepEvent.RETURNED);
+        return toResponse(parcel);
+    }
+
+    /**
+     * Annulé : depuis le magasin de départ ou chez le voyageur, avant le départ du trajet → {@code CANCELLED}, côté
+     * départ ; les kilos reviennent au trajet. « Parti » : trajet {@code IN_PROGRESS} ou {@code COMPLETED} (« Je
+     * pars », premier transit, tâche horaire du départ), ou jour du départ passé. Le jour même, sans heure connue, le
+     * colis s'annule encore : l'heure de départ est souvent absente et un colis enregistré le matin doit pouvoir être
+     * rendu avant de partir. Sinon 409 {@code external-parcel-invalid-transition}.
+     */
+    @Transactional
+    public ExternalParcelResponse cancel(UUID parcelId, UUID userId) {
+        ScanRight right = rightFor(parcelId, userId, Side.DEPARTURE);
+        ExternalParcelEntity parcel = lockParcel(parcelId);
+        requireStatus(parcel, Set.of(ExternalParcelStatus.AT_DEPARTURE_STORE, ExternalParcelStatus.WITH_TRAVELER));
+        // Colis puis trajet : l'ordre unique des verrous.
+        TripView trip = trips.lockForExternalParcel(parcel.getAnnouncementId());
+        if (departed(trip)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, INVALID_TRANSITION,
+                    "problem.external-parcel-invalid-transition.trip-departed");
+        }
+        ExternalParcelStatus from = parcel.getStatus();
+        parcel.setStatus(ExternalParcelStatus.CANCELLED);
+        parcels.save(parcel);
+        trips.releaseKg(parcel.getAnnouncementId(), parcel.getWeightKg());
+        recordStep(parcel, from, ExternalParcelEventType.CANCELLED, right.actorId(), right, now(),
+                ExternalParcelStepEvent.CANCELLED);
+        return toResponse(parcel);
+    }
+
+    /**
+     * Arrivée du trajet ({@code TripArrivedEvent}) : tous les colis du trajet encore chez le voyageur passent
+     * {@code ARRIVED}, avec le même horodatage. Idempotent : un colis déjà arrivé (ou dans un autre état) n'est pas
+     * touché. Transaction propre, ouverte après le commit de l'arrivée : un échec ici ne défait jamais l'arrivée des
+     * colis Yadony. Drapeau éteint : rien n'est lu.
+     *
+     * @return nombre de colis passés {@code ARRIVED}
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int arriveWithTrip(UUID announcementId) {
+        if (!properties.enabled()) {
+            return 0;
+        }
+        LocalDateTime at = now();
+        int arrived = 0;
+        for (ExternalParcelEntity candidate : parcels.findByAnnouncementIdAndStatusOrderByIdAsc(announcementId,
+                ExternalParcelStatus.WITH_TRAVELER)) {
+            ExternalParcelEntity parcel = parcels.findByIdForUpdate(candidate.getId()).orElse(null);
+            if (parcel == null || parcel.getStatus() != ExternalParcelStatus.WITH_TRAVELER) {
+                continue;
+            }
+            arriveLocked(parcel, at, null, null);
+            arrived++;
+        }
+        return arrived;
+    }
+
+    /**
+     * Lot « Remettre les N colis » / « J'ai pris les colis » ({@code TripHandoverBatchEvent}) : les colis du trajet
+     * au magasin de départ passent chez le voyageur, au nom de l'auteur du lot (son magasin dans l'étape). Le droit de
+     * l'auteur est relu côté départ. Idempotent ; transaction propre après le commit du lot ; drapeau éteint : rien.
+     *
+     * @return nombre de colis passés {@code WITH_TRAVELER}
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int handOverWithBatch(UUID announcementId, UUID actorId) {
+        if (!properties.enabled()) {
+            return 0;
+        }
+        List<ExternalParcelEntity> atStore = parcels.findByAnnouncementIdAndStatusOrderByIdAsc(announcementId,
+                ExternalParcelStatus.AT_DEPARTURE_STORE);
+        if (atStore.isEmpty()) {
+            return 0;
+        }
+        ScanRight right = trips.assertCanAct(announcementId, actorId, Side.DEPARTURE);
+        int handed = 0;
+        for (ExternalParcelEntity candidate : atStore) {
+            ExternalParcelEntity parcel = parcels.findByIdForUpdate(candidate.getId()).orElse(null);
+            if (parcel == null || parcel.getStatus() != ExternalParcelStatus.AT_DEPARTURE_STORE) {
+                continue;
+            }
+            handOverLocked(parcel, right);
+            handed++;
+        }
+        return handed;
+    }
+
+    private void handOverLocked(ExternalParcelEntity parcel, ScanRight right) {
+        ExternalParcelStatus from = parcel.getStatus();
+        parcel.setStatus(ExternalParcelStatus.WITH_TRAVELER);
+        parcels.save(parcel);
+        recordStep(parcel, from, ExternalParcelEventType.HANDED_TO_TRAVELER, right.actorId(), right, now(),
+                ExternalParcelStepEvent.HANDED_OVER);
+    }
+
+    /** {@code right} nul : arrivée du trajet entier, sans auteur ni magasin connus. */
+    private void arriveLocked(ExternalParcelEntity parcel, LocalDateTime at, UUID actorId, ScanRight right) {
+        ExternalParcelStatus from = parcel.getStatus();
+        parcel.setStatus(ExternalParcelStatus.ARRIVED);
+        parcel.setArrivedAt(at);
+        parcel.setDeliveryQuestionDueAt(at.plus(properties.deliveryQuestionDelay()));
+        parcels.save(parcel);
+        recordStep(parcel, from, ExternalParcelEventType.ARRIVED, actorId, right, at, ExternalParcelStepEvent.ARRIVED);
+    }
+
+    /** Étape en table, audit (sans nom ni téléphone) et push aux comptes rattachés, s'il y en a. */
+    private void recordStep(ExternalParcelEntity parcel, ExternalParcelStatus from, ExternalParcelEventType type,
+                            UUID actorId, ScanRight right, LocalDateTime at, String step) {
+        UUID storeId = right != null ? right.storeIdOrNull() : null;
+        events.save(new ExternalParcelEventEntity(parcel.getId(), type, actorId, storeId, at));
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("announcementId", parcel.getAnnouncementId().toString());
+        payload.put("trackingNumber", parcel.getTrackingNumber());
+        payload.put("from", from.name());
+        payload.put("status", parcel.getStatus().name());
+        payload.put("actorKind", right != null ? right.kind() : "TRIP_ARRIVAL");
+        if (storeId != null) {
+            payload.put("storeId", storeId.toString());
+        }
+        audit.log(ENTITY, parcel.getId(), type.name(), actorId, payload);
+        if (parcel.getSenderUserId() != null || parcel.getRecipientUserId() != null) {
+            eventPublisher.publishEvent(new ExternalParcelStepEvent(parcel.getId(), parcel.getTrackingNumber(), step,
+                    parcel.getSenderUserId(), parcel.getRecipientUserId()));
+        }
+    }
+
+    /**
+     * Droit d'agir sur le colis, du côté demandé, lu avant le verrou du colis : un tiers ne tient jamais le verrou.
+     * Le colis est relu sous verrou ensuite ({@link #lockParcel}).
+     */
+    private ScanRight rightFor(UUID parcelId, UUID userId, Side side) {
+        ExternalParcelEntity parcel = parcels.findById(parcelId).orElseThrow(ExternalParcelService::notFound);
+        return trips.assertCanAct(parcel.getAnnouncementId(), userId, side);
+    }
+
+    private ExternalParcelEntity lockParcel(UUID parcelId) {
+        return parcels.findByIdForUpdate(parcelId).orElseThrow(ExternalParcelService::notFound);
+    }
+
+    private static void requireStatus(ExternalParcelEntity parcel, Set<ExternalParcelStatus> allowed) {
+        if (!allowed.contains(parcel.getStatus())) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, INVALID_TRANSITION,
+                    "problem.external-parcel-invalid-transition", parcel.getStatus().name());
+        }
+    }
+
+    private boolean departed(TripView trip) {
+        if (DEPARTED_TRIP_STATUSES.contains(trip.status())) {
+            return true;
+        }
+        return trip.departureAt() != null && trip.departureAt().toLocalDate().isBefore(now().toLocalDate());
+    }
+
     /**
      * Équipe du trajet : droit du côté départ, sinon du côté arrivée (le magasinier d'arrivée voit les colis qu'il
      * recevra). Le premier refus est celui rendu. Appelé hors transaction : un refus attrapé ici ne doit pas marquer
@@ -210,7 +446,7 @@ public class ExternalParcelService {
     }
 
     private static ExternalParcelStatus initialStatus(ScanRight right) {
-        return "STOREKEEPER".equals(right.kind())
+        return STOREKEEPER.equals(right.kind())
                 ? ExternalParcelStatus.AT_DEPARTURE_STORE : ExternalParcelStatus.WITH_TRAVELER;
     }
 

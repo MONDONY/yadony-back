@@ -5,7 +5,9 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.events.TripArrivedEvent;
 import com.yadony.api.tracking.dto.ArrivalBatchResponse;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,7 +26,9 @@ import java.util.UUID;
  *   <li><b>Avec magasin d'arrivée</b> (drapeau allumé) : un {@code STORE_ARRIVAL} par colis HANDED_OVER ou IN_TRANSIT,
  *       celui de {@link TrackingService#recordScan} (mêmes contrôles et effets), dans une seule transaction, dans
  *       l'ordre du squelette commun ({@link TripParcelBatch}) ; un seul push d'arrivée groupé et une seule clôture du
- *       trajet pour le lot ({@link TrackingService#publishBatchArrivals}). Rejouable.</li>
+ *       trajet pour le lot ({@link TrackingService#publishBatchArrivals}). Rejouable. Lot sans colis Yadony passé
+ *       ARRIVED : un {@link TripArrivedEvent} sans cible, pour que les colis hors Yadony du trajet arrivent aussi
+ *       ({@code externalparcels/}) ; sans cible, aucun push ni message n'en part.</li>
  *   <li><b>Sans</b> : l'arrivée de {@code mark-arrived} ({@link TripArrivalPort}), sans verrou des colis pris ici
  *       (markArrived verrouille le trajet puis ses colis : jamais l'ordre inverse).</li>
  * </ul>
@@ -36,12 +40,15 @@ public class ArrivalBatchService {
     private final TrackingActorPolicy actorPolicy;
     private final TrackingService trackingService;
     private final TripArrivalPort tripArrivalPort;
+    private final ApplicationEventPublisher eventPublisher;
     /** Colis qu'un « Je suis arrivé » regarde : partis (HANDED_OVER, IN_TRANSIT) ou déjà arrivés. */
     private final TripParcelBatch.Spec spec;
 
     public ArrivalBatchService(TripParcelBatch batch, TrackingActorPolicy actorPolicy,
-                               TrackingService trackingService, TripArrivalPort tripArrivalPort) {
+                               TrackingService trackingService, TripArrivalPort tripArrivalPort,
+                               ApplicationEventPublisher eventPublisher) {
         this.batch = batch;
+        this.eventPublisher = eventPublisher;
         this.actorPolicy = actorPolicy;
         this.trackingService = trackingService;
         this.tripArrivalPort = tripArrivalPort;
@@ -70,6 +77,10 @@ public class ArrivalBatchService {
                 (bid, t, u, actor, offline) -> trackingService.receiveAtArrivalStore(bid, t, u, actor, offline,
                         arrivedBids));
         trackingService.publishBatchArrivals(result.trip(), result.actor(), arrivedBids);
+        if (arrivedBids.isEmpty()) {
+            // publishBatchArrivals n'a rien publié : l'arrivée du trajet reste annoncée, sans cible.
+            eventPublisher.publishEvent(new TripArrivedEvent(announcementId, List.of()));
+        }
         return new ArrivalBatchResponse(result.done(), result.alreadyDone(), true);
     }
 

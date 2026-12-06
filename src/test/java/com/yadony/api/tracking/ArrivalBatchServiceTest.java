@@ -46,10 +46,12 @@ class ArrivalBatchServiceTest {
     private final TrackingActorPolicy policy = mock(TrackingActorPolicy.class);
     private final TrackingService tracking = mock(TrackingService.class);
     private final AuditService audit = mock(AuditService.class);
+    private final org.springframework.context.ApplicationEventPublisher publisher =
+            mock(org.springframework.context.ApplicationEventPublisher.class);
     private final TripArrivalPort port = mock(TripArrivalPort.class);
     private final ArrivalBatchService service =
             new ArrivalBatchService(new TripParcelBatch(announcements, bids, users, policy, tracking, audit,
-                    mock(jakarta.persistence.EntityManager.class)), policy, tracking, port);
+                    mock(jakarta.persistence.EntityManager.class)), policy, tracking, port, publisher);
 
     private AnnouncementEntity trip;
     private UserEntity caller;
@@ -157,5 +159,71 @@ class ArrivalBatchServiceTest {
         assertThat(response.viaStore()).isFalse();
         verify(bids, never()).lockByAnnouncementIdAndStatusIn(any(), any());
         verify(tracking, never()).receiveAtArrivalStore(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void with_arrival_store_and_no_parcel_arrived_announces_the_trip_arrival_without_target() {
+        // Trajet qui ne porte que des colis hors Yadony : aucun colis Yadony reçu, l'arrivée reste annoncée (sans
+        // cible : ni push ni message) pour que externalparcels/ fasse arriver les siens.
+        when(policy.usesArrivalStore(trip)).thenReturn(true);
+        when(bids.findByAnnouncementId(trip.getId())).thenReturn(List.of());
+        when(policy.assertCanScan(eq(trip), eq(caller), eq(TrackingSide.ARRIVAL), anyString(), anyString()))
+                .thenReturn(new TrackingActorPolicy.ScanActor(caller.getId(), null,
+                        TrackingActorPolicy.ActorKind.CREATOR));
+
+        var response = service.arrive(trip.getId(), null, null, "uid");
+
+        assertThat(response.arrived()).isZero();
+        org.mockito.ArgumentCaptor<Object> published = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(publisher).publishEvent(published.capture());
+        assertThat(published.getValue()).isInstanceOfSatisfying(
+                com.yadony.api.matching.events.TripArrivedEvent.class, e -> {
+                    assertThat(e.getAnnouncementId()).isEqualTo(trip.getId());
+                    assertThat(e.getTargets()).isEmpty();
+                });
+    }
+
+    @Test
+    void with_arrival_store_and_parcels_arrived_publishes_no_second_trip_arrival() {
+        when(policy.usesArrivalStore(trip)).thenReturn(true);
+        TrackingActorPolicy.ScanActor actor =
+                new TrackingActorPolicy.ScanActor(caller.getId(), null, TrackingActorPolicy.ActorKind.CARRIER);
+        when(policy.assertCanScan(eq(trip), eq(caller), eq(TrackingSide.ARRIVAL), anyString(), anyString()))
+                .thenReturn(actor);
+        when(tracking.receiveAtArrivalStore(eq(inTransit), eq(trip), eq(caller), eq(actor), eq(null), any()))
+                .thenAnswer(i -> {
+                    List<BidEntity> arrived = i.getArgument(5);
+                    arrived.add(inTransit);
+                    return BatchOutcome.DONE;
+                });
+
+        service.arrive(trip.getId(), null, null, "uid");
+
+        // L'événement du lot (avec ses cibles) part de publishBatchArrivals, une fois.
+        verify(tracking).publishBatchArrivals(eq(trip), eq(actor), eq(List.of(inTransit)));
+        verify(publisher, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void refused_arrival_announces_nothing() {
+        when(policy.usesArrivalStore(trip)).thenReturn(true);
+        when(policy.assertCanScan(any(), any(), any(), anyString(), anyString()))
+                .thenThrow(YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                        "problem.forbidden.seul-le-voyageur-de-cette-annonce-peut-scanner"));
+
+        assertThatThrownBy(() -> service.arrive(trip.getId(), null, null, "uid"))
+                .isInstanceOf(YadonyBusinessException.class);
+
+        verify(publisher, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void without_arrival_store_publishes_nothing_itself() {
+        when(policy.usesArrivalStore(trip)).thenReturn(false);
+
+        service.arrive(trip.getId(), null, null, "uid");
+
+        // markArrived publie l'arrivée lui-même.
+        verify(publisher, never()).publishEvent(any(Object.class));
     }
 }
