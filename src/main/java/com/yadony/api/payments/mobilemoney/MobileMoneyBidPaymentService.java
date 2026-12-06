@@ -7,12 +7,12 @@ import com.yadony.api.common.AuditService;
 import com.yadony.api.common.Msisdn;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.stripe.AdminAlertService;
+import com.yadony.api.common.tracking.TrackingNumbers;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
-import com.yadony.api.matching.BidService;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.events.BidAcceptedEvent;
 import com.yadony.api.payments.PaymentEntity;
@@ -570,7 +570,7 @@ public class MobileMoneyBidPaymentService {
         bid.setAwaitingPaymentExpiresAt(null);
         if (bid.getQrToken() == null) bid.setQrToken(UUID.randomUUID().toString());
         if (bid.getTrackingToken() == null) bid.setTrackingToken(UUID.randomUUID().toString());
-        if (bid.getTrackingNumber() == null) bid.setTrackingNumber(BidService.generateTrackingNumber());
+        if (bid.getTrackingNumber() == null) bid.setTrackingNumber(TrackingNumbers.random());
         bid.applyHandoverFrom(announcement);
         bidRepository.save(bid);
 

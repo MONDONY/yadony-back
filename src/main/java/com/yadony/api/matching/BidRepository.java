@@ -450,6 +450,8 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
     // For H-2 alert scheduler: ACCEPTED bids with handover starting in ≤ 2h, not yet alerted, not confirmed
     Optional<BidEntity> findByTrackingNumber(String trackingNumber);
 
+    boolean existsByTrackingNumber(String trackingNumber);
+
     /**
      * Colis de l'expéditeur que l'assistant peut lui proposer : en cours ({@code active}), ou
      * clos ({@code ended}) depuis {@code since}. Les envois qu'il a retirés de sa liste n'y

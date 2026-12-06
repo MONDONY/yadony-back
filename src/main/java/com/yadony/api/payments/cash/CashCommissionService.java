@@ -9,6 +9,7 @@ import com.yadony.api.common.commission.CommissionCalculator;
 import com.yadony.api.common.commission.CommissionGrid;
 import com.yadony.api.common.commission.CommissionGridService;
 import com.yadony.api.common.commission.CommissionReductions;
+import com.yadony.api.common.tracking.TrackingNumbers;
 import com.yadony.api.common.commission.CommissionResult;
 import com.yadony.api.common.commission.ThreadCommissionPricing;
 import com.yadony.api.common.i18n.Messages;
@@ -65,7 +66,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -80,8 +80,6 @@ import java.util.UUID;
 public class CashCommissionService {
 
     private static final Logger log = LoggerFactory.getLogger(CashCommissionService.class);
-    private static final String TRACKING_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    private static final SecureRandom SECURE_RNG = new SecureRandom();
 
     // String status values stored on NegotiationThreadEntity (decoupled from the
     // payments/cash enums). Names mirror CommissionStatus / CommissionChargedVia.
@@ -1728,7 +1726,7 @@ public class CashCommissionService {
         bid.setStatus(BidStatus.ACCEPTED);
         if (bid.getQrToken() == null) bid.setQrToken(UUID.randomUUID().toString());
         if (bid.getTrackingToken() == null) bid.setTrackingToken(UUID.randomUUID().toString());
-        if (bid.getTrackingNumber() == null) bid.setTrackingNumber(generateTrackingNumber());
+        if (bid.getTrackingNumber() == null) bid.setTrackingNumber(TrackingNumbers.random());
 
         // Place prise par TripCapacity (règle unique, cohérente avec BidService) : « kilo libre » (KG_FREE)
         // jamais décrémenté ni FULL, bid grille pure sans poids sans effet, volume pour un bateau au m³.
@@ -1753,14 +1751,6 @@ public class CashCommissionService {
                 bid.getPaymentMethod() != null && bid.getPaymentMethod().isMobileMoney()));
         log.info("Cash bid {} finalized as ACCEPTED for traveler {} (payout {})", bid.getId(), travelerId,
                 bid.getPayoutTrigger());
-    }
-
-    private String generateTrackingNumber() {
-        StringBuilder sb = new StringBuilder("DON-");
-        for (int i = 0; i < 8; i++) {
-            sb.append(TRACKING_CHARS.charAt(SECURE_RNG.nextInt(TRACKING_CHARS.length())));
-        }
-        return sb.toString();
     }
 
     private void ensureStripeCustomer(UserEntity user) {
