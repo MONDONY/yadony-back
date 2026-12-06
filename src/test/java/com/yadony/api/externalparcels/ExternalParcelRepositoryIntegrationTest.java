@@ -113,7 +113,7 @@ class ExternalParcelRepositoryIntegrationTest {
     }
 
     @Test
-    void announcementIdsWithQuestionDue_areDistinct_oldestDueFirst_andBounded() {
+    void tripsWithQuestionDue_areDistinct_oldestDueFirst_boundedAndPagedByKey() {
         LocalDateTime now = LocalDateTime.of(2026, 12, 6, 12, 0);
         UUID oldest = UUID.randomUUID();
         UUID middle = UUID.randomUUID();
@@ -129,11 +129,38 @@ class ExternalParcelRepositoryIntegrationTest {
         saveArrived(anonymized, "DON-DUE00006", now.minusHours(50), true);
         save(UUID.randomUUID(), "DON-DUE00007", ExternalParcelStatus.WITH_TRAVELER);
 
-        assertThat(parcels.findAnnouncementIdsWithQuestionDue(now, PageRequest.of(0, 10)))
+        assertThat(parcels.findTripsWithQuestionDue(now, PageRequest.of(0, 10)))
+                .extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
                 .containsExactly(middle, oldest, recent);
-        // Le plafond garde les trajets échus depuis le plus longtemps.
-        assertThat(parcels.findAnnouncementIdsWithQuestionDue(now, PageRequest.of(0, 2)))
+        // L'échéance la plus ancienne du trajet est renvoyée : c'est la clé de la page suivante.
+        List<ExternalParcelRepository.QuestionDueTrip> first = parcels.findTripsWithQuestionDue(now, PageRequest.of(0, 2));
+        assertThat(first).extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
                 .containsExactly(middle, oldest);
+        assertThat(first.get(1).getMinDue()).isEqualTo(now.minusHours(30));
+        // Page suivante par clé : strictement après (échéance, trajet) du dernier lu, sans doublon ni saut.
+        ExternalParcelRepository.QuestionDueTrip last = first.get(1);
+        assertThat(parcels.findTripsWithQuestionDueAfter(now, last.getMinDue(), last.getAnnouncementId(),
+                PageRequest.of(0, 2)))
+                .extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
+                .containsExactly(recent);
+    }
+
+    @Test
+    void tripsWithQuestionDueAfter_sameOldestDue_isOrderedByTripId() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 6, 12, 0);
+        LocalDateTime due = now.minusHours(5);
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        saveArrived(a, "DON-TIE00001", due, false);
+        saveArrived(b, "DON-TIE00002", due, false);
+
+        List<ExternalParcelRepository.QuestionDueTrip> first = parcels.findTripsWithQuestionDue(now, PageRequest.of(0, 1));
+        assertThat(first).hasSize(1);
+        UUID firstId = first.get(0).getAnnouncementId();
+
+        assertThat(parcels.findTripsWithQuestionDueAfter(now, due, firstId, PageRequest.of(0, 10)))
+                .extracting(ExternalParcelRepository.QuestionDueTrip::getAnnouncementId)
+                .containsExactly(firstId.equals(a) ? b : a);
     }
 
     private void saveArrived(UUID announcementId, String trackingNumber, LocalDateTime dueAt, boolean anonymized) {

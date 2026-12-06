@@ -25,6 +25,10 @@ import java.util.UUID;
  * Restent le numéro de suivi, le poids, la catégorie, les étapes et l'audit ({@code ANONYMIZED}, sans donnée
  * personnelle). La page {@code /c/{jeton}} répond alors 410, et le colis n'est plus listé ni rattachable.
  *
+ * <p>Colis jamais clos (arrivé sans réponse, trajet annulé ou retiré…) : anonymisé, quel que soit son statut, une fois
+ * créé depuis plus de {@code retention + open-retention-grace} (13 mois), sinon ses données resteraient pour toujours.
+ * Un colis encore « en cours » au bout de 13 mois perd donc ses données.
+ *
  * <p>Instant de clôture : {@link ExternalParcelClosing}, le même que la fenêtre de « Ajouter à mes colis ».
  *
  * <p>Idempotent et sans pagination perdue : les colis sont lus par identifiant croissant, chacun relu sous le verrou de
@@ -79,12 +83,13 @@ public class ExternalParcelRetentionJob {
     int runAt(Instant now) {
         LocalDateTime at = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
         LocalDateTime cutoff = at.minus(properties.retention());
+        LocalDateTime openCutoff = cutoff.minus(properties.openRetentionGrace());
         int anonymized = 0;
         UUID after = FIRST_ID;
         while (true) {
             List<UUID> page;
             try {
-                page = parcels.findRetentionCandidates(ExternalParcelLinker.CLOSED, cutoff, after,
+                page = parcels.findRetentionCandidates(ExternalParcelLinker.CLOSED, cutoff, openCutoff, after,
                         PageRequest.of(0, BATCH_SIZE));
             } catch (RuntimeException e) {
                 log.error("Anonymisation des colis hors Yadony, lecture des candidats échouée : {}", e.toString());
@@ -92,7 +97,7 @@ public class ExternalParcelRetentionJob {
             }
             for (UUID id : page) {
                 try {
-                    if (Boolean.TRUE.equals(newTransaction.execute(status -> anonymize(id, cutoff, at)))) {
+                    if (Boolean.TRUE.equals(newTransaction.execute(status -> anonymize(id, cutoff, openCutoff, at)))) {
                         anonymized++;
                     }
                 } catch (RuntimeException e) {
@@ -111,11 +116,9 @@ public class ExternalParcelRetentionJob {
     }
 
     /** Sous le verrou du colis : relit l'état (un autre passage a pu passer), supprime la photo, efface, audite. */
-    private boolean anonymize(UUID parcelId, LocalDateTime cutoff, LocalDateTime at) {
+    private boolean anonymize(UUID parcelId, LocalDateTime cutoff, LocalDateTime openCutoff, LocalDateTime at) {
         ExternalParcelEntity parcel = parcels.findByIdForUpdate(parcelId).orElse(null);
-        if (parcel == null || parcel.getAnonymizedAt() != null
-                || !ExternalParcelLinker.CLOSED.contains(parcel.getStatus())
-                || !closing.closedAt(parcel).isBefore(cutoff)) {
+        if (parcel == null || parcel.getAnonymizedAt() != null || !due(parcel, cutoff, openCutoff)) {
             return false;
         }
         String photoKey = parcel.getPhotoKey();
@@ -129,5 +132,13 @@ public class ExternalParcelRetentionJob {
                 Map.of("trackingNumber", parcel.getTrackingNumber(), "status", parcel.getStatus().name(),
                         "photoDeleted", photo));
         return true;
+    }
+
+    /** Clos avant {@code cutoff}, ou créé avant {@code openCutoff} quel que soit son statut (colis jamais clos). */
+    private boolean due(ExternalParcelEntity parcel, LocalDateTime cutoff, LocalDateTime openCutoff) {
+        if (parcel.getCreatedAt() != null && parcel.getCreatedAt().isBefore(openCutoff)) {
+            return true;
+        }
+        return ExternalParcelLinker.CLOSED.contains(parcel.getStatus()) && closing.closedAt(parcel).isBefore(cutoff);
     }
 }

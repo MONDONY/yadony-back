@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -65,13 +66,29 @@ public class ExternalParcelTripAdapter implements TripPort {
                 .map(String::trim).filter(name -> !name.isEmpty());
     }
 
+    /**
+     * Même règle que le fuseau de livraison des déclarations : ville d'arrivée, sinon pays d'arrivée, sinon fuseau
+     * enregistré du trajet.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public ZoneId arrivalZone(UUID announcementId) {
+        return announcements.findById(announcementId).map(trip -> {
+            String city = trip.getArrivalCity();
+            String country = trip.getArrivalCountryCode();
+            boolean known = (city != null && !city.isBlank()) || (country != null && !country.isBlank());
+            return known
+                    ? TripTimezones.zoneOf(TripTimezones.resolve(city, country, TripTimezones.Lookup.of(announcements)))
+                    : TripTimezones.zoneOf(trip.getTimezone());
+        }).orElseGet(() -> TripTimezones.zoneOf(null));
+    }
+
     private static TripView view(AnnouncementEntity trip) {
         // Heure de départ inconnue : minuit, le jour de départ compte seul.
         LocalTime time = trip.getDepartureTime() != null ? trip.getDepartureTime() : LocalTime.MIDNIGHT;
         LocalDateTime departureAt = trip.getDepartureDate() != null ? trip.getDepartureDate().atTime(time) : null;
         return new TripView(trip.getId(), trip.getTravelerId(), trip.getCarrierId(), trip.getStatus().name(),
-                !trip.isPricedPerM3(), trip.getCapacityUnit() == CapacityUnit.KG_FREE,
-                trip.getLinkedPackageRequestId() != null, trip.getDepartureStoreId(), trip.getArrivalStoreId(),
+                !trip.isPricedPerM3(), trip.getLinkedPackageRequestId() != null, trip.getArrivalStoreId(),
                 trip.getDepartureCity(), trip.getArrivalCity(), departureAt, trip.getDepartureCountryCode(),
                 trip.getArrivalCountryCode());
     }

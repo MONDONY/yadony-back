@@ -1,34 +1,45 @@
 package com.yadony.api.externalparcels;
 
+import com.yadony.api.externalparcels.ExternalParcelRepository.QuestionDueTrip;
 import com.yadony.api.externalparcels.port.TripPort;
 import com.yadony.api.tracking.declaration.PendingExternalQuestions;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * Les questions de livraison dues vues par la liste « à confirmer » ({@link PendingExternalQuestions}) : colis arrivés
  * dont l'échéance est passée, sur les trajets que le compte a créés ou porte. Un magasinier n'est jamais interrogé.
- * Lecture inversée, trois requêtes quel que soit le nombre de colis : d'abord les trajets qui ont une question due
- * (petit ensemble, index partiel, plafonné à {@link #MAX_CANDIDATE_TRIPS} les plus anciens), puis ceux de ces trajets que le compte a créés ou porte ({@link TripPort}, jamais
- * tous les trajets du compte), puis les colis dus de ces trajets, plafonnés à {@link #MAX_QUESTIONS} : l'écran
- * bloquant les pose une par une, la plus ancienne d'abord.
+ * Lecture inversée : les trajets qui ont une question due (index partiel), lus par pages de {@link #PAGE_SIZE} dans
+ * l'ordre (échéance la plus ancienne, trajet) avec pagination par clé, chaque page réduite aussitôt aux trajets du
+ * compte ({@link TripPort}, jamais tous les trajets du compte) ; puis les colis dus de ces trajets, plafonnés à
+ * {@link #MAX_QUESTIONS} : l'écran bloquant les pose une par une, la plus ancienne d'abord.
+ *
+ * <p>Pas de plafond global avant le filtre par compte : une question sans réponse n'expire jamais, des trajets
+ * abandonnés occuperaient sinon la fenêtre pour toujours et cacheraient les questions d'un autre compte. La lecture
+ * s'arrête dès que le compte a {@link #MAX_QUESTIONS} trajets candidats (chacun porte au moins une question due, et
+ * leur échéance la plus ancienne précède celle de tout trajet plus loin : les {@link #MAX_QUESTIONS} plus anciennes
+ * questions sont donc parmi eux) ou quand les pages sont épuisées.
  */
 @Component
 class PendingExternalQuestionsAdapter implements PendingExternalQuestions {
 
-    static final int MAX_QUESTIONS = 100;
-    /**
-     * Trajets candidats lus au plus, les plus anciennement échus d'abord. Le nombre de trajets qui ont une question
-     * sans réponse est petit ; ce plafond n'est qu'un garde-fou contre un arriéré massif. Pas de jointure directe sur
-     * les trajets du lecteur : la requête sortirait du paquet (les trajets sont lus par {@link TripPort} seulement).
-     */
-    static final int MAX_CANDIDATE_TRIPS = 1000;
+    private static final Logger log = LoggerFactory.getLogger(PendingExternalQuestionsAdapter.class);
+
+    static final int MAX_QUESTIONS = 50;
+    /** Trajets lus par page de candidats, avant le filtre par compte. */
+    static final int PAGE_SIZE = 500;
+    /** Au-delà de ce nombre de pages lues pour un seul compte, l'arriéré mérite qu'on le regarde : WARN. */
+    static final int WARN_AFTER_PAGES = 20;
 
     private final ExternalParcelRepository parcels;
     private final TripPort trips;
@@ -58,11 +69,24 @@ class PendingExternalQuestionsAdapter implements PendingExternalQuestions {
         if (!properties.enabled()) {
             return List.of();
         }
-        List<UUID> dueTrips = parcels.findAnnouncementIdsWithQuestionDue(now, PageRequest.of(0, MAX_CANDIDATE_TRIPS));
-        if (dueTrips.isEmpty()) {
-            return List.of();
+        Set<UUID> announcementIds = new LinkedHashSet<>();
+        int pages = 0;
+        List<QuestionDueTrip> page = parcels.findTripsWithQuestionDue(now, PageRequest.of(0, PAGE_SIZE));
+        while (!page.isEmpty()) {
+            pages++;
+            announcementIds.addAll(trips.announcementIdsOfCreatorOrCarrier(userId,
+                    page.stream().map(QuestionDueTrip::getAnnouncementId).toList()));
+            if (announcementIds.size() >= MAX_QUESTIONS || page.size() < PAGE_SIZE) {
+                break;
+            }
+            QuestionDueTrip last = page.get(page.size() - 1);
+            page = parcels.findTripsWithQuestionDueAfter(now, last.getMinDue(), last.getAnnouncementId(),
+                    PageRequest.of(0, PAGE_SIZE));
         }
-        List<UUID> announcementIds = trips.announcementIdsOfCreatorOrCarrier(userId, dueTrips);
+        if (pages > WARN_AFTER_PAGES) {
+            log.warn("[ExternalParcels] questions de livraison : {} pages de {} trajets lues pour un compte "
+                    + "(arriéré de questions sans réponse à examiner)", pages, PAGE_SIZE);
+        }
         if (announcementIds.isEmpty()) {
             return List.of();
         }

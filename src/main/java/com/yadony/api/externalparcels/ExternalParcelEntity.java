@@ -133,11 +133,7 @@ public class ExternalParcelEntity extends BaseEntity {
 
     public BigDecimal getWeightKg() { return weightKg; }
 
-    public void setWeightKg(BigDecimal weightKg) { this.weightKg = weightKg; }
-
     public String getContentCategory() { return contentCategory; }
-
-    public void setContentCategory(String contentCategory) { this.contentCategory = contentCategory; }
 
     public String getSenderName() { return senderName; }
 

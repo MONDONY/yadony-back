@@ -83,7 +83,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("e2e")
 @AutoConfigureMockMvc
 @RecordApplicationEvents
-@TestPropertySource(properties = "yadony.handover-declarations.enabled=true")
+// Pause de nuit neutralisée (début = fin) : la relance part à toute heure, le test ne dépend pas de l'heure à
+// laquelle il tourne. La pause elle-même est couverte par ExternalDeliveryQuestionSchedulerTest.
+@TestPropertySource(properties = {"yadony.handover-declarations.enabled=true",
+        "yadony.handover-declarations.quiet-start=00:00", "yadony.handover-declarations.quiet-end=00:00"})
 class ExternalDeliveryQuestionIT {
 
     private static final String OWNER_UID = "uid-extq-owner";
@@ -398,7 +401,7 @@ class ExternalDeliveryQuestionIT {
     // ── Relance push ────────────────────────────────────────────────────────
 
     @Test
-    void scheduler_sendsOnePushPerDueParcel_idempotent() throws Exception {
+    void scheduler_sendsOnePushPerTrip_forAllItsDueParcels_idempotent() throws Exception {
         UUID due1 = arrivedParcel();
         UUID due2 = arrivedParcel();
         UUID notDue = arrivedParcel();
@@ -407,20 +410,22 @@ class ExternalDeliveryQuestionIT {
 
         scheduler.runAt(Instant.now());
 
-        List<ExternalDeliveryQuestionEvent> sent = questionEvents();
-        assertThat(sent).extracting(ExternalDeliveryQuestionEvent::parcelId).containsExactlyInAnyOrder(due1, due2);
-        assertThat(sent).allSatisfy(e -> {
+        // Un seul événement pour le trajet, qui compte les deux colis dus.
+        assertThat(questionEvents()).singleElement().satisfies(e -> {
             assertThat(e.announcementId()).isEqualTo(trip.getId());
-            assertThat(e.senderFirstName()).isEqualTo("Awa");
+            assertThat(e.arrivalCity()).isEqualTo("Dakar");
+            assertThat(e.parcelIds()).containsExactlyInAnyOrder(due1, due2);
             // Le créateur et le porteur sont prévenus, jamais le magasinier.
             assertThat(e.recipientUserIds()).containsExactlyInAnyOrder(owner.getId(), carrier.getId());
         });
+        // Chaque colis compté est marqué : il ne sera plus poussé pour cette échéance.
         assertThat(parcels.findById(due1).orElseThrow().getDeliveryQuestionNotifiedAt()).isNotNull();
+        assertThat(parcels.findById(due2).orElseThrow().getDeliveryQuestionNotifiedAt()).isNotNull();
         assertThat(parcels.findById(notDue).orElseThrow().getDeliveryQuestionNotifiedAt()).isNull();
 
         // Second passage : rien de plus.
         scheduler.runAt(Instant.now().plusSeconds(60));
-        assertThat(questionEvents()).hasSize(2);
+        assertThat(questionEvents()).hasSize(1);
     }
 
     @Test

@@ -242,10 +242,10 @@ class ExternalParcelRetentionJobTest {
         closedDaysAgo(closedLongAgo, 400);
         jdbc.update("UPDATE external_parcels SET updated_at = ? WHERE id = ?",
                 LocalDateTime.now(ZoneOffset.UTC).minusDays(1), closedLongAgo);
-        // Créé il y a 500 jours mais clos hier : conservé.
+        // Créé il y a 390 jours (plus de 12 mois, moins de 13) mais clos hier : conservé.
         UUID closedYesterday = deliveredParcel();
         jdbc.update("UPDATE external_parcels SET created_at = ? WHERE id = ?",
-                LocalDateTime.now(ZoneOffset.UTC).minusDays(500), closedYesterday);
+                LocalDateTime.now(ZoneOffset.UTC).minusDays(390), closedYesterday);
 
         assertThat(job.runAt(Instant.now())).isEqualTo(1);
 
@@ -254,19 +254,28 @@ class ExternalParcelRetentionJobTest {
     }
 
     @Test
-    void retention_neverTouchesOpenParcels_howeverOld() throws Exception {
+    void retention_anonymizesNeverClosedParcels_createdMoreThanThirteenMonthsAgo() throws Exception {
+        // Arrivé, jamais clos, créé il y a 396 jours (> 365 + 30) : anonymisé quel que soit son statut.
+        UUID arrivedLongAgo = arrivedParcel();
+        // Arrivé il y a 300 jours, ou chez le voyageur depuis 390 jours : en deçà de 13 mois, conservés.
+        UUID arrivedRecently = arrivedParcel();
         UUID withTraveler = createParcel();
-        UUID arrived = arrivedParcel();
-        for (UUID id : List.of(withTraveler, arrived)) {
-            jdbc.update("UPDATE external_parcels SET created_at = ?, updated_at = ? WHERE id = ?",
-                    LocalDateTime.now(ZoneOffset.UTC).minusDays(900), LocalDateTime.now(ZoneOffset.UTC).minusDays(900), id);
-        }
+        createdDaysAgo(arrivedLongAgo, 396);
+        createdDaysAgo(arrivedRecently, 300);
+        createdDaysAgo(withTraveler, 390);
 
+        assertThat(job.runAt(Instant.now())).isEqualTo(1);
+
+        ExternalParcelEntity anonymized = parcels.findById(arrivedLongAgo).orElseThrow();
+        assertThat(anonymized.getAnonymizedAt()).isNotNull();
+        assertThat(anonymized.getStatus()).isEqualTo(ExternalParcelStatus.ARRIVED);
+        assertThat(anonymized.getSenderPhoneKey()).isNull();
+        assertThat(anonymized.getRecipientPhoneKey()).isNull();
+        assertThat(auditActions(arrivedLongAgo)).contains("ANONYMIZED");
+        assertThat(parcels.findById(arrivedRecently).orElseThrow().getAnonymizedAt()).isNull();
+        assertThat(parcels.findById(withTraveler).orElseThrow().getAnonymizedAt()).isNull();
+        // Idempotent : rien de plus au passage suivant.
         assertThat(job.runAt(Instant.now())).isZero();
-
-        for (UUID id : List.of(withTraveler, arrived)) {
-            assertThat(parcels.findById(id).orElseThrow().getAnonymizedAt()).isNull();
-        }
     }
 
     @Test
@@ -339,11 +348,11 @@ class ExternalParcelRetentionJobTest {
     void retention_readsCandidatesByPages_untilExhausted() throws Exception {
         UUID template = deliveredParcel();
         closedDaysAgo(template, 400);
-        // Un colis créé il y a longtemps mais clos hier : écarté sans bloquer la lecture par pages (créé avant les
-        // lignes en masse : le plafond de 50 colis par trajet ne vaut que pour l'API).
+        // Un colis créé il y a plus de 12 mois (moins de 13) mais clos hier : écarté sans bloquer la lecture par pages
+        // (créé avant les lignes en masse : le plafond de 50 colis par trajet ne vaut que pour l'API).
         UUID recent = deliveredParcel();
         jdbc.update("UPDATE external_parcels SET created_at = ? WHERE id = ?",
-                LocalDateTime.now(ZoneOffset.UTC).minusDays(600), recent);
+                LocalDateTime.now(ZoneOffset.UTC).minusDays(390), recent);
         int extra = ExternalParcelRetentionJob.BATCH_SIZE + 5;
         // Colis livrés il y a 400 jours, sans ligne d'étape (repli sur delivered_at), clés uniques, sans jeton chiffré.
         jdbc.update("INSERT INTO external_parcels (id, announcement_id, created_by, tracking_number, "
@@ -369,6 +378,12 @@ class ExternalParcelRetentionJobTest {
                 + "AND type IN ('DELIVERED', 'RETURNED', 'CANCELLED')", at, parcelId);
         jdbc.update("UPDATE external_parcels SET created_at = ?, updated_at = ? WHERE id = ?",
                 at.minusDays(10), at, parcelId);
+    }
+
+    /** Colis (création et dernière modification) reculé de {@code days} jours, sans toucher à son statut. */
+    private void createdDaysAgo(UUID parcelId, int days) {
+        LocalDateTime at = LocalDateTime.now(ZoneOffset.UTC).minusDays(days);
+        jdbc.update("UPDATE external_parcels SET created_at = ?, updated_at = ? WHERE id = ?", at, at, parcelId);
     }
 
     /** Colis créé, arrivé puis livré (étape DELIVERED). */

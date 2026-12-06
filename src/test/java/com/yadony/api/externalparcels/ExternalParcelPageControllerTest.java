@@ -109,8 +109,8 @@ class ExternalParcelPageControllerTest {
     }
 
     private TripView trip(UUID arrivalStore) {
-        return new TripView(announcementId, UUID.randomUUID(), UUID.randomUUID(), "ACTIVE", true, false, false,
-                null, arrivalStore, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30), "FR", "SN");
+        return new TripView(announcementId, UUID.randomUUID(), UUID.randomUUID(), "ACTIVE", true, false,
+                arrivalStore, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30), "FR", "SN");
     }
 
     private ExternalParcelEntity saveParcel(ExternalParcelStatus status) {

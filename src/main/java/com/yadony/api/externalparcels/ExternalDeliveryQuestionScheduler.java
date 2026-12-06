@@ -1,10 +1,13 @@
 package com.yadony.api.externalparcels;
 
+import com.yadony.api.externalparcels.ExternalParcelRepository.ParcelToAsk;
 import com.yadony.api.externalparcels.events.ExternalDeliveryQuestionEvent;
 import com.yadony.api.externalparcels.port.TripPort;
 import com.yadony.api.externalparcels.port.TripPort.TripView;
+import com.yadony.api.tracking.declaration.ReminderSchedule;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,22 +18,31 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Relance push de la question « Avez-vous livré le colis de X ? » des colis hors Yadony, toutes les 15 minutes : pour
- * chaque colis arrivé dont l'échéance ({@code delivery_question_due_at}) est passée et qui n'a pas encore été poussé
- * pour cette échéance, un {@link ExternalDeliveryQuestionEvent} part vers le créateur du trajet et son porteur.
+ * Relance push de la question « livré ? » des colis hors Yadony, toutes les 15 minutes : les colis arrivés dont
+ * l'échéance ({@code delivery_question_due_at}) est passée et qui n'ont pas encore été poussés pour cette échéance sont
+ * regroupés par trajet, et un seul {@link ExternalDeliveryQuestionEvent} part par trajet (« N colis à confirmer »), vers
+ * le créateur du trajet et son porteur : jamais un push par colis.
  *
- * <p>Idempotent : l'instant du push ({@code delivery_question_notified_at}) est écrit dans la même transaction que
- * l'événement, et un colis n'est repris que si ce push date d'avant son échéance. « Pas encore » repousse l'échéance,
- * ce qui rouvre une relance ; un colis livré, rendu ou anonymisé n'est plus lu. <b>Pas</b> de {@code @Transactional}
- * ici : chaque colis vit dans sa propre transaction, sous le verrou de sa ligne, et une erreur n'arrête pas les
- * autres. Cron externalisé ({@code yadony.external-parcels.cron}), {@code "-"} en profil test. Drapeau éteint : rien.
+ * <p>Pause de nuit : la même que les relances des déclarations ({@code yadony.handover-declarations.quiet-start} /
+ * {@code quiet-end}, {@link ReminderSchedule#outOfQuietHours}), à l'heure locale du lieu d'arrivée. Pendant la pause,
+ * rien n'est marqué ni poussé : le premier passage après la pause porte le push.
+ *
+ * <p>Idempotent : l'instant du push ({@code delivery_question_notified_at}) est écrit sur chaque colis compté, dans la
+ * même transaction que l'événement, et un colis n'est repris que si ce push date d'avant son échéance. « Pas encore »
+ * repousse l'échéance, ce qui rouvre une relance ; un colis livré, rendu ou anonymisé n'est plus lu. <b>Pas</b> de
+ * {@code @Transactional} ici : chaque trajet vit dans sa propre transaction, ses colis relus sous le verrou de leur
+ * ligne, et une erreur n'arrête pas les autres trajets. Cron externalisé ({@code yadony.external-parcels.cron}),
+ * {@code "-"} en profil test. Drapeau éteint : rien.
  *
  * <p>Aucun balayage des colis encore chez le voyageur : la question ne se pose qu'après l'arrivée.
  */
@@ -39,7 +51,7 @@ public class ExternalDeliveryQuestionScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(ExternalDeliveryQuestionScheduler.class);
 
-    /** Colis traités par passage ; le reste attend le passage suivant (15 minutes). */
+    /** Colis lus par passage ; le reste attend le passage suivant (15 minutes). */
     static final int BATCH_SIZE = 500;
 
     private final ExternalParcelRepository parcels;
@@ -47,17 +59,23 @@ public class ExternalDeliveryQuestionScheduler {
     private final ExternalParcelsProperties properties;
     private final ApplicationEventPublisher eventPublisher;
     private final TransactionTemplate newTransaction;
+    private final LocalTime quietStart;
+    private final LocalTime quietEnd;
 
     public ExternalDeliveryQuestionScheduler(ExternalParcelRepository parcels, TripPort trips,
                                              ExternalParcelsProperties properties,
                                              ApplicationEventPublisher eventPublisher,
-                                             PlatformTransactionManager transactionManager) {
+                                             PlatformTransactionManager transactionManager,
+                                             @Value("${yadony.handover-declarations.quiet-start:22:00}") String quietStart,
+                                             @Value("${yadony.handover-declarations.quiet-end:07:00}") String quietEnd) {
         this.parcels = parcels;
         this.trips = trips;
         this.properties = properties;
         this.eventPublisher = eventPublisher;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.quietStart = LocalTime.parse(quietStart);
+        this.quietEnd = LocalTime.parse(quietEnd);
     }
 
     @Scheduled(cron = "${yadony.external-parcels.cron:0 0/15 * * * *}", zone = "UTC")
@@ -71,36 +89,53 @@ public class ExternalDeliveryQuestionScheduler {
             return;
         }
         LocalDateTime at = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        List<UUID> due;
+        List<ParcelToAsk> due;
         try {
-            due = parcels.findIdsToAsk(at, PageRequest.of(0, BATCH_SIZE));
+            due = parcels.findToAsk(at, PageRequest.of(0, BATCH_SIZE));
         } catch (RuntimeException e) {
             log.error("Question de livraison des colis hors Yadony, lecture des colis dus échouée : {}", e.toString());
             return;
         }
-        for (UUID id : due) {
-            try {
-                newTransaction.executeWithoutResult(status -> ask(id, at));
-            } catch (RuntimeException e) {
-                log.error("Question de livraison du colis hors Yadony {} échouée : {}", id, e.toString());
-            }
+        Map<UUID, List<UUID>> byTrip = new LinkedHashMap<>();
+        for (ParcelToAsk p : due) {
+            byTrip.computeIfAbsent(p.getAnnouncementId(), k -> new ArrayList<>()).add(p.getId());
         }
+        byTrip.forEach((announcementId, parcelIds) -> {
+            try {
+                newTransaction.executeWithoutResult(status -> askTrip(announcementId, parcelIds, at));
+            } catch (RuntimeException e) {
+                log.error("Question de livraison des colis hors Yadony du trajet {} échouée : {}", announcementId,
+                        e.toString());
+            }
+        });
     }
 
-    /** Sous le verrou du colis : relit l'état (un colis répondu entre-temps n'est plus interrogé), marque, publie. */
-    private void ask(UUID parcelId, LocalDateTime at) {
-        ExternalParcelEntity parcel = parcels.findByIdForUpdate(parcelId).orElse(null);
-        if (parcel == null || !stillToAsk(parcel, at)) {
+    /**
+     * Hors pause de nuit : relit chaque colis sous son verrou (un colis répondu entre-temps n'est plus compté), marque
+     * les colis encore à interroger, puis publie un seul événement pour le trajet.
+     */
+    private void askTrip(UUID announcementId, List<UUID> parcelIds, LocalDateTime at) {
+        Optional<TripView> trip = trips.findForPublicPage(announcementId);
+        if (trip.isPresent() && !ReminderSchedule.outOfQuietHours(at, trips.arrivalZone(announcementId), quietStart,
+                quietEnd).equals(at)) {
             return;
         }
-        parcel.setDeliveryQuestionNotifiedAt(at);
-        parcels.save(parcel);
-        List<UUID> recipients = recipients(parcel.getAnnouncementId());
-        if (recipients.isEmpty()) {
+        List<UUID> asked = new ArrayList<>(parcelIds.size());
+        for (UUID parcelId : parcelIds.stream().sorted().toList()) {
+            ExternalParcelEntity parcel = parcels.findByIdForUpdate(parcelId).orElse(null);
+            if (parcel == null || !stillToAsk(parcel, at)) {
+                continue;
+            }
+            parcel.setDeliveryQuestionNotifiedAt(at);
+            parcels.save(parcel);
+            asked.add(parcel.getId());
+        }
+        List<UUID> recipients = recipients(trip);
+        if (asked.isEmpty() || recipients.isEmpty()) {
             return;
         }
-        eventPublisher.publishEvent(new ExternalDeliveryQuestionEvent(parcel.getId(), parcel.getAnnouncementId(),
-                parcel.getTrackingNumber(), firstName(parcel.getSenderName()), recipients));
+        eventPublisher.publishEvent(new ExternalDeliveryQuestionEvent(announcementId,
+                trip.map(TripView::arrivalCity).orElse(null), asked, recipients));
     }
 
     private static boolean stillToAsk(ExternalParcelEntity parcel, LocalDateTime at) {
@@ -114,8 +149,7 @@ public class ExternalDeliveryQuestionScheduler {
     }
 
     /** Créateur du trajet et porteur éventuel, sans doublon ; jamais un magasinier. */
-    private List<UUID> recipients(UUID announcementId) {
-        Optional<TripView> trip = trips.findForPublicPage(announcementId);
+    private static List<UUID> recipients(Optional<TripView> trip) {
         List<UUID> recipients = new ArrayList<>(2);
         trip.ifPresent(t -> {
             recipients.add(t.creatorId());
@@ -124,13 +158,5 @@ public class ExternalDeliveryQuestionScheduler {
             }
         });
         return recipients;
-    }
-
-    /** Premier mot du nom saisi : « Awa Diallo » donne « Awa ». Nul sans nom lisible. */
-    static String firstName(String fullName) {
-        if (fullName == null || fullName.isBlank()) {
-            return null;
-        }
-        return fullName.trim().split("\\s+")[0];
     }
 }

@@ -15,45 +15,62 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Push « Avez-vous livré le colis de X ? » : créateur et porteur, chacun dans sa langue, prénom seul. */
+/** Un push par trajet et par destinataire : créateur et porteur, chacun dans sa langue, nombre de colis et ville. */
 class ExternalDeliveryQuestionNotificationListenerTest {
 
     private final NotificationDispatcher dispatcher = mock(NotificationDispatcher.class);
     private final ExternalDeliveryQuestionNotificationListener listener =
             new ExternalDeliveryQuestionNotificationListener(dispatcher);
-    private final UUID parcelId = UUID.randomUUID();
     private final UUID announcementId = UUID.randomUUID();
     private final UUID creator = UUID.randomUUID();
     private final UUID carrier = UUID.randomUUID();
 
     @Test
-    void creatorAndCarrier_eachGetTheQuestionInTheirLanguage_withTheTripForDeeplink() {
+    void creatorAndCarrier_eachGetOnePushForTheTrip_inTheirLanguage_withTheTripForDeeplink() {
         when(dispatcher.messagesFor(creator)).thenReturn(TestMessages.fr());
         when(dispatcher.messagesFor(carrier)).thenReturn(TestMessages.en());
 
-        listener.onQuestion(new ExternalDeliveryQuestionEvent(parcelId, announcementId, "DON-ABCD1234", "Awa",
-                List.of(creator, carrier)));
+        listener.onQuestion(new ExternalDeliveryQuestionEvent(announcementId, "Dakar",
+                List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()), List.of(creator, carrier)));
 
         Map<String, String> data = Map.of("type", "EXTERNAL_DELIVERY_QUESTION",
-                "announcementId", announcementId.toString(), "externalParcelId", parcelId.toString());
-        verify(dispatcher).notifyUser(creator, "Colis livré ?", "Avez-vous livré le colis de Awa ?", data);
-        verify(dispatcher).notifyUser(carrier, "Parcel delivered?", "Did you deliver Awa's parcel?", data);
+                "announcementId", announcementId.toString(), "count", "3");
+        verify(dispatcher).notifyUser(creator, "Colis à confirmer",
+                "3 colis à confirmer pour votre trajet vers Dakar.", data);
+        verify(dispatcher).notifyUser(carrier, "Parcels to confirm",
+                "3 parcels to confirm for your trip to Dakar.", data);
+        verify(dispatcher, times(2)).notifyUser(any(), anyString(), anyString(), anyMap());
         assertThat(NotificationDeeplink.of("EXTERNAL_DELIVERY_QUESTION", data))
                 .contains("yadony://traveler/" + announcementId);
     }
 
     @Test
-    void withoutAFirstName_theTrackingNumberNamesTheParcel() {
+    void oneParcel_usesTheSingular() {
+        when(dispatcher.messagesFor(creator)).thenReturn(TestMessages.fr());
+        when(dispatcher.messagesFor(carrier)).thenReturn(TestMessages.en());
+
+        listener.onQuestion(new ExternalDeliveryQuestionEvent(announcementId, "Dakar", List.of(UUID.randomUUID()),
+                List.of(creator, carrier)));
+
+        verify(dispatcher).notifyUser(eq(creator), eq("Colis à confirmer"),
+                eq("1 colis à confirmer pour votre trajet vers Dakar."), anyMap());
+        verify(dispatcher).notifyUser(eq(carrier), eq("Parcels to confirm"),
+                eq("1 parcel to confirm for your trip to Dakar."), anyMap());
+    }
+
+    @Test
+    void withoutAnArrivalCity_theTripIsNotNamed() {
         when(dispatcher.messagesFor(creator)).thenReturn(TestMessages.fr());
 
-        listener.onQuestion(new ExternalDeliveryQuestionEvent(parcelId, announcementId, "DON-ABCD1234", null,
-                List.of(creator)));
+        listener.onQuestion(new ExternalDeliveryQuestionEvent(announcementId, null,
+                List.of(UUID.randomUUID(), UUID.randomUUID()), List.of(creator)));
 
-        verify(dispatcher).notifyUser(eq(creator), eq("Colis livré ?"), eq("Avez-vous livré le colis DON-ABCD1234 ?"),
-                anyMap());
+        verify(dispatcher).notifyUser(eq(creator), eq("Colis à confirmer"),
+                eq("2 colis à confirmer pour votre trajet."), anyMap());
     }
 
     @Test
@@ -71,7 +88,7 @@ class ExternalDeliveryQuestionNotificationListenerTest {
         doThrow(new IllegalStateException("fcm")).when(dispatcher).notifyUser(eq(creator), anyString(), anyString(),
                 anyMap());
 
-        listener.onQuestion(new ExternalDeliveryQuestionEvent(parcelId, announcementId, "DON-ABCD1234", "Awa",
+        listener.onQuestion(new ExternalDeliveryQuestionEvent(announcementId, "Dakar", List.of(UUID.randomUUID()),
                 List.of(creator, carrier)));
 
         verify(dispatcher).notifyUser(eq(carrier), anyString(), anyString(), anyMap());

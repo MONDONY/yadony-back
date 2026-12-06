@@ -86,38 +86,76 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
             + "AND p.anonymizedAt IS NULL ORDER BY p.createdAt DESC, p.id")
     List<ExternalParcelEntity> findLinkedTo(@Param("userId") UUID userId, Pageable pageable);
 
+    /** Un colis à interroger et son trajet : la tâche planifiée regroupe les colis par trajet. */
+    interface ParcelToAsk {
+        UUID getId();
+
+        UUID getAnnouncementId();
+    }
+
     /**
      * Colis arrivés dont la question de livraison est due et n'a pas encore été poussée pour cette échéance (tâche
-     * planifiée). Le plus ancien d'abord, identifiants seuls : chaque colis est relu sous verrou, dans sa transaction.
+     * planifiée). Le plus ancien d'abord, identifiants et trajet seuls : la tâche regroupe par trajet, puis relit
+     * chaque colis sous verrou, dans la transaction du trajet.
      */
-    @Query("SELECT p.id FROM ExternalParcelEntity p WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
+    @Query("SELECT p.id AS id, p.announcementId AS announcementId FROM ExternalParcelEntity p "
+            + "WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
             + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now "
             + "AND (p.deliveryQuestionNotifiedAt IS NULL OR p.deliveryQuestionNotifiedAt < p.deliveryQuestionDueAt) "
             + "ORDER BY p.deliveryQuestionDueAt, p.id")
-    List<UUID> findIdsToAsk(@Param("now") LocalDateTime now, Pageable pageable);
+    List<ParcelToAsk> findToAsk(@Param("now") LocalDateTime now, Pageable pageable);
 
     /**
-     * Candidats à l'anonymisation : colis clos, pas encore anonymisés, créés avant {@code createdBefore}, par
-     * identifiant croissant à partir de {@code afterId} (lecture par pages sans saut : les colis anonymisés sortent du
-     * résultat). {@code createdBefore} est un préfiltre sûr (un colis ne se clôt jamais avant sa création) ; l'instant
-     * de clôture exact vient de {@link ExternalParcelClosing}, qu'une requête ne peut pas répéter sans le dupliquer.
+     * Candidats à l'anonymisation, par identifiant croissant à partir de {@code afterId} (lecture par pages sans saut :
+     * les colis anonymisés sortent du résultat), pas encore anonymisés : les colis clos créés avant
+     * {@code createdBefore}, et tous les colis, quel que soit leur statut, créés avant {@code openCreatedBefore}
+     * (colis jamais clos). {@code createdBefore} est un préfiltre sûr (un colis ne se clôt jamais avant sa création) ;
+     * l'instant de clôture exact vient de {@link ExternalParcelClosing}, qu'une requête ne peut pas répéter sans le
+     * dupliquer.
      */
-    @Query("SELECT p.id FROM ExternalParcelEntity p WHERE p.anonymizedAt IS NULL AND p.status IN :closed "
-            + "AND p.createdAt < :createdBefore AND p.id > :afterId ORDER BY p.id")
+    @Query("SELECT p.id FROM ExternalParcelEntity p WHERE p.anonymizedAt IS NULL "
+            + "AND ((p.status IN :closed AND p.createdAt < :createdBefore) OR p.createdAt < :openCreatedBefore) "
+            + "AND p.id > :afterId ORDER BY p.id")
     List<UUID> findRetentionCandidates(@Param("closed") Collection<ExternalParcelStatus> closed,
                                        @Param("createdBefore") LocalDateTime createdBefore,
+                                       @Param("openCreatedBefore") LocalDateTime openCreatedBefore,
                                        @Param("afterId") UUID afterId, Pageable pageable);
 
+    /** Un trajet qui a au moins une question de livraison due, et l'échéance la plus ancienne de ses colis. */
+    interface QuestionDueTrip {
+        UUID getAnnouncementId();
+
+        LocalDateTime getMinDue();
+    }
+
     /**
-     * Trajets qui ont au moins un colis arrivé dont la question est due : la première lecture de la liste « à
-     * confirmer » (petit ensemble, index partiel {@code idx_external_parcels_delivery_question_due}), le plus
-     * anciennement échu d'abord et borné par {@code pageable}, que le port des trajets réduit ensuite à ceux du compte.
+     * Première page des trajets qui ont au moins un colis arrivé dont la question est due (index partiel
+     * {@code idx_external_parcels_delivery_question_due}), le plus anciennement échu d'abord, bornée par
+     * {@code pageable} ; le port des trajets la réduit ensuite à ceux du compte. Les pages suivantes passent par
+     * {@link #findTripsWithQuestionDueAfter} (clé (échéance la plus ancienne, trajet)).
      */
-    @Query("SELECT p.announcementId FROM ExternalParcelEntity p "
+    @Query("SELECT p.announcementId AS announcementId, MIN(p.deliveryQuestionDueAt) AS minDue "
+            + "FROM ExternalParcelEntity p "
             + "WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
             + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now "
             + "GROUP BY p.announcementId ORDER BY MIN(p.deliveryQuestionDueAt), p.announcementId")
-    List<UUID> findAnnouncementIdsWithQuestionDue(@Param("now") LocalDateTime now, Pageable pageable);
+    List<QuestionDueTrip> findTripsWithQuestionDue(@Param("now") LocalDateTime now, Pageable pageable);
+
+    /**
+     * Page suivante de {@link #findTripsWithQuestionDue}, strictement après la clé (échéance la plus ancienne
+     * {@code afterDue}, trajet {@code afterId}) : pagination par clé, sans décalage, même ordre.
+     */
+    @Query("SELECT p.announcementId AS announcementId, MIN(p.deliveryQuestionDueAt) AS minDue "
+            + "FROM ExternalParcelEntity p "
+            + "WHERE p.status = com.yadony.api.externalparcels.ExternalParcelStatus.ARRIVED "
+            + "AND p.anonymizedAt IS NULL AND p.deliveryQuestionDueAt <= :now "
+            + "GROUP BY p.announcementId "
+            + "HAVING MIN(p.deliveryQuestionDueAt) > :afterDue "
+            + "OR (MIN(p.deliveryQuestionDueAt) = :afterDue AND p.announcementId > :afterId) "
+            + "ORDER BY MIN(p.deliveryQuestionDueAt), p.announcementId")
+    List<QuestionDueTrip> findTripsWithQuestionDueAfter(@Param("now") LocalDateTime now,
+                                                        @Param("afterDue") LocalDateTime afterDue,
+                                                        @Param("afterId") UUID afterId, Pageable pageable);
 
     /**
      * Questions de livraison dues sur ces trajets : colis arrivés dont l'échéance est passée, la plus ancienne

@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -103,9 +104,8 @@ class ExternalParcelTripAdapterTest {
 
         TripView view = port.lockForExternalParcel(tripId);
 
-        assertThat(view).isEqualTo(new TripView(tripId, creatorId, null, "ACTIVE", true, false, false,
-                departureStoreId, arrivalStoreId, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30),
-                "FR", "SN"));
+        assertThat(view).isEqualTo(new TripView(tripId, creatorId, null, "ACTIVE", true, false,
+                arrivalStoreId, "Paris", "Dakar", LocalDateTime.of(2026, 12, 20, 14, 30), "FR", "SN"));
     }
 
     @Test
@@ -179,18 +179,16 @@ class ExternalParcelTripAdapterTest {
         TripView view = port.lockForExternalParcel(tripId);
 
         assertThat(view.perKg()).isFalse();
-        assertThat(view.kgFree()).isFalse();
         assertThat(view.dedicated()).isFalse();
     }
 
     @Test
-    @DisplayName("lockForExternalParcel : kilo libre, kgFree vrai et perKg vrai")
-    void lockForExternalParcel_kgFree_isFlagged() {
+    @DisplayName("lockForExternalParcel : kilo libre, perKg vrai")
+    void lockForExternalParcel_kgFree_isPerKg() {
         trip(CapacityUnit.KG_FREE, "20");
 
         TripView view = port.lockForExternalParcel(tripId);
 
-        assertThat(view.kgFree()).isTrue();
         assertThat(view.perKg()).isTrue();
         assertThat(view.dedicated()).isFalse();
     }
@@ -204,7 +202,6 @@ class ExternalParcelTripAdapterTest {
         TripView view = port.lockForExternalParcel(tripId);
 
         assertThat(view.dedicated()).isTrue();
-        assertThat(view.kgFree()).isFalse();
         assertThat(view.perKg()).isTrue();
     }
 
@@ -416,6 +413,29 @@ class ExternalParcelTripAdapterTest {
         assertThat(port.isTeamMember(tripId, strangerId)).isFalse();
         assertThat(port.isTeamMember(tripId, ghost)).isFalse();
         assertThat(port.isTeamMember(UUID.randomUUID(), creatorId)).isFalse();
+    }
+
+    // ── Fuseau d'arrivée ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("arrivalZone : fuseau de la ville d'arrivée")
+    void arrivalZone_fromTheArrivalCity() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setArrivalCountryCode("SN");
+        when(announcements.findTimezoneByCityName("Dakar", "SN")).thenReturn(Optional.of("Africa/Dakar"));
+
+        assertThat(port.arrivalZone(tripId)).isEqualTo(ZoneId.of("Africa/Dakar"));
+    }
+
+    @Test
+    @DisplayName("arrivalZone : sans ville ni pays d'arrivée, fuseau du trajet ; trajet disparu, fuseau par défaut")
+    void arrivalZone_fallsBackToTheTripZone_thenTheDefault() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setArrivalCity(null);
+        a.setTimezone("America/Toronto");
+
+        assertThat(port.arrivalZone(tripId)).isEqualTo(ZoneId.of("America/Toronto"));
+        assertThat(port.arrivalZone(UUID.randomUUID())).isEqualTo(ZoneId.of("Europe/Paris"));
     }
 
     // ── Téléphone ──────────────────────────────────────────────────────────────

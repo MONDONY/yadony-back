@@ -2,6 +2,7 @@ package com.yadony.api.externalparcels.port;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -19,10 +20,9 @@ public interface TripPort {
      * donnent l'indicatif des numéros saisis sans « + » : celui du départ pour l'expéditeur, celui de l'arrivée pour
      * le destinataire.
      */
-    record TripView(UUID id, UUID creatorId, UUID carrierIdOrNull, String status, boolean perKg, boolean kgFree,
-                    boolean dedicated, UUID departureStoreId, UUID arrivalStoreId, String departureCity,
-                    String arrivalCity, LocalDateTime departureAt, String departureCountryCode,
-                    String arrivalCountryCode) {}
+    record TripView(UUID id, UUID creatorId, UUID carrierIdOrNull, String status, boolean perKg,
+                    boolean dedicated, UUID arrivalStoreId, String departureCity, String arrivalCity,
+                    LocalDateTime departureAt, String departureCountryCode, String arrivalCountryCode) {}
 
     /** Côté du trajet où a lieu le geste. */
     enum Side { DEPARTURE, ARRIVAL }
@@ -71,4 +71,10 @@ public interface TripPort {
      * Candidats vides : vide, sans lecture.
      */
     List<UUID> announcementIdsOfCreatorOrCarrier(UUID userId, Collection<UUID> candidateAnnouncementIds);
+
+    /**
+     * Fuseau du lieu d'arrivée du trajet (ville, sinon pays d'arrivée, sinon fuseau du trajet), celui de la pause de
+     * nuit des relances de livraison ; fuseau par défaut si le trajet n'existe plus. Lecture seule.
+     */
+    ZoneId arrivalZone(UUID announcementId);
 }

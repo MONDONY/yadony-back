@@ -21,6 +21,9 @@ import java.time.Duration;
  * @param claimMaxAge           âge maximal (depuis la création) d'un colis que « Ajouter à mes colis » accepte : au-delà,
  *                              un numéro réattribué à un autre titulaire ne retrouverait pas les colis de l'ancien
  * @param claimClosedGrace      délai pendant lequel un colis clos (livré, rendu, annulé) reste ajoutable
+ * @param openRetentionGrace    délai ajouté à {@code retention} pour un colis jamais clos : créé depuis plus de
+ *                              {@code retention + openRetentionGrace} (13 mois), il est anonymisé quel que soit son
+ *                              statut, faute de quoi un colis resté « en cours » garderait ses données pour toujours
  */
 @ConfigurationProperties(prefix = "yadony.external-parcels")
 public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
@@ -31,7 +34,8 @@ public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
                                         @DefaultValue("https://yadony.com/app") String appDownloadUrl,
                                         @DefaultValue("0 0/15 * * * *") String cron,
                                         @DefaultValue("P90D") Duration claimMaxAge,
-                                        @DefaultValue("P30D") Duration claimClosedGrace) {
+                                        @DefaultValue("P30D") Duration claimClosedGrace,
+                                        @DefaultValue("P30D") Duration openRetentionGrace) {
 
     /** Interrupteur éteint : 404 {@code feature-disabled} sur tous les points d'accès des colis hors Yadony. */
     public void requireEnabled() {

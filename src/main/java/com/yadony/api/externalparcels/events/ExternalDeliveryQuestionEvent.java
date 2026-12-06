@@ -4,13 +4,15 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * La question « Avez-vous livré le colis de X ? » d'un colis hors Yadony arrivé est due : {@code notifications/}
- * pousse chaque destinataire (créateur du trajet et porteur, jamais un magasinier) après le commit. Publié une seule
- * fois par échéance par {@code ExternalDeliveryQuestionScheduler}.
+ * Des colis hors Yadony arrivés sur un trajet attendent la réponse « livré ? » : {@code notifications/} envoie un seul
+ * push par destinataire (créateur du trajet et porteur, jamais un magasinier) après le commit, « N colis à confirmer
+ * pour votre trajet vers X ». Publié une seule fois par trajet et par passage de {@code ExternalDeliveryQuestionScheduler},
+ * chaque colis compté une seule fois par échéance.
  *
- * @param senderFirstName prénom de l'expéditeur (jamais son nom complet ni son téléphone) ; nul s'il n'est pas connu
+ * @param arrivalCity      ville d'arrivée du trajet ; nulle si elle n'est pas connue
+ * @param parcelIds        colis à confirmer de ce trajet, au moins un
  * @param recipientUserIds comptes à prévenir, sans doublon
  */
-public record ExternalDeliveryQuestionEvent(UUID parcelId, UUID announcementId, String trackingNumber,
-                                            String senderFirstName, List<UUID> recipientUserIds) {
+public record ExternalDeliveryQuestionEvent(UUID announcementId, String arrivalCity, List<UUID> parcelIds,
+                                            List<UUID> recipientUserIds) {
 }

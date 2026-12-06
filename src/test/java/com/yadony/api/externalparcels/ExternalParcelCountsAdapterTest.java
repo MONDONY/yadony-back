@@ -30,7 +30,8 @@ class ExternalParcelCountsAdapterTest {
     private ExternalParcelCountsAdapter adapter(boolean enabled) {
         return new ExternalParcelCountsAdapter(parcels, new ExternalParcelsProperties(enabled, 50,
                 Duration.ofHours(24), Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app",
-                "0 0/15 * * * *", Duration.ofDays(90), Duration.ofDays(30)), trips);
+                "0 0/15 * * * *", Duration.ofDays(90), Duration.ofDays(30),
+                Duration.ofDays(30)), trips);
     }
 
     @Test
