@@ -35,6 +35,13 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
     /** Colis du trajet qui ne sont pas dans cet état (plafond par trajet : tout sauf CANCELLED). */
     long countByAnnouncementIdAndStatusNot(UUID announcementId, ExternalParcelStatus status);
 
+    /** Kilos des colis du trajet qui ne sont dans aucun de ces états (compteurs de la fiche du trajet). */
+    @Query("SELECT p.weightKg FROM ExternalParcelEntity p "
+            + "WHERE p.announcementId = :announcementId AND p.status NOT IN :statuses")
+    List<java.math.BigDecimal> findWeightsByAnnouncementIdAndStatusNotIn(
+            @Param("announcementId") UUID announcementId,
+            @Param("statuses") Collection<ExternalParcelStatus> statuses);
+
     /** Tous les colis du trajet, le plus récent d'abord (liste de l'équipe). */
     List<ExternalParcelEntity> findByAnnouncementIdOrderByCreatedAtDesc(UUID announcementId);
 

@@ -349,6 +349,22 @@ public class AnnouncementService {
         this.tripDelayRepository = tripDelayRepository;
     }
 
+    /** Compteurs des colis hors Yadony du trajet ({@code externalparcels/}) ; absent tant que Spring ne l'a pas injecté. */
+    private com.yadony.api.matching.port.ExternalParcelCounts externalParcelCounts;
+
+    /** Droit de lecture de l'équipe d'un trajet (créateur, porteur, magasinier) : la règle du suivi des colis. */
+    private com.yadony.api.tracking.TrackingActorPolicy actorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setExternalParcelCounts(com.yadony.api.matching.port.ExternalParcelCounts externalParcelCounts) {
+        this.externalParcelCounts = externalParcelCounts;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setActorPolicy(com.yadony.api.tracking.TrackingActorPolicy actorPolicy) {
+        this.actorPolicy = actorPolicy;
+    }
+
     @Value("${yadony.kyc.enforce:true}")
     private boolean enforceKyc;
 
@@ -1881,6 +1897,8 @@ public class AnnouncementService {
                             com.yadony.api.tracking.TripPositionService.carriedStatuses())));
         }
 
+        detail = withExternalParcelCounts(detail, announcement, viewerId);
+
         // Réseaux où le voyageur reçoit en mobile money, seulement quand ce rail est réellement
         // offert sur le trajet : l'app les affiche pour que le payeur choisisse un réseau accepté.
         if (detail.availablePaymentMethods().contains(com.yadony.api.payments.cash.PaymentMethod.MOBILE_MONEY)) {
@@ -2807,6 +2825,27 @@ public class AnnouncementService {
         payload.put("departureStoreId", trip.getDepartureStoreId() == null ? null : trip.getDepartureStoreId().toString());
         payload.put("arrivalStoreId", trip.getArrivalStoreId() == null ? null : trip.getArrivalStoreId().toString());
         auditService.log("ANNOUNCEMENT", trip.getId(), "TRIP_STORES_CHANGED", actorId, payload);
+    }
+
+    /**
+     * Compteurs des colis hors Yadony (carte « Colis », jauge, feuille de l'app), servis à l'équipe du trajet
+     * seulement : la règle de lecture du suivi des colis ({@code TrackingActorPolicy#readAccess} différent de
+     * {@code NONE} : créateur, porteur, magasinier d'un des deux magasins du trajet avec un KYC vérifié). Un visiteur,
+     * un invité ou un expéditeur ne reçoivent rien. Drapeau éteint : l'adaptateur rend {@code null}, fiche inchangée.
+     */
+    private AnnouncementDetailResponse withExternalParcelCounts(AnnouncementDetailResponse detail,
+                                                                AnnouncementEntity announcement, UUID viewerId) {
+        if (externalParcelCounts == null || actorPolicy == null || viewerId == null
+                || com.yadony.api.common.GuestSession.isGuest()) {
+            return detail;
+        }
+        UserEntity viewer = userRepository.findById(viewerId).orElse(null);
+        if (viewer == null
+                || actorPolicy.readAccess(announcement, viewer) == com.yadony.api.tracking.TrackingActorPolicy.ReadAccess.NONE) {
+            return detail;
+        }
+        com.yadony.api.matching.port.ExternalParcelCounts.Counts counts = externalParcelCounts.forTrip(announcement.getId());
+        return counts == null ? detail : detail.withExternalParcels(counts.count(), counts.kg());
     }
 
     /** Fiche d'un trajet de société : son porteur et son état ; inchangée pour un trajet ordinaire. */
