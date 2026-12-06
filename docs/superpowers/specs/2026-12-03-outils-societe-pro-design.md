@@ -1,6 +1,6 @@
 # Colis hors Yadony et outils de société — design
 
-Date : 2026-12-03, révisé le 2026-12-05 après discussion avec le propriétaire. Statut : brouillon à valider.
+Date : 2026-12-03, révisé le 2026-12-05 après discussion avec le propriétaire. Statut : **VALIDÉ par le propriétaire le 06/12/2026** (maquettes validées).
 S'appuie sur : `2026-11-28-societe-voyageurs-rattaches-design.md` (porteurs) et `2026-11-29-magasins-magasiniers-design.md` (magasins, 4 passages), fusionnés (back #805, #814 ; app #907), drapeau `YADONY_COMPANY_STORES_ENABLED` éteint, back en staging seulement.
 Maquettes (version du 03/12, à reprendre selon ce document) : https://claude.ai/artifact/DPZvHDAWhrMjs1TD2o7Qfz
 
@@ -204,3 +204,9 @@ Conséquences :
 - Sur le web (Yadony Pro, ordinateur), le bouton SMS n'est proposé que si le navigateur sait ouvrir `sms:` (sinon : WhatsApp et Copier le lien).
 - « Prévenir les destinataires » au comptoir : WhatsApp ou SMS ouverts sur le téléphone du magasinier, un destinataire à la fois ; pas d'envoi groupé par Yadony.
 - Lots : 1. Back colis hors Yadony ; 2. App ; 3. Yadony Pro (nouveau colis web, comptoir, outils du patron) ; 4. Abonnement.
+
+## Mise à jour du 06/12 (3) : validation
+
+- **Maquettes validées** (page « Colis hors Yadony », faites sur les vraies captures de l'app) : https://claude.ai/artifact/DPZvHDAWhrMjs1TD2o7Qfz
+- Formulaire : **nom ET téléphone de l'expéditeur, nom ET téléphone du destinataire, tous obligatoires** (remplace « prénoms facultatifs »). Les colonnes `sender_first_name` / `recipient_first_name` deviennent `sender_name` / `recipient_name`, NOT NULL.
+- Points d'entrée retenus : bouton plein « Ajouter un colis » fixé en bas de l'écran Trajet ; badge « HORS YADONY » dans la feuille « Colis dans le trajet » et la liste « Colis » ; « J'ai livré » et « Prévenir » sur la carte d'un colis hors Yadony arrivé ; « Ajouter à mes colis » dans Suivi, onglet « Suivre un colis » (pas de nouvel écran) ; jauge de la valise avec une part « Hors Yadony ».
