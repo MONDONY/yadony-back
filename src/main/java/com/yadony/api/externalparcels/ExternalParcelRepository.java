@@ -78,8 +78,11 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
                                        @Param("closed") Collection<ExternalParcelStatus> closed,
                                        @Param("since") LocalDateTime since);
 
-    /** Les colis rattachés au compte (expéditeur ou destinataire), le plus récent d'abord, bornés à 100. */
-    @Query("SELECT p FROM ExternalParcelEntity p WHERE p.senderUserId = :userId OR p.recipientUserId = :userId "
-            + "ORDER BY p.createdAt DESC, p.id")
+    /**
+     * Les colis rattachés au compte (expéditeur ou destinataire), le plus récent d'abord, bornés à 100. Les colis
+     * anonymisés (retention écoulée) n'y figurent plus.
+     */
+    @Query("SELECT p FROM ExternalParcelEntity p WHERE (p.senderUserId = :userId OR p.recipientUserId = :userId) "
+            + "AND p.anonymizedAt IS NULL ORDER BY p.createdAt DESC, p.id")
     List<ExternalParcelEntity> findLinkedTo(@Param("userId") UUID userId, Pageable pageable);
 }

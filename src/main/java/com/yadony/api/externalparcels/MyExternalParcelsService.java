@@ -15,7 +15,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -31,12 +34,20 @@ import java.util.regex.Pattern;
  *
  * <p>Rattachement par numéro : le numéro de suivi ne suffit jamais, le numéro de confiance du compte doit être celui
  * du côté demandé. Tout refus (numéro mal formé ou inconnu, colis anonymisé, compte sans numéro de confiance, numéro
- * différent, côté déjà pris par un autre compte) rend le même 403 {@code external-parcel-not-yours} : aucun oracle
- * d'existence. Le numéro de confiance est résolu avant la recherche du colis, pour que le temps de réponse ne dise
- * pas non plus si le numéro existe. Le point d'accès est borné par compte ({@code RateLimitRule}).
+ * différent, côté déjà pris par un autre compte, colis trop ancien ou clos depuis trop longtemps) rend le même 403
+ * {@code external-parcel-not-yours} : le corps ne dit jamais si le numéro existe. Le numéro de confiance est résolu
+ * avant la recherche du colis, et un colis sans rapport avec ce numéro est refusé avant tout verrou, ce qui réduit
+ * l'écart de temps entre les refus sans le supprimer (un colis qui correspond prend un verrou de plus) ; la limite
+ * par compte ({@code RateLimitRule}) borne ce qu'un essai répété pourrait en tirer.
  *
- * <p>Contrairement au rattrapage automatique ({@link ExternalParcelLinker#catchUp}), le rattachement par numéro vaut
- * pour tout âge et tout état : un colis livré se retrouve dans l'historique.
+ * <p>Fenêtre : un numéro de téléphone réattribué à une autre personne ne doit pas lui rendre les colis de l'ancien
+ * titulaire. Un nouveau rattachement n'est donc accepté que pour un colis créé depuis moins de
+ * {@code claimMaxAge} (90 jours) et ouvert, ou clos depuis moins de {@code claimClosedGrace} (30 jours). Instant de
+ * clôture : celui de la dernière étape {@code DELIVERED} / {@code RETURNED} / {@code CANCELLED} (la table des étapes),
+ * à défaut {@code delivered_at}, à défaut {@code updated_at}. Pas {@code updated_at} d'abord : un rattachement le
+ * ferait avancer et prolongerait la fenêtre à chaque essai. Un compte déjà rattaché au colis le retrouve toujours
+ * (idempotent). Le rattrapage automatique ({@link ExternalParcelLinker#catchUp}) est plus strict : colis ouverts de
+ * moins de 30 jours.
  */
 @Service
 public class MyExternalParcelsService {
@@ -56,11 +67,14 @@ public class MyExternalParcelsService {
     private final UserRepository users;
     private final StorageService storage;
     private final MessagesResolver messagesResolver;
+    private final ExternalParcelEventRepository events;
+    private final Clock clock;
 
     public MyExternalParcelsService(ExternalParcelRepository parcels, ExternalParcelLinker linker,
                                     ExternalParcelTimeline timeline, ExternalParcelsProperties properties,
                                     PhonePort phones, TripPort trips, UserRepository users, StorageService storage,
-                                    MessagesResolver messagesResolver) {
+                                    MessagesResolver messagesResolver, ExternalParcelEventRepository events,
+                                    Clock clock) {
         this.parcels = parcels;
         this.linker = linker;
         this.timeline = timeline;
@@ -70,6 +84,8 @@ public class MyExternalParcelsService {
         this.users = users;
         this.storage = storage;
         this.messagesResolver = messagesResolver;
+        this.events = events;
+        this.clock = clock;
     }
 
     /** Identifiant de l'appelant ; compte inconnu : 404 {@code user-not-found}. */
@@ -101,14 +117,49 @@ public class MyExternalParcelsService {
         if (key == null || key.isBlank() || found.isEmpty() || found.get().getAnonymizedAt() != null) {
             throw notYours();
         }
-        ExternalParcelEntity parcel = parcels.findByIdForUpdate(found.get().getId()).orElseThrow(
+        // Refus avant le verrou : aucune clé du colis ne correspond au numéro de confiance et le compte n'y est pas.
+        ExternalParcelEntity seen = found.get();
+        if (!key.equals(seen.getSenderPhoneKey()) && !key.equals(seen.getRecipientPhoneKey())
+                && !isLinkedTo(seen, userId)) {
+            throw notYours();
+        }
+        ExternalParcelEntity parcel = parcels.findByIdForUpdate(seen.getId()).orElseThrow(
                 MyExternalParcelsService::notYours);
-        linker.linkFreeSides(parcel, userId, key, "CLAIM");
-        boolean mine = userId.equals(parcel.getSenderUserId()) || userId.equals(parcel.getRecipientUserId());
-        if (!mine || parcel.getAnonymizedAt() != null) {
+        if (parcel.getAnonymizedAt() != null) {
+            throw notYours();
+        }
+        // Un compte déjà rattaché retrouve son colis quel que soit son âge ; un nouveau rattachement a sa fenêtre.
+        if (claimable(parcel)) {
+            linker.linkFreeSides(parcel, userId, key, "CLAIM");
+        }
+        if (!isLinkedTo(parcel, userId)) {
             throw notYours();
         }
         return toResponse(parcel, userId, messagesResolver.forRequest(), new HashMap<>(), new HashMap<>());
+    }
+
+    private static boolean isLinkedTo(ExternalParcelEntity parcel, UUID userId) {
+        return userId.equals(parcel.getSenderUserId()) || userId.equals(parcel.getRecipientUserId());
+    }
+
+    /** Colis créé depuis moins de {@code claimMaxAge} et ouvert, ou clos depuis moins de {@code claimClosedGrace}. */
+    private boolean claimable(ExternalParcelEntity parcel) {
+        LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
+        if (parcel.getCreatedAt() == null || parcel.getCreatedAt().isBefore(now.minus(properties.claimMaxAge()))) {
+            return false;
+        }
+        if (!ExternalParcelLinker.CLOSED.contains(parcel.getStatus())) {
+            return true;
+        }
+        return !closedAt(parcel).isBefore(now.minus(properties.claimClosedGrace()));
+    }
+
+    private LocalDateTime closedAt(ExternalParcelEntity parcel) {
+        ExternalParcelEventType closing = ExternalParcelEventType.valueOf(parcel.getStatus().name());
+        return events.findFirstByExternalParcelIdAndTypeOrderByOccurredAtDesc(parcel.getId(), closing)
+                .map(ExternalParcelEventEntity::getOccurredAt)
+                .orElseGet(() -> parcel.getStatus() == ExternalParcelStatus.DELIVERED
+                        && parcel.getDeliveredAt() != null ? parcel.getDeliveredAt() : parcel.getUpdatedAt());
     }
 
     /** « don 77b1mn3p » → {@code DON-77B1MN3P} ; vide si ce n'est pas un numéro de suivi. */

@@ -14,6 +14,7 @@ import java.util.EnumSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -24,8 +25,8 @@ import java.util.UUID;
  * <p>Règles : un côté déjà rattaché (à n'importe quel compte, même le même) n'est jamais réécrit ; un compte peut
  * porter les deux côtés seulement si les deux numéros sont les siens ; le rattrapage automatique ne touche que les
  * colis ouverts (ni {@code DELIVERED}, {@code RETURNED} ni {@code CANCELLED}) créés depuis 30 jours. Le rattachement
- * explicite par numéro de suivi ({@link MyExternalParcelsService#claim}) n'a pas cette borne d'âge ni d'état : il sert
- * aussi à retrouver un colis livré, dans l'historique.
+ * explicite par numéro de suivi ({@link MyExternalParcelsService#claim}) a sa propre fenêtre (plus large, et un colis
+ * clos reste ajoutable un temps : on retrouve un colis livré dans l'historique).
  */
 @Component
 public class ExternalParcelLinker {
@@ -71,62 +72,43 @@ public class ExternalParcelLinker {
             return 0;
         }
         LocalDateTime since = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).minus(CATCH_UP_WINDOW);
+        // Identifiants des deux côtés fusionnés et triés, chaque colis verrouillé une seule fois : deux comptes qui
+        // se rattrapent en même temps prennent leurs verrous dans le même ordre, sans interblocage possible.
+        Set<UUID> ids = new TreeSet<>(parcels.findLinkableAsSender(key, CLOSED, since));
+        ids.addAll(parcels.findLinkableAsRecipient(key, CLOSED, since));
         int linked = 0;
-        for (UUID id : parcels.findLinkableAsSender(key, CLOSED, since)) {
-            linked += linkSenderLocked(id, userId, key) ? 1 : 0;
-        }
-        for (UUID id : parcels.findLinkableAsRecipient(key, CLOSED, since)) {
-            linked += linkRecipientLocked(id, userId, key) ? 1 : 0;
+        for (UUID id : ids) {
+            ExternalParcelEntity parcel = parcels.findByIdForUpdate(id).orElse(null);
+            // Relu sous verrou : un autre rattachement ou une clôture a pu passer entre la recherche et le verrou.
+            if (parcel == null || parcel.getAnonymizedAt() != null || CLOSED.contains(parcel.getStatus())) {
+                continue;
+            }
+            linked += linkFreeSides(parcel, userId, key, "CATCH_UP");
         }
         return linked;
-    }
-
-    private boolean linkSenderLocked(UUID parcelId, UUID userId, String key) {
-        ExternalParcelEntity parcel = parcels.findByIdForUpdate(parcelId).orElse(null);
-        // Relu sous verrou : un autre rattachement a pu passer entre la recherche et le verrou.
-        if (parcel == null || parcel.getSenderUserId() != null || !key.equals(parcel.getSenderPhoneKey())
-                || CLOSED.contains(parcel.getStatus())) {
-            return false;
-        }
-        parcel.setSenderUserId(userId);
-        parcels.save(parcel);
-        auditLink(parcel, userId, "SENDER", "CATCH_UP");
-        return true;
-    }
-
-    private boolean linkRecipientLocked(UUID parcelId, UUID userId, String key) {
-        ExternalParcelEntity parcel = parcels.findByIdForUpdate(parcelId).orElse(null);
-        if (parcel == null || parcel.getRecipientUserId() != null || !key.equals(parcel.getRecipientPhoneKey())
-                || CLOSED.contains(parcel.getStatus())) {
-            return false;
-        }
-        parcel.setRecipientUserId(userId);
-        parcels.save(parcel);
-        auditLink(parcel, userId, "RECIPIENT", "CATCH_UP");
-        return true;
     }
 
     /**
      * Rattache au compte les côtés libres du colis dont la clé est {@code key} (colis déjà verrouillé par l'appelant).
      *
-     * @return vrai si au moins un côté vient d'être rattaché
+     * @return nombre de côtés qui viennent d'être rattachés (0, 1 ou 2)
      */
-    boolean linkFreeSides(ExternalParcelEntity parcel, UUID userId, String key, String trigger) {
-        boolean changed = false;
+    int linkFreeSides(ExternalParcelEntity parcel, UUID userId, String key, String trigger) {
+        int linked = 0;
         if (parcel.getSenderUserId() == null && key.equals(parcel.getSenderPhoneKey())) {
             parcel.setSenderUserId(userId);
             auditLink(parcel, userId, "SENDER", trigger);
-            changed = true;
+            linked++;
         }
         if (parcel.getRecipientUserId() == null && key.equals(parcel.getRecipientPhoneKey())) {
             parcel.setRecipientUserId(userId);
             auditLink(parcel, userId, "RECIPIENT", trigger);
-            changed = true;
+            linked++;
         }
-        if (changed) {
+        if (linked > 0) {
             parcels.save(parcel);
         }
-        return changed;
+        return linked;
     }
 
     /** Audit sans nom ni téléphone : le colis, le côté et le déclencheur. */

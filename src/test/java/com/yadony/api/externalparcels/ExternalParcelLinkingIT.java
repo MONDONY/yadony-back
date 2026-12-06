@@ -289,6 +289,75 @@ class ExternalParcelLinkingIT {
     }
 
     @Test
+    void claim_parcelOlderThan90Days_returns403WithTheSameBody() throws Exception {
+        ExternalParcelEntity old = saveParcel("DON-OLDD0091", ExternalParcelStatus.WITH_TRAVELER);
+        ageBy(old, 91);
+        ExternalParcelEntity recent = saveParcel("DON-OLDD0089", ExternalParcelStatus.WITH_TRAVELER);
+        ageBy(recent, 89);
+        smsPhone(awa, SENDER_PHONE);
+
+        String refused = claim(awa, "DON-OLDD0091").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("external-parcel-not-yours"))
+                .andReturn().getResponse().getContentAsString();
+        String unknown = claim(awa, "DON-ZZZZ9999").andExpect(status().isForbidden())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(refused).isEqualTo(unknown);
+        assertThat(parcels.findById(old.getId()).orElseThrow().getSenderUserId()).isNull();
+        claim(awa, "DON-OLDD0089").andExpect(status().isOk());
+    }
+
+    @Test
+    void claim_closedParcel_isAllowedFor29DaysAndRefusedAt31Days() throws Exception {
+        closedParcel("DON-CLOS0029", ExternalParcelStatus.DELIVERED, ExternalParcelEventType.DELIVERED, 29);
+        ExternalParcelEntity late = closedParcel("DON-CLOS0031", ExternalParcelStatus.DELIVERED,
+                ExternalParcelEventType.DELIVERED, 31);
+        closedParcel("DON-CLOS0032", ExternalParcelStatus.CANCELLED, ExternalParcelEventType.CANCELLED, 31);
+        closedParcel("DON-CLOS0033", ExternalParcelStatus.RETURNED, ExternalParcelEventType.RETURNED, 31);
+        smsPhone(awa, SENDER_PHONE);
+
+        claim(awa, "DON-CLOS0029").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DELIVERED"));
+        claim(awa, "DON-CLOS0031").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("external-parcel-not-yours"));
+        claim(awa, "DON-CLOS0032").andExpect(status().isForbidden());
+        claim(awa, "DON-CLOS0033").andExpect(status().isForbidden());
+        assertThat(parcels.findById(late.getId()).orElseThrow().getSenderUserId()).isNull();
+    }
+
+    @Test
+    void claim_closedParcelWithoutEvent_usesDeliveredAt() throws Exception {
+        ExternalParcelEntity p = saveParcel("DON-CLOS0034", ExternalParcelStatus.DELIVERED);
+        p.setDeliveredAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(31));
+        parcels.saveAndFlush(p);
+        smsPhone(awa, SENDER_PHONE);
+
+        claim(awa, "DON-CLOS0034").andExpect(status().isForbidden());
+    }
+
+    @Test
+    void claim_alreadyLinkedAccount_alwaysFindsItsOldParcel() throws Exception {
+        ExternalParcelEntity p = saveParcel("DON-MINE0001", ExternalParcelStatus.DELIVERED);
+        p.setSenderUserId(awa.getId());
+        parcels.saveAndFlush(p);
+        ageBy(p, 200);
+        smsPhone(awa, SENDER_PHONE);
+
+        claim(awa, "DON-MINE0001").andExpect(status().isOk()).andExpect(jsonPath("$.role").value("SENDER"));
+    }
+
+    @Test
+    void claim_parcelOfNoRelationToThePhone_isRefusedBeforeAnyLinking() throws Exception {
+        ExternalParcelEntity p = saveParcel("DON-ABCD1234", ExternalParcelStatus.WITH_TRAVELER);
+        smsPhone(stranger, "+33699999999");
+
+        claim(stranger, "DON-ABCD1234").andExpect(status().isForbidden());
+
+        ExternalParcelEntity saved = parcels.findById(p.getId()).orElseThrow();
+        assertThat(saved.getSenderUserId()).isNull();
+        assertThat(saved.getRecipientUserId()).isNull();
+    }
+
+    @Test
     void claim_isIdempotent() throws Exception {
         saveParcel("DON-ABCD1234", ExternalParcelStatus.WITH_TRAVELER);
         smsPhone(awa, SENDER_PHONE);
@@ -399,6 +468,22 @@ class ExternalParcelLinkingIT {
     }
 
     @Test
+    void mine_excludesAnonymizedParcels() throws Exception {
+        ExternalParcelEntity visible = saveParcel("DON-VISI0001", ExternalParcelStatus.DELIVERED);
+        visible.setSenderUserId(awa.getId());
+        parcels.saveAndFlush(visible);
+        ExternalParcelEntity erased = saveParcel("DON-ERAS0001", ExternalParcelStatus.DELIVERED);
+        erased.setSenderUserId(awa.getId());
+        erased.setAnonymizedAt(LocalDateTime.now(ZoneOffset.UTC));
+        parcels.saveAndFlush(erased);
+
+        mockMvc.perform(get("/me/external-parcels").with(as(awa)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].trackingNumber").value("DON-VISI0001"));
+    }
+
+    @Test
     void mine_recipientSeesSenderFirstName_andOtherAccountsSeeNothing() throws Exception {
         ExternalParcelEntity parcel = saveParcel("DON-ABCD1234", ExternalParcelStatus.ARRIVED);
         parcel.setRecipientUserId(moussa.getId());
@@ -419,6 +504,16 @@ class ExternalParcelLinkingIT {
         return mockMvc.perform(post("/me/external-parcels/claim").with(as(user))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(java.util.Map.of("trackingNumber", number))));
+    }
+
+    /** Colis clos dont l'étape de clôture date de {@code closedDaysAgo} jours, créé 35 jours avant (sous les 90). */
+    private ExternalParcelEntity closedParcel(String number, ExternalParcelStatus status,
+                                              ExternalParcelEventType closing, int closedDaysAgo) {
+        ExternalParcelEntity p = saveParcel(number, status);
+        ageBy(p, 35);
+        events.saveAndFlush(new ExternalParcelEventEntity(p.getId(), closing, carrier.getId(), null,
+                LocalDateTime.now(ZoneOffset.UTC).minusDays(closedDaysAgo)));
+        return p;
     }
 
     private void smsPhone(UserEntity user, String phone) {

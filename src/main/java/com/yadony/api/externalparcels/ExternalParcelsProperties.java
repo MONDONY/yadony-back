@@ -18,6 +18,9 @@ import java.time.Duration;
  * @param publicBaseUrl         base des liens publics de suivi
  * @param appDownloadUrl        page de téléchargement de l'app, citée dans les messages aux parties
  * @param cron                  rythme de la tâche planifiée
+ * @param claimMaxAge           âge maximal (depuis la création) d'un colis que « Ajouter à mes colis » accepte : au-delà,
+ *                              un numéro réattribué à un autre titulaire ne retrouverait pas les colis de l'ancien
+ * @param claimClosedGrace      délai pendant lequel un colis clos (livré, rendu, annulé) reste ajoutable
  */
 @ConfigurationProperties(prefix = "yadony.external-parcels")
 public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
@@ -26,7 +29,9 @@ public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
                                         @DefaultValue("P365D") Duration retention,
                                         @DefaultValue("https://yadony.com") String publicBaseUrl,
                                         @DefaultValue("https://yadony.com/app") String appDownloadUrl,
-                                        @DefaultValue("0 0/15 * * * *") String cron) {
+                                        @DefaultValue("0 0/15 * * * *") String cron,
+                                        @DefaultValue("P90D") Duration claimMaxAge,
+                                        @DefaultValue("P30D") Duration claimClosedGrace) {
 
     /** Interrupteur éteint : 404 {@code feature-disabled} sur tous les points d'accès des colis hors Yadony. */
     public void requireEnabled() {

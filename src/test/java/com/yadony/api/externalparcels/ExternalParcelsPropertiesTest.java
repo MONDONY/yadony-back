@@ -48,14 +48,16 @@ class ExternalParcelsPropertiesTest {
         assertThat(props.publicBaseUrl()).isEqualTo("https://yadony.com");
         assertThat(props.appDownloadUrl()).isEqualTo("https://yadony.com/app");
         assertThat(props.cron()).isNotBlank();
+        assertThat(props.claimMaxAge()).isEqualTo(Duration.ofDays(90));
+        assertThat(props.claimClosedGrace()).isEqualTo(Duration.ofDays(30));
     }
 
     @Test
     void trackingUrl_joinsBaseAndTokenWithoutDoubleSlash() {
         ExternalParcelsProperties plain = new ExternalParcelsProperties(true, 50, Duration.ofHours(24),
-                Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "0 0/15 * * * *");
+                Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "0 0/15 * * * *", Duration.ofDays(90), Duration.ofDays(30));
         ExternalParcelsProperties slash = new ExternalParcelsProperties(true, 50, Duration.ofHours(24),
-                Duration.ofDays(365), "https://yadony.com/", "https://yadony.com/app", "0 0/15 * * * *");
+                Duration.ofDays(365), "https://yadony.com/", "https://yadony.com/app", "0 0/15 * * * *", Duration.ofDays(90), Duration.ofDays(30));
 
         assertThat(plain.trackingUrl("abc")).isEqualTo("https://yadony.com/c/abc");
         assertThat(slash.trackingUrl("abc")).isEqualTo("https://yadony.com/c/abc");
@@ -77,13 +79,13 @@ class ExternalParcelsPropertiesTest {
                 .bindOrCreate("yadony.external-parcels", ExternalParcelsProperties.class);
 
         assertThat(props.enabled()).isTrue();
-        assertThat(props.cron()).isEqualTo("-");
+        assertThat(props.cron()).isEqualTo("-", Duration.ofDays(90), Duration.ofDays(30));
     }
 
     @Test
     void requireEnabled_whenOff_throwsFeatureDisabled404() {
         ExternalParcelsProperties off = new ExternalParcelsProperties(false, 50, Duration.ofHours(24),
-                Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-");
+                Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-", Duration.ofDays(90), Duration.ofDays(30));
 
         assertThatThrownBy(off::requireEnabled).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
             assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
@@ -94,7 +96,7 @@ class ExternalParcelsPropertiesTest {
     @Test
     void requireEnabled_whenOn_doesNothing() {
         ExternalParcelsProperties on = new ExternalParcelsProperties(true, 50, Duration.ofHours(24),
-                Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-");
+                Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-", Duration.ofDays(90), Duration.ofDays(30));
 
         assertThatCode(on::requireEnabled).doesNotThrowAnyException();
     }
