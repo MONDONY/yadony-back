@@ -18,7 +18,8 @@ public record BillingProperties(
         String successUrl,
         String cancelUrl,
         String portalReturnUrl,
-        Integer trialDays
+        Integer trialDays,
+        Integer companyTrialDays
 ) {
 
     /**
@@ -61,6 +62,19 @@ public record BillingProperties(
      */
     public Long trialDaysOrNull() {
         return trialDays != null && trialDays > 0 ? trialDays.longValue() : null;
+    }
+
+    /**
+     * Durée de l'essai gratuit réservé aux sociétés, en jours, ou {@code null} s'il n'y en a pas.
+     *
+     * <p>Même convention que {@link #trialDaysOrNull()} : absente, nulle ou négative signifie
+     * « pas d'essai pour les sociétés », car Stripe refuse un {@code trial_period_days} non
+     * positif. Une variable d'environnement posée mais vide se lie en {@code null} : les workflows
+     * de déploiement lui donnent donc un repli explicite (90), pour qu'une variable GitHub oubliée
+     * ne supprime pas l'essai sans que personne ne le voie.
+     */
+    public Long companyTrialDaysOrNull() {
+        return companyTrialDays != null && companyTrialDays > 0 ? companyTrialDays.longValue() : null;
     }
 
     public String priceFor(BillingCycle cycle) {

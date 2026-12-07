@@ -10,7 +10,7 @@ class BillingPropertiesTest {
     @Test
     @DisplayName("tous les défauts : null, null, null → false, 60, 5")
     void returnsDefaultsWhenAllNull() {
-        BillingProperties props = new BillingProperties(null, null, null, null, null, null, null, null, null);
+        BillingProperties props = new BillingProperties(null, null, null, null, null, null, null, null, null, null);
 
         assertThat(props.schedulerEnabledOrDefault()).isFalse();
         assertThat(props.legacyGraceDaysOrDefault()).isEqualTo(60);
@@ -20,7 +20,7 @@ class BillingPropertiesTest {
     @Test
     @DisplayName("valeurs explicites priment sur les défauts")
     void overridesDefaultsWithExplicitValues() {
-        BillingProperties props = new BillingProperties(true, 30, 3, null, null, null, null, null, null);
+        BillingProperties props = new BillingProperties(true, 30, 3, null, null, null, null, null, null, null);
 
         assertThat(props.schedulerEnabledOrDefault()).isTrue();
         assertThat(props.legacyGraceDaysOrDefault()).isEqualTo(30);
@@ -30,7 +30,7 @@ class BillingPropertiesTest {
     @Test
     @DisplayName("le scheduler peut être explicitement désactivé")
     void schedulerCanBeExplicitlyDisabled() {
-        BillingProperties props = new BillingProperties(false, 60, 5, null, null, null, null, null, null);
+        BillingProperties props = new BillingProperties(false, 60, 5, null, null, null, null, null, null, null);
 
         assertThat(props.schedulerEnabledOrDefault()).isFalse();
     }
@@ -39,7 +39,7 @@ class BillingPropertiesTest {
     @DisplayName("Price monthly et yearly renseignés : configuré")
     void stripePricesConfiguredWhenBothSet() {
         BillingProperties props = new BillingProperties(null, null, null,
-                "price_m", "price_y", null, null, null, null);
+                "price_m", "price_y", null, null, null, null, null);
 
         assertThat(props.stripePricesConfigured()).isTrue();
     }
@@ -47,15 +47,15 @@ class BillingPropertiesTest {
     @Test
     @DisplayName("Price manquants ou vides : non configuré")
     void stripePricesNotConfiguredWhenMissing() {
-        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null)
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null, null)
                 .stripePricesConfigured()).isFalse();
-        assertThat(new BillingProperties(null, null, null, "price_m", null, null, null, null, null)
+        assertThat(new BillingProperties(null, null, null, "price_m", null, null, null, null, null, null)
                 .stripePricesConfigured()).isFalse();
-        assertThat(new BillingProperties(null, null, null, null, "price_y", null, null, null, null)
+        assertThat(new BillingProperties(null, null, null, null, "price_y", null, null, null, null, null)
                 .stripePricesConfigured()).isFalse();
-        assertThat(new BillingProperties(null, null, null, "  ", "price_y", null, null, null, null)
+        assertThat(new BillingProperties(null, null, null, "  ", "price_y", null, null, null, null, null)
                 .stripePricesConfigured()).isFalse();
-        assertThat(new BillingProperties(null, null, null, "price_m", "  ", null, null, null, null)
+        assertThat(new BillingProperties(null, null, null, "price_m", "  ", null, null, null, null, null)
                 .stripePricesConfigured()).isFalse();
     }
 
@@ -63,7 +63,7 @@ class BillingPropertiesTest {
     @DisplayName("priceFor choisit le bon identifiant selon le cycle")
     void priceForSelectsRightIdentifier() {
         BillingProperties props = new BillingProperties(null, null, null,
-                "price_m", "price_y", null, null, null, null);
+                "price_m", "price_y", null, null, null, null, null);
 
         assertThat(props.priceFor(BillingCycle.MONTHLY)).isEqualTo("price_m");
         assertThat(props.priceFor(BillingCycle.YEARLY)).isEqualTo("price_y");
@@ -74,18 +74,41 @@ class BillingPropertiesTest {
     void trialDaysAbsentOrNonPositiveMeansNoTrial() {
         // Stripe refuse un trial_period_days <= 0 : la seule façon de dire « pas d'essai »
         // est d'omettre le champ, donc de rendre null ici.
-        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null)
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null, null)
                 .trialDaysOrNull()).isNull();
-        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, 0)
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, 0, null)
                 .trialDaysOrNull()).isNull();
-        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, -3)
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, -3, null)
                 .trialDaysOrNull()).isNull();
     }
 
     @Test
     @DisplayName("essai : une durée positive est rendue telle quelle")
     void positiveTrialDaysIsReturned() {
-        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, 14)
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, 14, null)
                 .trialDaysOrNull()).isEqualTo(14L);
+    }
+
+    @Test
+    void companyTrialDaysOrNull_absentNulOuNegatif_neDonnePasDessai() {
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null, null)
+                .companyTrialDaysOrNull()).isNull();
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null, 0)
+                .companyTrialDaysOrNull()).isNull();
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null, -5)
+                .companyTrialDaysOrNull()).isNull();
+    }
+
+    @Test
+    void companyTrialDaysOrNull_valeurPositive_estRendueEnLong() {
+        assertThat(new BillingProperties(null, null, null, null, null, null, null, null, null, 90)
+                .companyTrialDaysOrNull()).isEqualTo(90L);
+    }
+
+    @Test
+    void companyTrialDaysOrNull_estIndependantDeLEssaiStandard() {
+        BillingProperties props = new BillingProperties(null, null, null, null, null, null, null, null, 7, null);
+        assertThat(props.trialDaysOrNull()).isEqualTo(7L);
+        assertThat(props.companyTrialDaysOrNull()).isNull();
     }
 }

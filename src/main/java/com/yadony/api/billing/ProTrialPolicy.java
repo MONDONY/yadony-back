@@ -1,6 +1,7 @@
 package com.yadony.api.billing;
 
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.billing.port.CompanyStatus;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -31,13 +32,16 @@ public class ProTrialPolicy {
     private final UserRepository userRepository;
     private final ProSubscriptionRepository subscriptionRepository;
     private final BillingProperties properties;
+    private final CompanyStatus companyStatus;
 
     public ProTrialPolicy(UserRepository userRepository,
                           ProSubscriptionRepository subscriptionRepository,
-                          BillingProperties properties) {
+                          BillingProperties properties,
+                          CompanyStatus companyStatus) {
         this.userRepository = userRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.properties = properties;
+        this.companyStatus = companyStatus;
     }
 
     /**
@@ -53,10 +57,23 @@ public class ProTrialPolicy {
      *       condition, résilier puis se réabonner rendrait l'essai renouvelable sans fin.</li>
      * </ol>
      *
+     * <p>Une société ({@code CompanyStatus}) suit une règle à part : l'essai propre aux sociétés
+     * ({@code yadony.billing.company-trial-days}, 90 jours par défaut), sans trajet réalisé exigé.
+     * La condition « jamais client Stripe » reste la même, pour que résilier puis se réabonner ne
+     * renouvelle pas l'essai. Si cet essai est coupé (réglage absent ou nul), la société n'a droit
+     * à aucun essai : elle ne retombe pas sur la règle standard.
+     *
      * <p>Ne pas y avoir droit n'empêche jamais de s'abonner : le Checkout part simplement
      * sans essai, et l'utilisateur est PRO dès le premier paiement.
      */
     public Long trialDaysFor(UUID userId) {
+        if (companyStatus.isCompany(userId)) {
+            Long companyDays = properties.companyTrialDaysOrNull();
+            if (companyDays == null || hasBeenStripeCustomer(userId)) {
+                return null;
+            }
+            return companyDays;
+        }
         Long configured = properties.trialDaysOrNull();
         if (configured == null) {
             return null;
@@ -65,6 +82,24 @@ public class ProTrialPolicy {
             return null;
         }
         return configured;
+    }
+
+    /**
+     * Nature de l'essai de cet utilisateur : {@link TrialKind#COMPANY} pour une société,
+     * {@link TrialKind#STANDARD} pour les autres, {@code null} quand il n'y a pas d'essai. Le
+     * portail s'en sert pour choisir ses libellés ; la durée vient de {@link #trialDaysFor}.
+     */
+    public TrialKind trialKindFor(UUID userId) {
+        if (trialDaysFor(userId) == null) {
+            return null;
+        }
+        return companyStatus.isCompany(userId) ? TrialKind.COMPANY : TrialKind.STANDARD;
+    }
+
+    /** Les deux familles d'essai exposées au portail. */
+    public enum TrialKind {
+        STANDARD,
+        COMPANY
     }
 
     /** Vrai si cet utilisateur verra un essai s'il ouvre une session Checkout maintenant. */

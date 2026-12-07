@@ -66,6 +66,12 @@ public class StripeBillingService {
             com.stripe.param.checkout.SessionCreateParams.Builder params =
                     com.stripe.param.checkout.SessionCreateParams.builder()
                             .setMode(com.stripe.param.checkout.SessionCreateParams.Mode.SUBSCRIPTION)
+                            // La carte est demandée dès le départ, essai compris : rien n'est prélevé
+                            // pendant l'essai, mais l'abonnement continue sans nouvelle démarche.
+                            // C'est la valeur par défaut de Stripe en mode abonnement ; la poser ici
+                            // évite qu'un changement de défaut retire la carte de l'essai.
+                            .setPaymentMethodCollection(
+                                    com.stripe.param.checkout.SessionCreateParams.PaymentMethodCollection.ALWAYS)
                             .setSuccessUrl(properties.successUrl())
                             .setCancelUrl(properties.cancelUrl())
                             .setClientReferenceId(userId.toString())

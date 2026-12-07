@@ -64,7 +64,8 @@ public class BillingController {
         UUID userId = currentUserId(authentication);
         return ResponseEntity.ok(ProSubscriptionResponse.from(
                 repository.findByUserId(userId).orElse(null),
-                trialPolicy.trialDaysFor(userId)));
+                trialPolicy.trialDaysFor(userId),
+                trialPolicy.trialKindFor(userId)));
     }
 
     /** Endpoint public — la signature est vérifiée par StripeWebhookIngestService. */

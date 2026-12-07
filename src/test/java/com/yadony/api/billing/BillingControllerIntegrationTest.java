@@ -100,7 +100,24 @@ class BillingControllerIntegrationTest {
         mockMvc.perform(get("/billing/subscription").with(authentication(authenticated())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.trialEligible").value(true))
-                .andExpect(jsonPath("$.trialDays").value(7));
+                .andExpect(jsonPath("$.trialDays").value(7))
+                .andExpect(jsonPath("$.trialKind").value("STANDARD"));
+    }
+
+    @Test
+    @DisplayName("une société sans aucun trajet voit l'essai de société : 90 jours, nature COMPANY")
+    void subscriptionExposesCompanyTrialWithoutAnyTrip() throws Exception {
+        UserEntity user = userRepository.findById(userId).orElseThrow();
+        user.setGpPro(true);
+        user.setBusinessName("Transports Diallo");
+        user.setBusinessCountry("SN");
+        userRepository.save(user);
+
+        mockMvc.perform(get("/billing/subscription").with(authentication(authenticated())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trialEligible").value(true))
+                .andExpect(jsonPath("$.trialDays").value(90))
+                .andExpect(jsonPath("$.trialKind").value("COMPANY"));
     }
 
     @Test
@@ -109,7 +126,8 @@ class BillingControllerIntegrationTest {
         mockMvc.perform(get("/billing/subscription").with(authentication(authenticated())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.trialEligible").value(false))
-                .andExpect(jsonPath("$.trialDays").doesNotExist());
+                .andExpect(jsonPath("$.trialDays").doesNotExist())
+                .andExpect(jsonPath("$.trialKind").doesNotExist());
     }
 
     @Test

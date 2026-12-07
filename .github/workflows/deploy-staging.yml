@@ -299,6 +299,9 @@ jobs:
           PAWAPAY_BALANCE_MIN_XAF=${{ vars.PAWAPAY_BALANCE_MIN_XAF }}
           # Essai gratuit de l abonnement PRO, en jours. Absente ou nulle : pas d essai.
           YADONY_BILLING_TRIAL_DAYS=${{ vars.YADONY_BILLING_TRIAL_DAYS }}
+          # Essai gratuit des societes, en jours. Repli a 90 : une variable vide donnerait une valeur
+          # vide, donc pas d essai, sans que rien ne le signale.
+          YADONY_BILLING_COMPANY_TRIAL_DAYS=${{ vars.YADONY_BILLING_COMPANY_TRIAL_DAYS || '90' }}
           YADONY_COMMISSION_RATE=${{ vars.YADONY_COMMISSION_RATE }}
           YADONY_COMMISSION_MINIMUM_AMOUNT=${{ vars.YADONY_COMMISSION_MINIMUM_AMOUNT }}
           YADONY_COMMISSION_NO_SHOW_CONTESTATION_HOURS=${{ vars.YADONY_COMMISSION_NO_SHOW_CONTESTATION_HOURS }}

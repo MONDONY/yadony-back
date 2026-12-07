@@ -232,6 +232,9 @@ jobs:
           ORANGE_MONEY_API_URL=${{ vars.ORANGE_MONEY_API_URL }}
           # Essai gratuit de l'abonnement PRO, en jours. Absente ou nulle : pas d'essai.
           YADONY_BILLING_TRIAL_DAYS=${{ vars.YADONY_BILLING_TRIAL_DAYS }}
+          # Essai gratuit des sociétés, en jours. Repli à 90 : une variable vide donnerait une valeur
+          # vide, donc pas d'essai, sans que rien ne le signale.
+          YADONY_BILLING_COMPANY_TRIAL_DAYS=${{ vars.YADONY_BILLING_COMPANY_TRIAL_DAYS || '90' }}
           # Rail mobile money pawaPay (docs/runbooks/pawapay.md). Jusqu'au 2026-09-19 ce
           # workflow n'écrivait aucune de ces clés : la prod tournait avec les défauts du
           # yml (rail fermé, URL sandbox). Les replis `|| '…'` sont volontaires : une
