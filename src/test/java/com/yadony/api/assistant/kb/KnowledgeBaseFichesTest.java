@@ -83,17 +83,24 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
-    void colisHorsYadony_existeEnFrEtEn_avecLesRoutesDeLApp_etLeLienRecu() {
+    void colisHorsYadony_existeEnFrEtEn_avecLesRoutesDeLApp_etLesParcoursDeLApp() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
-        Map<String, String> sentences = Map.of(
-                "fr", "Le lien reçu ouvre aussi l'app : le colis s'ajoute à vos colis si votre téléphone vérifié est celui donné au voyageur.",
-                "en", "The link you received also opens the app: the parcel is added to your parcels if your verified phone is the one given to the traveler.");
+        // Parcours de l'app (lot 2) : rattachement par le numéro saisi dans Suivi ou par le bouton de la page du lien
+        // (pas de bouton « Ajouter à mes colis »), retour et annulation depuis la fiche du colis.
+        Map<String, List<String>> sentences = Map.of(
+                "fr", List.of(
+                        "ils saisissent le numéro DON-… dans Suivi, « Suivre un colis », ou touchent « Ouvrir dans Yadony » sur la page du lien",
+                        "le voyageur peut aussi le rendre à l'expéditeur, ou l'annuler avant le départ (les kilos reviennent)"),
+                "en", List.of(
+                        "they enter the DON-… number in Tracking, \"Track a parcel\", or tap \"Open in Yadony\" on the link's page",
+                        "the traveler can also return it to the sender, or cancel it before departure (the kilos come back)"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("colis-hors-yadony")).findFirst().orElseThrow();
             // Routes statiques de l'app (liste blanche des boutons « Y aller »), déjà portées par d'autres fiches.
             assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/tracking", "/envois");
             assertThat(fiche.body()).as(locale).contains(sentences.get(locale));
+            assertThat(fiche.body()).as(locale).doesNotContain("Ajouter à mes colis", "Add to my parcels");
         }
     }
 
