@@ -17,6 +17,9 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.tracking.TrackingEventEntity;
+import com.yadony.api.tracking.TrackingEventRepository;
+import com.yadony.api.tracking.TrackingEventType;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -95,6 +98,7 @@ class StoreGuichetExternalOffIntegrationTest {
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
     @Autowired StoreRepository storeRepository;
+    @Autowired TrackingEventRepository trackingEventRepository;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean GeoNamesDataLoader geoNamesDataLoader;
 
@@ -146,6 +150,25 @@ class StoreGuichetExternalOffIntegrationTest {
         assertThat(mapper.readTree(byNumber).get("match").asText()).isEqualTo("FOUND");
         assertThat(byExternalUrl).isEqualTo("{\"match\":\"NOT_FOUND\"}");
         assertThat(unknownNumber).isEqualTo("{\"match\":\"NOT_FOUND\"}");
+    }
+
+    @Test
+    void journal_has_only_yadony_steps_without_error() throws Exception {
+        TrackingEventEntity event = new TrackingEventEntity();
+        event.setBidId(arrived.getId());
+        event.setEventType(TrackingEventType.STORE_ARRIVAL);
+        event.setScannedAt(java.time.LocalDateTime.now(ZoneOffset.UTC));
+        event.setActorId(company.getId());
+        event.setStoreId(abidjan.getId());
+        trackingEventRepository.saveAndFlush(event);
+
+        String body = mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/journal").with(owner()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        JsonNode entries = mapper.readTree(body);
+        assertThat(entries).hasSize(1);
+        assertThat(entries.get(0).get("kind").asText()).isEqualTo("APP");
+        assertThat(entries.get(0).get("step").asText()).isEqualTo("STORE_ARRIVAL");
     }
 
     private String lookup(String q) throws Exception {

@@ -374,6 +374,102 @@ class StoreGuichetIntegrationTest {
         assertThat(lookup(company, paris, accepted.getTrackingNumber()).get("match").asText()).isEqualTo("FOUND");
     }
 
+    // ── Journal du jour ─────────────────────────────────────────────────────
+
+    @Test
+    void journal_mixes_both_kinds_sorted_with_labels_and_first_names() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        BidEntity bid = persistBid(trip, aissata, BidStatus.HANDED_OVER);
+        ExternalParcelEntity ext = externalParcel(trip, ExternalParcelStatus.AT_DEPARTURE_STORE, "Awa Diallo",
+                "Moussa Traoré");
+        LocalDateTime base = LocalDateTime.of(2026, 12, 7, 9, 0);
+        trackingEvent(bid, TrackingEventType.DEPART, keeper.getId(), paris, base);
+        externalEvent(ext, ExternalParcelEventType.CREATED, keeper.getId(), paris, base.plusHours(2));
+        trackingEvent(bid, TrackingEventType.TRANSIT, keeper.getId(), paris, base.plusHours(4));
+        // Autre magasin, autre jour : jamais dans ce journal.
+        trackingEvent(bid, TrackingEventType.STORE_ARRIVAL, keeper.getId(), abidjan, base.plusHours(1));
+        externalEvent(ext, ExternalParcelEventType.HANDED_TO_TRAVELER, keeper.getId(), paris, base.plusDays(2));
+
+        JsonNode entries = journal(keeper, paris, "2026-12-07");
+
+        assertThat(entries).hasSize(3);
+        assertThat(entries.get(0).get("step").asText()).isEqualTo("TRANSIT");
+        assertThat(entries.get(0).get("kind").asText()).isEqualTo("APP");
+        assertThat(entries.get(0).get("bidId").asText()).isEqualTo(bid.getId().toString());
+        assertThat(entries.get(0).has("externalParcelId")).isFalse();
+        assertThat(entries.get(0).get("stepLabel").asText()).isEqualTo("Remis au voyageur");
+        assertThat(entries.get(0).get("actorFirstName").asText()).isEqualTo("Awa");
+        assertThat(entries.get(0).get("trackingNumber").asText()).isEqualTo(bid.getTrackingNumber());
+        assertThat(entries.get(1).get("step").asText()).isEqualTo("CREATED");
+        assertThat(entries.get(1).get("kind").asText()).isEqualTo("EXTERNAL");
+        assertThat(entries.get(1).get("externalParcelId").asText()).isEqualTo(ext.getId().toString());
+        assertThat(entries.get(1).has("bidId")).isFalse();
+        assertThat(entries.get(1).get("stepLabel").asText()).isEqualTo("Colis enregistré");
+        assertThat(entries.get(2).get("step").asText()).isEqualTo("DEPART");
+        assertThat(entries.get(2).get("stepLabel").asText()).isEqualTo("Reçu au magasin");
+        assertThat(entries.toString()).doesNotContain("Diallo");
+    }
+
+    @Test
+    void journal_day_is_the_store_day_not_utc_around_midnight() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        BidEntity bid = persistBid(trip, aissata, BidStatus.HANDED_OVER);
+        ExternalParcelEntity ext = externalParcel(trip, ExternalParcelStatus.AT_DEPARTURE_STORE, "Awa Diallo",
+                "Moussa Traoré");
+        // Paris est à UTC+1 en décembre : 23:30 UTC le 6 est 00:30 le 7 à Paris, 23:30 UTC le 7 est 00:30 le 8.
+        trackingEvent(bid, TrackingEventType.DEPART, keeper.getId(), paris, LocalDateTime.of(2026, 12, 6, 23, 30));
+        externalEvent(ext, ExternalParcelEventType.CREATED, keeper.getId(), paris, LocalDateTime.of(2026, 12, 6, 23, 45));
+        trackingEvent(bid, TrackingEventType.TRANSIT, keeper.getId(), paris, LocalDateTime.of(2026, 12, 7, 23, 30));
+        // 22:59 UTC le 6 est 23:59 le 6 à Paris : la veille.
+        trackingEvent(bid, TrackingEventType.ARRIVEE, keeper.getId(), paris, LocalDateTime.of(2026, 12, 6, 22, 59));
+
+        JsonNode seventh = journal(keeper, paris, "2026-12-07");
+        JsonNode eighth = journal(keeper, paris, "2026-12-08");
+        JsonNode sixth = journal(keeper, paris, "2026-12-06");
+
+        assertThat(numbersOfSteps(seventh)).containsExactly("CREATED", "DEPART");
+        assertThat(numbersOfSteps(eighth)).containsExactly("TRANSIT");
+        assertThat(numbersOfSteps(sixth)).containsExactly("ARRIVEE");
+    }
+
+    @Test
+    void journal_without_date_is_today_in_the_store_zone_and_empty_when_nothing_happened() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        BidEntity bid = persistBid(trip, aissata, BidStatus.HANDED_OVER);
+        trackingEvent(bid, TrackingEventType.DEPART, keeper.getId(), paris, LocalDateTime.now(ZoneOffset.UTC));
+        trackingEvent(bid, TrackingEventType.TRANSIT, keeper.getId(), paris,
+                LocalDateTime.now(ZoneOffset.UTC).minusDays(3));
+
+        JsonNode today = journal(keeper, paris, null);
+
+        assertThat(numbersOfSteps(today)).containsExactly("DEPART");
+        assertThat(journal(company, lyon, null)).isEmpty();
+    }
+
+    @Test
+    void journal_is_refused_to_a_keeper_of_another_store_and_a_bad_date_is_a_400() throws Exception {
+        UserEntity keeper = keeperOf(lyon, "Awa", "Diallo");
+        UserEntity parisKeeper = keeperOf(paris, "Fanta", "Cissé");
+
+        mockMvc.perform(get("/company/stores/" + paris.getId() + "/journal").with(senderOnly(keeper)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/company/stores/" + paris.getId() + "/journal").param("date", "hier")
+                        .with(senderOnly(parisKeeper))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void journal_english_labels_follow_the_request_language() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        BidEntity bid = persistBid(trip, aissata, BidStatus.HANDED_OVER);
+        trackingEvent(bid, TrackingEventType.DEPART, keeper.getId(), paris, LocalDateTime.of(2026, 12, 7, 9, 0));
+
+        String body = mockMvc.perform(get("/company/stores/" + paris.getId() + "/journal").param("date", "2026-12-07")
+                        .with(senderOnly(keeper)).header(HttpHeaders.ACCEPT_LANGUAGE, "en"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(mapper.readTree(body).get(0).get("stepLabel").asText()).isEqualTo("Received at the store");
+    }
+
     // ── Outils ──────────────────────────────────────────────────────────────
 
     /** {@code paging} : « page,size » ou nul. */
@@ -389,6 +485,22 @@ class StoreGuichetIntegrationTest {
         }
         return mockMvc.perform(request).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private JsonNode journal(UserEntity caller, StoreEntity store, String date) throws Exception {
+        var request = get("/company/stores/" + store.getId() + "/journal").with(senderOnly(caller))
+                .header(HttpHeaders.ACCEPT_LANGUAGE, "fr");
+        if (date != null) {
+            request = request.param("date", date);
+        }
+        return mapper.readTree(mockMvc.perform(request).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private static List<String> numbersOfSteps(JsonNode entries) {
+        List<String> out = new ArrayList<>();
+        entries.forEach(e -> out.add(e.get("step").asText()));
+        return out;
     }
 
     private JsonNode lookup(UserEntity caller, StoreEntity store, String q) throws Exception {
