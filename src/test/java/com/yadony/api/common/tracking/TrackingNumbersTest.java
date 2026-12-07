@@ -78,4 +78,20 @@ class TrackingNumbersTest {
         assertThatThrownBy(allocator::allocate).isInstanceOf(IllegalStateException.class);
         assertThat(asked).hasSize(5);
     }
+
+    @Test
+    void normalize_acceptsCaseSpacesDashAndScannerLineBreaks() {
+        for (String raw : new String[] {"DON-77B1MN3P", "don-77b1mn3p", " DON77B1MN3P ", "don 77b1mn3p",
+                "Don-77B1 MN3P", "don 77b1mn3p\r\n"}) {
+            assertThat(TrackingNumbers.normalize(raw)).as(raw).contains("DON-77B1MN3P");
+        }
+    }
+
+    @Test
+    void normalize_rejectsAnythingElse() {
+        for (String raw : new String[] {null, "", "  ", "DON-77B1MN3", "DON-77B1MN3PX", "ABC-77B1MN3P",
+                "DON-77B1MN3?", "https://yadony.com/c/abc"}) {
+            assertThat(TrackingNumbers.normalize(raw)).as(String.valueOf(raw)).isEmpty();
+        }
+    }
 }

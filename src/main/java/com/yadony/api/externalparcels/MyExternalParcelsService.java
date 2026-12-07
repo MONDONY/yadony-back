@@ -5,6 +5,7 @@ import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
+import com.yadony.api.common.tracking.TrackingNumbers;
 import com.yadony.api.externalparcels.dto.MyExternalParcelResponse;
 import com.yadony.api.externalparcels.dto.MyExternalParcelResponse.StepDto;
 import com.yadony.api.externalparcels.port.PhonePort;
@@ -22,12 +23,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * « Mes colis » hors Yadony : les colis rattachés au compte (expéditeur ou destinataire) et « Ajouter à mes colis »
@@ -55,8 +53,6 @@ public class MyExternalParcelsService {
     static final String NOT_YOURS = "external-parcel-not-yours";
     private static final int MAX_LISTED = 100;
     private static final Duration PHOTO_TTL = Duration.ofHours(1);
-    /** « DON-ABCD1234 » ; le tiret peut manquer (« DONABCD1234 »). */
-    private static final Pattern TRACKING_NUMBER = Pattern.compile("DON-?([A-Z0-9]{8})");
 
     private final ExternalParcelRepository parcels;
     private final ExternalParcelLinker linker;
@@ -165,11 +161,7 @@ public class MyExternalParcelsService {
 
     /** « don 77b1mn3p » → {@code DON-77B1MN3P} ; vide si ce n'est pas un numéro de suivi. */
     static Optional<String> normalize(String raw) {
-        if (raw == null) {
-            return Optional.empty();
-        }
-        Matcher m = TRACKING_NUMBER.matcher(raw.replaceAll("\\s+", "").toUpperCase(Locale.ROOT));
-        return m.matches() ? Optional.of("DON-" + m.group(1)) : Optional.empty();
+        return TrackingNumbers.normalize(raw);
     }
 
     private MyExternalParcelResponse toResponse(ExternalParcelEntity p, UUID userId, Messages messages,

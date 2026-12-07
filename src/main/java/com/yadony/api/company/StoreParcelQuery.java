@@ -13,6 +13,8 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.company.dto.StoreParcelResponse;
+import com.yadony.api.company.port.ExternalParcelsAtStore;
+import com.yadony.api.company.port.ExternalParcelsAtStore.ExternalAtStore;
 import com.yadony.api.company.dto.StoreView;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
@@ -30,7 +32,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -80,22 +86,24 @@ public class StoreParcelQuery {
     static final String SIDE_ARRIVAL = "ARRIVAL";
 
     private final StoreRepository stores;
-    private final StoreRules rules;
+    private final StoreReadAccess access;
     private final BidRepository bids;
     private final AnnouncementRepository announcements;
     private final UserRepository users;
     private final BidRecipientLinkRepository receptionLinks;
+    private final ExternalParcelsAtStore external;
     private final StoreService storeService;
     private final MessagesResolver messages;
     private final AuditService audit;
     private final Clock clock;
 
-    public StoreParcelQuery(StoreRepository stores, StoreRules rules, BidRepository bids,
+    public StoreParcelQuery(StoreRepository stores, StoreReadAccess access, BidRepository bids,
                             AnnouncementRepository announcements, UserRepository users,
-                            BidRecipientLinkRepository receptionLinks, StoreService storeService,
-                            MessagesResolver messages, AuditService audit, Clock clock) {
+                            BidRecipientLinkRepository receptionLinks, ExternalParcelsAtStore external,
+                            StoreService storeService, MessagesResolver messages, AuditService audit, Clock clock) {
         this.stores = stores;
-        this.rules = rules;
+        this.access = access;
+        this.external = external;
         this.bids = bids;
         this.announcements = announcements;
         this.users = users;
@@ -106,18 +114,81 @@ public class StoreParcelQuery {
         this.clock = clock;
     }
 
+    /**
+     * Colis du magasin. Les colis hors Yadony n'y figurent que sur demande ({@code includeExternal}, faux par défaut :
+     * l'app mobile ne sait pas traiter une ligne {@code EXTERNAL}) ; sans elle, ni ligne hors Yadony ni compte de ces
+     * colis dans {@code tripParcelCount}, comme avant. Sans colis hors Yadony (non demandés, drapeau éteint, ou aucun ne correspond), la page est
+     * celle de la requête SQL, comme avant. Sinon la page porte sur la liste fusionnée : même clé de tri (date de départ,
+     * puis numéro), et pour lire la page {@code p} on prend les {@code (p+1) * size} premiers colis Yadony et tous les
+     * colis hors Yadony (bornés par le port), on les fusionne dans l'ordre de chaque liste, puis on découpe.
+     */
     @Transactional(readOnly = true)
     public PageResponse<StoreParcelResponse> list(UUID callerId, UUID storeId, StoreParcelTab tab, String q,
-                                                  int page, int size) {
+                                                  boolean includeExternal, int page, int size) {
         StoreEntity store = readableStore(callerId, storeId);
 
         Search search = Search.of(q);
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
+        int pageNo = Math.max(page, 0);
+        int pageSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        List<ExternalAtStore> externalParcels = !includeExternal ? List.of()
+                : tab == StoreParcelTab.TO_RECEIVE ? external.toReceive(store.getId(), q)
+                : external.toDeliver(store.getId(), q);
+        if (externalParcels == null || externalParcels.isEmpty()) {
+            Page<UUID> ids = stores.findStoreParcelIds(store.getId(), store.getCompanyId(), tab.name(),
+                    search.folded(), search.numberPattern(), search.namePrefix(), ACCENTED_BOTH_CASES,
+                    UNACCENTED_BOTH_CASES, PageRequest.of(pageNo, pageSize));
+            List<StoreParcelResponse> rows = rows(ids.getContent(), store, includeExternal);
+            return new PageResponse<>(rows, ids.getNumber(), ids.getSize(), ids.getTotalElements(),
+                    ids.getTotalPages(), ids.isLast());
+        }
+        int wanted = (int) Math.min((long) (pageNo + 1) * pageSize, Integer.MAX_VALUE);
         Page<UUID> ids = stores.findStoreParcelIds(store.getId(), store.getCompanyId(), tab.name(), search.folded(),
-                search.numberPattern(), search.namePrefix(), ACCENTED_BOTH_CASES, UNACCENTED_BOTH_CASES, pageable);
-        List<StoreParcelResponse> rows = rows(ids.getContent(), store);
-        return new PageResponse<>(rows, ids.getNumber(), ids.getSize(), ids.getTotalElements(), ids.getTotalPages(),
-                ids.isLast());
+                search.numberPattern(), search.namePrefix(), ACCENTED_BOTH_CASES, UNACCENTED_BOTH_CASES,
+                PageRequest.of(0, wanted));
+        List<StoreParcelResponse> merged = merge(rows(ids.getContent(), store, true), externalRows(externalParcels));
+        long total = ids.getTotalElements() + externalParcels.size();
+        int from = (int) Math.min((long) pageNo * pageSize, merged.size());
+        int to = Math.min(from + pageSize, merged.size());
+        int totalPages = (int) ((total + pageSize - 1) / pageSize);
+        return new PageResponse<>(merged.subList(from, to), pageNo, pageSize, total, totalPages,
+                pageNo + 1 >= totalPages);
+    }
+
+    /** Date de départ (sans date en dernier), puis numéro : la clé de tri de la liste. */
+    private static final Comparator<StoreParcelResponse> ROW_ORDER = Comparator
+            .comparing(StoreParcelResponse::departureDate, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(StoreParcelResponse::trackingNumber, Comparator.nullsLast(Comparator.naturalOrder()));
+
+    /**
+     * Fusion de deux listes déjà triées, chacune gardant son ordre (le tri SQL des colis Yadony n'est jamais refait en
+     * Java : la collation de la base peut différer de l'ordre des chaînes).
+     */
+    private static List<StoreParcelResponse> merge(List<StoreParcelResponse> a, List<StoreParcelResponse> b) {
+        List<StoreParcelResponse> out = new ArrayList<>(a.size() + b.size());
+        int i = 0;
+        int j = 0;
+        while (i < a.size() && j < b.size()) {
+            out.add(ROW_ORDER.compare(a.get(i), b.get(j)) <= 0 ? a.get(i++) : b.get(j++));
+        }
+        out.addAll(a.subList(i, a.size()));
+        out.addAll(b.subList(j, b.size()));
+        return out;
+    }
+
+    /** Lignes des colis hors Yadony : jamais de téléphone ni de montant, destinataire côté arrivée seulement. */
+    private List<StoreParcelResponse> externalRows(List<ExternalAtStore> parcels) {
+        Map<UUID, Integer> counts = tripParcelCounts(parcels.stream()
+                .filter(p -> ExternalParcelsAtStore.DEPARTURE.equals(p.side()))
+                .map(ExternalAtStore::announcementId).distinct().toList(), true);
+        return parcels.stream().map(p -> {
+            boolean departure = ExternalParcelsAtStore.DEPARTURE.equals(p.side());
+            boolean arrived = !departure && "ARRIVED".equals(p.status());
+            return new StoreParcelResponse(null, p.trackingNumber(), p.contentCategory(), p.weightKg(),
+                    p.senderShortName(), departure ? null : p.recipientShortName(), p.status(), p.departureDate(),
+                    p.routeLabel(), arrived, p.side(), p.announcementId(),
+                    departure ? counts.getOrDefault(p.announcementId(), 0) : null,
+                    StoreParcelResponse.KIND_EXTERNAL, p.id());
+        }).toList();
     }
 
     /**
@@ -129,10 +200,10 @@ public class StoreParcelQuery {
     @Transactional
     public NotifyLink notifyLink(UUID callerId, UUID storeId, UUID bidId) {
         StoreEntity store = readableStore(callerId, storeId);
-        BidEntity bid = bids.findById(bidId).orElseThrow(StoreParcelQuery::wrongStore);
+        BidEntity bid = bids.findById(bidId).orElseThrow(StoreReadAccess::wrongStore);
         AnnouncementEntity trip = announcements.findById(bid.getAnnouncementId())
                 .filter(t -> arrivalTripOf(t, store))
-                .orElseThrow(StoreParcelQuery::wrongStore);
+                .orElseThrow(StoreReadAccess::wrongStore);
         BidRecipientLinkEntity link = receptionLinks.findByBidId(bid.getId()).orElse(null);
         if (!canNotify(bid, trip, store, link)) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "recipient-not-notifiable",
@@ -172,41 +243,12 @@ public class StoreParcelQuery {
         return store.getCompanyId().equals(trip.getTravelerId()) && store.getId().equals(trip.getArrivalStoreId());
     }
 
-    /** Magasin ACTIVE lisible par l'appelant ; 404 drapeau éteint ou magasin inconnu/archivé, 403 sinon. */
+    /** Magasin ACTIVE lisible par l'appelant ({@link StoreReadAccess}). */
     private StoreEntity readableStore(UUID callerId, UUID storeId) {
-        if (!rules.storesEnabled()) {
-            throw StoreRules.storeNotFound();
-        }
-        StoreEntity store = stores.findById(storeId).filter(s -> s.getStatus() == StoreStatus.ACTIVE)
-                .orElseThrow(StoreRules::storeNotFound);
-        requireReader(callerId, store);
-        return store;
+        return access.readableStore(callerId, storeId);
     }
 
-    private static YadonyBusinessException wrongStore() {
-        return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, StoreRules.WRONG_STORE,
-                "problem.wrong-store.parcels");
-    }
-
-    /**
-     * La société du magasin, ou un de ses magasiniers ({@link StoreRules} : lien cohérent, KYC vérifié) ; 403
-     * {@code wrong-store} sinon.
-     */
-    private void requireReader(UUID callerId, StoreEntity store) {
-        if (store.getCompanyId().equals(callerId)) {
-            return;
-        }
-        boolean keeper = rules.keeperStores(callerId).stream()
-                .anyMatch(l -> store.getId().equals(l.storeId()) && store.getCompanyId().equals(l.companyId()));
-        if (!keeper) {
-            throw wrongStore();
-        }
-        if (!StoreRules.kycVerified(users.findById(callerId).orElse(null))) {
-            throw StoreRules.storekeeperKycRequired();
-        }
-    }
-
-    private List<StoreParcelResponse> rows(List<UUID> ids, StoreEntity store) {
+    private List<StoreParcelResponse> rows(List<UUID> ids, StoreEntity store, boolean includeExternal) {
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -220,7 +262,9 @@ public class StoreParcelQuery {
                 .collect(Collectors.toMap(UserEntity::getId, Function.identity(), (a, b) -> a));
         Map<UUID, BidRecipientLinkEntity> links = receptionLinks.findByBidIdIn(byId.keySet()).stream()
                 .collect(Collectors.toMap(BidRecipientLinkEntity::getBidId, Function.identity(), (a, b) -> a));
-        Map<UUID, Long> toHandOver = toHandOverByTrip(store, trips.values());
+        Map<UUID, Integer> toHandOver = tripParcelCounts(trips.values().stream()
+                .filter(t -> store.getId().equals(t.getDepartureStoreId())).map(AnnouncementEntity::getId).toList(),
+                includeExternal);
 
         return ids.stream().map(byId::get).filter(java.util.Objects::nonNull).map(bid -> {
             AnnouncementEntity trip = trips.get(bid.getAnnouncementId());
@@ -238,7 +282,8 @@ public class StoreParcelQuery {
                     trip == null ? null : trip.getDepartureCity() + " → " + trip.getArrivalCity(),
                     canNotify, departureSide ? SIDE_DEPARTURE : arrivalSide ? SIDE_ARRIVAL : null,
                     bid.getAnnouncementId(),
-                    departureSide ? Math.toIntExact(toHandOver.getOrDefault(bid.getAnnouncementId(), 0L)) : null);
+                    departureSide ? toHandOver.getOrDefault(bid.getAnnouncementId(), 0) : null,
+                    StoreParcelResponse.KIND_APP, null);
         }).toList();
     }
 
@@ -253,21 +298,24 @@ public class StoreParcelQuery {
     }
 
     /**
-     * Colis de chaque trajet encore au magasin de départ ({@link StoreRepository#countParcelsToHandOver}), pour les
-     * seuls trajets dont ce magasin est le départ : le nombre du lot « Remettre les N colis ».
+     * Colis de chaque trajet encore au magasin de départ, ceux que remet le lot « Remettre les N colis » : colis Yadony
+     * ({@link StoreRepository#countParcelsToHandOver}) et colis hors Yadony ({@link ExternalParcelsAtStore#countAtDepartureStore}),
+     * pour les seuls trajets dont ce magasin est le départ. Trajet absent de la table : 0.
      */
-    private Map<UUID, Long> toHandOverByTrip(StoreEntity store, java.util.Collection<AnnouncementEntity> trips) {
-        List<UUID> departures = trips.stream().filter(t -> store.getId().equals(t.getDepartureStoreId()))
-                .map(AnnouncementEntity::getId).toList();
-        if (departures.isEmpty()) {
+    private Map<UUID, Integer> tripParcelCounts(Collection<UUID> departureTripIds, boolean includeExternal) {
+        if (departureTripIds.isEmpty()) {
             return Map.of();
         }
-        List<StoreRepository.TripParcelCount> counts = stores.countParcelsToHandOver(departures);
-        if (counts == null) {
-            return Map.of();
+        Map<UUID, Integer> counts = new HashMap<>();
+        List<StoreRepository.TripParcelCount> app = stores.countParcelsToHandOver(departureTripIds);
+        if (app != null) {
+            app.forEach(c -> counts.merge(c.getAnnouncementId(), Math.toIntExact(c.getParcelCount()), Integer::sum));
         }
-        return counts.stream().collect(Collectors.toMap(StoreRepository.TripParcelCount::getAnnouncementId,
-                StoreRepository.TripParcelCount::getParcelCount, Long::sum));
+        Map<UUID, Integer> ext = includeExternal ? external.countAtDepartureStore(departureTripIds) : null;
+        if (ext != null) {
+            ext.forEach((id, n) -> counts.merge(id, n, Integer::sum));
+        }
+        return counts;
     }
 
     /** Description (contacts masqués), sinon les catégories : ce que le guichet doit reconnaître. */
