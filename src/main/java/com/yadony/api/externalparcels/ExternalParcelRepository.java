@@ -160,4 +160,67 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
             + "ORDER BY p.deliveryQuestionDueAt, p.id")
     List<ExternalParcelEntity> findQuestionsDue(@Param("announcementIds") Collection<UUID> announcementIds,
                                                 @Param("now") LocalDateTime now, Pageable pageable);
+
+    /**
+     * Un colis et ce que son trajet dit du guichet d'un magasin : trajet, société qui l'a créé, magasins aux deux bouts.
+     * Lu par {@link ExternalParcelsAtStoreAdapter}.
+     */
+    interface StoreRow {
+        UUID getId();
+
+        UUID getAnnouncementId();
+
+        java.time.LocalDate getDepartureDate();
+
+        String getDepartureCity();
+
+        String getArrivalCity();
+
+        UUID getCompanyId();
+
+        UUID getDepartureStoreId();
+
+        UUID getArrivalStoreId();
+    }
+
+    /** Colonnes de {@link StoreRow} : le colis joint à son trajet (jointure sur entités, sans lien JPA entre paquets). */
+    String STORE_ROW = "SELECT p.id AS id, p.announcementId AS announcementId, a.departureDate AS departureDate, "
+            + "a.departureCity AS departureCity, a.arrivalCity AS arrivalCity, a.travelerId AS companyId, "
+            + "a.departureStoreId AS departureStoreId, a.arrivalStoreId AS arrivalStoreId "
+            + "FROM ExternalParcelEntity p JOIN AnnouncementEntity a ON a.id = p.announcementId ";
+
+    /**
+     * Le magasin appartient à la société qui a créé le trajet : un trajet d'une autre société qui désignerait ce
+     * magasin (à tort) n'ouvre rien, comme dans la liste des colis Yadony.
+     */
+    String STORE_OF_TRIP_COMPANY = "AND EXISTS (SELECT 1 FROM StoreEntity s WHERE s.id = :storeId "
+            + "AND s.companyId = a.travelerId) ";
+
+    /** Colis dans cet état sur les trajets dont {@code storeId} est le magasin d'arrivée, par date de départ puis numéro. */
+    @Query(STORE_ROW + "WHERE a.arrivalStoreId = :storeId AND p.status = :status " + STORE_OF_TRIP_COMPANY
+            + "ORDER BY a.departureDate, p.trackingNumber, p.id")
+    List<StoreRow> findAtArrivalStore(@Param("storeId") UUID storeId, @Param("status") ExternalParcelStatus status,
+                                      Pageable pageable);
+
+    /** Colis dans cet état sur les trajets dont {@code storeId} est le magasin de départ, par date de départ puis numéro. */
+    @Query(STORE_ROW + "WHERE a.departureStoreId = :storeId AND p.status = :status " + STORE_OF_TRIP_COMPANY
+            + "ORDER BY a.departureDate, p.trackingNumber, p.id")
+    List<StoreRow> findAtDepartureStore(@Param("storeId") UUID storeId, @Param("status") ExternalParcelStatus status,
+                                        Pageable pageable);
+
+    /** Le colis et son trajet, sans condition de magasin (recherche du guichet : c'est l'appelant qui tranche). */
+    @Query(STORE_ROW + "WHERE p.id = :id")
+    Optional<StoreRow> findStoreRowById(@Param("id") UUID id);
+
+    /** Nombre de colis encore au magasin de départ d'un trajet. */
+    interface TripCount {
+        UUID getAnnouncementId();
+
+        long getParcelCount();
+    }
+
+    @Query("SELECT p.announcementId AS announcementId, COUNT(p) AS parcelCount FROM ExternalParcelEntity p "
+            + "WHERE p.announcementId IN :ids AND p.status = :status GROUP BY p.announcementId")
+    List<TripCount> countByAnnouncementIdInAndStatus(@Param("ids") Collection<UUID> announcementIds,
+                                                      @Param("status") ExternalParcelStatus status);
 }
