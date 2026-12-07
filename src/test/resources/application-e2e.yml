@@ -69,6 +69,9 @@ app:
     block-when-quota-exceeded: false
 
 yadony:
+  # Rattrapage horaire de la fin des trajets : jamais pendant un test (il terminerait un trajet en cours de test).
+  external-parcels:
+    trip-completion-cron: "-"
   declared-phone:
     hash-key: e2e-only-declared-phone-hash-key
   # Frais d'annulation : ÉTEINTS ici comme en production (défaut d'application.yml), toute la suite tourne donc

@@ -182,6 +182,49 @@ class AnnouncementInProgressTransitionTest {
     }
 
     @Test
+    @DisplayName("annonce ACTIVE sans colis Yadony mais avec des colis hors Yadony vivants → IN_PROGRESS, pas COMPLETED")
+    void activeWithOnlyLiveExternalParcels_becomesInProgress() {
+        AnnouncementEntity ann = activeAnnouncement();
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        service.setExternalParcelCounts(external);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(true);
+        when(announcementRepository.findActiveOrFullDepartingOnOrBefore(any(LocalDate.class)))
+                .thenReturn(List.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+        when(bidRepository.findByAnnouncementIdAndStatusIn(announcementId, List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED, BidStatus.NEGOTIATING)))
+                .thenReturn(List.of());
+
+        service.triggerInProgressTransitions();
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.IN_PROGRESS);
+        verify(eventPublisher).publishEvent(any(AnnouncementInProgressEvent.class));
+    }
+
+    @Test
+    @DisplayName("annonce ACTIVE sans colis d'aucune sorte (colis hors Yadony tous clos) → COMPLETED comme avant")
+    void activeWithOnlyClosedExternalParcels_becomesCompleted() {
+        AnnouncementEntity ann = activeAnnouncement();
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        service.setExternalParcelCounts(external);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(false);
+        when(announcementRepository.findActiveOrFullDepartingOnOrBefore(any(LocalDate.class)))
+                .thenReturn(List.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+        when(bidRepository.findByAnnouncementIdAndStatusIn(announcementId, List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED, BidStatus.NEGOTIATING)))
+                .thenReturn(List.of());
+
+        service.triggerInProgressTransitions();
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.COMPLETED);
+    }
+
+    @Test
     @DisplayName("aucune annonce à traiter → rien")
     void noAnnouncements_doesNothing() {
         when(announcementRepository.findActiveOrFullDepartingOnOrBefore(any(LocalDate.class)))

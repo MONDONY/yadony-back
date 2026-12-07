@@ -31,7 +31,8 @@ import java.util.UUID;
  * Relance push de la question « livré ? » des colis hors Yadony, toutes les 15 minutes : les colis arrivés dont
  * l'échéance ({@code delivery_question_due_at}) est passée et qui n'ont pas encore été poussés pour cette échéance sont
  * regroupés par trajet, et un seul {@link ExternalDeliveryQuestionEvent} part par trajet (« N colis à confirmer »), vers
- * le créateur du trajet et son porteur : jamais un push par colis.
+ * le créateur du trajet et son porteur (s'il voit encore ce trajet dans sa liste « à confirmer ») : jamais un push par
+ * colis.
  *
  * <p>Pause de nuit : la même que les relances des déclarations ({@code yadony.handover-declarations.quiet-start} /
  * {@code quiet-end}, {@link ReminderSchedule#outOfQuietHours}), à l'heure locale du lieu d'arrivée. Pendant la pause,
@@ -130,7 +131,7 @@ public class ExternalDeliveryQuestionScheduler {
             parcels.save(parcel);
             asked.add(parcel.getId());
         }
-        List<UUID> recipients = recipients(trip);
+        List<UUID> recipients = recipients(announcementId, trip);
         if (asked.isEmpty() || recipients.isEmpty()) {
             return;
         }
@@ -148,13 +149,20 @@ public class ExternalDeliveryQuestionScheduler {
         return notifiedAt == null || notifiedAt.isBefore(dueAt);
     }
 
-    /** Créateur du trajet et porteur éventuel, sans doublon ; jamais un magasinier. */
-    private static List<UUID> recipients(Optional<TripView> trip) {
+    /**
+     * Créateur du trajet et porteur éventuel, sans doublon ; jamais un magasinier. Le porteur seulement si le trajet est
+     * dans la fenêtre qu'il voit dans sa liste « à confirmer » ({@link TripPort#announcementIdsCarriedBy} : départ
+     * depuis 90 jours au plus, 200 trajets au plus), la même source que {@code PendingExternalQuestionsAdapter} : pas
+     * de push vers une question qu'il ne verrait pas. Au-delà, la question reste posée au créateur seul.
+     */
+    private List<UUID> recipients(UUID announcementId, Optional<TripView> trip) {
         List<UUID> recipients = new ArrayList<>(2);
         trip.ifPresent(t -> {
             recipients.add(t.creatorId());
-            if (t.carrierIdOrNull() != null && !t.carrierIdOrNull().equals(t.creatorId())) {
-                recipients.add(t.carrierIdOrNull());
+            UUID carrier = t.carrierIdOrNull();
+            if (carrier != null && !carrier.equals(t.creatorId())
+                    && trips.announcementIdsCarriedBy(carrier).contains(announcementId)) {
+                recipients.add(carrier);
             }
         });
         return recipients;

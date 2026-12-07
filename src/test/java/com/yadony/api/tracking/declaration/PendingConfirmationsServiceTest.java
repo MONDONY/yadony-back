@@ -442,6 +442,35 @@ class PendingConfirmationsServiceTest {
         });
     }
 
+    /**
+     * Pool de connexions : la lecture des questions hors Yadony se fait APRÈS la transaction des déclarations, jamais
+     * pendant. Avant, elle s'ouvrait en {@code REQUIRES_NEW} dans la transaction de la liste : chaque appel tenait deux
+     * connexions à la fois, et 20 appels simultanés (taille du pool) s'attendaient les uns les autres jusqu'au délai
+     * d'Hikari.
+     */
+    @Test
+    void externalQuestions_areReadAfterTheDeclarationsTransaction_neverInsideIt() {
+        externalOn();
+        org.springframework.transaction.PlatformTransactionManager txManager =
+                org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class);
+        org.springframework.transaction.TransactionStatus status =
+                new org.springframework.transaction.support.SimpleTransactionStatus();
+        when(txManager.getTransaction(any())).thenReturn(status);
+        service.setTransactionManager(txManager);
+        when(declarations.findPendingFor(meId)).thenReturn(List.of());
+        when(externalQuestions.pendingFor(meId, NOW_UTC)).thenReturn(List.of(question(UUID.randomUUID(), NOW_UTC)));
+
+        assertThat(service.listAndMarkSeen("uid-me")).hasSize(1);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(txManager, userRepository, declarations,
+                externalQuestions);
+        order.verify(txManager).getTransaction(any());
+        order.verify(userRepository).markPendingConfirmationsSeen(meId, NOW_UTC);
+        order.verify(declarations).findPendingFor(meId);
+        order.verify(txManager).commit(status);
+        order.verify(externalQuestions).pendingFor(meId, NOW_UTC);
+    }
+
     @Test
     void externalQuestion_withoutNames_fallsBackToUnknown() {
         externalOn();

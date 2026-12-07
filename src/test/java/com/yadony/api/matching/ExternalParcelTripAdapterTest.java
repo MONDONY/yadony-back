@@ -438,6 +438,66 @@ class ExternalParcelTripAdapterTest {
         assertThat(port.arrivalZone(UUID.randomUUID())).isEqualTo(ZoneId.of("Europe/Paris"));
     }
 
+    @Test
+    @DisplayName("knownZone : fuseau de la ville du côté demandé, départ ou arrivée")
+    void knownZone_fromTheCityOfTheSide() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setDepartureCountryCode("FR");
+        a.setArrivalCountryCode("SN");
+        when(announcements.findTimezoneByCityName("Paris", "FR")).thenReturn(Optional.of("Europe/Paris"));
+        when(announcements.findTimezoneByCityName("Dakar", "SN")).thenReturn(Optional.of("Africa/Dakar"));
+
+        assertThat(port.knownZone(tripId, Side.DEPARTURE))
+                .contains(new TripPort.LocalZone(ZoneId.of("Europe/Paris"), true));
+        assertThat(port.knownZone(tripId, Side.ARRIVAL))
+                .contains(new TripPort.LocalZone(ZoneId.of("Africa/Dakar"), true));
+    }
+
+    @Test
+    @DisplayName("knownZone : ville inconnue, fuseau principal du pays")
+    void knownZone_unknownCity_fallsBackToTheCountry() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setArrivalCity("Village inconnu");
+        a.setArrivalCountryCode("CI");
+        when(announcements.findTimezoneByCityName("Village inconnu", "CI")).thenReturn(Optional.empty());
+        when(announcements.findMainTimezoneByCountryCode("CI")).thenReturn(Optional.of("Africa/Abidjan"));
+        when(announcements.countTimezonesByCountryCode("CI")).thenReturn(1L);
+
+        // Un seul fuseau en Côte d'Ivoire : l'heure est bien celle de la ville.
+        assertThat(port.knownZone(tripId, Side.ARRIVAL))
+                .contains(new TripPort.LocalZone(ZoneId.of("Africa/Abidjan"), true));
+    }
+
+    @Test
+    @DisplayName("knownZone : ville inconnue d'un pays à plusieurs fuseaux, fuseau du pays mais pas l'heure de la ville")
+    void knownZone_unknownCityOfAMultiZoneCountry_isNotTheCitysTime() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setArrivalCity("Springfield");
+        a.setArrivalCountryCode("us");
+        when(announcements.findTimezoneByCityName("Springfield", "US")).thenReturn(Optional.empty());
+        when(announcements.findMainTimezoneByCountryCode("US")).thenReturn(Optional.of("America/New_York"));
+        when(announcements.countTimezonesByCountryCode("US")).thenReturn(9L);
+
+        assertThat(port.knownZone(tripId, Side.ARRIVAL))
+                .contains(new TripPort.LocalZone(ZoneId.of("America/New_York"), false));
+    }
+
+    @Test
+    @DisplayName("knownZone : ni ville ni pays connus, trajet disparu : vide, jamais le fuseau de Paris par défaut")
+    void knownZone_unknown_isEmpty_neverTheDefaultZone() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setArrivalCity("Village inconnu");
+        a.setArrivalCountryCode(null);
+        a.setDepartureCity(null);
+        a.setDepartureCountryCode(null);
+        a.setTimezone("Europe/Paris");
+        when(announcements.findTimezoneByCityName(any(), any())).thenReturn(Optional.empty());
+
+        assertThat(port.knownZone(tripId, Side.ARRIVAL)).isEmpty();
+        assertThat(port.knownZone(tripId, Side.DEPARTURE)).isEmpty();
+        assertThat(port.knownZone(UUID.randomUUID(), Side.ARRIVAL)).isEmpty();
+    }
+
     // ── Téléphone ──────────────────────────────────────────────────────────────
 
     private FirebaseContactService firebase;
@@ -463,6 +523,49 @@ class ExternalParcelTripAdapterTest {
         assertThat(phones.toE164("77 123 45 67", null)).isEmpty();
         assertThat(phones.toE164("abc", "SN")).isEmpty();
         assertThat(phones.toE164(null, "SN")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("toE164 : numéro local sans « + » lu selon le plan de numérotation du pays du trajet")
+    void toE164_localNumbers_followTheCountryNumberingPlan() {
+        PhonePort phones = phones();
+
+        assertThat(phones.toE164("771234567", "SN")).contains("+221771234567");
+        assertThat(phones.toE164("33 823 45 67", "SN")).contains("+221338234567");
+        assertThat(phones.toE164("07 07 12 34 56", "CI")).contains("+2250707123456");
+        assertThat(phones.toE164("76 12 34 56", "ML")).contains("+22376123456");
+        assertThat(phones.toE164("6 77 12 34 56", "CM")).contains("+237677123456");
+        assertThat(phones.toE164("0612345678", "FR")).contains("+33612345678");
+        // Pays du corridor ajoutés : un trajet vers Conakry, Ouagadougou, Lomé, Cotonou, Niamey ou depuis Bruxelles.
+        assertThat(phones.toE164("620 12 34 56", "GN")).contains("+224620123456");
+        assertThat(phones.toE164("70 12 34 56", "BF")).contains("+22670123456");
+        assertThat(phones.toE164("90 12 34 56", "TG")).contains("+22890123456");
+        assertThat(phones.toE164("01 97 12 34 56", "BJ")).contains("+2290197123456");
+        assertThat(phones.toE164("96 12 34 56", "NE")).contains("+22796123456");
+        assertThat(phones.toE164("0470 12 34 56", "BE")).contains("+32470123456");
+    }
+
+    @Test
+    @DisplayName("toE164 : numéro local qui ne suit pas le plan du pays, refusé plutôt que deviné")
+    void toE164_localNumberNotMatchingThePlan_isRefused() {
+        PhonePort phones = phones();
+
+        // Numéro sénégalais saisi côté France (expéditeur à Paris) : jamais lu comme « +33 7 71 23 45 67 ».
+        assertThat(phones.toE164("77 123 45 67", "FR")).isEmpty();
+        // Avec un « 0 » de tête, qui n'existe pas au Sénégal : jamais « +221 0771234567 ».
+        assertThat(phones.toE164("0771234567", "SN")).isEmpty();
+        // Trop court ou trop long pour le pays.
+        assertThat(phones.toE164("12345", "SN")).isEmpty();
+        assertThat(phones.toE164("7712345678", "SN")).isEmpty();
+        assertThat(phones.toE164("061234567", "FR")).isEmpty();
+        assertThat(phones.toE164("612345678", "FR")).isEmpty();
+        assertThat(phones.toE164("0707123456", "ML")).isEmpty();
+        // Pays hors du plan connu : pas de devinette.
+        assertThat(phones.toE164("612345678", "US")).isEmpty();
+        // Un numéro international reste lu tel quel, quel que soit le pays du trajet.
+        assertThat(phones.toE164("+221 77 123 45 67", "FR")).contains("+221771234567");
+        assertThat(phones.toE164("sn", "sn")).isEmpty();
+        assertThat(phones.toE164("771234567", "sn")).contains("+221771234567");
     }
 
     @Test

@@ -60,7 +60,7 @@ class ExternalDeliveryQuestionSchedulerTest {
         publisher = mock(ApplicationEventPublisher.class);
         ExternalParcelsProperties properties = new ExternalParcelsProperties(true, 50, Duration.ofHours(24),
                 Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-", Duration.ofDays(90),
-                Duration.ofDays(30), Duration.ofDays(30));
+                Duration.ofDays(30), Duration.ofDays(30), Duration.ofDays(30));
         scheduler = new ExternalDeliveryQuestionScheduler(parcels, trips, properties, publisher,
                 mock(PlatformTransactionManager.class), "22:00", "07:00");
         when(parcels.findByIdForUpdate(any())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.getArgument(0))));
@@ -69,6 +69,8 @@ class ExternalDeliveryQuestionSchedulerTest {
                     true, false, null, "Paris", trip.equals(tripA) ? "Dakar" : "Abidjan", null, "FR", "SN")));
             when(trips.arrivalZone(trip)).thenReturn(ZoneId.of("Africa/Dakar"));
         }
+        // Le porteur voit ces deux trajets dans sa liste « à confirmer » (fenêtre du port des trajets).
+        when(trips.announcementIdsCarriedBy(carrier)).thenReturn(List.of(tripA, tripB));
     }
 
     private ExternalParcelRepository.ParcelToAsk due(UUID trip, Instant at) {
@@ -114,6 +116,34 @@ class ExternalDeliveryQuestionSchedulerTest {
                 });
         assertThat(store.values()).allSatisfy(p -> assertThat(p.getDeliveryQuestionNotifiedAt())
                 .isEqualTo(LocalDateTime.ofInstant(NOON, ZoneOffset.UTC)));
+    }
+
+    @Test
+    void carrierOutsideTheCarriedTripsWindow_isNotPushed_theCreatorStillIs() {
+        // Trajet parti depuis plus de 90 jours : la liste « à confirmer » du porteur ne le lit plus
+        // (TripPort#announcementIdsCarriedBy), le push ne lui part donc plus : il n'y aurait rien à répondre.
+        when(trips.announcementIdsCarriedBy(carrier)).thenReturn(List.of(tripB));
+        dueNow(NOON, List.of(due(tripA, NOON)));
+
+        scheduler.runAt(NOON);
+
+        ArgumentCaptor<ExternalDeliveryQuestionEvent> sent = ArgumentCaptor.forClass(ExternalDeliveryQuestionEvent.class);
+        verify(publisher).publishEvent(sent.capture());
+        assertThat(sent.getValue().recipientUserIds()).containsExactly(creator);
+    }
+
+    @Test
+    void creatorWhoCarriesHisOwnTrip_isPushedOnce_withoutReadingTheCarrierWindow() {
+        when(trips.findForPublicPage(tripA)).thenReturn(Optional.of(new TripView(tripA, creator, creator, "ARRIVED",
+                true, false, null, "Paris", "Dakar", null, "FR", "SN")));
+        dueNow(NOON, List.of(due(tripA, NOON)));
+
+        scheduler.runAt(NOON);
+
+        ArgumentCaptor<ExternalDeliveryQuestionEvent> sent = ArgumentCaptor.forClass(ExternalDeliveryQuestionEvent.class);
+        verify(publisher).publishEvent(sent.capture());
+        assertThat(sent.getValue().recipientUserIds()).containsExactly(creator);
+        verify(trips, never()).announcementIdsCarriedBy(creator);
     }
 
     @Test
@@ -181,7 +211,7 @@ class ExternalDeliveryQuestionSchedulerTest {
     void flagOff_readsNothing() {
         ExternalParcelsProperties off = new ExternalParcelsProperties(false, 50, Duration.ofHours(24),
                 Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-", Duration.ofDays(90),
-                Duration.ofDays(30), Duration.ofDays(30));
+                Duration.ofDays(30), Duration.ofDays(30), Duration.ofDays(30));
         new ExternalDeliveryQuestionScheduler(parcels, trips, off, publisher, mock(PlatformTransactionManager.class),
                 "22:00", "07:00").runAt(NOON);
 

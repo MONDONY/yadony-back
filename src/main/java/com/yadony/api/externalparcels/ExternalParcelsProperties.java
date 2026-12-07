@@ -24,6 +24,10 @@ import java.time.Duration;
  * @param openRetentionGrace    délai ajouté à {@code retention} pour un colis jamais clos : créé depuis plus de
  *                              {@code retention + openRetentionGrace} (13 mois), il est anonymisé quel que soit son
  *                              statut, faute de quoi un colis resté « en cours » garderait ses données pour toujours
+ * @param tripCloseGrace        durée pendant laquelle un colis hors Yadony jamais clos retient son trajet « En cours » :
+ *                              au-delà de ce délai après le départ du trajet, seuls les colis arrivés depuis moins de
+ *                              ce délai le retiennent encore ; les autres gardent leur question de livraison mais ne
+ *                              bloquent plus la fin du trajet
  */
 @ConfigurationProperties(prefix = "yadony.external-parcels")
 public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
@@ -35,7 +39,8 @@ public record ExternalParcelsProperties(@DefaultValue("false") boolean enabled,
                                         @DefaultValue("0 0/15 * * * *") String cron,
                                         @DefaultValue("P90D") Duration claimMaxAge,
                                         @DefaultValue("P30D") Duration claimClosedGrace,
-                                        @DefaultValue("P30D") Duration openRetentionGrace) {
+                                        @DefaultValue("P30D") Duration openRetentionGrace,
+                                        @DefaultValue("P30D") Duration tripCloseGrace) {
 
     /** Interrupteur éteint : 404 {@code feature-disabled} sur tous les points d'accès des colis hors Yadony. */
     public void requireEnabled() {

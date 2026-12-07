@@ -10,8 +10,15 @@ import java.util.UUID;
 public interface PhonePort {
 
     /**
-     * Numéro E.164 : un numéro international est lu tel quel, un numéro local reçoit l'indicatif du pays
-     * {@code defaultCountryIso}. Vide si le numéro est illisible ou le pays inconnu : on ne devine jamais.
+     * Numéro E.164 : un numéro international (« + » ou « 00 ») est lu tel quel ; un numéro local reçoit l'indicatif du
+     * pays {@code defaultCountryIso} seulement s'il suit le plan de numérotation de ce pays (longueur, premiers
+     * chiffres, « 0 » de tête en France). Vide si le numéro est illisible, si le pays est inconnu ou hors des plans
+     * connus, ou si le numéro local ne suit pas le plan : on ne devine jamais.
+     *
+     * <p>Le pays par défaut est celui du côté du trajet où vit la personne : le départ pour l'expéditeur, l'arrivée pour
+     * le destinataire ({@code ExternalParcelService#create}). Plus juste que le pays du créateur (une société parisienne
+     * enregistre des destinataires à Dakar) ou que le pays du magasin (même ville que le départ) ; le code pays du
+     * trajet est toujours posé depuis V299 (déduit de la ville à défaut du client).
      */
     Optional<String> toE164(String raw, String defaultCountryIso);
 

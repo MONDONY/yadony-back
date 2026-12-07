@@ -263,10 +263,61 @@ class ExternalDeliveryQuestionIT {
     }
 
     /**
-     * Isolement en vraie transaction : le port des trajets échoue (le mock lève hors de toute transaction, mais
-     * l'adaptateur des questions est lu sous le proxy transactionnel de {@code listAndMarkSeen}). Si la lecture
-     * rejoignait la transaction englobante, l'exception la marquerait rollback-only : le commit lèverait
-     * {@code UnexpectedRollbackException} (500) et la consultation serait annulée.
+     * Une seule connexion libre dans le pool : un appel qui en tient deux à la fois (lecture {@code REQUIRES_NEW}
+     * ouverte dans une transaction qui garde la sienne) attend une connexion qui ne se libère pas, jusqu'au délai
+     * d'Hikari, et la liste revient sans les questions hors Yadony. Avec le pool de production (20), 20 appels
+     * simultanés se trouvent dans le même cas. Le pool de ce contexte a deux connexions (Flyway en demande deux au
+     * démarrage) ; le test en tient une pendant l'appel.
+     */
+    @Nested
+    @TestPropertySource(properties = {"yadony.handover-declarations.enabled=true",
+            "yadony.external-parcels.enabled=true", "spring.datasource.hikari.maximum-pool-size=2",
+            "spring.datasource.hikari.minimum-idle=0", "spring.datasource.hikari.connection-timeout=2000"})
+    class OneFreeConnection {
+
+        @Autowired MockMvc oneConnectionMvc;
+        @Autowired javax.sql.DataSource oneConnectionDataSource;
+
+        @Test
+        void pending_withADueExternalQuestion_needsOneConnectionOnly() throws Exception {
+            UUID id = arrivedParcel();
+            makeDue(id);
+
+            try (java.sql.Connection held = oneConnectionDataSource.getConnection()) {
+                assertThat(held.isValid(1)).isTrue();
+                oneConnectionMvc.perform(get("/me/pending-confirmations").with(as(OWNER_UID)))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.length()").value(1))
+                        .andExpect(jsonPath("$[0].externalParcelId").value(id.toString()));
+                oneConnectionMvc.perform(get("/me/pending-confirmations").with(as(CARRIER_UID)))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.length()").value(1));
+            }
+        }
+
+        /**
+         * « Je suis arrivé » : les colis hors Yadony passent arrivés après le commit. Écouteur synchrone, la requête
+         * tenait encore sa connexion et la transaction des colis en attendait une seconde : délai expiré, colis restés
+         * chez le voyageur, sans question de livraison. Asynchrone, l'écouteur attend que la requête rende la sienne.
+         */
+        @Test
+        void tripArrival_withOneFreeConnection_stillArrivesTheExternalParcels() throws Exception {
+            UUID id = createParcel();
+            try (java.sql.Connection held = oneConnectionDataSource.getConnection()) {
+                assertThat(held.isValid(1)).isTrue();
+                oneConnectionMvc.perform(post("/announcements/{id}/mark-arrived", trip.getId()).with(as(OWNER_UID)))
+                        .andExpect(status().isOk());
+            }
+            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).untilAsserted(() ->
+                    assertThat(parcels.findById(id).orElseThrow().getStatus()).isEqualTo(ExternalParcelStatus.ARRIVED));
+        }
+    }
+
+    /**
+     * Isolement en vraie transaction : le port des trajets échoue pendant la lecture des questions hors Yadony. Cette
+     * lecture se fait après le commit de la transaction des déclarations ({@code listAndMarkSeen}, en deux temps) :
+     * l'exception ne peut ni la marquer rollback-only (500 {@code UnexpectedRollbackException}) ni annuler la
+     * consultation, et l'appel ne tient jamais deux connexions du pool à la fois.
      */
     @Nested
     @TestPropertySource(properties = {"yadony.handover-declarations.enabled=true",

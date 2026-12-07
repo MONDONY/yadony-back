@@ -56,7 +56,26 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
 
     boolean existsByAnnouncementIdAndStatusIn(UUID announcementId, Collection<ExternalParcelStatus> statuses);
 
+    /** Un colis du trajet dans cet état, arrivé depuis {@code since} (colis arrivés qui retiennent le trajet). */
+    boolean existsByAnnouncementIdAndStatusAndArrivedAtGreaterThanEqual(UUID announcementId,
+                                                                         ExternalParcelStatus status,
+                                                                         LocalDateTime since);
+
+    /** Parmi ces trajets, ceux qui portent au moins un colis hors Yadony (non supprimé). */
+    @Query("SELECT DISTINCT p.announcementId FROM ExternalParcelEntity p WHERE p.announcementId IN :ids")
+    List<UUID> findAnnouncementIdsAmong(@Param("ids") Collection<UUID> announcementIds);
+
     Optional<ExternalParcelEntity> findByPublicTokenHash(String publicTokenHash);
+
+    /**
+     * Clés photo des colis sous ce préfixe, colis supprimés logiquement compris (requête native : le
+     * {@code @Where} ne s'applique pas) : le rapprochement R2 garde toute photo encore portée par un colis. Une clé
+     * nulle (colis anonymisé, photo déjà supprimée par la rétention) n'est pas lue.
+     */
+    @Query(value = "SELECT photo_key FROM external_parcels WHERE photo_key IS NOT NULL "
+            + "AND (photo_key LIKE CONCAT(:prefix, '%') OR photo_key LIKE CONCAT('%/', :prefix, '%'))",
+            nativeQuery = true)
+    List<String> findPhotoKeysMatchingIncludingDeleted(@Param("prefix") String prefix);
 
     Optional<ExternalParcelEntity> findByTrackingNumber(String trackingNumber);
 

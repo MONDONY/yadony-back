@@ -8,6 +8,7 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.externalparcels.port.PhonePort;
 import org.springframework.stereotype.Component;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,12 +23,44 @@ import java.util.regex.Pattern;
 @Component
 public class ExternalParcelPhoneAdapter implements PhonePort {
 
-    /** Indicatifs des pays du corridor, pour lire un numéro saisi sans indicatif. */
-    private static final Map<String, String> CALLING_CODES = Map.of(
-            "FR", "33", "SN", "221", "CI", "225", "ML", "223", "CM", "237");
+    /**
+     * Plan de numérotation d'un pays : indicatif, et forme NATIONALE d'un numéro tel qu'on le saisit sans indicatif
+     * (séparateurs retirés), avec le préfixe national à retirer devant l'indicatif (« 0 » en France et en Belgique,
+     * aucun en Afrique de l'Ouest et centrale, où le numéro garde tous ses chiffres).
+     *
+     * <p>Le motif est strict (longueur et premiers chiffres) : un numéro local qui ne le suit pas est refusé plutôt
+     * que complété au hasard. Ainsi « 77 123 45 67 » (Sénégal) saisi sur un trajet au départ de la France n'est jamais
+     * lu « +33 7 71 23 45 67 » : le numéro français s'écrit avec son « 0 » de tête ; et « 0771234567 » n'est jamais
+     * lu « +221 0771234567 ».
+     */
+    private record NumberingPlan(String callingCode, Pattern national, String trunkPrefix) {
 
-    /** France : le « 0 » de tête du numéro national tombe devant l'indicatif ; les pays d'Afrique gardent le leur. */
-    private static final String TRUNK_PREFIX_COUNTRY = "FR";
+        Optional<String> e164(String compact) {
+            if (!national.matcher(compact).matches()) {
+                return Optional.empty();
+            }
+            String significant = compact.startsWith(trunkPrefix) ? compact.substring(trunkPrefix.length()) : compact;
+            return ReceptionPhones.toE164("+" + callingCode + significant);
+        }
+    }
+
+    /**
+     * Pays du corridor et de la diaspora servis par Yadony. Un pays absent : numéro local refusé (422
+     * {@code invalid-phone}), le numéro international (« + » ou « 00 ») reste toujours accepté.
+     */
+    private static final Map<String, NumberingPlan> PLANS = Map.ofEntries(
+            Map.entry("FR", new NumberingPlan("33", Pattern.compile("0[1-9]\\d{8}"), "0")),
+            Map.entry("BE", new NumberingPlan("32", Pattern.compile("0[1-9]\\d{7,8}"), "0")),
+            Map.entry("SN", new NumberingPlan("221", Pattern.compile("[37]\\d{8}"), "")),
+            Map.entry("CI", new NumberingPlan("225", Pattern.compile("(0[157]|2[157])\\d{8}"), "")),
+            Map.entry("ML", new NumberingPlan("223", Pattern.compile("[2-9]\\d{7}"), "")),
+            Map.entry("CM", new NumberingPlan("237", Pattern.compile("[26]\\d{8}"), "")),
+            Map.entry("GN", new NumberingPlan("224", Pattern.compile("[36]\\d{8}"), "")),
+            Map.entry("BF", new NumberingPlan("226", Pattern.compile("[2-7]\\d{7}"), "")),
+            Map.entry("TG", new NumberingPlan("228", Pattern.compile("[279]\\d{7}"), "")),
+            // Bénin : numéros à 10 chiffres commençant par « 01 » depuis novembre 2024.
+            Map.entry("BJ", new NumberingPlan("229", Pattern.compile("01\\d{8}"), "")),
+            Map.entry("NE", new NumberingPlan("227", Pattern.compile("[2-9]\\d{7}"), "")));
 
     private static final Pattern SEPARATORS = Pattern.compile("[\\s\\-.()]");
 
@@ -55,13 +88,9 @@ public class ExternalParcelPhoneAdapter implements PhonePort {
         if (compact.startsWith("+") || compact.startsWith("00") || !compact.matches("\\d+")) {
             return Optional.empty();
         }
-        String code = defaultCountryIso == null ? null : CALLING_CODES.get(defaultCountryIso.toUpperCase());
-        if (code == null) {
-            return Optional.empty();
-        }
-        String national = TRUNK_PREFIX_COUNTRY.equalsIgnoreCase(defaultCountryIso) && compact.startsWith("0")
-                ? compact.substring(1) : compact;
-        return ReceptionPhones.toE164("+" + code + national);
+        NumberingPlan plan = defaultCountryIso == null ? null
+                : PLANS.get(defaultCountryIso.trim().toUpperCase(Locale.ROOT));
+        return plan == null ? Optional.empty() : plan.e164(compact);
     }
 
     /**

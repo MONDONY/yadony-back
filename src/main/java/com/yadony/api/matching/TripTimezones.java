@@ -58,20 +58,30 @@ public final class TripTimezones {
      * @return identifiant IANA valide, jamais nul
      */
     public static String resolve(String departureCity, String departureCountryCode, Lookup lookup) {
-        String country = normalizeCountry(departureCountryCode);
-        if (departureCity != null && !departureCity.isBlank()) {
-            String fromCity = valid(lookup.byCity().apply(departureCity.trim(), country == null ? "" : country));
+        return find(departureCity, departureCountryCode, lookup).orElse(DEFAULT_ZONE);
+    }
+
+    /**
+     * Fuseau d'une ville (ville, sinon pays) sans repli : vide si ni l'une ni l'autre ne le donne. Pour un affichage
+     * qui doit dire « UTC » plutôt que présenter l'heure de Paris comme une heure locale.
+     *
+     * @return identifiant IANA valide, ou vide
+     */
+    public static Optional<String> find(String city, String countryCode, Lookup lookup) {
+        String country = normalizeCountry(countryCode);
+        if (city != null && !city.isBlank()) {
+            String fromCity = valid(lookup.byCity().apply(city.trim(), country == null ? "" : country));
             if (fromCity != null) {
-                return fromCity;
+                return Optional.of(fromCity);
             }
         }
         if (country != null) {
             String fromCountry = valid(lookup.byCountry().apply(country));
             if (fromCountry != null) {
-                return fromCountry;
+                return Optional.of(fromCountry);
             }
         }
-        return DEFAULT_ZONE;
+        return Optional.empty();
     }
 
     /**

@@ -53,7 +53,7 @@ class PendingExternalQuestionsAdapterTest {
         ExternalParcelsProperties properties = new ExternalParcelsProperties(enabled, 50, Duration.ofHours(24),
                 Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-", Duration.ofDays(90),
                 Duration.ofDays(30),
-                Duration.ofDays(30));
+                Duration.ofDays(30), Duration.ofDays(30));
         return new PendingExternalQuestionsAdapter(parcels, trips, properties);
     }
 

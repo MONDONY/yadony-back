@@ -15,6 +15,7 @@ import com.yadony.api.externalparcels.dto.DeliveryAnswer;
 import com.yadony.api.externalparcels.dto.ExternalParcelPhotoResponse;
 import com.yadony.api.externalparcels.dto.ExternalParcelResponse;
 import com.yadony.api.externalparcels.dto.ShareLinksResponse;
+import com.yadony.api.externalparcels.events.ExternalParcelClosedEvent;
 import com.yadony.api.externalparcels.events.ExternalParcelStepEvent;
 import com.yadony.api.externalparcels.port.PhonePort;
 import com.yadony.api.externalparcels.port.TripPort;
@@ -62,6 +63,9 @@ public class ExternalParcelService {
     private static final String STOREKEEPER = "STOREKEEPER";
 
     private static final Set<String> ELIGIBLE_TRIP_STATUSES = Set.of("ACTIVE", "FULL", "IN_PROGRESS");
+    /** Étapes qui closent un colis : le trajet peut alors se terminer ({@link ExternalParcelClosedEvent}). */
+    private static final Set<ExternalParcelEventType> CLOSING_STEPS = Set.of(ExternalParcelEventType.DELIVERED,
+            ExternalParcelEventType.RETURNED, ExternalParcelEventType.CANCELLED);
     /** Trajet parti : un colis ne s'y annule plus (il se rend à l'expéditeur). */
     private static final Set<String> DEPARTED_TRIP_STATUSES = Set.of("IN_PROGRESS", "COMPLETED");
     private static final int MAX_CATEGORY_LENGTH = 40;
@@ -436,6 +440,10 @@ public class ExternalParcelService {
             payload.put("storeId", storeId.toString());
         }
         audit.log(ENTITY, parcel.getId(), type.name(), actorId, payload);
+        if (CLOSING_STEPS.contains(type)) {
+            // Le trajet parti se termine quand son dernier colis, Yadony ou hors Yadony, est clos (matching/).
+            eventPublisher.publishEvent(new ExternalParcelClosedEvent(parcel.getAnnouncementId(), parcel.getId()));
+        }
         if (parcel.getSenderUserId() != null || parcel.getRecipientUserId() != null) {
             eventPublisher.publishEvent(new ExternalParcelStepEvent(parcel.getId(), parcel.getTrackingNumber(), step,
                     parcel.getSenderUserId(), parcel.getRecipientUserId()));
@@ -455,10 +463,16 @@ public class ExternalParcelService {
         return parcels.findByIdForUpdate(parcelId).orElseThrow(ExternalParcelService::notFound);
     }
 
+    /**
+     * 409 {@code external-parcel-invalid-transition} si le colis n'est pas dans un état qui permet l'étape. Le détail
+     * dit l'état en clair, dans la langue de la requête (« le colis est encore chez le voyageur »), une clé par état ;
+     * l'état brut part dans la propriété {@code parcelStatus} pour l'app, jamais dans le texte montré.
+     */
     private static void requireStatus(ExternalParcelEntity parcel, Set<ExternalParcelStatus> allowed) {
         if (!allowed.contains(parcel.getStatus())) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, INVALID_TRANSITION,
-                    "problem.external-parcel-invalid-transition", parcel.getStatus().name());
+                    "problem.external-parcel-invalid-transition." + parcel.getStatus().name(),
+                    Map.of("parcelStatus", parcel.getStatus().name()));
         }
     }
 
