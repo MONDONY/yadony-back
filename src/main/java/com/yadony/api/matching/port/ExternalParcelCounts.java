@@ -1,7 +1,10 @@
 package com.yadony.api.matching.port;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Collection;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -44,4 +47,21 @@ public interface ExternalParcelCounts {
      * enregistré avant l'extinction reste à solder, et sans colis la réponse est « non », comme avant.
      */
     boolean blocksTripRemoval(UUID announcementId);
+
+    /**
+     * Des colis hors Yadony retiennent-ils le trajet « En cours » (bascule au départ, fin du trajet) ? Plus étroit que
+     * {@link #blocksTripRemoval}, qui reste la règle de l'annulation et de la suppression :
+     * <ul>
+     *   <li>drapeau {@code yadony.external-parcels.enabled} éteint : non (testé en premier, rien n'est lu) ; un
+     *       drapeau éteint en urgence ne doit pas empêcher un trajet aux colis Yadony payés de se terminer ;</li>
+     *   <li>départ inconnu, à venir ou depuis moins de {@code tripCloseGrace} (30 jours) : tout colis vivant (au
+     *       magasin de départ, chez le voyageur ou arrivé) le retient ;</li>
+     *   <li>au-delà : seul un colis arrivé depuis moins de {@code tripCloseGrace} le retient. Un colis jamais clos ne
+     *       bloque donc pas son trajet à vie ; il garde sa question de livraison.</li>
+     * </ul>
+     */
+    boolean holdsTripOpen(UUID announcementId, LocalDate departureDate);
+
+    /** Parmi ces trajets, ceux qui portent au moins un colis hors Yadony (tâche de rattrapage de fin des trajets). */
+    Set<UUID> tripsWithExternalParcels(Collection<UUID> announcementIds);
 }

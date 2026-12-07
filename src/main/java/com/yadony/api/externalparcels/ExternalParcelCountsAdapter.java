@@ -6,8 +6,15 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -25,12 +32,14 @@ public class ExternalParcelCountsAdapter implements ExternalParcelCounts {
     private final ExternalParcelRepository parcels;
     private final ExternalParcelsProperties properties;
     private final TripPort trips;
+    private final Clock clock;
 
     ExternalParcelCountsAdapter(ExternalParcelRepository parcels, ExternalParcelsProperties properties,
-                                TripPort trips) {
+                                TripPort trips, Clock clock) {
         this.parcels = parcels;
         this.properties = properties;
         this.trips = trips;
+        this.clock = clock;
     }
 
     @Override
@@ -64,5 +73,27 @@ public class ExternalParcelCountsAdapter implements ExternalParcelCounts {
     @Override
     public boolean blocksTripRemoval(UUID announcementId) {
         return parcels.existsByAnnouncementIdAndStatusIn(announcementId, ExternalParcelStatus.LIVE);
+    }
+
+    /** Pas de {@code @Transactional} : lu dans la transaction de l'appelant (bascule au départ, fin du trajet). */
+    @Override
+    public boolean holdsTripOpen(UUID announcementId, LocalDate departureDate) {
+        if (!properties.enabled()) {
+            return false;
+        }
+        LocalDateTime cutoff = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).minus(properties.tripCloseGrace());
+        if (departureDate == null || !departureDate.isBefore(cutoff.toLocalDate())) {
+            return parcels.existsByAnnouncementIdAndStatusIn(announcementId, ExternalParcelStatus.LIVE);
+        }
+        return parcels.existsByAnnouncementIdAndStatusAndArrivedAtGreaterThanEqual(announcementId,
+                ExternalParcelStatus.ARRIVED, cutoff);
+    }
+
+    @Override
+    public Set<UUID> tripsWithExternalParcels(Collection<UUID> announcementIds) {
+        if (announcementIds == null || announcementIds.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(parcels.findAnnouncementIdsAmong(announcementIds));
     }
 }

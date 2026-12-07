@@ -188,7 +188,7 @@ class AnnouncementInProgressTransitionTest {
         com.yadony.api.matching.port.ExternalParcelCounts external =
                 mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
         service.setExternalParcelCounts(external);
-        when(external.blocksTripRemoval(announcementId)).thenReturn(true);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(true);
         when(announcementRepository.findActiveOrFullDepartingOnOrBefore(any(LocalDate.class)))
                 .thenReturn(List.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
@@ -210,7 +210,7 @@ class AnnouncementInProgressTransitionTest {
         com.yadony.api.matching.port.ExternalParcelCounts external =
                 mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
         service.setExternalParcelCounts(external);
-        when(external.blocksTripRemoval(announcementId)).thenReturn(false);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(false);
         when(announcementRepository.findActiveOrFullDepartingOnOrBefore(any(LocalDate.class)))
                 .thenReturn(List.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,

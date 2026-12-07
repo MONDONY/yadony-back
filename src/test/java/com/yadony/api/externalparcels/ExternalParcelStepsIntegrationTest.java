@@ -111,6 +111,8 @@ class ExternalParcelStepsIntegrationTest {
     @Autowired UserRepository userRepository;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired com.yadony.api.matching.AnnouncementService announcementService;
+    @Autowired com.yadony.api.matching.TripCompletionSweepJob completionSweep;
+    @Autowired com.yadony.api.matching.AnnouncementCompletionListener completionListener;
     @Autowired StoreRepository storeRepository;
     @Autowired CompanyMemberRepository memberRepository;
     @Autowired ExternalParcelRepository parcels;
@@ -320,6 +322,92 @@ class ExternalParcelStepsIntegrationTest {
         awaitParcel(id, ExternalParcelStatus.ARRIVED);
         step(OWNER_UID, id, "deliver").andExpect(status().isOk());
         awaitTrip(AnnouncementStatus.COMPLETED);
+    }
+
+    // ── Rattrapage de la fin des trajets ────────────────────────────────────
+
+    /** Trajet parti il y a {@code departedDaysAgo} jours, « En cours », colis arrivé il y a {@code arrivedDaysAgo} jours. */
+    private UUID arrivedOnDepartedTrip(int departedDaysAgo, int arrivedDaysAgo) throws Exception {
+        UUID id = createAs(OWNER_UID);
+        step(OWNER_UID, id, "arrive").andExpect(status().isOk());
+        jdbc.update("UPDATE announcements SET status = 'IN_PROGRESS', departure_date = ? WHERE id = ?",
+                LocalDate.now().minusDays(departedDaysAgo), trip.getId());
+        jdbc.update("UPDATE external_parcels SET arrived_at = ? WHERE id = ?",
+                java.time.LocalDateTime.now(ZoneOffset.UTC).minusDays(arrivedDaysAgo), id);
+        return id;
+    }
+
+    @Test
+    void sweep_completesATripWhoseLastExternalParcelClosedWithoutItsEvent_andLeavesOtherTripsAlone()
+            throws Exception {
+        UUID id = arrivedOnDepartedTrip(2, 1);
+        // Fin asynchrone perdue (arrêt de l'appli) : le colis est livré, aucun événement n'a terminé le trajet.
+        jdbc.update("UPDATE external_parcels SET status = 'DELIVERED', delivered_at = now() WHERE id = ?", id);
+        AnnouncementEntity other = persistTrip("10.00");
+        jdbc.update("UPDATE announcements SET status = 'IN_PROGRESS' WHERE id = ?", other.getId());
+
+        completionSweep.run();
+
+        assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getStatus())
+                .isEqualTo(AnnouncementStatus.COMPLETED);
+        // Un trajet sans colis hors Yadony n'est jamais touché par ce rattrapage.
+        assertThat(announcementRepository.findById(other.getId()).orElseThrow().getStatus())
+                .isEqualTo(AnnouncementStatus.IN_PROGRESS);
+        assertThat(auditLogs.findAll()).filteredOn(a -> "ANNOUNCEMENT_COMPLETED".equals(a.getAction()) && trip.getId().equals(a.getActorId()))
+                .singleElement().satisfies(a -> assertThat(a.getPayload()).containsEntry("trigger",
+                        "COMPLETION_SWEEP"));
+    }
+
+    @Test
+    void sweep_parcelArrivedLongAgoAndNeverAnswered_noLongerHoldsTheTrip_butKeepsItsQuestion() throws Exception {
+        UUID stale = arrivedOnDepartedTrip(40, 35);
+
+        completionSweep.run();
+
+        assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getStatus())
+                .isEqualTo(AnnouncementStatus.COMPLETED);
+        ExternalParcelEntity parcel = parcels.findById(stale).orElseThrow();
+        assertThat(parcel.getStatus()).isEqualTo(ExternalParcelStatus.ARRIVED);
+        assertThat(parcel.getDeliveryQuestionDueAt()).isNotNull();
+        // La question reste posée et sa réponse reste acceptée sur le trajet terminé.
+        step(OWNER_UID, stale, "deliver").andExpect(status().isOk());
+    }
+
+    @Test
+    void sweep_parcelArrivedRecently_stillHoldsAnOldTrip() throws Exception {
+        arrivedOnDepartedTrip(40, 10);
+
+        completionSweep.run();
+
+        assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getStatus())
+                .isEqualTo(AnnouncementStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void concurrentCompletions_completeTheTripOnce_withASingleAudit() throws Exception {
+        UUID id = arrivedOnDepartedTrip(2, 1);
+        jdbc.update("UPDATE external_parcels SET status = 'DELIVERED', delivered_at = now() WHERE id = ?", id);
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        try {
+            List<java.util.concurrent.Future<Boolean>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return completionListener.completeIfDone(trip.getId());
+                }));
+            }
+            start.countDown();
+            int completed = 0;
+            for (java.util.concurrent.Future<Boolean> r : results) {
+                completed += r.get(30, java.util.concurrent.TimeUnit.SECONDS) ? 1 : 0;
+            }
+            assertThat(completed).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(auditLogs.findAll()).filteredOn(a -> "ANNOUNCEMENT_COMPLETED".equals(a.getAction()) && trip.getId().equals(a.getActorId())).hasSize(1);
     }
 
     @Test

@@ -18,7 +18,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -123,13 +122,14 @@ public class ExternalParcelPageController {
     private List<Step> steps(ExternalParcelEntity parcel, Messages messages, Optional<TripView> trip) {
         DateTimeFormatter format = messages.language() == AppLanguage.EN ? STEP_EN : STEP_FR;
         List<ExternalParcelTimeline.Entry> entries = timeline.of(parcel.getId(), messages);
-        Map<Side, Optional<ZoneId>> zones = new EnumMap<>(Side.class);
+        Map<Side, Optional<TripPort.LocalZone>> zones = new EnumMap<>(Side.class);
         List<Step> steps = new ArrayList<>(entries.size());
         boolean arrived = false;
         for (ExternalParcelTimeline.Entry e : entries) {
             arrived |= ExternalParcelEventType.ARRIVED.name().equals(e.type());
             Side side = sideOf(e.type(), arrived);
-            Optional<ZoneId> zone = zones.computeIfAbsent(side, s -> trips.knownZone(parcel.getAnnouncementId(), s));
+            Optional<TripPort.LocalZone> zone = zones.computeIfAbsent(side,
+                    s -> trips.knownZone(parcel.getAnnouncementId(), s));
             String city = trip.map(t -> side == Side.DEPARTURE ? t.departureCity() : t.arrivalCity()).orElse(null);
             steps.add(new Step(e.label(), localTime(e.at(), zone, city, format, messages)));
         }
@@ -146,20 +146,21 @@ public class ExternalParcelPageController {
     }
 
     /**
-     * Instant de l'étape (UTC en base) à l'heure du fuseau : « 19/12/2026 17:40 (heure de Paris) ». Ville inconnue
-     * mais fuseau connu (par le pays) : le décalage, « (UTC+01:00) ». Fuseau inconnu : « 19/12/2026 16:40 UTC ».
+     * Instant de l'étape (UTC en base) à l'heure du fuseau : « 19/12/2026 17:40 (heure de Paris) ». Fuseau qui n'est
+     * pas sûrement celui de la ville (fuseau principal d'un pays qui en a plusieurs) ou ville inconnue : l'abréviation
+     * du fuseau, « 19/12/2026 11:40 (EST) », jamais le nom d'une ville qui vivrait à une autre heure. Fuseau inconnu :
+     * « 19/12/2026 16:40 UTC ».
      */
-    static String localTime(LocalDateTime utc, Optional<ZoneId> zone, String city, DateTimeFormatter format,
-                            Messages messages) {
+    static String localTime(LocalDateTime utc, Optional<TripPort.LocalZone> zone, String city,
+                            DateTimeFormatter format, Messages messages) {
         if (zone.isEmpty()) {
             return messages.get("externalparcel.page.step.utc", utc.format(format));
         }
-        ZonedDateTime local = utc.atZone(ZoneOffset.UTC).withZoneSameInstant(zone.get());
+        ZonedDateTime local = utc.atZone(ZoneOffset.UTC).withZoneSameInstant(zone.get().zone());
         String at = local.format(format);
-        if (city == null || city.isBlank()) {
-            ZoneOffset offset = local.getOffset();
-            return messages.get("externalparcel.page.step.offset", at,
-                    offset.equals(ZoneOffset.UTC) ? "+00:00" : offset.getId());
+        if (!zone.get().cityTime() || city == null || city.isBlank()) {
+            return messages.get("externalparcel.page.step.zone", at,
+                    local.format(DateTimeFormatter.ofPattern("zzz", messages.locale())));
         }
         String name = city.trim();
         boolean elided = messages.language() == AppLanguage.FR && startsWithVowel(name);
@@ -167,11 +168,11 @@ public class ExternalParcelPageController {
                 at, name);
     }
 
-    /** « heure d'Abidjan », « heure de Dakar ». */
+    /** « heure d'Abidjan », « heure de Dakar », « heure de Yaoundé » (le « y » consonne n'élide pas). */
     private static boolean startsWithVowel(String name) {
         char first = Character.toLowerCase(java.text.Normalizer.normalize(name.substring(0, 1),
                 java.text.Normalizer.Form.NFD).charAt(0));
-        return "aeiouy".indexOf(first) >= 0;
+        return "aeiou".indexOf(first) >= 0;
     }
 
     private String photoUrlOf(ExternalParcelEntity parcel) {

@@ -447,8 +447,10 @@ class ExternalParcelTripAdapterTest {
         when(announcements.findTimezoneByCityName("Paris", "FR")).thenReturn(Optional.of("Europe/Paris"));
         when(announcements.findTimezoneByCityName("Dakar", "SN")).thenReturn(Optional.of("Africa/Dakar"));
 
-        assertThat(port.knownZone(tripId, Side.DEPARTURE)).contains(ZoneId.of("Europe/Paris"));
-        assertThat(port.knownZone(tripId, Side.ARRIVAL)).contains(ZoneId.of("Africa/Dakar"));
+        assertThat(port.knownZone(tripId, Side.DEPARTURE))
+                .contains(new TripPort.LocalZone(ZoneId.of("Europe/Paris"), true));
+        assertThat(port.knownZone(tripId, Side.ARRIVAL))
+                .contains(new TripPort.LocalZone(ZoneId.of("Africa/Dakar"), true));
     }
 
     @Test
@@ -459,8 +461,25 @@ class ExternalParcelTripAdapterTest {
         a.setArrivalCountryCode("CI");
         when(announcements.findTimezoneByCityName("Village inconnu", "CI")).thenReturn(Optional.empty());
         when(announcements.findMainTimezoneByCountryCode("CI")).thenReturn(Optional.of("Africa/Abidjan"));
+        when(announcements.countTimezonesByCountryCode("CI")).thenReturn(1L);
 
-        assertThat(port.knownZone(tripId, Side.ARRIVAL)).contains(ZoneId.of("Africa/Abidjan"));
+        // Un seul fuseau en Côte d'Ivoire : l'heure est bien celle de la ville.
+        assertThat(port.knownZone(tripId, Side.ARRIVAL))
+                .contains(new TripPort.LocalZone(ZoneId.of("Africa/Abidjan"), true));
+    }
+
+    @Test
+    @DisplayName("knownZone : ville inconnue d'un pays à plusieurs fuseaux, fuseau du pays mais pas l'heure de la ville")
+    void knownZone_unknownCityOfAMultiZoneCountry_isNotTheCitysTime() {
+        AnnouncementEntity a = trip(CapacityUnit.KG_EXACT, "20");
+        a.setArrivalCity("Springfield");
+        a.setArrivalCountryCode("us");
+        when(announcements.findTimezoneByCityName("Springfield", "US")).thenReturn(Optional.empty());
+        when(announcements.findMainTimezoneByCountryCode("US")).thenReturn(Optional.of("America/New_York"));
+        when(announcements.countTimezonesByCountryCode("US")).thenReturn(9L);
+
+        assertThat(port.knownZone(tripId, Side.ARRIVAL))
+                .contains(new TripPort.LocalZone(ZoneId.of("America/New_York"), false));
     }
 
     @Test

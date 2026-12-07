@@ -1719,7 +1719,7 @@ public class AnnouncementService {
         // « En cours » et l'app n'y proposait plus ni « Je suis arrivé » ni la livraison. Il se termine au dernier
         // colis clos (AnnouncementCompletionListener#onExternalParcelClosed).
         boolean hasLiveExternalParcels = !hasAcceptedBids && externalParcelCounts != null
-                && externalParcelCounts.blocksTripRemoval(announcement.getId());
+                && externalParcelCounts.holdsTripOpen(announcement.getId(), announcement.getDepartureDate());
 
         if (!hasAcceptedBids && !hasLiveExternalParcels) {
             announcement.setStatus(AnnouncementStatus.COMPLETED);

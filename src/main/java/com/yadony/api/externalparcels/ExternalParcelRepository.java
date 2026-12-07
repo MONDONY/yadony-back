@@ -56,6 +56,15 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
 
     boolean existsByAnnouncementIdAndStatusIn(UUID announcementId, Collection<ExternalParcelStatus> statuses);
 
+    /** Un colis du trajet dans cet état, arrivé depuis {@code since} (colis arrivés qui retiennent le trajet). */
+    boolean existsByAnnouncementIdAndStatusAndArrivedAtGreaterThanEqual(UUID announcementId,
+                                                                         ExternalParcelStatus status,
+                                                                         LocalDateTime since);
+
+    /** Parmi ces trajets, ceux qui portent au moins un colis hors Yadony (non supprimé). */
+    @Query("SELECT DISTINCT p.announcementId FROM ExternalParcelEntity p WHERE p.announcementId IN :ids")
+    List<UUID> findAnnouncementIdsAmong(@Param("ids") Collection<UUID> announcementIds);
+
     Optional<ExternalParcelEntity> findByPublicTokenHash(String publicTokenHash);
 
     /**

@@ -111,7 +111,7 @@ class AnnouncementCompletionListenerTest {
     void lastBidCompleted_setsAnnouncementCompleted() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.ACTIVE);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -146,10 +146,10 @@ class AnnouncementCompletionListenerTest {
         com.yadony.api.matching.port.ExternalParcelCounts external =
                 org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
         listener.setExternalParcelCounts(external);
-        when(external.blocksTripRemoval(announcementId)).thenReturn(true);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(true);
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -167,9 +167,9 @@ class AnnouncementCompletionListenerTest {
         com.yadony.api.matching.port.ExternalParcelCounts external =
                 org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
         listener.setExternalParcelCounts(external);
-        when(external.blocksTripRemoval(announcementId)).thenReturn(false);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(false);
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -189,14 +189,61 @@ class AnnouncementCompletionListenerTest {
     }
 
     @Test
+    @DisplayName("drapeau éteint en urgence avec des colis hors Yadony vivants : la fin du trajet n'en tient plus compte")
+    void flagOffWithLiveExternalParcels_tripCompletes_removalRuleUntouched() {
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        listener.setExternalParcelCounts(external);
+        // L'adaptateur rend faux drapeau éteint ; blocksTripRemoval (annulation, suppression) dirait toujours vrai.
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(false);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+
+        listener.onDeliveryConfirmed(deliveryEvent());
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.COMPLETED);
+        verify(external, never()).blocksTripRemoval(any());
+    }
+
+    @Test
+    @DisplayName("rattrapage : trajet parti sans plus rien en route → COMPLETED une seule fois, sous le verrou du trajet")
+    void completeIfDone_completesOnce_underTheTripLock() {
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        listener.setExternalParcelCounts(external);
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+        when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(false);
+
+        assertThat(listener.completeIfDone(announcementId)).isTrue();
+        // Second contrôle (fin asynchrone concurrente) : l'état relu sous le verrou est COMPLETED, rien n'est refait.
+        assertThat(listener.completeIfDone(announcementId)).isFalse();
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Map> captor = ArgumentCaptor.forClass(Map.class);
+        verify(auditService, org.mockito.Mockito.times(1)).log(eq("ANNOUNCEMENT"), eq(travelerId),
+                eq("ANNOUNCEMENT_COMPLETED"), eq(announcementId), captor.capture());
+        assertThat(captor.getValue()).containsEntry("trigger", "COMPLETION_SWEEP");
+        verify(announcementRepository, org.mockito.Mockito.times(1)).save(ann);
+        verify(announcementRepository, never()).findById(any());
+    }
+
+    @Test
     @DisplayName("colis hors Yadony clos alors que d'autres restent à livrer → trajet inchangé")
     void externalParcelClosed_othersStillLive_keepsTrip() {
         com.yadony.api.matching.port.ExternalParcelCounts external =
                 org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
         listener.setExternalParcelCounts(external);
-        when(external.blocksTripRemoval(announcementId)).thenReturn(true);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(true);
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -214,9 +261,9 @@ class AnnouncementCompletionListenerTest {
         com.yadony.api.matching.port.ExternalParcelCounts external =
                 org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
         listener.setExternalParcelCounts(external);
-        when(external.blocksTripRemoval(announcementId)).thenReturn(false);
+        when(external.holdsTripOpen(eq(announcementId), any())).thenReturn(false);
         AnnouncementEntity ann = announcement(AnnouncementStatus.ACTIVE);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -234,7 +281,7 @@ class AnnouncementCompletionListenerTest {
     void otherInTransitBidRemains_keepsStatus() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         // Aucun ACCEPTED ne reste, mais un colis est encore en vol (HANDED_OVER/IN_TRANSIT).
         // L'ancien code (qui ne testait que ACCEPTED) complétait le trajet à tort → Historique
         // alors qu'une livraison était en cours.
@@ -258,7 +305,7 @@ class AnnouncementCompletionListenerTest {
     void inFlightQuery_includesArrived() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(eq(announcementId),
                 argThat(statuses -> statuses != null && statuses.contains(BidStatus.ARRIVED))))
                 .thenReturn(true);
@@ -277,7 +324,7 @@ class AnnouncementCompletionListenerTest {
     void otherAcceptedBidsRemain_keepsStatus() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.FULL);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(true);
@@ -294,7 +341,7 @@ class AnnouncementCompletionListenerTest {
     void alreadyCompleted_isIdempotent() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.COMPLETED);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
 
         listener.onDeliveryConfirmed(deliveryEvent());
 
@@ -309,7 +356,7 @@ class AnnouncementCompletionListenerTest {
     void cancelled_doesNothing() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.CANCELLED);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
 
         listener.onDeliveryConfirmed(deliveryEvent());
 
@@ -322,7 +369,7 @@ class AnnouncementCompletionListenerTest {
     void removedByAdmin_doesNothing() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.REMOVED_BY_ADMIN);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
 
         listener.onDeliveryConfirmed(deliveryEvent());
 
@@ -347,7 +394,7 @@ class AnnouncementCompletionListenerTest {
     @DisplayName("annonce inconnue → log warn, no-op")
     void unknownAnnouncement_skips() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.empty());
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.empty());
 
         listener.onDeliveryConfirmed(deliveryEvent());
 
@@ -361,7 +408,7 @@ class AnnouncementCompletionListenerTest {
     @DisplayName("remise espèces expirée sur le dernier colis en cours → annonce COMPLETED")
     void handoverExpired_lastBid_completesAnnouncement() {
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -387,7 +434,7 @@ class AnnouncementCompletionListenerTest {
     void noShow_lastBid_completesAnnouncement() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(noShowBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -403,7 +450,7 @@ class AnnouncementCompletionListenerTest {
     void noShow_remainingAccepted_keepsStatus() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(noShowBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.ACTIVE);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(true);
@@ -421,7 +468,7 @@ class AnnouncementCompletionListenerTest {
     void parcelRefused_lastBid_completesAnnouncement() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(refusedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
                 List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
                 .thenReturn(false);
@@ -442,7 +489,7 @@ class AnnouncementCompletionListenerTest {
     void parcelRefused_onlyParcelBeforeDeparture_keepsTripOpen() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(refusedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.ACTIVE);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId, IN_FLIGHT_LIST)).thenReturn(false);
         when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(false);
 
@@ -459,7 +506,7 @@ class AnnouncementCompletionListenerTest {
     void parcelRefused_otherParcelDelivered_completesTrip() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(refusedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.ACTIVE);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId, IN_FLIGHT_LIST)).thenReturn(false);
         when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(true);
 
@@ -479,7 +526,7 @@ class AnnouncementCompletionListenerTest {
     void parcelRefused_afterDeparture_nothingDelivered_completesWithTrigger() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(refusedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId, IN_FLIGHT_LIST)).thenReturn(false);
         when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(false);
 
@@ -499,7 +546,7 @@ class AnnouncementCompletionListenerTest {
     @DisplayName("PROD-15 : remise espèces expirée sur le seul colis avant le départ → trajet non terminé")
     void handoverExpired_onlyParcelBeforeDeparture_keepsTripOpen() {
         AnnouncementEntity ann = announcement(AnnouncementStatus.ACTIVE);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId, IN_FLIGHT_LIST)).thenReturn(false);
         when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(false);
 
@@ -515,7 +562,7 @@ class AnnouncementCompletionListenerTest {
     void noShow_onlyParcelBeforeDeparture_keepsTripOpen() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(noShowBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.FULL);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId, IN_FLIGHT_LIST)).thenReturn(false);
         when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(false);
 
@@ -530,7 +577,7 @@ class AnnouncementCompletionListenerTest {
     void delivery_doesNotQueryDeliveredBids() {
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
         AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
-        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
         when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId, IN_FLIGHT_LIST)).thenReturn(false);
 
         listener.onDeliveryConfirmed(deliveryEvent());

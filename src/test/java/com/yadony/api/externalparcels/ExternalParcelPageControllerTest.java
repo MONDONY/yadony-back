@@ -160,9 +160,9 @@ class ExternalParcelPageControllerTest {
     @Test
     void page_stepTimes_areLocalToTheCityOfTheirSide() throws Exception {
         when(trips.knownZone(announcementId, TripPort.Side.DEPARTURE))
-                .thenReturn(Optional.of(java.time.ZoneId.of("Europe/Paris")));
+                .thenReturn(Optional.of(new TripPort.LocalZone(java.time.ZoneId.of("Europe/Paris"), true)));
         when(trips.knownZone(announcementId, TripPort.Side.ARRIVAL))
-                .thenReturn(Optional.of(java.time.ZoneId.of("Africa/Dakar")));
+                .thenReturn(Optional.of(new TripPort.LocalZone(java.time.ZoneId.of("Africa/Dakar"), true)));
         ExternalParcelEntity p = saveParcel(ExternalParcelStatus.DELIVERED);
         // Arrivée 21/12 à 23:30 UTC : 23:30 à Dakar (UTC+0) ; livraison 22/12 à 10:15 UTC.
         events.saveAndFlush(new ExternalParcelEventEntity(p.getId(), ExternalParcelEventType.ARRIVED, null, null,
@@ -185,9 +185,9 @@ class ExternalParcelPageControllerTest {
     @Test
     void page_returnedAfterArrival_isAtArrivalTime_beforeArrival_atDepartureTime() throws Exception {
         when(trips.knownZone(announcementId, TripPort.Side.DEPARTURE))
-                .thenReturn(Optional.of(java.time.ZoneId.of("Europe/Paris")));
+                .thenReturn(Optional.of(new TripPort.LocalZone(java.time.ZoneId.of("Europe/Paris"), true)));
         when(trips.knownZone(announcementId, TripPort.Side.ARRIVAL))
-                .thenReturn(Optional.of(java.time.ZoneId.of("Africa/Abidjan")));
+                .thenReturn(Optional.of(new TripPort.LocalZone(java.time.ZoneId.of("Africa/Abidjan"), true)));
         when(trips.findForPublicPage(announcementId)).thenReturn(Optional.of(new TripView(announcementId,
                 UUID.randomUUID(), null, "ACTIVE", true, false, null, "Paris", "Abidjan",
                 LocalDateTime.of(2026, 12, 20, 14, 30), "FR", "CI")));
@@ -209,6 +209,21 @@ class ExternalParcelPageControllerTest {
     }
 
     @Test
+    void page_zoneOfAMultiZoneCountry_namesTheZone_notTheCity() throws Exception {
+        // Ville absente du référentiel, fuseau principal des États-Unis : Village n'est peut-être pas à New York.
+        when(trips.knownZone(announcementId, TripPort.Side.DEPARTURE))
+                .thenReturn(Optional.of(new TripPort.LocalZone(java.time.ZoneId.of("America/New_York"), false)));
+        saveParcel(ExternalParcelStatus.WITH_TRAVELER);
+
+        String html = mockMvc.perform(get("/c/" + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        // 16:40 UTC le 19/12 : 11:40 à New York (UTC-5).
+        assertThat(html).contains("19/12/2026 11:40 (").doesNotContain("heure de Paris");
+    }
+
+    @Test
     void page_unknownZone_saysUtc() throws Exception {
         when(trips.knownZone(any(), any())).thenReturn(Optional.empty());
         saveParcel(ExternalParcelStatus.WITH_TRAVELER);
@@ -221,7 +236,7 @@ class ExternalParcelPageControllerTest {
     @Test
     void page_englishLocalTime_namesTheCity() throws Exception {
         when(trips.knownZone(announcementId, TripPort.Side.DEPARTURE))
-                .thenReturn(Optional.of(java.time.ZoneId.of("Europe/Paris")));
+                .thenReturn(Optional.of(new TripPort.LocalZone(java.time.ZoneId.of("Europe/Paris"), true)));
         saveParcel(ExternalParcelStatus.WITH_TRAVELER);
 
         mockMvc.perform(get("/c/" + token).header("Accept-Language", "en"))

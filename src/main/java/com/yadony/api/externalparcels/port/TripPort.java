@@ -77,9 +77,17 @@ public interface TripPort {
     ZoneId arrivalZone(UUID announcementId);
 
     /**
+     * Fuseau d'un lieu du trajet. {@code cityTime} : l'heure est bien celle de la ville du trajet, et peut être dite
+     * « heure de Dakar » (fuseau trouvé par la ville, ou par un pays qui n'a qu'un fuseau). Faux quand le fuseau vient
+     * d'un pays qui en a plusieurs (États-Unis, Canada, Brésil, Russie, RD Congo...) : c'est le fuseau principal du
+     * pays, pas forcément celui de la ville, l'appelant nomme alors le fuseau et pas la ville.
+     */
+    record LocalZone(ZoneId zone, boolean cityTime) {}
+
+    /**
      * Fuseau du lieu de ce côté du trajet (ville de départ ou d'arrivée, sinon son pays), pour montrer une heure
      * locale sur la page publique. Vide si ni la ville ni le pays ne le donnent, ou si le trajet n'existe plus : jamais
      * un fuseau par défaut, l'appelant affiche alors l'heure UTC en le disant. Lecture seule.
      */
-    Optional<ZoneId> knownZone(UUID announcementId, Side side);
+    Optional<LocalZone> knownZone(UUID announcementId, Side side);
 }

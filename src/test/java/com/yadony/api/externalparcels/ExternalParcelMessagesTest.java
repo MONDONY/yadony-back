@@ -2,6 +2,7 @@ package com.yadony.api.externalparcels;
 
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.TestMessages;
+import com.yadony.api.externalparcels.port.TripPort;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -34,22 +35,37 @@ class ExternalParcelMessagesTest {
     void localTime_namesTheCity_withFrenchElision() {
         LocalDateTime utc = LocalDateTime.of(2026, 7, 1, 12, 0);
 
-        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(ZoneId.of("Europe/Paris")), "Paris", FR,
+        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(new TripPort.LocalZone(ZoneId.of("Europe/Paris"), true)), "Paris", FR,
                 TestMessages.fr())).isEqualTo("01/07/2026 14:00 (heure de Paris)");
-        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(ZoneId.of("Africa/Abidjan")), " Abidjan ",
+        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(new TripPort.LocalZone(ZoneId.of("Africa/Abidjan"), true)), " Abidjan ",
                 FR, TestMessages.fr())).isEqualTo("01/07/2026 12:00 (heure d'Abidjan)");
-        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(ZoneId.of("Africa/Abidjan")), "Abidjan",
+        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(new TripPort.LocalZone(ZoneId.of("Africa/Abidjan"), true)), "Abidjan",
                 FR, TestMessages.en())).isEqualTo("01/07/2026 12:00 (Abidjan time)");
     }
 
     @Test
-    void localTime_zoneKnownWithoutCity_showsTheOffset_unknownZone_saysUtc() {
+    void localTime_yIsNotElided_heureDeYaounde() {
+        LocalDateTime utc = LocalDateTime.of(2026, 7, 1, 12, 0);
+
+        assertThat(ExternalParcelPageController.localTime(utc,
+                Optional.of(new TripPort.LocalZone(ZoneId.of("Africa/Douala"), true)), "Yaoundé", FR,
+                TestMessages.fr())).isEqualTo("01/07/2026 13:00 (heure de Yaoundé)");
+        assertThat(ExternalParcelPageController.localTime(utc,
+                Optional.of(new TripPort.LocalZone(ZoneId.of("Africa/Abidjan"), true)), "Éloka", FR,
+                TestMessages.fr())).isEqualTo("01/07/2026 12:00 (heure d'Éloka)");
+    }
+
+    @Test
+    void localTime_zoneNotSurelyTheCitys_orCityUnknown_namesTheZone_unknownZone_saysUtc() {
         LocalDateTime utc = LocalDateTime.of(2026, 12, 1, 12, 0);
 
-        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(ZoneId.of("Europe/Paris")), null, FR,
-                TestMessages.fr())).isEqualTo("01/12/2026 13:00 (UTC+01:00)");
-        assertThat(ExternalParcelPageController.localTime(utc, Optional.of(ZoneId.of("Africa/Dakar")), " ", FR,
-                TestMessages.fr())).isEqualTo("01/12/2026 12:00 (UTC+00:00)");
+        // Fuseau principal d'un pays à plusieurs fuseaux : jamais « heure de Springfield ».
+        assertThat(ExternalParcelPageController.localTime(utc,
+                Optional.of(new TripPort.LocalZone(ZoneId.of("America/New_York"), false)), "Springfield", FR,
+                TestMessages.en())).isEqualTo("01/12/2026 07:00 (EST)");
+        assertThat(ExternalParcelPageController.localTime(utc,
+                Optional.of(new TripPort.LocalZone(ZoneId.of("Europe/Paris"), true)), " ", FR, TestMessages.en()))
+                .isEqualTo("01/12/2026 13:00 (CET)");
         assertThat(ExternalParcelPageController.localTime(utc, Optional.empty(), "Dakar", FR, TestMessages.fr()))
                 .isEqualTo("01/12/2026 12:00 UTC");
     }

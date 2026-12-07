@@ -122,6 +122,18 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     Optional<AnnouncementEntity> findByIdForUpdate(@Param("id") UUID id);
 
     /**
+     * Trajets « En cours » sans aucun colis Yadony en route, par identifiant croissant à partir de {@code afterId}
+     * (lecture par pages sans saut), bornés par {@code pageable} : candidats du rattrapage de fin des trajets
+     * ({@code TripCompletionSweepJob}), filtrés ensuite sur ceux qui portent des colis hors Yadony.
+     */
+    @Query("SELECT a.id FROM AnnouncementEntity a "
+            + "WHERE a.status = com.yadony.api.matching.AnnouncementStatus.IN_PROGRESS AND a.id > :afterId "
+            + "AND NOT EXISTS (SELECT b.id FROM BidEntity b WHERE b.announcementId = a.id AND b.status IN :inFlight) "
+            + "ORDER BY a.id")
+    List<UUID> findInProgressIdsWithoutBidsIn(@Param("inFlight") java.util.Collection<BidStatus> inFlight,
+                                              @Param("afterId") UUID afterId, Pageable pageable);
+
+    /**
      * Verrou de ligne du trajet, tenu jusqu'à la fin de la transaction, par un UPDATE neutre
      * (exécutable aussi sous H2, contrairement au {@code SELECT … FOR NO KEY UPDATE} de
      * {@link #findByIdForUpdate}, avec lequel il entre en conflit sous PostgreSQL). À appeler
@@ -550,6 +562,11 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
             LIMIT 1
             """, nativeQuery = true)
     Optional<String> findMainTimezoneByCountryCode(@Param("countryCode") String countryCode);
+
+    /** Nombre de fuseaux distincts des villes d'un pays du référentiel (plusieurs : États-Unis, Canada, RD Congo...). */
+    @Query(value = "SELECT COUNT(DISTINCT timezone) FROM cities WHERE country_code = :countryCode "
+            + "AND timezone IS NOT NULL", nativeQuery = true)
+    long countTimezonesByCountryCode(@Param("countryCode") String countryCode);
 
     /**
      * Recherche admin des trajets : ville de départ ou d'arrivée, ou nom du voyageur

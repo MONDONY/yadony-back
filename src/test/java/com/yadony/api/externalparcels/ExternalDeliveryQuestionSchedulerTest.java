@@ -60,7 +60,7 @@ class ExternalDeliveryQuestionSchedulerTest {
         publisher = mock(ApplicationEventPublisher.class);
         ExternalParcelsProperties properties = new ExternalParcelsProperties(true, 50, Duration.ofHours(24),
                 Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-", Duration.ofDays(90),
-                Duration.ofDays(30), Duration.ofDays(30));
+                Duration.ofDays(30), Duration.ofDays(30), Duration.ofDays(30));
         scheduler = new ExternalDeliveryQuestionScheduler(parcels, trips, properties, publisher,
                 mock(PlatformTransactionManager.class), "22:00", "07:00");
         when(parcels.findByIdForUpdate(any())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.getArgument(0))));
@@ -211,7 +211,7 @@ class ExternalDeliveryQuestionSchedulerTest {
     void flagOff_readsNothing() {
         ExternalParcelsProperties off = new ExternalParcelsProperties(false, 50, Duration.ofHours(24),
                 Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app", "-", Duration.ofDays(90),
-                Duration.ofDays(30), Duration.ofDays(30));
+                Duration.ofDays(30), Duration.ofDays(30), Duration.ofDays(30));
         new ExternalDeliveryQuestionScheduler(parcels, trips, off, publisher, mock(PlatformTransactionManager.class),
                 "22:00", "07:00").runAt(NOON);
 

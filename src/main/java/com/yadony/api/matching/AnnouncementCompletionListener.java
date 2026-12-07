@@ -65,6 +65,10 @@ public class AnnouncementCompletionListener {
 
     private static final Logger log = LoggerFactory.getLogger(AnnouncementCompletionListener.class);
 
+    /** Déclencheurs audités sans colis Yadony : dernier colis hors Yadony clos, rattrapage planifié. */
+    static final String TRIGGER_EXTERNAL_PARCEL_CLOSED = "LAST_EXTERNAL_PARCEL_CLOSED";
+    static final String TRIGGER_SWEEP = "COMPLETION_SWEEP";
+
     private final BidRepository bidRepository;
     private final AnnouncementRepository announcementRepository;
     private final AuditService auditService;
@@ -96,7 +100,7 @@ public class AnnouncementCompletionListener {
             log.warn("DeliveryConfirmedEvent for unknown bidId={} — skipping", event.getBidId());
             return;
         }
-        checkAndCompleteIfDone(bidOpt.get().getAnnouncementId(), event.getBidId(), true);
+        checkAndCompleteIfDone(bidOpt.get().getAnnouncementId(), event.getBidId(), true, null);
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -107,7 +111,7 @@ public class AnnouncementCompletionListener {
             log.warn("VoyageurNoShowEvent for unknown bidId={} — skipping", event.getBidId());
             return;
         }
-        checkAndCompleteIfDone(bidOpt.get().getAnnouncementId(), event.getBidId(), false);
+        checkAndCompleteIfDone(bidOpt.get().getAnnouncementId(), event.getBidId(), false, null);
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -118,7 +122,7 @@ public class AnnouncementCompletionListener {
             log.warn("ParcelRefusedEvent for unknown bidId={} — skipping", event.getBidId());
             return;
         }
-        checkAndCompleteIfDone(bidOpt.get().getAnnouncementId(), event.getBidId(), false);
+        checkAndCompleteIfDone(bidOpt.get().getAnnouncementId(), event.getBidId(), false, null);
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -127,7 +131,7 @@ public class AnnouncementCompletionListener {
         if (event.announcementId() == null) {
             return;
         }
-        checkAndCompleteIfDone(event.announcementId(), event.bidId(), false);
+        checkAndCompleteIfDone(event.announcementId(), event.bidId(), false, null);
     }
 
     /**
@@ -143,21 +147,39 @@ public class AnnouncementCompletionListener {
         if (event.announcementId() == null) {
             return;
         }
-        checkAndCompleteIfDone(event.announcementId(), null, false);
+        checkAndCompleteIfDone(event.announcementId(), null, false, TRIGGER_EXTERNAL_PARCEL_CLOSED);
     }
 
     /**
-     * @param triggeringBidId        colis Yadony déclencheur ; nul quand un colis hors Yadony déclenche
+     * Rattrapage ({@code TripCompletionSweepJob}) : relance le contrôle de fin d'un trajet, si la fin asynchrone
+     * déclenchée par son dernier colis hors Yadony s'est perdue (arrêt de l'appli) ou si ses colis jamais clos ont
+     * dépassé leur délai. Idempotent ; transaction propre, sous le verrou du trajet.
+     *
+     * @return vrai si le trajet vient de passer COMPLETED
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean completeIfDone(UUID announcementId) {
+        return checkAndCompleteIfDone(announcementId, null, false, TRIGGER_SWEEP);
+    }
+
+    /**
+     * Sous le verrou de la ligne du trajet ({@code findByIdForUpdate}), état relu sous ce verrou : deux contrôles
+     * simultanés (fin asynchrone et rattrapage, deux colis livrés au même instant) passent l'un après l'autre, le
+     * second voit COMPLETED et ne fait rien. Un seul audit {@code ANNOUNCEMENT_COMPLETED}, aucune écriture écrasée.
+     *
+     * @param triggeringBidId        colis Yadony déclencheur ; nul quand un colis hors Yadony ou le rattrapage déclenche
      * @param triggeringBidDelivered le colis déclencheur vient d'être livré (DeliveryConfirmedEvent) :
      *                               inutile de chercher un colis livré en base
+     * @param trigger                déclencheur audité quand aucun colis Yadony ne déclenche
+     * @return vrai si le trajet vient de passer COMPLETED
      */
-    private void checkAndCompleteIfDone(UUID announcementId, UUID triggeringBidId,
-                                        boolean triggeringBidDelivered) {
-        Optional<AnnouncementEntity> announcementOpt = announcementRepository.findById(announcementId);
+    private boolean checkAndCompleteIfDone(UUID announcementId, UUID triggeringBidId,
+                                           boolean triggeringBidDelivered, String trigger) {
+        Optional<AnnouncementEntity> announcementOpt = announcementRepository.findByIdForUpdate(announcementId);
         if (announcementOpt.isEmpty()) {
             log.warn("Completion check for unknown announcementId={} (triggering bid={}) — skipping",
                     announcementId, triggeringBidId);
-            return;
+            return false;
         }
 
         AnnouncementEntity announcement = announcementOpt.get();
@@ -169,7 +191,7 @@ public class AnnouncementCompletionListener {
                 // écraserait REMOVED_BY_ADMIN et laisserait une entrée fallacieuse dans
                 // audit_log (immuable).
                 || announcement.getStatus() == AnnouncementStatus.REMOVED_BY_ADMIN) {
-            return;
+            return false;
         }
 
         // A trip is done only when NO bid is still in flight. "In flight" =
@@ -183,14 +205,16 @@ public class AnnouncementCompletionListener {
         boolean stillHasInFlightBids = bidRepository.existsByAnnouncementIdAndStatusIn(
                 announcementId, List.copyOf(BidStatus.IN_FLIGHT));
         if (stillHasInFlightBids) {
-            return;
+            return false;
         }
         // Colis hors Yadony encore à livrer ou à rendre : le trajet reste « En cours », sinon il passait dans
         // l'historique avec des colis à bord, sans « Je suis arrivé » ni livraison proposés par l'app.
-        if (externalParcelCounts != null && externalParcelCounts.blocksTripRemoval(announcementId)) {
+        // Drapeau éteint : rien ne retient le trajet ; colis jamais clos : retenu 30 jours au plus (holdsTripOpen).
+        if (externalParcelCounts != null
+                && externalParcelCounts.holdsTripOpen(announcementId, announcement.getDepartureDate())) {
             log.info("Announcement {} left {} : external parcels still on board (triggering bid={})",
                     announcementId, announcement.getStatus(), triggeringBidId);
-            return;
+            return false;
         }
 
         // YADONY-FLUTTER-PROD-15 : refuser à la remise le seul colis d'un trajet, avant le
@@ -202,7 +226,7 @@ public class AnnouncementCompletionListener {
         if (!anyDelivered && !underway) {
             log.info("Announcement {} left {} : no parcel in flight nor delivered, trip not underway "
                     + "(triggering bid={})", announcementId, announcement.getStatus(), triggeringBidId);
-            return;
+            return false;
         }
 
         AnnouncementStatus previousStatus = announcement.getStatus();
@@ -222,7 +246,7 @@ public class AnnouncementCompletionListener {
             payload.put("lastDeliveredBidId", triggeringBidId.toString());
             payload.put("trigger", anyDelivered ? "LAST_PARCEL_RESOLVED" : "UNDERWAY_NO_PARCEL_DELIVERED");
         } else {
-            payload.put("trigger", "LAST_EXTERNAL_PARCEL_CLOSED");
+            payload.put("trigger", trigger);
         }
         auditService.log(
                 "ANNOUNCEMENT",
@@ -234,5 +258,6 @@ public class AnnouncementCompletionListener {
 
         log.info("Announcement {} → COMPLETED (triggering bid={}, previousStatus={})",
                 announcement.getId(), triggeringBidId, previousStatus);
+        return true;
     }
 }

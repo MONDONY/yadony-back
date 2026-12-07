@@ -26,12 +26,16 @@ class ExternalParcelCountsAdapterTest {
     private final UUID viewerId = UUID.randomUUID();
     private final ExternalParcelRepository parcels = mock(ExternalParcelRepository.class);
     private final TripPort trips = mock(TripPort.class);
+    /** 1er mars 2027, midi UTC : délai de 30 jours, seuil le 30 janvier. */
+    private static final java.time.Clock CLOCK = java.time.Clock.fixed(
+            java.time.Instant.parse("2027-03-01T12:00:00Z"), java.time.ZoneOffset.UTC);
+    private static final java.time.LocalDateTime CUTOFF = java.time.LocalDateTime.of(2027, 1, 30, 12, 0);
 
     private ExternalParcelCountsAdapter adapter(boolean enabled) {
         return new ExternalParcelCountsAdapter(parcels, new ExternalParcelsProperties(enabled, 50,
                 Duration.ofHours(24), Duration.ofDays(365), "https://yadony.com", "https://yadony.com/app",
                 "0 0/15 * * * *", Duration.ofDays(90), Duration.ofDays(30),
-                Duration.ofDays(30)), trips);
+                Duration.ofDays(30), Duration.ofDays(30)), trips, CLOCK);
     }
 
     @Test
@@ -130,5 +134,49 @@ class ExternalParcelCountsAdapterTest {
 
         assertThat(adapter(false).blocksTripRemoval(tripId)).isTrue();
         assertThat(adapter(true).blocksTripRemoval(UUID.randomUUID())).isFalse();
+    }
+
+    @Test
+    @DisplayName("fin du trajet, drapeau éteint : rien ne retient le trajet, aucune lecture")
+    void holdsTripOpen_flagOff_isFalseAndReadsNothing() {
+        assertThat(adapter(false).holdsTripOpen(tripId, java.time.LocalDate.of(2027, 2, 25))).isFalse();
+
+        verifyNoInteractions(trips, parcels);
+    }
+
+    @Test
+    @DisplayName("fin du trajet, départ récent, à venir ou inconnu : tout colis vivant retient le trajet")
+    void holdsTripOpen_recentDeparture_anyLiveParcelHolds() {
+        when(parcels.existsByAnnouncementIdAndStatusIn(tripId, ExternalParcelStatus.LIVE)).thenReturn(true);
+
+        assertThat(adapter(true).holdsTripOpen(tripId, java.time.LocalDate.of(2027, 1, 30))).isTrue();
+        assertThat(adapter(true).holdsTripOpen(tripId, java.time.LocalDate.of(2027, 4, 1))).isTrue();
+        assertThat(adapter(true).holdsTripOpen(tripId, null)).isTrue();
+        assertThat(adapter(true).holdsTripOpen(UUID.randomUUID(), java.time.LocalDate.of(2027, 2, 20))).isFalse();
+    }
+
+    @Test
+    @DisplayName("fin du trajet, départ ancien : seul un colis arrivé depuis moins de 30 jours retient le trajet")
+    void holdsTripOpen_oldDeparture_onlyRecentlyArrivedParcelsHold() {
+        java.time.LocalDate oldDeparture = java.time.LocalDate.of(2027, 1, 10);
+        when(parcels.existsByAnnouncementIdAndStatusAndArrivedAtGreaterThanEqual(tripId,
+                ExternalParcelStatus.ARRIVED, CUTOFF)).thenReturn(true, false);
+
+        assertThat(adapter(true).holdsTripOpen(tripId, oldDeparture)).isTrue();
+        // Colis chez le voyageur depuis le départ, ou arrivé depuis plus de 30 jours : le trajet peut se terminer.
+        assertThat(adapter(true).holdsTripOpen(tripId, oldDeparture)).isFalse();
+        verify(parcels, org.mockito.Mockito.never()).existsByAnnouncementIdAndStatusIn(tripId,
+                ExternalParcelStatus.LIVE);
+    }
+
+    @Test
+    @DisplayName("rattrapage : trajets qui portent un colis hors Yadony, sans lecture pour une liste vide")
+    void tripsWithExternalParcels_filtersTheCandidates() {
+        UUID other = UUID.randomUUID();
+        when(parcels.findAnnouncementIdsAmong(List.of(tripId, other))).thenReturn(List.of(tripId));
+
+        assertThat(adapter(true).tripsWithExternalParcels(List.of(tripId, other))).containsExactly(tripId);
+        assertThat(adapter(false).tripsWithExternalParcels(List.of())).isEmpty();
+        verify(parcels).findAnnouncementIdsAmong(any());
     }
 }

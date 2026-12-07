@@ -329,6 +329,12 @@ yadony:
     # Anonymisation quotidienne des colis clos depuis plus de `retention` (3 h 30 UTC), et des colis
     # jamais clos créés depuis plus de `retention` + `open-retention-grace`.
     retention-cron: "0 30 3 * * *"
+    # Un colis jamais clos retient son trajet « En cours » au plus 30 jours après le départ (puis 30 jours après
+    # son arrivée s'il est arrivé) ; au-delà, la fin du trajet n'en tient plus compte (sa question reste posée).
+    trip-close-grace: P30D
+    # Rattrapage horaire de la fin des trajets qui portent des colis hors Yadony (fin asynchrone perdue, colis
+    # jamais clos au-delà de `trip-close-grace`). Tourne même drapeau éteint.
+    trip-completion-cron: "0 20 * * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès
   # qu'il est envoyé ; exigé seulement si ce réglage est vrai (allumer une fois l'app à jour).
   tracking:
