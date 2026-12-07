@@ -60,7 +60,7 @@ public class StripeBillingService {
         // La règle entière vit dans ProTrialPolicy, partagée avec GET /billing/subscription :
         // c'est ce qui garantit que l'essai annoncé au portail est exactement celui que
         // Stripe accordera.
-        Long trialDays = trialPolicy.trialDaysFor(userId);
+        Long trialDays = trialPolicy.offerFor(userId).map(ProTrialPolicy.TrialOffer::days).orElse(null);
 
         try {
             com.stripe.param.checkout.SessionCreateParams.Builder params =

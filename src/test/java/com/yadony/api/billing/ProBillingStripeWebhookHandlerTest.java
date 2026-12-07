@@ -638,13 +638,16 @@ class ProBillingStripeWebhookHandlerTest {
     }
 
     @Test
-    @DisplayName("rejeu du checkout de l'abonnement déjà enregistré : réactivation idempotente, aucun appel Stripe")
-    void replayOfTheRecordedSubscription_isActivatedWithoutStripeCall() {
+    @DisplayName("rejeu du checkout de l'abonnement déjà enregistré : réactivation idempotente, pas de contrôle de doublon (un seul appel Stripe, pour dater la période)")
+    void replayOfTheRecordedSubscription_isActivatedWithoutDuplicateCheck() {
         when(repository.findByUserId(USER_ID)).thenReturn(Optional.of(existingSubscription(ProSubscriptionStatus.ACTIVE)));
+        Subscription dated = stripeSubscriptionDated(null, Instant.now().plus(20, ChronoUnit.DAYS).getEpochSecond());
 
         try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+            subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
             handler().handle(event("checkout.session.completed", paidCheckoutFor(SUBSCRIPTION_ID)));
-            subStatic.verifyNoInteractions();
+            // Le seul appel est la lecture de la date ; l'abonnement n'est jamais résilié comme doublon.
+            subStatic.verify(() -> Subscription.retrieve(anyString()), org.mockito.Mockito.times(1));
         }
 
         verify(subscriptionService).activateFromStripe(eq(USER_ID), eq("cus_1"), eq(SUBSCRIPTION_ID),
@@ -666,5 +669,127 @@ class ProBillingStripeWebhookHandlerTest {
         }
 
         verify(subscriptionService, never()).activateFromStripe(any(), any(), any(), any(), any());
+    }
+
+    // --- Première période : lue chez Stripe, car invoice.paid peut précéder la session (essai) ---
+
+    private static Subscription stripeSubscriptionDated(Long trialEnd, Long itemPeriodEnd) {
+        Subscription sub = mock(Subscription.class);
+        // lenient : selon le cas, le trial_end ou la ligne de l'abonnement n'est pas lu.
+        org.mockito.Mockito.lenient().when(sub.getTrialEnd()).thenReturn(trialEnd);
+        if (itemPeriodEnd != null) {
+            com.stripe.model.SubscriptionItem item = mock(com.stripe.model.SubscriptionItem.class);
+            org.mockito.Mockito.lenient().when(item.getCurrentPeriodEnd()).thenReturn(itemPeriodEnd);
+            com.stripe.model.SubscriptionItemCollection items = mock(com.stripe.model.SubscriptionItemCollection.class);
+            org.mockito.Mockito.lenient().when(items.getData()).thenReturn(java.util.List.of(item));
+            org.mockito.Mockito.lenient().when(sub.getItems()).thenReturn(items);
+        }
+        return sub;
+    }
+
+    private static String paidCheckout() {
+        return "{\"id\":\"cs_t\",\"payment_status\":\"paid\",\"client_reference_id\":\"" + USER_ID
+                + "\",\"customer\":\"cus_1\",\"subscription\":\"" + SUBSCRIPTION_ID
+                + "\",\"metadata\":{\"billing_cycle\":\"MONTHLY\"}}";
+    }
+
+    private Instant activatedPeriodEnd() {
+        ArgumentCaptor<Instant> end = ArgumentCaptor.forClass(Instant.class);
+        verify(subscriptionService).activateFromStripe(eq(USER_ID), eq("cus_1"), eq(SUBSCRIPTION_ID),
+                eq(BillingCycle.MONTHLY), end.capture());
+        return end.getValue();
+    }
+
+    @Test
+    @DisplayName("invoice.paid de l'essai reçu avant la session : la fin de période est le trial_end (90 jours)")
+    void invoicePaidBeforeSessionStillLeavesTrialEnd() {
+        long trialEnd = Instant.now().plus(90, ChronoUnit.DAYS).getEpochSecond();
+        when(repository.findByStripeSubscriptionId(SUBSCRIPTION_ID)).thenReturn(Optional.empty());
+        ProBillingStripeWebhookHandler h = handler();
+
+        // La facture à 0 € arrive d'abord : aucune ligne, elle est abandonnée.
+        h.handle(event("invoice.paid", "{\"id\":\"in_0\",\"subscription\":\"" + SUBSCRIPTION_ID
+                + "\",\"period_end\":" + trialEnd + "}"));
+        verify(subscriptionService, never()).renew(any(), any());
+
+        Subscription dated = stripeSubscriptionDated(trialEnd, Instant.now().plus(32, ChronoUnit.DAYS).getEpochSecond());
+        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+            subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
+            h.handle(event("checkout.session.completed", paidCheckout()));
+        }
+
+        assertThat(activatedPeriodEnd()).isEqualTo(Instant.ofEpochSecond(trialEnd));
+    }
+
+    @Test
+    @DisplayName("abonnement sans essai : la fin de période est current_period_end de l'abonnement")
+    void subscriptionWithoutTrialUsesCurrentPeriodEnd() {
+        long periodEnd = Instant.now().plus(31, ChronoUnit.DAYS).getEpochSecond();
+
+        Subscription dated = stripeSubscriptionDated(null, periodEnd);
+        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+            subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
+            handler().handle(event("checkout.session.completed", paidCheckout()));
+        }
+
+        assertThat(activatedPeriodEnd()).isEqualTo(Instant.ofEpochSecond(periodEnd));
+    }
+
+    @Test
+    @DisplayName("trial_end déjà passé (événement rejoué) : on prend current_period_end")
+    void elapsedTrialEndFallsBackToCurrentPeriodEnd() {
+        long past = Instant.now().minus(2, ChronoUnit.DAYS).getEpochSecond();
+        long periodEnd = Instant.now().plus(20, ChronoUnit.DAYS).getEpochSecond();
+
+        Subscription dated = stripeSubscriptionDated(past, periodEnd);
+        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+            subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
+            handler().handle(event("checkout.session.completed", paidCheckout()));
+        }
+
+        assertThat(activatedPeriodEnd()).isEqualTo(Instant.ofEpochSecond(periodEnd));
+    }
+
+    @Test
+    @DisplayName("appel Stripe en échec : la borne provisoire de 32 jours est gardée, sans lever d'exception")
+    void stripeFailureKeepsProvisionalEnd() {
+        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+            subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID))
+                    .thenThrow(new com.stripe.exception.ApiConnectionException("réseau coupé"));
+            handler().handle(event("checkout.session.completed", paidCheckout()));
+        }
+
+        Instant end = activatedPeriodEnd();
+        assertThat(end).isBetween(Instant.now().plus(31, ChronoUnit.DAYS), Instant.now().plus(33, ChronoUnit.DAYS));
+    }
+
+    @Test
+    @DisplayName("abonnement annuel sans date lisible : borne provisoire de 366 jours")
+    void yearlyWithoutUsableDatesKeepsProvisionalEnd() {
+        String data = "{\"id\":\"cs_y\",\"payment_status\":\"paid\",\"client_reference_id\":\"" + USER_ID
+                + "\",\"customer\":\"cus_1\",\"subscription\":\"" + SUBSCRIPTION_ID
+                + "\",\"metadata\":{\"billing_cycle\":\"YEARLY\"}}";
+
+        Subscription dated = stripeSubscriptionDated(null, null);
+        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+            subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
+            handler().handle(event("checkout.session.completed", data));
+        }
+
+        ArgumentCaptor<Instant> end = ArgumentCaptor.forClass(Instant.class);
+        verify(subscriptionService).activateFromStripe(eq(USER_ID), eq("cus_1"), eq(SUBSCRIPTION_ID),
+                eq(BillingCycle.YEARLY), end.capture());
+        assertThat(end.getValue()).isBetween(Instant.now().plus(365, ChronoUnit.DAYS), Instant.now().plus(367, ChronoUnit.DAYS));
+    }
+
+    @Test
+    @DisplayName("abonnement introuvable chez Stripe (réponse nulle) : borne provisoire")
+    void nullStripeSubscriptionKeepsProvisionalEnd() {
+        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+            subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(null);
+            handler().handle(event("checkout.session.completed", paidCheckout()));
+        }
+
+        assertThat(activatedPeriodEnd()).isAfter(Instant.now().plus(31, ChronoUnit.DAYS));
     }
 }

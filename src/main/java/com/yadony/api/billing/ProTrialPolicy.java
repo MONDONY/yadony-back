@@ -45,55 +45,44 @@ public class ProTrialPolicy {
     }
 
     /**
-     * Durée de l'essai auquel cet utilisateur a droit, ou {@code null} s'il n'y a pas droit.
+     * L'essai auquel cet utilisateur a droit (durée et nature), ou vide s'il n'y a pas droit.
      *
-     * <p>Trois conditions cumulatives :
+     * <p>Un seul calcul rend les deux : la durée et la nature ne peuvent pas diverger, et
+     * l'utilisateur n'est lu qu'une fois par appel.
+     *
+     * <p>Règle, dans l'ordre :
      * <ol>
-     *   <li>un essai est configuré ({@code yadony.billing.trial-days} strictement positif) ;</li>
-     *   <li>l'utilisateur a réalisé au moins un trajet — l'essai récompense un usage réel de
-     *       l'application, il n'est pas une porte d'entrée ;</li>
-     *   <li>il n'a jamais été client Stripe. L'identifiant client survit à une résiliation
-     *       ({@code purgeTransverseFields} le conserve volontairement) : sans cette
-     *       condition, résilier puis se réabonner rendrait l'essai renouvelable sans fin.</li>
+     *   <li>jamais client Stripe, pour tout le monde. L'identifiant client survit à une résiliation
+     *       ({@code purgeTransverseFields} le conserve volontairement) : sans cette condition,
+     *       résilier puis se réabonner rendrait l'essai renouvelable sans fin ;</li>
+     *   <li>une société ({@code CompanyStatus}) dont l'essai propre est configuré
+     *       ({@code yadony.billing.company-trial-days}, 90 jours par défaut) l'obtient sans aucun
+     *       trajet réalisé : nature {@link TrialKind#COMPANY} ;</li>
+     *   <li>sinon, règle standard : un essai configuré ({@code yadony.billing.trial-days}) et au
+     *       moins un trajet réalisé, l'essai récompensant un usage réel : nature
+     *       {@link TrialKind#STANDARD}. C'est aussi la règle d'une société quand l'essai des
+     *       sociétés est coupé (réglage absent, nul ou à 0) : on retrouve le comportement d'avant.</li>
      * </ol>
-     *
-     * <p>Une société ({@code CompanyStatus}) suit une règle à part : l'essai propre aux sociétés
-     * ({@code yadony.billing.company-trial-days}, 90 jours par défaut), sans trajet réalisé exigé.
-     * La condition « jamais client Stripe » reste la même, pour que résilier puis se réabonner ne
-     * renouvelle pas l'essai. Si cet essai est coupé (réglage absent ou nul), la société n'a droit
-     * à aucun essai : elle ne retombe pas sur la règle standard.
      *
      * <p>Ne pas y avoir droit n'empêche jamais de s'abonner : le Checkout part simplement
      * sans essai, et l'utilisateur est PRO dès le premier paiement.
      */
-    public Long trialDaysFor(UUID userId) {
-        if (companyStatus.isCompany(userId)) {
-            Long companyDays = properties.companyTrialDaysOrNull();
-            if (companyDays == null || hasBeenStripeCustomer(userId)) {
-                return null;
-            }
-            return companyDays;
+    public Optional<TrialOffer> offerFor(UUID userId) {
+        Long companyDays = properties.companyTrialDaysOrNull();
+        Long standardDays = properties.trialDaysOrNull();
+        if (companyDays == null && standardDays == null) {
+            return Optional.empty();
         }
-        Long configured = properties.trialDaysOrNull();
-        if (configured == null) {
-            return null;
+        if (hasBeenStripeCustomer(userId)) {
+            return Optional.empty();
         }
-        if (!hasCompletedTrip(userId) || hasBeenStripeCustomer(userId)) {
-            return null;
+        if (companyDays != null && companyStatus.isCompany(userId)) {
+            return Optional.of(new TrialOffer(companyDays, TrialKind.COMPANY));
         }
-        return configured;
-    }
-
-    /**
-     * Nature de l'essai de cet utilisateur : {@link TrialKind#COMPANY} pour une société,
-     * {@link TrialKind#STANDARD} pour les autres, {@code null} quand il n'y a pas d'essai. Le
-     * portail s'en sert pour choisir ses libellés ; la durée vient de {@link #trialDaysFor}.
-     */
-    public TrialKind trialKindFor(UUID userId) {
-        if (trialDaysFor(userId) == null) {
-            return null;
+        if (standardDays != null && hasCompletedTrip(userId)) {
+            return Optional.of(new TrialOffer(standardDays, TrialKind.STANDARD));
         }
-        return companyStatus.isCompany(userId) ? TrialKind.COMPANY : TrialKind.STANDARD;
+        return Optional.empty();
     }
 
     /** Les deux familles d'essai exposées au portail. */
@@ -102,10 +91,8 @@ public class ProTrialPolicy {
         COMPANY
     }
 
-    /** Vrai si cet utilisateur verra un essai s'il ouvre une session Checkout maintenant. */
-    public boolean isEligible(UUID userId) {
-        return trialDaysFor(userId) != null;
-    }
+    /** Un essai accordé : sa durée en jours et sa nature (le portail en tire ses libellés). */
+    public record TrialOffer(long days, TrialKind kind) {}
 
     private boolean hasCompletedTrip(UUID userId) {
         return userRepository.findById(userId)

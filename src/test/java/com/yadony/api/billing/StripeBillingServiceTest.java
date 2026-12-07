@@ -270,7 +270,6 @@ class StripeBillingServiceTest {
     void trialIsNotOfferedTwiceToAReturningCustomer() {
         when(repository.findByUserId(USER_ID))
                 .thenReturn(Optional.of(subscription(ProSubscriptionStatus.EXPIRED, "cus_existing")));
-        travelerWith(3);
 
         com.stripe.param.checkout.SessionCreateParams params =
                 captureSession(service(withTrial(14)));
@@ -345,7 +344,6 @@ class StripeBillingServiceTest {
     void returningCompanyDoesNotGetTheCompanyTrialAgain() {
         when(repository.findByUserId(USER_ID))
                 .thenReturn(Optional.of(subscription(ProSubscriptionStatus.EXPIRED, "cus_existing")));
-        when(companyStatus.isCompany(USER_ID)).thenReturn(true);
 
         com.stripe.param.checkout.SessionCreateParams params =
                 captureSession(service(withCompanyTrial(7, 90)));
@@ -365,7 +363,6 @@ class StripeBillingServiceTest {
                 .isEqualTo(com.stripe.param.checkout.SessionCreateParams.PaymentMethodCollection.ALWAYS);
         assertThat(withTrial.getPaymentMethodCollection().getValue()).isEqualTo("always");
 
-        when(companyStatus.isCompany(USER_ID)).thenReturn(false);
         com.stripe.param.checkout.SessionCreateParams noTrial =
                 captureSession(service(configured()));
         assertThat(noTrial.getPaymentMethodCollection().getValue()).isEqualTo("always");

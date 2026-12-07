@@ -3,6 +3,7 @@ package com.yadony.api.billing;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.billing.ProTrialPolicy.TrialKind;
+import com.yadony.api.billing.ProTrialPolicy.TrialOffer;
 import com.yadony.api.billing.port.CompanyStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -66,22 +68,26 @@ class ProTrialPolicyTest {
         return sub;
     }
 
+    private Optional<TrialOffer> offer(ProTrialPolicy policy) {
+        return policy.offerFor(USER_ID);
+    }
+
     @Test
-    @DisplayName("un trajet réalisé et jamais client Stripe : éligible")
+    @DisplayName("un trajet réalisé et jamais client Stripe : essai standard de 7 jours")
     void completedTripAndNeverPaidIsEligible() {
         travelerWith(1);
         when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
 
-        assertThat(policy(7).trialDaysFor(USER_ID)).isEqualTo(7L);
-        assertThat(policy(7).isEligible(USER_ID)).isTrue();
+        assertThat(offer(policy(7))).contains(new TrialOffer(7L, TrialKind.STANDARD));
     }
 
     @Test
-    @DisplayName("aucun trajet réalisé : pas éligible")
+    @DisplayName("aucun trajet réalisé : pas d'essai")
     void noCompletedTripIsNotEligible() {
         travelerWith(0);
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
 
-        assertThat(policy(7).trialDaysFor(USER_ID)).isNull();
+        assertThat(offer(policy(7))).isEmpty();
     }
 
     /**
@@ -89,13 +95,12 @@ class ProTrialPolicyTest {
      * condition, résilier puis se réabonner rendrait l'essai renouvelable sans fin.
      */
     @Test
-    @DisplayName("ancien client Stripe : pas éligible, même avec des trajets")
+    @DisplayName("ancien client Stripe : pas d'essai, même avec des trajets")
     void formerStripeCustomerIsNotEligible() {
-        travelerWith(5);
         when(subscriptionRepository.findByUserId(USER_ID))
                 .thenReturn(Optional.of(subscriptionWithCustomer("cus_123")));
 
-        assertThat(policy(7).trialDaysFor(USER_ID)).isNull();
+        assertThat(offer(policy(7))).isEmpty();
     }
 
     @Test
@@ -105,36 +110,34 @@ class ProTrialPolicyTest {
         when(subscriptionRepository.findByUserId(USER_ID))
                 .thenReturn(Optional.of(subscriptionWithCustomer("   ")));
 
-        assertThat(policy(7).trialDaysFor(USER_ID)).isEqualTo(7L);
+        assertThat(offer(policy(7))).contains(new TrialOffer(7L, TrialKind.STANDARD));
     }
 
     @Test
-    @DisplayName("essai désactivé : personne n'est éligible, et la base n'est même pas lue")
+    @DisplayName("aucun essai configuré : personne n'est éligible, et la base n'est même pas lue")
     void disabledTrialShortCircuits() {
-        assertThat(policy(0).trialDaysFor(USER_ID)).isNull();
-        assertThat(policy(null).trialDaysFor(USER_ID)).isNull();
+        assertThat(offer(policy(0))).isEmpty();
+        assertThat(offer(policy(null))).isEmpty();
+        verifyNoInteractions(userRepository, subscriptionRepository, companyStatus);
     }
 
     @Test
-    @DisplayName("utilisateur introuvable : pas éligible, jamais d'exception")
+    @DisplayName("utilisateur introuvable : pas d'essai, jamais d'exception")
     void unknownUserIsNotEligible() {
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
         when(userRepository.findById(USER_ID)).thenReturn(Optional.empty());
 
-        assertThat(policy(7).trialDaysFor(USER_ID)).isNull();
+        assertThat(offer(policy(7))).isEmpty();
     }
 
     @Test
-    @DisplayName("société sans aucun trajet : l'essai de 90 jours, sans condition de trajet")
+    @DisplayName("société sans aucun trajet : 90 jours, nature COMPANY, sans condition de trajet")
     void companyWithoutTripGetsCompanyTrial() {
         when(companyStatus.isCompany(USER_ID)).thenReturn(true);
         when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
 
-        ProTrialPolicy policy = companyPolicy(7, 90);
-
-        assertThat(policy.trialDaysFor(USER_ID)).isEqualTo(90L);
-        assertThat(policy.isEligible(USER_ID)).isTrue();
-        assertThat(policy.trialKindFor(USER_ID)).isEqualTo(TrialKind.COMPANY);
-        // La règle standard (trajet réalisé) n'est jamais consultée pour une société.
+        assertThat(offer(companyPolicy(7, 90))).contains(new TrialOffer(90L, TrialKind.COMPANY));
+        // La règle standard (trajet réalisé) n'est jamais consultée pour une société qui a son essai.
         verifyNoInteractions(userRepository);
     }
 
@@ -144,44 +147,48 @@ class ProTrialPolicyTest {
         when(companyStatus.isCompany(USER_ID)).thenReturn(true);
         when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
 
-        assertThat(companyPolicy(null, 90).trialDaysFor(USER_ID)).isEqualTo(90L);
-        assertThat(companyPolicy(0, 30).trialDaysFor(USER_ID)).isEqualTo(30L);
+        assertThat(offer(companyPolicy(null, 90))).contains(new TrialOffer(90L, TrialKind.COMPANY));
+        assertThat(offer(companyPolicy(0, 30))).contains(new TrialOffer(30L, TrialKind.COMPANY));
     }
 
     @Test
-    @DisplayName("société déjà cliente Stripe : pas d'essai")
+    @DisplayName("société déjà cliente Stripe : aucun essai, ni de société ni standard")
     void companyThatWasAStripeCustomerHasNoTrial() {
-        when(companyStatus.isCompany(USER_ID)).thenReturn(true);
         when(subscriptionRepository.findByUserId(USER_ID))
                 .thenReturn(Optional.of(subscriptionWithCustomer("cus_123")));
 
-        ProTrialPolicy policy = companyPolicy(7, 90);
-
-        assertThat(policy.trialDaysFor(USER_ID)).isNull();
-        assertThat(policy.trialKindFor(USER_ID)).isNull();
+        assertThat(offer(companyPolicy(7, 90))).isEmpty();
     }
 
     @Test
-    @DisplayName("société, réglage vide ou nul : pas d'essai, sans retomber sur la règle standard")
-    void companyWithoutCompanyTrialSettingHasNoTrial() {
-        when(companyStatus.isCompany(USER_ID)).thenReturn(true);
+    @DisplayName("société, essai de société coupé (absent, nul) : retombe sur la règle standard")
+    void companyWithoutCompanyTrialFallsBackToStandardRule() {
+        travelerWith(2);
+        lenient().when(companyStatus.isCompany(USER_ID)).thenReturn(true);
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
 
-        assertThat(companyPolicy(7, null).trialDaysFor(USER_ID)).isNull();
-        assertThat(companyPolicy(7, 0).trialDaysFor(USER_ID)).isNull();
-        assertThat(companyPolicy(7, null).trialKindFor(USER_ID)).isNull();
+        assertThat(offer(companyPolicy(7, null))).contains(new TrialOffer(7L, TrialKind.STANDARD));
+        assertThat(offer(companyPolicy(7, 0))).contains(new TrialOffer(7L, TrialKind.STANDARD));
     }
 
     @Test
-    @DisplayName("non-société : la règle standard est inchangée, nature STANDARD")
+    @DisplayName("société sans trajet, essai de société coupé : pas d'essai (règle standard)")
+    void companyWithoutTripAndWithoutCompanyTrialHasNoTrial() {
+        travelerWith(0);
+        lenient().when(companyStatus.isCompany(USER_ID)).thenReturn(true);
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+
+        assertThat(offer(companyPolicy(7, null))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("non-société : règle standard inchangée, nature STANDARD")
     void nonCompanyKeepsStandardRule() {
         travelerWith(1);
         when(companyStatus.isCompany(USER_ID)).thenReturn(false);
         when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
 
-        ProTrialPolicy policy = companyPolicy(7, 90);
-
-        assertThat(policy.trialDaysFor(USER_ID)).isEqualTo(7L);
-        assertThat(policy.trialKindFor(USER_ID)).isEqualTo(TrialKind.STANDARD);
+        assertThat(offer(companyPolicy(7, 90))).contains(new TrialOffer(7L, TrialKind.STANDARD));
     }
 
     @Test
@@ -189,10 +196,8 @@ class ProTrialPolicyTest {
     void nonCompanyWithoutTripHasNoTrial() {
         travelerWith(0);
         when(companyStatus.isCompany(USER_ID)).thenReturn(false);
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
 
-        ProTrialPolicy policy = companyPolicy(7, 90);
-
-        assertThat(policy.trialDaysFor(USER_ID)).isNull();
-        assertThat(policy.trialKindFor(USER_ID)).isNull();
+        assertThat(offer(companyPolicy(7, 90))).isEmpty();
     }
 }

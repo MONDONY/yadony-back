@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Event;
 import com.stripe.model.Subscription;
+import com.stripe.model.SubscriptionItemCollection;
 import com.yadony.api.common.stripe.AdminAlertService;
 import com.yadony.api.common.stripe.StripeWebhookHandler;
 import org.slf4j.Logger;
@@ -147,13 +148,56 @@ public class ProBillingStripeWebhookHandler implements StripeWebhookHandler {
         }
 
         BillingCycle cycle = readCycle(data);
-        // L'échéance exacte arrivera par invoice.paid ; on pose une borne
-        // provisoire pour que la ligne ne paraisse jamais expirée entre-temps.
-        Instant provisionalEnd = Instant.now().plus(
-                cycle == BillingCycle.YEARLY ? 366 : 32, ChronoUnit.DAYS);
-
         subscriptionService.activateFromStripe(userId, customerId, subscriptionId,
-                cycle, provisionalEnd);
+                cycle, initialPeriodEnd(subscriptionId, cycle));
+    }
+
+    /**
+     * Fin de la première période de l'abonnement, lue chez Stripe.
+     *
+     * <p>Les événements sont traités dans leur ordre d'arrivée, et la facture à 0 € d'un essai
+     * ({@code invoice.paid}) précède souvent {@code checkout.session.completed} : elle ne trouve alors
+     * aucune ligne, est abandonnée, et ne corrigera plus rien. Se fier à une borne provisoire de 32 ou
+     * 366 jours donnerait une fin d'essai fausse (un essai de 90 jours couperait l'accès au bout de 32).
+     * On lit donc l'abonnement : {@code trial_end} s'il est encore devant nous, sinon
+     * {@code current_period_end}. La borne provisoire ne sert que si Stripe est injoignable ou ne dit
+     * rien d'exploitable ; {@code invoice.paid} fixera alors l'échéance exacte à son arrivée.
+     */
+    private Instant initialPeriodEnd(String subscriptionId, BillingCycle cycle) {
+        try {
+            Subscription stripeSubscription = Subscription.retrieve(subscriptionId);
+            if (stripeSubscription == null) {
+                return provisionalPeriodEnd(cycle);
+            }
+            long now = Instant.now().getEpochSecond();
+            Long trialEnd = stripeSubscription.getTrialEnd();
+            if (trialEnd != null && trialEnd > now) {
+                return Instant.ofEpochSecond(trialEnd);
+            }
+            Long periodEnd = currentPeriodEnd(stripeSubscription);
+            if (periodEnd != null && periodEnd > 0) {
+                return Instant.ofEpochSecond(periodEnd);
+            }
+            log.warn("Stripe subscription {} has no usable trial_end or current_period_end : "
+                    + "provisional period end kept until invoice.paid", subscriptionId);
+        } catch (StripeException e) {
+            log.warn("Cannot read Stripe subscription {} to date its first period ({}) : "
+                    + "provisional period end kept until invoice.paid", subscriptionId, e.getClass().getSimpleName());
+        }
+        return provisionalPeriodEnd(cycle);
+    }
+
+    private static Instant provisionalPeriodEnd(BillingCycle cycle) {
+        return Instant.now().plus(cycle == BillingCycle.YEARLY ? 366 : 32, ChronoUnit.DAYS);
+    }
+
+    /** Depuis l'API {@code basil}, {@code current_period_end} vit sur les lignes de l'abonnement. */
+    private static Long currentPeriodEnd(Subscription stripeSubscription) {
+        SubscriptionItemCollection items = stripeSubscription.getItems();
+        if (items == null || items.getData() == null || items.getData().isEmpty()) {
+            return null;
+        }
+        return items.getData().get(0).getCurrentPeriodEnd();
     }
 
     /** Statuts Stripe d'un abonnement qui prélève (ou prélèvera) encore. */

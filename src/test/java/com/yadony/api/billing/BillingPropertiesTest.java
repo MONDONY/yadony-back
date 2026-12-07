@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class BillingPropertiesTest {
 
@@ -110,5 +111,25 @@ class BillingPropertiesTest {
         BillingProperties props = new BillingProperties(null, null, null, null, null, null, null, null, 7, null);
         assertThat(props.trialDaysOrNull()).isEqualTo(7L);
         assertThat(props.companyTrialDaysOrNull()).isNull();
+    }
+
+    @Test
+    void essaiAuDessusDuMaximumStripe_estRefuseAuDemarrageAvecUnMessageClair() {
+        assertThatThrownBy(() -> new BillingProperties(null, null, null, null, null, null, null, null, 731, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("YADONY_BILLING_TRIAL_DAYS")
+                .hasMessageContaining("731")
+                .hasMessageContaining("730");
+        assertThatThrownBy(() -> new BillingProperties(null, null, null, null, null, null, null, null, null, 1000))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("YADONY_BILLING_COMPANY_TRIAL_DAYS")
+                .hasMessageContaining("730");
+    }
+
+    @Test
+    void essaiEgalAuMaximumStripe_estAccepte() {
+        BillingProperties props = new BillingProperties(null, null, null, null, null, null, null, null, 730, 730);
+        assertThat(props.trialDaysOrNull()).isEqualTo(730L);
+        assertThat(props.companyTrialDaysOrNull()).isEqualTo(730L);
     }
 }

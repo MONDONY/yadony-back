@@ -22,6 +22,28 @@ public record BillingProperties(
         Integer companyTrialDays
 ) {
 
+    /** Plus longue période d'essai que Stripe accepte pour {@code trial_period_days}. */
+    public static final int MAX_TRIAL_DAYS = 730;
+
+    /**
+     * Refuse au démarrage une durée d'essai que Stripe rejetterait : mieux vaut un message clair au
+     * déploiement qu'un Checkout qui échoue pour chaque abonné, ou qu'une durée rabotée en silence
+     * (l'essai annoncé au portail ne serait plus celui que le réglage dit). Une valeur nulle ou
+     * négative reste valide : elle signifie « pas d'essai ».
+     */
+    public BillingProperties {
+        requireTrialWithinStripeLimit("yadony.billing.trial-days (YADONY_BILLING_TRIAL_DAYS)", trialDays);
+        requireTrialWithinStripeLimit("yadony.billing.company-trial-days (YADONY_BILLING_COMPANY_TRIAL_DAYS)",
+                companyTrialDays);
+    }
+
+    private static void requireTrialWithinStripeLimit(String setting, Integer days) {
+        if (days != null && days > MAX_TRIAL_DAYS) {
+            throw new IllegalArgumentException(setting + " vaut " + days + " : Stripe n'accepte pas un essai de plus de "
+                    + MAX_TRIAL_DAYS + " jours. Choisir une durée de " + MAX_TRIAL_DAYS + " jours au plus.");
+        }
+    }
+
     /**
      * Interrupteur général des tâches planifiées de downgrade.
      *

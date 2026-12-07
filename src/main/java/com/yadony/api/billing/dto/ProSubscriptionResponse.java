@@ -2,7 +2,7 @@ package com.yadony.api.billing.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.yadony.api.billing.ProSubscriptionEntity;
-import com.yadony.api.billing.ProTrialPolicy.TrialKind;
+import com.yadony.api.billing.ProTrialPolicy.TrialOffer;
 
 import java.time.Instant;
 
@@ -41,9 +41,9 @@ public record ProSubscriptionResponse(
      * rend pas {@code null} : l'absence d'abonnement est un état représentable côté
      * client (statut {@code NONE}, inactif), pas une absence de réponse.
      */
-    public static ProSubscriptionResponse from(ProSubscriptionEntity sub, Long trialDays, TrialKind trialKind) {
-        Integer trial = trialDays == null ? null : trialDays.intValue();
-        String kind = trial == null || trialKind == null ? null : trialKind.name();
+    public static ProSubscriptionResponse from(ProSubscriptionEntity sub, TrialOffer offer) {
+        Integer trial = offer == null ? null : Math.toIntExact(offer.days());
+        String kind = offer == null ? null : offer.kind().name();
         if (sub == null) {
             return new ProSubscriptionResponse(false, "NONE", null, null, null, false, null,
                     trial != null, trial, kind);
