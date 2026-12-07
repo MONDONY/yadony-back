@@ -1,0 +1,416 @@
+package com.yadony.api.company;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yadony.api.auth.KycStatus;
+import com.yadony.api.auth.Role;
+import com.yadony.api.auth.StripeAccountStatus;
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.auth.UserStatus;
+import com.yadony.api.city.GeoNamesDataLoader;
+import com.yadony.api.common.CompanyTestData;
+import com.yadony.api.externalparcels.ExternalParcelEntity;
+import com.yadony.api.externalparcels.ExternalParcelEventEntity;
+import com.yadony.api.externalparcels.ExternalParcelEventRepository;
+import com.yadony.api.externalparcels.ExternalParcelEventType;
+import com.yadony.api.externalparcels.ExternalParcelRepository;
+import com.yadony.api.externalparcels.ExternalParcelStatus;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.BidEntity;
+import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.TransportMode;
+import com.yadony.api.tracking.TrackingEventEntity;
+import com.yadony.api.tracking.TrackingEventRepository;
+import com.yadony.api.tracking.TrackingEventType;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Guichet des magasins (lot 3a), de bout en bout sur PostgreSQL embarqué : colis du magasin des deux types
+ * ({@code GET /company/stores/{id}/parcels}), recherche unique ({@code .../lookup}) et journal du jour
+ * ({@code .../journal}). Colis hors Yadony allumés ({@code yadony.external-parcels.enabled}).
+ */
+@SpringBootTest(properties = "yadony.external-parcels.enabled=true")
+@ActiveProfiles("e2e")
+@AutoConfigureMockMvc
+class StoreGuichetIntegrationTest {
+
+    private static final String ALL_DAYS_8_TO_18 = "{\"monday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}],"
+            + "\"tuesday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}],"
+            + "\"wednesday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}],"
+            + "\"thursday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}],"
+            + "\"friday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}],"
+            + "\"saturday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}],"
+            + "\"sunday\":[{\"open\":\"08:00\",\"close\":\"18:00\"}]}";
+    private static final String BASE36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private static final AtomicLong NUMBERS = new AtomicLong(Math.floorMod(System.nanoTime(), 1_000_000_000L));
+
+    private static EmbeddedPostgres postgres;
+
+    @BeforeAll
+    static void startPostgres() throws Exception {
+        postgres = EmbeddedPostgres.builder().start();
+    }
+
+    @AfterAll
+    static void stopPostgres() throws Exception {
+        if (postgres != null) {
+            postgres.close();
+        }
+    }
+
+    @DynamicPropertySource
+    static void configurePostgres(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> postgres.getJdbcUrl("postgres", "postgres"));
+        registry.add("spring.datasource.username", () -> "postgres");
+        registry.add("spring.datasource.password", () -> "postgres");
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.flyway.enabled", () -> true);
+        registry.add("yadony.company.stores.enabled", () -> true);
+    }
+
+    @Autowired MockMvc mockMvc;
+    @Autowired UserRepository userRepository;
+    @Autowired AnnouncementRepository announcementRepository;
+    @Autowired BidRepository bidRepository;
+    @Autowired StoreRepository storeRepository;
+    @Autowired CompanyMemberRepository memberRepository;
+    @Autowired TrackingEventRepository trackingEventRepository;
+    @Autowired ExternalParcelRepository externalParcels;
+    @Autowired ExternalParcelEventRepository externalEvents;
+    @Autowired JdbcTemplate jdbc;
+    // Import de dizaines de milliers de villes au démarrage, inutile ici.
+    @MockitoBean GeoNamesDataLoader geoNamesDataLoader;
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    private UserEntity company;
+    private StoreEntity paris;
+    private StoreEntity abidjan;
+    private StoreEntity lyon;
+    private UserEntity aissata;
+    private AnnouncementEntity trip;
+
+    @BeforeEach
+    void setUp() {
+        CompanyTestData.wipe(jdbc);
+        company = persistUser(Set.of(Role.SENDER, Role.TRAVELER), "Kone", "Transports");
+        paris = store(company, "Paris 18e", "Paris", "FR", "Europe/Paris");
+        abidjan = store(company, "Abidjan Cocody", "Abidjan", "CI", "Africa/Abidjan");
+        lyon = store(company, "Lyon La Guillotière", "Lyon", "FR", "Europe/Paris");
+        aissata = persistUser(Set.of(Role.SENDER), "Aïssata", "Koné");
+        trip = trip(company, paris, abidjan, LocalDate.now().plusDays(5));
+    }
+
+    @AfterEach
+    void wipe() {
+        CompanyTestData.wipe(jdbc);
+    }
+
+    // ── Colis du magasin des deux types ─────────────────────────────────────
+
+    @Test
+    void parcels_mix_both_kinds_with_kind_and_the_right_identifier() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        BidEntity accepted = persistBid(trip, aissata, BidStatus.ACCEPTED);
+        ExternalParcelEntity atStore = externalParcel(trip, ExternalParcelStatus.AT_DEPARTURE_STORE, "Awa Diallo",
+                "Moussa Traoré");
+
+        JsonNode rows = rows(parcels(keeper, paris, "TO_RECEIVE", null, null));
+
+        assertThat(rows).hasSize(2);
+        JsonNode app = rowOf(rows, accepted.getTrackingNumber());
+        JsonNode ext = rowOf(rows, atStore.getTrackingNumber());
+        assertThat(app.get("kind").asText()).isEqualTo("APP");
+        assertThat(app.get("bidId").asText()).isEqualTo(accepted.getId().toString());
+        assertThat(app.has("externalParcelId")).isFalse();
+        assertThat(ext.get("kind").asText()).isEqualTo("EXTERNAL");
+        assertThat(ext.get("externalParcelId").asText()).isEqualTo(atStore.getId().toString());
+        assertThat(ext.has("bidId")).isFalse();
+        assertThat(ext.get("side").asText()).isEqualTo("DEPARTURE");
+        assertThat(ext.get("senderShortName").asText()).isEqualTo("Awa D.");
+        assertThat(ext.has("recipientShortName")).isFalse();
+        assertThat(ext.get("content").asText()).isEqualTo("CLOTHING");
+        assertThat(ext.get("routeLabel").asText()).isEqualTo("Paris → Abidjan");
+        assertThat(ext.get("announcementId").asText()).isEqualTo(trip.getId().toString());
+    }
+
+    @Test
+    void trip_parcel_count_adds_external_parcels_at_the_departure_store() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        persistBid(trip, aissata, BidStatus.HANDED_OVER);
+        externalParcel(trip, ExternalParcelStatus.AT_DEPARTURE_STORE, "Awa Diallo", "Moussa Traoré");
+        externalParcel(trip, ExternalParcelStatus.AT_DEPARTURE_STORE, "Fanta Cissé", "Moussa Traoré");
+        externalParcel(trip, ExternalParcelStatus.WITH_TRAVELER, "Fanta Cissé", "Moussa Traoré");
+
+        JsonNode rows = rows(parcels(keeper, paris, "TO_RECEIVE", null, null));
+
+        assertThat(rows).hasSize(3);
+        rows.forEach(r -> assertThat(r.get("tripParcelCount").asInt()).isEqualTo(3));
+    }
+
+    @Test
+    void arrival_tabs_list_external_parcels_with_recipient_and_notification_flag() throws Exception {
+        UserEntity keeper = keeperOf(abidjan, "Fanta", "Cissé");
+        ExternalParcelEntity onTheWay = externalParcel(trip, ExternalParcelStatus.WITH_TRAVELER, "Awa Diallo",
+                "Moussa Traoré");
+        ExternalParcelEntity arrived = externalParcel(trip, ExternalParcelStatus.ARRIVED, "Awa Diallo",
+                "Éloïse Bamba");
+
+        JsonNode toReceive = rows(parcels(keeper, abidjan, "TO_RECEIVE", null, null));
+        JsonNode toDeliver = rows(parcels(keeper, abidjan, "TO_DELIVER", null, null));
+
+        assertThat(toReceive).hasSize(1);
+        assertThat(toReceive.get(0).get("trackingNumber").asText()).isEqualTo(onTheWay.getTrackingNumber());
+        assertThat(toReceive.get(0).get("side").asText()).isEqualTo("ARRIVAL");
+        assertThat(toReceive.get(0).get("canNotifyRecipient").asBoolean()).isFalse();
+        assertThat(toDeliver).hasSize(1);
+        assertThat(toDeliver.get(0).get("trackingNumber").asText()).isEqualTo(arrived.getTrackingNumber());
+        assertThat(toDeliver.get(0).get("recipientShortName").asText()).isEqualTo("Éloïse B.");
+        assertThat(toDeliver.get(0).get("canNotifyRecipient").asBoolean()).isTrue();
+        assertThat(toDeliver.get(0).has("tripParcelCount")).isFalse();
+    }
+
+    @Test
+    void pagination_runs_over_the_merged_list_in_departure_then_number_order() throws Exception {
+        UserEntity keeper = keeperOf(abidjan, "Fanta", "Cissé");
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            expected.add(persistBid(trip, aissata, BidStatus.ARRIVED).getTrackingNumber());
+            expected.add(externalParcel(trip, ExternalParcelStatus.ARRIVED, "Awa Diallo", "Moussa Traoré")
+                    .getTrackingNumber());
+        }
+        expected.sort(String::compareTo);
+
+        JsonNode first = mapper.readTree(parcels(keeper, abidjan, "TO_DELIVER", null, "0,4"));
+        JsonNode second = mapper.readTree(parcels(keeper, abidjan, "TO_DELIVER", null, "1,4"));
+
+        assertThat(first.get("totalElements").asInt()).isEqualTo(6);
+        assertThat(first.get("totalPages").asInt()).isEqualTo(2);
+        assertThat(first.get("last").asBoolean()).isFalse();
+        assertThat(second.get("last").asBoolean()).isTrue();
+        List<String> all = new ArrayList<>(numbers(first.get("content")));
+        all.addAll(numbers(second.get("content")));
+        assertThat(all).hasSize(6).containsExactlyInAnyOrderElementsOf(expected);
+        assertThat(numbers(first.get("content"))).hasSize(4);
+        assertThat(numbers(second.get("content"))).hasSize(2);
+    }
+
+    @Test
+    void search_q_finds_both_kinds() throws Exception {
+        UserEntity keeper = keeperOf(abidjan, "Fanta", "Cissé");
+        BidEntity byAissata = persistBid(trip, aissata, BidStatus.ARRIVED);
+        ExternalParcelEntity byAwa = externalParcel(trip, ExternalParcelStatus.ARRIVED, "Awa Diallo", "Moussa Traoré");
+
+        assertThat(numbers(rows(parcels(keeper, abidjan, "TO_DELIVER", "aissata", null))))
+                .containsExactly(byAissata.getTrackingNumber());
+        assertThat(numbers(rows(parcels(keeper, abidjan, "TO_DELIVER", "AWA", null))))
+                .containsExactly(byAwa.getTrackingNumber());
+        assertThat(numbers(rows(parcels(keeper, abidjan, "TO_DELIVER", byAwa.getTrackingNumber().toLowerCase(), null))))
+                .containsExactly(byAwa.getTrackingNumber());
+    }
+
+    @Test
+    void other_store_keeper_is_refused_for_the_list_too() throws Exception {
+        UserEntity keeper = keeperOf(lyon, "Awa", "Diallo");
+        externalParcel(trip, ExternalParcelStatus.ARRIVED, "Awa Diallo", "Moussa Traoré");
+
+        mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/parcels").param("tab", "TO_DELIVER")
+                        .with(senderOnly(keeper)))
+                .andExpect(status().isForbidden());
+    }
+
+    // ── Outils ──────────────────────────────────────────────────────────────
+
+    /** {@code paging} : « page,size » ou nul. */
+    private String parcels(UserEntity caller, StoreEntity store, String tab, String q, String paging)
+            throws Exception {
+        var request = get("/company/stores/" + store.getId() + "/parcels").param("tab", tab)
+                .with(senderOnly(caller)).header(HttpHeaders.ACCEPT_LANGUAGE, "fr");
+        if (q != null) {
+            request = request.param("q", q);
+        }
+        if (paging != null) {
+            request = request.param("page", paging.split(",")[0]).param("size", paging.split(",")[1]);
+        }
+        return mockMvc.perform(request).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private JsonNode rows(String body) throws Exception {
+        return mapper.readTree(body).get("content");
+    }
+
+    private static JsonNode rowOf(JsonNode rows, String number) {
+        for (JsonNode r : rows) {
+            if (number.equals(r.get("trackingNumber").asText())) {
+                return r;
+            }
+        }
+        throw new AssertionError("colis absent : " + number);
+    }
+
+    private static List<String> numbers(JsonNode rows) {
+        List<String> out = new ArrayList<>();
+        rows.forEach(r -> out.add(r.get("trackingNumber").asText()));
+        return out;
+    }
+
+    private static RequestPostProcessor senderOnly(UserEntity user) {
+        return authentication(new UsernamePasswordAuthenticationToken(user.getFirebaseUid(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_SENDER"))));
+    }
+
+    private StoreEntity store(UserEntity owner, String name, String city, String country, String timezone) {
+        return storeRepository.saveAndFlush(new StoreEntity(owner.getId(), name, "Rue des Jardins", city, country,
+                new BigDecimal("48.891200"), new BigDecimal("2.345600"), "+33142000000", timezone, ALL_DAYS_8_TO_18));
+    }
+
+    private UserEntity keeperOf(StoreEntity store, String firstName, String lastName) {
+        UserEntity keeper = persistUser(Set.of(Role.SENDER), firstName, lastName);
+        CompanyMemberEntity link = new CompanyMemberEntity(store.getCompanyId(), keeper.getId(),
+                OffsetDateTime.now(ZoneOffset.UTC), CompanyMemberRole.STOREKEEPER, store.getId());
+        link.moveTo(CompanyMemberStatus.ACCEPTED, OffsetDateTime.now(ZoneOffset.UTC));
+        memberRepository.saveAndFlush(link);
+        return keeper;
+    }
+
+    private UserEntity persistUser(Set<Role> roles, String firstName, String lastName) {
+        UserEntity user = new UserEntity();
+        user.setFirebaseUid("store-guichet-it-" + UUID.randomUUID());
+        user.setFirstName(firstName);
+        user.setLastName(lastName);
+        user.setStatus(UserStatus.ACTIVE);
+        user.setKycStatus(KycStatus.VERIFIED);
+        user.setRoles(roles);
+        user.setStripeAccountStatus(StripeAccountStatus.NOT_CREATED);
+        return userRepository.saveAndFlush(user);
+    }
+
+    private AnnouncementEntity trip(UserEntity creator, StoreEntity departure, StoreEntity arrival, LocalDate date) {
+        AnnouncementEntity a = new AnnouncementEntity();
+        a.setTravelerId(creator.getId());
+        a.setDepartureCity("Paris");
+        a.setArrivalCity("Abidjan");
+        a.setDepartureDate(date);
+        a.setTransportMode(TransportMode.PLANE);
+        a.setPickupAddressLabel(departure.getAddressLabel());
+        a.setPickupLat(new BigDecimal("48.860000"));
+        a.setPickupLng(new BigDecimal("2.350000"));
+        a.setDeliveryAddressLabel(arrival.getAddressLabel());
+        a.setDeliveryLat(new BigDecimal("5.350000"));
+        a.setDeliveryLng(new BigDecimal("-3.990000"));
+        a.setAvailableKg(new BigDecimal("30.00"));
+        a.setTotalKg(new BigDecimal("30.00"));
+        a.setPricePerKg(new BigDecimal("8.00"));
+        a.setTimezone("Europe/Paris");
+        a.setStatus(AnnouncementStatus.ACTIVE);
+        a.setDepartureStoreId(departure.getId());
+        a.setArrivalStoreId(arrival.getId());
+        return announcementRepository.saveAndFlush(a);
+    }
+
+    /** Numéro au format {@code DON-XXXXXXXX}, unique dans la base partagée. */
+    private static String number() {
+        long n = NUMBERS.incrementAndGet();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            sb.append(BASE36.charAt((int) (n % 36)));
+            n /= 36;
+        }
+        return "DON-" + sb.reverse();
+    }
+
+    private BidEntity persistBid(AnnouncementEntity a, UserEntity sender, BidStatus status) {
+        BidEntity bid = new BidEntity();
+        bid.setAnnouncementId(a.getId());
+        bid.setSenderId(sender.getId());
+        bid.setRecipientName("Éloïse Traoré");
+        bid.setRecipientPhone("+2250707070707");
+        bid.setDescription("Tissus wax");
+        bid.setWeightKg(new BigDecimal("3.00"));
+        bid.setNegotiatedNetEur(new BigDecimal("42.00"));
+        bid.setStatus(status);
+        bid.setQrToken(UUID.randomUUID().toString());
+        bid.setTrackingToken(UUID.randomUUID().toString());
+        bid.setTrackingNumber(number());
+        return bidRepository.saveAndFlush(bid);
+    }
+
+    private ExternalParcelEntity externalParcel(AnnouncementEntity a, ExternalParcelStatus status, String sender,
+                                                String recipient) {
+        String token = com.yadony.api.common.tracking.TrackingNumbers.random() + "x".repeat(31);
+        ExternalParcelEntity p = new ExternalParcelEntity(a.getId(), a.getTravelerId(), a.getTravelerId(), number(),
+                token, hashOf(token), null, new BigDecimal("2.50"), "CLOTHING");
+        p.setSender(sender, "+33612345678", "k".repeat(64));
+        p.setRecipient(recipient, "+2250707070707", "r".repeat(64));
+        p.setStatus(status);
+        return externalParcels.saveAndFlush(p);
+    }
+
+    private static String hashOf(String token) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((token + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void externalEvent(ExternalParcelEntity p, ExternalParcelEventType type, UUID actor, StoreEntity at,
+                               LocalDateTime when) {
+        externalEvents.saveAndFlush(new ExternalParcelEventEntity(p.getId(), type, actor,
+                at == null ? null : at.getId(), when));
+    }
+
+    private void trackingEvent(BidEntity bid, TrackingEventType type, UUID actor, StoreEntity at, LocalDateTime when) {
+        TrackingEventEntity event = new TrackingEventEntity();
+        event.setBidId(bid.getId());
+        event.setEventType(type);
+        event.setScannedAt(when);
+        event.setActorId(actor);
+        event.setStoreId(at == null ? null : at.getId());
+        trackingEventRepository.saveAndFlush(event);
+    }
+}

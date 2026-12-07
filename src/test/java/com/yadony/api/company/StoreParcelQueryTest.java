@@ -12,6 +12,8 @@ import com.yadony.api.common.i18n.MessageSourceFactory;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.company.dto.StoreParcelResponse;
+import com.yadony.api.company.port.ExternalParcelsAtStore;
+import com.yadony.api.company.port.ExternalParcelsAtStore.ExternalAtStore;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -73,6 +75,7 @@ class StoreParcelQueryTest {
     private final MessagesResolver resolver = mock(MessagesResolver.class);
     private final BidRecipientLinkRepository receptionLinks = mock(BidRecipientLinkRepository.class);
     private final AuditService audit = mock(AuditService.class);
+    private final ExternalParcelsAtStore external = mock(ExternalParcelsAtStore.class);
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private StoreParcelQuery query;
@@ -169,8 +172,9 @@ class StoreParcelQueryTest {
                 new CompanyPolicy(users, mock(com.yadony.api.gppro.CompanyProofRepository.class)),
                 mock(AuditService.class), mock(ApplicationEventPublisher.class), clock, properties, resolver,
                 new ObjectMapper());
-        return new StoreParcelQuery(stores, new StoreRules(members, stores, properties), bids, announcements, users,
-                receptionLinks, storeService, resolver, audit, clock);
+        return new StoreParcelQuery(stores,
+                new StoreReadAccess(stores, new StoreRules(members, stores, properties), users), bids,
+                announcements, users, receptionLinks, external, storeService, resolver, audit, clock);
     }
 
     private void messages(AppLanguage language) {
@@ -323,6 +327,150 @@ class StoreParcelQueryTest {
         assertThat(row.routeLabel()).isEqualTo("Paris → Abidjan");
         assertThat(row.departureDate()).isEqualTo(LocalDate.of(2026, 12, 5));
         assertThat(row.status()).isEqualTo("ACCEPTED");
+    }
+
+    // ── Colis hors Yadony dans la liste ─────────────────────────────────────
+
+    private ExternalAtStore external(String number, String status, String side, LocalDate departureDate,
+                                     UUID announcementId) {
+        return new ExternalAtStore(UUID.randomUUID(), number, "CLOTHING", new BigDecimal("2.50"), "Awa D.",
+                "Moussa T.", status, announcementId, side, "Paris → Abidjan", departureDate, company.getId(),
+                departure.getId(), arrival.getId());
+    }
+
+    @Test
+    void without_external_parcels_the_page_is_the_sql_page_and_rows_are_kind_app() {
+        keeperOf(arrival);
+        bid(BidStatus.ARRIVED, "+2250707070707");
+
+        PageResponse<StoreParcelResponse> result = query.list(keeper.getId(), arrival.getId(),
+                StoreParcelTab.TO_DELIVER, null, 0, 50);
+
+        assertThat(result.content()).singleElement().satisfies(r -> {
+            assertThat(r.kind()).isEqualTo("APP");
+            assertThat(r.externalParcelId()).isNull();
+            assertThat(r.bidId()).isNotNull();
+        });
+        assertThat(result.totalElements()).isEqualTo(1);
+    }
+
+    @Test
+    void mixed_list_is_merged_by_departure_date_then_number_with_kind() {
+        keeperOf(arrival);
+        bid(BidStatus.ARRIVED, "+2250707070707");              // DNY000000001, départ 5 décembre
+        bid(BidStatus.ARRIVED, "+2250707070707");              // DNY000000002
+        when(external.toDeliver(eq(arrival.getId()), any())).thenReturn(List.of(
+                external("DNY000000009", "ARRIVED", "ARRIVAL", LocalDate.of(2026, 12, 4), trip.getId()),
+                external("DNY000000000", "ARRIVED", "ARRIVAL", LocalDate.of(2026, 12, 5), trip.getId()),
+                external("DNY000000003", "ARRIVED", "ARRIVAL", LocalDate.of(2026, 12, 5), trip.getId())));
+
+        List<StoreParcelResponse> rows = list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER);
+
+        assertThat(rows).extracting(StoreParcelResponse::trackingNumber).containsExactly("DNY000000009",
+                "DNY000000000", "DNY000000001", "DNY000000002", "DNY000000003");
+        assertThat(rows).extracting(StoreParcelResponse::kind)
+                .containsExactly("EXTERNAL", "EXTERNAL", "APP", "APP", "EXTERNAL");
+        StoreParcelResponse ext = rows.get(0);
+        assertThat(ext.bidId()).isNull();
+        assertThat(ext.externalParcelId()).isNotNull();
+        assertThat(ext.content()).isEqualTo("CLOTHING");
+        assertThat(ext.side()).isEqualTo("ARRIVAL");
+        assertThat(ext.recipientShortName()).isEqualTo("Moussa T.");
+        assertThat(ext.canNotifyRecipient()).isTrue();
+        assertThat(ext.tripParcelCount()).isNull();
+    }
+
+    @Test
+    void pagination_covers_the_merged_list() {
+        keeperOf(arrival);
+        bid(BidStatus.ARRIVED, null);       // 1
+        bid(BidStatus.ARRIVED, null);       // 2
+        when(external.toDeliver(eq(arrival.getId()), any())).thenReturn(List.of(
+                external("DNY000000000", "ARRIVED", "ARRIVAL", LocalDate.of(2026, 12, 5), trip.getId()),
+                external("DNY000000003", "ARRIVED", "ARRIVAL", LocalDate.of(2026, 12, 5), trip.getId())));
+
+        PageResponse<StoreParcelResponse> first = query.list(keeper.getId(), arrival.getId(),
+                StoreParcelTab.TO_DELIVER, null, 0, 3);
+        PageResponse<StoreParcelResponse> second = query.list(keeper.getId(), arrival.getId(),
+                StoreParcelTab.TO_DELIVER, null, 1, 3);
+
+        assertThat(first.content()).extracting(StoreParcelResponse::trackingNumber)
+                .containsExactly("DNY000000000", "DNY000000001", "DNY000000002");
+        assertThat(first.totalElements()).isEqualTo(4);
+        assertThat(first.totalPages()).isEqualTo(2);
+        assertThat(first.last()).isFalse();
+        assertThat(second.content()).extracting(StoreParcelResponse::trackingNumber)
+                .containsExactly("DNY000000003");
+        assertThat(second.last()).isTrue();
+        assertThat(second.page()).isEqualTo(1);
+        // Page au-delà de la fin : vide.
+        assertThat(query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_DELIVER, null, 5, 3).content())
+                .isEmpty();
+    }
+
+    @Test
+    void search_text_is_passed_to_the_external_port() {
+        keeperOf(arrival);
+
+        query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_RECEIVE, "awa", 0, 50);
+
+        verify(external).toReceive(arrival.getId(), "awa");
+    }
+
+    @Test
+    void departure_external_row_hides_recipient_and_counts_app_and_external_parcels_of_the_trip() {
+        keeperOf(departure);
+        handOverCount(2);
+        bid(BidStatus.HANDED_OVER, "+2250707070707");
+        when(external.countAtDepartureStore(any())).thenReturn(java.util.Map.of(trip.getId(), 3));
+        when(external.toReceive(eq(departure.getId()), any())).thenReturn(List.of(
+                external("DNY000000000", "AT_DEPARTURE_STORE", "DEPARTURE", LocalDate.of(2026, 12, 5),
+                        trip.getId())));
+
+        List<StoreParcelResponse> rows = list(keeper.getId(), departure, StoreParcelTab.TO_RECEIVE);
+
+        assertThat(rows).extracting(StoreParcelResponse::kind).containsExactly("EXTERNAL", "APP");
+        assertThat(rows).allSatisfy(r -> {
+            assertThat(r.side()).isEqualTo("DEPARTURE");
+            assertThat(r.recipientShortName()).isNull();
+            assertThat(r.canNotifyRecipient()).isFalse();
+            assertThat(r.tripParcelCount()).isEqualTo(5);
+        });
+    }
+
+    @Test
+    void departure_yadony_row_counts_external_parcels_even_when_none_matches_the_search() {
+        keeperOf(departure);
+        when(external.countAtDepartureStore(any())).thenReturn(java.util.Map.of(trip.getId(), 4));
+        bid(BidStatus.ACCEPTED, "+2250707070707");
+
+        StoreParcelResponse row = list(keeper.getId(), departure, StoreParcelTab.TO_RECEIVE).get(0);
+
+        assertThat(row.kind()).isEqualTo("APP");
+        assertThat(row.tripParcelCount()).isEqualTo(4);
+    }
+
+    @Test
+    void external_arrival_row_not_arrived_cannot_be_notified() {
+        keeperOf(arrival);
+        when(external.toReceive(eq(arrival.getId()), any())).thenReturn(List.of(
+                external("DNY000000000", "WITH_TRAVELER", "ARRIVAL", LocalDate.of(2026, 12, 5), trip.getId())));
+
+        StoreParcelResponse row = list(keeper.getId(), arrival, StoreParcelTab.TO_RECEIVE).get(0);
+
+        assertThat(row.canNotifyRecipient()).isFalse();
+        assertThat(row.recipientShortName()).isEqualTo("Moussa T.");
+    }
+
+    @Test
+    void external_rows_need_the_same_read_right() {
+        when(external.toDeliver(any(), any())).thenReturn(List.of(
+                external("DNY000000000", "ARRIVED", "ARRIVAL", LocalDate.of(2026, 12, 5), trip.getId())));
+
+        assertThatThrownBy(() -> list(keeper.getId(), arrival, StoreParcelTab.TO_DELIVER))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("wrong-store"));
+        verify(external, never()).toDeliver(any(), any());
     }
 
     // ── Côté du magasin, trajet et lot (correctifs app, point a) ───────────

@@ -188,6 +188,20 @@ class StoreParcelControllerIntegrationTest {
     // ── Colis du magasin ────────────────────────────────────────────────────
 
     @Test
+    void external_parcels_flag_off_rows_are_kind_app_with_only_a_bid_identifier() throws Exception {
+        UserEntity parisKeeper = keeperOf(paris, "Awa", "Diallo");
+
+        JsonNode rows = rows(parcels(parisKeeper, paris, "TO_RECEIVE", null));
+
+        assertThat(rows.size()).isPositive();
+        rows.forEach(r -> {
+            assertThat(r.get("kind").asText()).isEqualTo("APP");
+            assertThat(r.get("bidId").asText()).isNotBlank();
+            assertThat(r.has("externalParcelId")).isFalse();
+        });
+    }
+
+    @Test
     void to_receive_lists_departure_accepted_and_arrival_en_route() throws Exception {
         UserEntity parisKeeper = keeperOf(paris, "Awa", "Diallo");
         UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
