@@ -1,11 +1,13 @@
 package com.yadony.api.matching;
 
 import com.yadony.api.common.AuditService;
+import com.yadony.api.externalparcels.events.ExternalParcelClosedEvent;
 import com.yadony.api.matching.events.AnnouncementCompletedEvent;
 import com.yadony.api.matching.events.HandoverExpiredEvent;
 import com.yadony.api.matching.events.ParcelRefusedEvent;
 import com.yadony.api.matching.events.TripActivityChangedEvent;
 import com.yadony.api.matching.events.VoyageurNoShowEvent;
+import com.yadony.api.matching.port.ExternalParcelCounts;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -49,6 +52,11 @@ import java.util.UUID;
  * </ul>
  * PENDING/EXPIRED are not counted (pre-departure commitments, not in-flight).
  *
+ * <p>Colis hors Yadony : un colis encore vivant (au magasin de départ, chez le voyageur ou arrivé,
+ * {@link ExternalParcelCounts#blocksTripRemoval}) compte comme un colis en vol, le trajet reste
+ * « En cours » et l'app y propose encore l'arrivée et la livraison. Le dernier colis hors Yadony
+ * clos ({@link ExternalParcelClosedEvent}) relance le même contrôle.
+ *
  * <p>Idempotent: COMPLETED/CANCELLED announcements are silently skipped.
  * Uses AFTER_COMMIT to prevent phantom transitions on rollback.
  */
@@ -70,6 +78,14 @@ public class AnnouncementCompletionListener {
         this.announcementRepository = announcementRepository;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
+    }
+
+    /** Colis hors Yadony du trajet ({@code externalparcels/}) ; absent tant que Spring ne l'a pas injecté. */
+    private ExternalParcelCounts externalParcelCounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setExternalParcelCounts(ExternalParcelCounts externalParcelCounts) {
+        this.externalParcelCounts = externalParcelCounts;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -115,6 +131,23 @@ public class AnnouncementCompletionListener {
     }
 
     /**
+     * Un colis hors Yadony vient d'être livré, rendu ou annulé : si c'était le dernier colis en route d'un trajet parti,
+     * le trajet se termine. Avant le départ, il reste ouvert (même règle que PROD-15). Asynchrone : la requête de
+     * l'étape (« J'ai livré », réponse à la question) ne tient pas une seconde connexion du pool pour ce contrôle,
+     * qui ne change rien à sa réponse.
+     */
+    @org.springframework.scheduling.annotation.Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onExternalParcelClosed(ExternalParcelClosedEvent event) {
+        if (event.announcementId() == null) {
+            return;
+        }
+        checkAndCompleteIfDone(event.announcementId(), null, false);
+    }
+
+    /**
+     * @param triggeringBidId        colis Yadony déclencheur ; nul quand un colis hors Yadony déclenche
      * @param triggeringBidDelivered le colis déclencheur vient d'être livré (DeliveryConfirmedEvent) :
      *                               inutile de chercher un colis livré en base
      */
@@ -152,6 +185,13 @@ public class AnnouncementCompletionListener {
         if (stillHasInFlightBids) {
             return;
         }
+        // Colis hors Yadony encore à livrer ou à rendre : le trajet reste « En cours », sinon il passait dans
+        // l'historique avec des colis à bord, sans « Je suis arrivé » ni livraison proposés par l'app.
+        if (externalParcelCounts != null && externalParcelCounts.blocksTripRemoval(announcementId)) {
+            log.info("Announcement {} left {} : external parcels still on board (triggering bid={})",
+                    announcementId, announcement.getStatus(), triggeringBidId);
+            return;
+        }
 
         // YADONY-FLUTTER-PROD-15 : refuser à la remise le seul colis d'un trajet, avant le
         // départ, le passait « Terminé » et le sortait des trajets actifs. Plus aucun colis en
@@ -176,16 +216,20 @@ public class AnnouncementCompletionListener {
         // Vie privée : le tracking efface les positions floues du voyageur (package tracking).
         eventPublisher.publishEvent(new AnnouncementCompletedEvent(announcement.getId()));
 
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("previousStatus", previousStatus.name());
+        if (triggeringBidId != null) {
+            payload.put("lastDeliveredBidId", triggeringBidId.toString());
+            payload.put("trigger", anyDelivered ? "LAST_PARCEL_RESOLVED" : "UNDERWAY_NO_PARCEL_DELIVERED");
+        } else {
+            payload.put("trigger", "LAST_EXTERNAL_PARCEL_CLOSED");
+        }
         auditService.log(
                 "ANNOUNCEMENT",
                 announcement.getTravelerId(),
                 "ANNOUNCEMENT_COMPLETED",
                 announcement.getId(),
-                Map.of(
-                        "previousStatus", previousStatus.name(),
-                        "lastDeliveredBidId", triggeringBidId.toString(),
-                        "trigger", anyDelivered ? "LAST_PARCEL_RESOLVED" : "UNDERWAY_NO_PARCEL_DELIVERED"
-                )
+                payload
         );
 
         log.info("Announcement {} → COMPLETED (triggering bid={}, previousStatus={})",

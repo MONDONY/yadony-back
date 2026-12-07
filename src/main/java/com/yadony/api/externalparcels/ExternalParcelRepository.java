@@ -58,6 +58,16 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
 
     Optional<ExternalParcelEntity> findByPublicTokenHash(String publicTokenHash);
 
+    /**
+     * Clés photo des colis sous ce préfixe, colis supprimés logiquement compris (requête native : le
+     * {@code @Where} ne s'applique pas) : le rapprochement R2 garde toute photo encore portée par un colis. Une clé
+     * nulle (colis anonymisé, photo déjà supprimée par la rétention) n'est pas lue.
+     */
+    @Query(value = "SELECT photo_key FROM external_parcels WHERE photo_key IS NOT NULL "
+            + "AND (photo_key LIKE CONCAT(:prefix, '%') OR photo_key LIKE CONCAT('%/', :prefix, '%'))",
+            nativeQuery = true)
+    List<String> findPhotoKeysMatchingIncludingDeleted(@Param("prefix") String prefix);
+
     Optional<ExternalParcelEntity> findByTrackingNumber(String trackingNumber);
 
     boolean existsByTrackingNumber(String trackingNumber);

@@ -138,6 +138,97 @@ class AnnouncementCompletionListenerTest {
                 new com.yadony.api.matching.events.AnnouncementCompletedEvent(announcementId));
     }
 
+    // ── Colis hors Yadony ───────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("dernier colis Yadony livré mais un colis hors Yadony encore à livrer → trajet NON complété")
+    void lastBidDelivered_externalParcelStillLive_keepsTripInProgress() {
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        listener.setExternalParcelCounts(external);
+        when(external.blocksTripRemoval(announcementId)).thenReturn(true);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(completedBid()));
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+
+        listener.onDeliveryConfirmed(deliveryEvent());
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.IN_PROGRESS);
+        verify(announcementRepository, never()).save(any());
+        verify(auditService, never()).log(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("dernier colis hors Yadony clos sur un trajet parti, aucun colis en vol → trajet COMPLETED tracé")
+    void lastExternalParcelClosed_onUnderwayTrip_completesTrip() {
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        listener.setExternalParcelCounts(external);
+        when(external.blocksTripRemoval(announcementId)).thenReturn(false);
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+        when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(false);
+
+        listener.onExternalParcelClosed(new com.yadony.api.externalparcels.events.ExternalParcelClosedEvent(
+                announcementId, UUID.randomUUID()));
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.COMPLETED);
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Map> captor = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).log(eq("ANNOUNCEMENT"), eq(travelerId), eq("ANNOUNCEMENT_COMPLETED"),
+                eq(announcementId), captor.capture());
+        assertThat(captor.getValue()).containsEntry("trigger", "LAST_EXTERNAL_PARCEL_CLOSED")
+                .doesNotContainKey("lastDeliveredBidId");
+        verify(eventPublisher).publishEvent(new TripActivityChangedEvent(announcementId, travelerId));
+    }
+
+    @Test
+    @DisplayName("colis hors Yadony clos alors que d'autres restent à livrer → trajet inchangé")
+    void externalParcelClosed_othersStillLive_keepsTrip() {
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        listener.setExternalParcelCounts(external);
+        when(external.blocksTripRemoval(announcementId)).thenReturn(true);
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+
+        listener.onExternalParcelClosed(new com.yadony.api.externalparcels.events.ExternalParcelClosedEvent(
+                announcementId, UUID.randomUUID()));
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.IN_PROGRESS);
+        verify(announcementRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("colis hors Yadony annulé sur un trajet pas encore parti → trajet ouvert conservé")
+    void externalParcelClosed_beforeDeparture_keepsTripOpen() {
+        com.yadony.api.matching.port.ExternalParcelCounts external =
+                org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+        listener.setExternalParcelCounts(external);
+        when(external.blocksTripRemoval(announcementId)).thenReturn(false);
+        AnnouncementEntity ann = announcement(AnnouncementStatus.ACTIVE);
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(announcementId,
+                List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED)))
+                .thenReturn(false);
+        when(bidRepository.existsByAnnouncementIdAndStatus(announcementId, BidStatus.COMPLETED)).thenReturn(false);
+
+        listener.onExternalParcelClosed(new com.yadony.api.externalparcels.events.ExternalParcelClosedEvent(
+                announcementId, UUID.randomUUID()));
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
+        verify(announcementRepository, never()).save(any());
+    }
+
     @Test
     @DisplayName("régression : plus aucun ACCEPTED mais un colis encore HANDED_OVER/IN_TRANSIT → annonce NON complétée")
     void otherInTransitBidRemains_keepsStatus() {

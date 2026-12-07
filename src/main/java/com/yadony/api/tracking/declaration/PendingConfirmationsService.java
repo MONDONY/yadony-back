@@ -18,7 +18,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.math.BigDecimal;
@@ -170,34 +172,56 @@ public class PendingConfirmationsService {
     }
 
     /**
+     * Transaction des déclarations (lecture et marque « consultée »). Sans gestionnaire (tests unitaires), le travail
+     * se fait sans transaction.
+     */
+    private TransactionOperations declarationsTransaction = TransactionOperations.withoutTransaction();
+
+    @Autowired
+    void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.declarationsTransaction = new TransactionTemplate(transactionManager);
+    }
+
+    /**
      * Liste de l'appelant, et marque la liste comme consultée (déclarations seulement : c'est la lecture qui autorise
      * leur validation d'office). Les deux familles ont chacune leur drapeau : déclarations éteintes et colis hors
      * Yadony allumés, la liste ne porte que les questions de livraison hors Yadony ; les deux éteints, 404
      * {@code feature-disabled} comme avant.
+     *
+     * <p>Deux temps, jamais imbriqués : la transaction des déclarations (compte, marque « consultée », lecture) se
+     * referme, PUIS les questions hors Yadony sont lues dans leur propre transaction. Ainsi un appel ne tient jamais
+     * deux connexions du pool à la fois (une lecture {@code REQUIRES_NEW} dans la transaction de la liste le faisait :
+     * 20 appels simultanés, la taille du pool, s'y attendaient mutuellement jusqu'au délai d'Hikari), et une panne de
+     * la lecture hors Yadony ne peut pas marquer la transaction des déclarations en échec.
      */
-    @Transactional
     public List<PendingConfirmationDto> listAndMarkSeen(String firebaseUid) {
         boolean declarationsOn = properties.enabled();
         boolean externalOn = externalQuestions.enabled();
         if (!declarationsOn && !externalOn) {
             properties.requireEnabled();
         }
-        UUID userId = userRepository.findIdByFirebaseUid(firebaseUid)
-                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",
-                        "problem.user-not-found"));
         LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
-        List<Item> items = new ArrayList<>();
-        if (declarationsOn) {
+        UserAndDeclarations read = declarationsTransaction.execute(tx -> {
+            UUID userId = userRepository.findIdByFirebaseUid(firebaseUid)
+                    .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "user-not-found",
+                            "problem.user-not-found"));
+            if (!declarationsOn) {
+                return new UserAndDeclarations(userId, List.of());
+            }
             userRepository.markPendingConfirmationsSeen(userId, now);
-            items.addAll(declarationItems(userId, now));
-        }
+            return new UserAndDeclarations(userId, declarationItems(userId, now));
+        });
+        List<Item> items = new ArrayList<>(read.declarations());
         if (externalOn) {
-            items.addAll(externalItemsOrNone(userId, now));
+            items.addAll(externalItemsOrNone(read.userId(), now));
         }
         // Tri stable : les déclarations (déjà par date de déclaration) gardent leur ordre entre elles.
         items.sort(Comparator.comparing(Item::sortKey, Comparator.nullsLast(Comparator.naturalOrder())));
         return items.stream().map(Item::dto).toList();
     }
+
+    /** Ce que la transaction des déclarations rend : le compte et ses lignes, déjà converties en DTO. */
+    private record UserAndDeclarations(UUID userId, List<Item> declarations) {}
 
     private List<Item> declarationItems(UUID userId, LocalDateTime now) {
         List<HandoverDeclarationEntity> rows = declarations.findPendingFor(userId);

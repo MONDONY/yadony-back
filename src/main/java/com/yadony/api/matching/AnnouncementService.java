@@ -1714,8 +1714,14 @@ public class AnnouncementService {
         AnnouncementStatus previous = announcement.getStatus();
         boolean hasAcceptedBids = bidRepository.existsByAnnouncementIdAndStatusIn(
                 announcement.getId(), List.copyOf(BidStatus.IN_FLIGHT));
+        // Colis hors Yadony encore à bord (au magasin de départ, chez le voyageur ou arrivés) : ils comptent comme des
+        // colis en route. Sans eux, un trajet qui ne porte qu'eux passait COMPLETED au départ, sortait des trajets
+        // « En cours » et l'app n'y proposait plus ni « Je suis arrivé » ni la livraison. Il se termine au dernier
+        // colis clos (AnnouncementCompletionListener#onExternalParcelClosed).
+        boolean hasLiveExternalParcels = !hasAcceptedBids && externalParcelCounts != null
+                && externalParcelCounts.blocksTripRemoval(announcement.getId());
 
-        if (!hasAcceptedBids) {
+        if (!hasAcceptedBids && !hasLiveExternalParcels) {
             announcement.setStatus(AnnouncementStatus.COMPLETED);
             announcementRepository.save(announcement);
             auditService.log("ANNOUNCEMENT", announcement.getTravelerId(),
@@ -2601,7 +2607,8 @@ public class AnnouncementService {
      * <p>Refuse si aucun colis n'est pris en charge, ou si aucun n'a été récupéré. Les colis hors Yadony comptent
      * ({@link ExternalParcelCounts#arrivalFacts}, drapeau allumé) : un colis au magasin de départ évite
      * {@code trip/no-active-parcel}, un colis chez le voyageur évite aussi {@code trip/no-parcel-departed}. Un trajet
-     * qui ne porte que des colis hors Yadony arrive donc ; {@code TripArrivedEvent} part alors sans cible.
+     * qui ne porte que des colis hors Yadony arrive donc ; {@code TripArrivedEvent} part alors sans cible. Le trajet
+     * passe « En cours » (pas COMPLETED) tant que ces colis ne sont ni livrés ni rendus.
      */
     @Transactional
     public AnnouncementDetailResponse markArrived(UUID id, String firebaseUid, String arrivalInstructions) {

@@ -55,6 +55,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -109,6 +110,7 @@ class ExternalParcelStepsIntegrationTest {
     @Autowired ObjectMapper objectMapper;
     @Autowired UserRepository userRepository;
     @Autowired AnnouncementRepository announcementRepository;
+    @Autowired com.yadony.api.matching.AnnouncementService announcementService;
     @Autowired StoreRepository storeRepository;
     @Autowired CompanyMemberRepository memberRepository;
     @Autowired ExternalParcelRepository parcels;
@@ -185,7 +187,15 @@ class ExternalParcelStepsIntegrationTest {
 
         step(OWNER_UID, id, "deliver")
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("external-parcel-invalid-transition"));
+                .andExpect(jsonPath("$.code").value("external-parcel-invalid-transition"))
+                .andExpect(jsonPath("$.parcelStatus").value("WITH_TRAVELER"))
+                .andExpect(jsonPath("$.detail").value(
+                        "Cette étape n'est pas possible : le colis est encore chez le voyageur."));
+        mockMvc.perform(post("/external-parcels/{id}/deliver", id).with(as(OWNER_UID))
+                        .header("Accept-Language", "en"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(
+                        "This step is not possible: the parcel is still with the traveler."));
 
         assertThat(parcels.findById(id).orElseThrow().getStatus()).isEqualTo(ExternalParcelStatus.WITH_TRAVELER);
         assertThat(stepTypes(id)).containsExactly(ExternalParcelEventType.CREATED);
@@ -260,6 +270,8 @@ class ExternalParcelStepsIntegrationTest {
 
         mockMvc.perform(post("/announcements/{id}/mark-arrived", trip.getId()).with(as(OWNER_UID)))
                 .andExpect(status().isOk());
+        awaitParcel(first, ExternalParcelStatus.ARRIVED);
+        awaitParcel(second, ExternalParcelStatus.ARRIVED);
 
         for (UUID id : List.of(first, second)) {
             ExternalParcelEntity parcel = parcels.findById(id).orElseThrow();
@@ -271,12 +283,43 @@ class ExternalParcelStepsIntegrationTest {
         // Même horodatage pour tout le trajet.
         assertThat(parcels.findById(first).orElseThrow().getArrivedAt())
                 .isEqualTo(parcels.findById(second).orElseThrow().getArrivedAt());
-        // Fermé aux nouveaux colis. Sans colis Yadony engagé, la règle existante du départ
-        // (DEPARTURE_NO_ACCEPTED_BIDS) le clôt : les colis hors Yadony ne retiennent pas le trajet ouvert.
+        // Fermé aux nouveaux colis mais pas terminé : les colis hors Yadony arrivés restent à livrer, le trajet reste
+        // « En cours » (l'app y propose leur livraison), jamais rangé dans l'historique avant eux.
         assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getStatus())
-                .isEqualTo(AnnouncementStatus.COMPLETED);
-        // Les colis arrivés se livrent encore sur le trajet clos.
+                .isEqualTo(AnnouncementStatus.IN_PROGRESS);
         step(OWNER_UID, first, "deliver").andExpect(status().isOk());
+        // Le contrôle de fin du trajet est asynchrone : on laisse passer sa fenêtre avant de constater qu'il n'a rien fait.
+        Thread.sleep(500);
+        assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getStatus())
+                .isEqualTo(AnnouncementStatus.IN_PROGRESS);
+        // Le dernier colis clos (livré ou rendu) termine le trajet.
+        step(OWNER_UID, second, "return").andExpect(status().isOk());
+        awaitTrip(AnnouncementStatus.COMPLETED);
+        assertThat(auditLogs.findAll()).anySatisfy(a -> {
+            assertThat(a.getAction()).isEqualTo("ANNOUNCEMENT_COMPLETED");
+            assertThat(a.getActorId()).isEqualTo(trip.getId());
+        });
+    }
+
+    @Test
+    void departureTime_onTripWithOnlyExternalParcelsOnBoard_keepsTripInProgressUntilTheyAreDelivered()
+            throws Exception {
+        UUID id = createAs(OWNER_UID);
+        // Départ passé : la tâche horaire du départ bascule le trajet.
+        trip = announcementRepository.findById(trip.getId()).orElseThrow();
+        trip.setDepartureDate(LocalDate.now().minusDays(1));
+        announcementRepository.saveAndFlush(trip);
+
+        announcementService.triggerInProgressTransitions();
+
+        // Avant : COMPLETED (DEPARTURE_NO_ACCEPTED_BIDS), trajet dans l'historique et plus de « Je suis arrivé ».
+        assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getStatus())
+                .isEqualTo(AnnouncementStatus.IN_PROGRESS);
+        mockMvc.perform(post("/announcements/{id}/mark-arrived", trip.getId()).with(as(OWNER_UID)))
+                .andExpect(status().isOk());
+        awaitParcel(id, ExternalParcelStatus.ARRIVED);
+        step(OWNER_UID, id, "deliver").andExpect(status().isOk());
+        awaitTrip(AnnouncementStatus.COMPLETED);
     }
 
     @Test
@@ -284,6 +327,7 @@ class ExternalParcelStepsIntegrationTest {
         UUID id = createAs(OWNER_UID);
         mockMvc.perform(post("/announcements/{id}/mark-arrived", trip.getId()).with(as(OWNER_UID)))
                 .andExpect(status().isOk());
+        awaitParcel(id, ExternalParcelStatus.ARRIVED);
         var firstArrival = parcels.findById(id).orElseThrow().getArrivedAt();
 
         // Le colis est arrivé : plus rien d'« en route », le second appel est refusé comme sans colis.
@@ -321,7 +365,7 @@ class ExternalParcelStepsIntegrationTest {
         mockMvc.perform(post("/tracking/announcements/{id}/arrived", trip.getId()).with(as(OWNER_UID)))
                 .andExpect(status().isOk());
 
-        assertThat(parcels.findById(id).orElseThrow().getStatus()).isEqualTo(ExternalParcelStatus.ARRIVED);
+        awaitParcel(id, ExternalParcelStatus.ARRIVED);
     }
 
     // ── Remise au voyageur ──────────────────────────────────────────────────
@@ -348,9 +392,11 @@ class ExternalParcelStepsIntegrationTest {
         mockMvc.perform(post("/tracking/announcements/{id}/handover-to-carrier", trip.getId())
                         .with(as(DEPARTURE_KEEPER_UID)))
                 .andExpect(status().isOk());
+        awaitParcel(id, ExternalParcelStatus.WITH_TRAVELER);
         mockMvc.perform(post("/tracking/announcements/{id}/handover-to-carrier", trip.getId())
                         .with(as(DEPARTURE_KEEPER_UID)))
                 .andExpect(status().isOk());
+        Thread.sleep(500);
 
         assertThat(parcels.findById(id).orElseThrow().getStatus()).isEqualTo(ExternalParcelStatus.WITH_TRAVELER);
         assertThat(events.findByExternalParcelIdOrderByOccurredAtAsc(id))
@@ -527,6 +573,18 @@ class ExternalParcelStepsIntegrationTest {
         UUID id = createAs(DEPARTURE_KEEPER_UID);
         assertThat(parcels.findById(id).orElseThrow().getStatus()).isEqualTo(ExternalParcelStatus.AT_DEPARTURE_STORE);
         return id;
+    }
+
+    /** Les lots du trajet (arrivée, remise) passent aux colis hors Yadony après le commit, en asynchrone. */
+    private void awaitParcel(UUID parcelId, ExternalParcelStatus status) {
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(parcels.findById(parcelId).orElseThrow().getStatus()).isEqualTo(status));
+    }
+
+    /** La fin du trajet suit la clôture du dernier colis, en asynchrone. */
+    private void awaitTrip(AnnouncementStatus status) {
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(announcementRepository.findById(trip.getId()).orElseThrow().getStatus()).isEqualTo(status));
     }
 
     private ResultActions step(String uid, UUID parcelId, String step) throws Exception {

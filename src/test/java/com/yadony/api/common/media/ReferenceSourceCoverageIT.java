@@ -28,7 +28,8 @@ class ReferenceSourceCoverageIT {
             "users/", Set.of("AvatarReferenceSource"),
             "reports/", Set.of("ReportPhotoReferenceSource"),
             "support/", Set.of("SupportAttachmentReferenceSource"),
-            "gp_pro/", Set.of("GpProDocumentReferenceSource"));
+            "gp_pro/", Set.of("GpProDocumentReferenceSource"),
+            "external_parcels/", Set.of("ExternalParcelPhotoReferenceSource"));
 
     @Autowired List<MediaKeyReferenceSource> sources;
 

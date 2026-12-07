@@ -3,6 +3,7 @@ package com.yadony.api.externalparcels;
 import com.yadony.api.tracking.events.TripHandoverBatchEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -13,7 +14,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  *
  * <p>Après le commit du lot, dans sa propre transaction, comme {@link TripArrivedListener} : la remise des colis payés
  * ne dépend jamais des colis hors Yadony. Un échec est journalisé ; le lot est rejouable et chaque colis se remet
- * aussi seul ({@code POST /external-parcels/{id}/handover}).
+ * aussi seul ({@code POST /external-parcels/{id}/handover}). Asynchrone pour la même raison que
+ * {@link TripArrivedListener} : jamais deux connexions du pool tenues par la requête du lot.
  */
 @Component
 class TripHandoverBatchListener {
@@ -26,6 +28,7 @@ class TripHandoverBatchListener {
         this.service = service;
     }
 
+    @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onHandoverBatch(TripHandoverBatchEvent event) {
         try {

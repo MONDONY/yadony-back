@@ -4,7 +4,6 @@ import com.yadony.api.externalparcels.port.TripPort;
 import com.yadony.api.tracking.declaration.PendingExternalQuestions;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -48,13 +47,14 @@ class PendingExternalQuestionsAdapter implements PendingExternalQuestions {
     }
 
     /**
-     * Transaction à part ({@code REQUIRES_NEW}) : la lecture est appelée depuis la transaction de la liste « à confirmer »
-     * et une panne d'ici (SQL ou port des trajets) ne doit pas marquer cette transaction englobante rollback-only, sinon
-     * le commit lève {@code UnexpectedRollbackException} (500) et la consultation des déclarations est annulée malgré
-     * l'isolement de l'appelant. Coût : une seconde connexion pendant la lecture.
+     * Lecture seule, dans la transaction de l'appelant s'il en a une, sinon dans la sienne. La liste « à confirmer »
+     * ({@code PendingConfirmationsService#listAndMarkSeen}) l'appelle APRÈS avoir refermé la transaction des
+     * déclarations : une panne d'ici ne peut pas marquer cette transaction en échec, et l'appel ne tient qu'une
+     * connexion du pool. Plus de {@code REQUIRES_NEW} : il faisait tenir deux connexions à chaque appel (la liste est
+     * lue à chaque ouverture de l'app), de quoi épuiser le pool de 20 sous 20 appels simultanés.
      */
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    @Transactional(readOnly = true)
     public List<Question> pendingFor(UUID userId, LocalDateTime now) {
         if (!properties.enabled()) {
             return List.of();

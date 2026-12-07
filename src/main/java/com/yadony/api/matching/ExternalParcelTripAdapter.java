@@ -93,6 +93,17 @@ public class ExternalParcelTripAdapter implements TripPort {
         }).orElseGet(() -> TripTimezones.zoneOf(null));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ZoneId> knownZone(UUID announcementId, Side side) {
+        return announcements.findById(announcementId).flatMap(trip -> side == Side.DEPARTURE
+                ? TripTimezones.find(trip.getDepartureCity(), trip.getDepartureCountryCode(),
+                        TripTimezones.Lookup.of(announcements))
+                : TripTimezones.find(trip.getArrivalCity(), trip.getArrivalCountryCode(),
+                        TripTimezones.Lookup.of(announcements)))
+                .map(ZoneId::of);
+    }
+
     private static TripView view(AnnouncementEntity trip) {
         // Heure de départ inconnue : minuit, le jour de départ compte seul.
         LocalTime time = trip.getDepartureTime() != null ? trip.getDepartureTime() : LocalTime.MIDNIGHT;

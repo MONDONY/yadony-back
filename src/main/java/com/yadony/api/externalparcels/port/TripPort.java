@@ -75,4 +75,11 @@ public interface TripPort {
      * nuit des relances de livraison ; fuseau par défaut si le trajet n'existe plus. Lecture seule.
      */
     ZoneId arrivalZone(UUID announcementId);
+
+    /**
+     * Fuseau du lieu de ce côté du trajet (ville de départ ou d'arrivée, sinon son pays), pour montrer une heure
+     * locale sur la page publique. Vide si ni la ville ni le pays ne le donnent, ou si le trajet n'existe plus : jamais
+     * un fuseau par défaut, l'appelant affiche alors l'heure UTC en le disant. Lecture seule.
+     */
+    Optional<ZoneId> knownZone(UUID announcementId, Side side);
 }

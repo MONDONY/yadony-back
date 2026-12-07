@@ -415,6 +415,21 @@ class ExternalParcelControllerIntegrationTest {
     }
 
     @Test
+    void create_localNumberOfTheOtherCountry_returns422_neverAWrongNumber() throws Exception {
+        // Expéditeur côté départ (France) saisi avec un numéro sénégalais sans « + » : avant, « +33771234567 ».
+        Map<String, Object> body = body("2");
+        body.put("senderPhone", "77 123 45 67");
+        create(OWNER_UID, trip.getId(), body).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("invalid-phone"));
+        // Destinataire côté arrivée (Sénégal) avec un « 0 » de tête : avant, « +2210771234567 ».
+        Map<String, Object> withTrunk = body("2");
+        withTrunk.put("recipientPhone", "0771234567");
+        create(OWNER_UID, trip.getId(), withTrunk).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("invalid-phone"));
+        assertThat(parcels.findAll()).isEmpty();
+    }
+
+    @Test
     void create_unreadableOrCountrylessNumber_returns422InvalidPhone() throws Exception {
         Map<String, Object> garbage = body("2");
         garbage.put("senderPhone", "abc");

@@ -158,6 +158,78 @@ class ExternalParcelPageControllerTest {
     }
 
     @Test
+    void page_stepTimes_areLocalToTheCityOfTheirSide() throws Exception {
+        when(trips.knownZone(announcementId, TripPort.Side.DEPARTURE))
+                .thenReturn(Optional.of(java.time.ZoneId.of("Europe/Paris")));
+        when(trips.knownZone(announcementId, TripPort.Side.ARRIVAL))
+                .thenReturn(Optional.of(java.time.ZoneId.of("Africa/Dakar")));
+        ExternalParcelEntity p = saveParcel(ExternalParcelStatus.DELIVERED);
+        // Arrivée 21/12 à 23:30 UTC : 23:30 à Dakar (UTC+0) ; livraison 22/12 à 10:15 UTC.
+        events.saveAndFlush(new ExternalParcelEventEntity(p.getId(), ExternalParcelEventType.ARRIVED, null, null,
+                LocalDateTime.of(2026, 12, 21, 23, 30)));
+        events.saveAndFlush(new ExternalParcelEventEntity(p.getId(), ExternalParcelEventType.DELIVERED, null, null,
+                LocalDateTime.of(2026, 12, 22, 10, 15)));
+
+        String html = mockMvc.perform(get("/c/" + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        // Départ à Paris (UTC+1 en décembre) : 09:05 UTC → 10:05, 16:40 UTC → 17:40.
+        assertThat(html).contains("18/12/2026 10:05 (heure de Paris)")
+                .contains("19/12/2026 17:40 (heure de Paris)")
+                .contains("21/12/2026 23:30 (heure de Dakar)")
+                .contains("22/12/2026 10:15 (heure de Dakar)")
+                .doesNotContain("UTC");
+    }
+
+    @Test
+    void page_returnedAfterArrival_isAtArrivalTime_beforeArrival_atDepartureTime() throws Exception {
+        when(trips.knownZone(announcementId, TripPort.Side.DEPARTURE))
+                .thenReturn(Optional.of(java.time.ZoneId.of("Europe/Paris")));
+        when(trips.knownZone(announcementId, TripPort.Side.ARRIVAL))
+                .thenReturn(Optional.of(java.time.ZoneId.of("Africa/Abidjan")));
+        when(trips.findForPublicPage(announcementId)).thenReturn(Optional.of(new TripView(announcementId,
+                UUID.randomUUID(), null, "ACTIVE", true, false, null, "Paris", "Abidjan",
+                LocalDateTime.of(2026, 12, 20, 14, 30), "FR", "CI")));
+        ExternalParcelEntity p = saveParcel(ExternalParcelStatus.RETURNED);
+        events.saveAndFlush(new ExternalParcelEventEntity(p.getId(), ExternalParcelEventType.RETURNED, null, null,
+                LocalDateTime.of(2026, 12, 19, 18, 0)));
+
+        mockMvc.perform(get("/c/" + token))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("19/12/2026 19:00 (heure de Paris)")));
+
+        events.saveAndFlush(new ExternalParcelEventEntity(p.getId(), ExternalParcelEventType.ARRIVED, null, null,
+                LocalDateTime.of(2026, 12, 19, 17, 0)));
+
+        mockMvc.perform(get("/c/" + token))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("19/12/2026 17:00 (heure d&#39;Abidjan)")))
+                .andExpect(content().string(containsString("19/12/2026 18:00 (heure d&#39;Abidjan)")));
+    }
+
+    @Test
+    void page_unknownZone_saysUtc() throws Exception {
+        when(trips.knownZone(any(), any())).thenReturn(Optional.empty());
+        saveParcel(ExternalParcelStatus.WITH_TRAVELER);
+
+        mockMvc.perform(get("/c/" + token))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("19/12/2026 16:40 UTC")));
+    }
+
+    @Test
+    void page_englishLocalTime_namesTheCity() throws Exception {
+        when(trips.knownZone(announcementId, TripPort.Side.DEPARTURE))
+                .thenReturn(Optional.of(java.time.ZoneId.of("Europe/Paris")));
+        saveParcel(ExternalParcelStatus.WITH_TRAVELER);
+
+        mockMvc.perform(get("/c/" + token).header("Accept-Language", "en"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Dec 19, 2026 17:40 (Paris time)")));
+    }
+
+    @Test
     void page_openArrivalStore_saysOpenNow() throws Exception {
         UUID openStore = saveStore(ALWAYS_OPEN).getId();
         when(trips.findForPublicPage(announcementId)).thenReturn(Optional.of(trip(openStore)));
