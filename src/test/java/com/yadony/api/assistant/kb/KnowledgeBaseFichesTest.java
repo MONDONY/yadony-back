@@ -105,6 +105,24 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
+    void guichetMagasin_existeEnFrEtEn_sansRouteDApp_avecLesLibellesDuPortail() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        // Guichet du portail Yadony Pro (lot 3d) : page web, aucune route de l'app mobile pour « Y aller ».
+        Map<String, List<String>> labels = Map.of(
+                "fr", List.of("« Colis reçu »", "« Remis au voyageur »", "« Arrivé au magasin »", "« Colis livré »",
+                        "« Remettre les N colis »", "« Colis introuvable »", "Yadony n'envoie rien"),
+                "en", List.of("\"Parcel received\"", "\"Handed to the traveler\"", "\"Arrived at the store\"",
+                        "\"Parcel delivered\"", "\"Hand over the N parcels\"", "\"Parcel not found\"",
+                        "Yadony sends nothing"));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("guichet-magasin")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).isEmpty();
+            assertThat(fiche.body()).as(locale).contains(labels.get(locale));
+        }
+    }
+
+    @Test
     void lesQuestionsFrequentesTrouventUneFiche() {
         KnowledgeBase kb = productionKb();
         assertThat(kb.search("fr", "Comment envoyer un colis ?", null, 4)).isNotEmpty();
