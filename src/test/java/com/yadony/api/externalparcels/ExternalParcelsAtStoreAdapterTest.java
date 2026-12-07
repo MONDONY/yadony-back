@@ -158,6 +158,19 @@ class ExternalParcelsAtStoreAdapterTest {
     }
 
     @Test
+    @DisplayName("numéro complet saisi comme un lecteur le tape (minuscules, espace) : filtré sur le numéro exact")
+    void exactNumber_typedLikeAScanner() {
+        parcel(trip, "DON-LLLL0001", ExternalParcelStatus.ARRIVED, "Awa Diallo", "Moussa Traoré");
+        parcel(trip, "DON-LLLL0002", ExternalParcelStatus.ARRIVED, "Awa Diallo", "Moussa Traoré");
+        parcel(trip, "DON-LLLL0003", ExternalParcelStatus.AT_DEPARTURE_STORE, "Awa Diallo", "Moussa Traoré");
+
+        assertThat(numbers(adapter.toDeliver(abidjan.getId(), "don llll0002\r\n"))).containsExactly("DON-LLLL0002");
+        assertThat(numbers(adapter.toDeliver(abidjan.getId(), "DON-LLLL0009"))).isEmpty();
+        assertThat(numbers(adapter.toReceive(paris.getId(), "don-llll0003"))).containsExactly("DON-LLLL0003");
+        assertThat(numbers(adapter.toReceive(paris.getId(), "don-llll0002"))).isEmpty();
+    }
+
+    @Test
     @DisplayName("colis anonymisé : noms courts nuls, le colis reste lisible")
     void anonymizedParcel_hasNullShortNames() {
         ExternalParcelEntity p = parcel(trip, "DON-FFFF0001", ExternalParcelStatus.ARRIVED, "Awa Diallo",

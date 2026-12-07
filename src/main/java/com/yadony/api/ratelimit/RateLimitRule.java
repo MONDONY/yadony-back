@@ -116,13 +116,13 @@ public enum RateLimitRule {
             Duration.ofHours(1)),
 
     /**
-     * Recherche unique du guichet d'un magasin ({@code GET /company/stores/{id}/lookup}) par compte : chaque appel lit
+     * Recherche unique du guichet d'un magasin ({@code POST /company/stores/{id}/lookup}) par compte : chaque appel lit
      * des colis de deux types, et sans limite le point d'accès servirait à énumérer des numéros {@code DON-} (il ne
      * rend que les colis de la société de l'appelant, mais un compte de magasinier suffit à l'interroger). Un
      * magasinier qui scanne en continu passe largement (le lecteur de codes-barres tire quelques colis par minute au
      * plus) : 120 recherches par minute.
      */
-    STORE_LOOKUP(Key.ACCOUNT, Set.of("GET"), List.of("/company/stores/*/lookup"), 120, Duration.ofMinutes(1));
+    STORE_LOOKUP(Key.ACCOUNT, Set.of("POST"), List.of("/company/stores/*/lookup"), 120, Duration.ofMinutes(1));
 
     /** Ce qui identifie le demandeur pour une règle. */
     enum Key { ACCOUNT, IP }

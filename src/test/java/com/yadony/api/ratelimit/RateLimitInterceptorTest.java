@@ -269,19 +269,20 @@ class RateLimitInterceptorTest {
     }
 
     @Test
-    @DisplayName("recherche du guichet : comptée par compte (un autre compte passe), seulement ce GET, pas la liste ni le journal")
+    @DisplayName("recherche du guichet : comptée par compte (un autre compte passe), seulement ce POST, pas la liste ni le journal")
     void storeLookupPerAccount() {
         limit(properties, RateLimitRule.STORE_LOOKUP, 2);
         String lookup = "/company/stores/" + UUID.randomUUID() + "/lookup";
         loggedInAs("uid-lookup-1");
-        assertThat(pass(request("GET", lookup, "8.8.8.8"))).isTrue();
-        assertThat(pass(request("GET", lookup, "9.9.9.9"))).isTrue();
-        assertThatThrownBy(() -> pass(request("GET", lookup, "8.8.8.8")))
+        assertThat(pass(request("POST", lookup, "8.8.8.8"))).isTrue();
+        assertThat(pass(request("POST", lookup, "9.9.9.9"))).isTrue();
+        assertThatThrownBy(() -> pass(request("POST", lookup, "8.8.8.8")))
                 .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", lookup, "8.8.8.8"))).isTrue();
         assertThat(pass(request("GET", "/company/stores/" + UUID.randomUUID() + "/parcels", "8.8.8.8"))).isTrue();
         assertThat(pass(request("GET", "/company/stores/" + UUID.randomUUID() + "/journal", "8.8.8.8"))).isTrue();
         loggedInAs("uid-lookup-2");
-        assertThat(pass(request("GET", lookup, "8.8.8.8"))).isTrue();
+        assertThat(pass(request("POST", lookup, "8.8.8.8"))).isTrue();
     }
 
     @Test

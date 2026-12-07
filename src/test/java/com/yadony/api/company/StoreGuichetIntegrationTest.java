@@ -60,7 +60,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -173,6 +175,40 @@ class StoreGuichetIntegrationTest {
         assertThat(ext.get("content").asText()).isEqualTo("CLOTHING");
         assertThat(ext.get("routeLabel").asText()).isEqualTo("Paris → Abidjan");
         assertThat(ext.get("announcementId").asText()).isEqualTo(trip.getId().toString());
+    }
+
+    @Test
+    void without_include_external_the_list_is_the_one_of_before_even_with_the_flag_on() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        UserEntity abidjanKeeper = keeperOf(abidjan, "Fanta", "Cissé");
+        BidEntity handedOver = persistBid(trip, aissata, BidStatus.HANDED_OVER);
+        BidEntity arrived = persistBid(trip, aissata, BidStatus.ARRIVED);
+        externalParcel(trip, ExternalParcelStatus.AT_DEPARTURE_STORE, "Awa Diallo", "Moussa Traoré");
+        externalParcel(trip, ExternalParcelStatus.ARRIVED, "Awa Diallo", "Moussa Traoré");
+        externalParcel(trip, ExternalParcelStatus.WITH_TRAVELER, "Awa Diallo", "Moussa Traoré");
+
+        // Paramètre absent, faux, ou autre valeur de la même famille : jamais de ligne hors Yadony.
+        for (Boolean flag : new Boolean[] {null, false}) {
+            JsonNode departure = mapper.readTree(parcels(keeper, paris, "TO_RECEIVE", null, null, flag));
+            JsonNode toDeliver = mapper.readTree(parcels(abidjanKeeper, abidjan, "TO_DELIVER", null, null, flag));
+            JsonNode toReceive = mapper.readTree(parcels(abidjanKeeper, abidjan, "TO_RECEIVE", null, null, flag));
+
+            assertThat(numbers(departure.get("content"))).containsExactly(handedOver.getTrackingNumber());
+            // tripParcelCount : les colis Yadony seuls (1), jamais les 1 colis hors Yadony du magasin en plus.
+            assertThat(departure.get("content").get(0).get("tripParcelCount").asInt()).isEqualTo(1);
+            assertThat(departure.get("totalElements").asInt()).isEqualTo(1);
+            assertThat(numbers(toDeliver.get("content"))).containsExactly(arrived.getTrackingNumber());
+            assertThat(toReceive.get("content")).isNotNull();
+            for (JsonNode page : new JsonNode[] {departure, toDeliver, toReceive}) {
+                page.get("content").forEach(r -> {
+                    assertThat(r.get("kind").asText()).isEqualTo("APP");
+                    assertThat(r.has("externalParcelId")).isFalse();
+                });
+            }
+        }
+        // Demandés, les mêmes colis hors Yadony apparaissent.
+        assertThat(rows(parcels(keeper, paris, "TO_RECEIVE", null, null, true))).hasSize(2);
+        assertThat(rows(parcels(abidjanKeeper, abidjan, "TO_DELIVER", null, null, true))).hasSize(2);
     }
 
     @Test
@@ -359,12 +395,34 @@ class StoreGuichetIntegrationTest {
         UserEntity keeper = keeperOf(lyon, "Awa", "Diallo");
         UserEntity stranger = persistUser(Set.of(Role.SENDER), "Moussa", "Sow");
 
-        mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/lookup").param("q", "DON-AAAAAAAA")
-                        .with(senderOnly(keeper))).andExpect(status().isForbidden());
-        mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/lookup").param("q", "DON-AAAAAAAA")
-                        .with(senderOnly(stranger))).andExpect(status().isForbidden());
-        mockMvc.perform(get("/company/stores/" + UUID.randomUUID() + "/lookup").param("q", "DON-AAAAAAAA")
-                        .with(senderOnly(stranger))).andExpect(status().isNotFound());
+        mockMvc.perform(post("/company/stores/" + abidjan.getId() + "/lookup").contentType(APPLICATION_JSON)
+                        .content("{\"q\":\"DON-AAAAAAAA\"}").with(senderOnly(keeper)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/company/stores/" + abidjan.getId() + "/lookup").contentType(APPLICATION_JSON)
+                        .content("{\"q\":\"DON-AAAAAAAA\"}").with(senderOnly(stranger)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/company/stores/" + UUID.randomUUID() + "/lookup").contentType(APPLICATION_JSON)
+                        .content("{\"q\":\"DON-AAAAAAAA\"}").with(senderOnly(stranger)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void lookup_is_a_post_with_a_body_the_url_is_never_the_carrier_of_the_token() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+
+        // L'ancien GET ?q= n'existe plus : le jeton d'une URL /c/ ne doit pas passer par l'URL de la requête.
+        mockMvc.perform(get("/company/stores/" + paris.getId() + "/lookup").param("q", "DON-AAAAAAAA")
+                        .with(senderOnly(keeper))).andExpect(status().isMethodNotAllowed());
+        // Saisie absente ou vide : NOT_FOUND, pas d'erreur.
+        mockMvc.perform(post("/company/stores/" + paris.getId() + "/lookup").contentType(APPLICATION_JSON)
+                        .content("{}").with(senderOnly(keeper))).andExpect(status().isOk());
+        // Saisie de plus de 2048 caractères : refusée par la validation du corps.
+        int refused = mockMvc.perform(post("/company/stores/" + paris.getId() + "/lookup")
+                        .contentType(APPLICATION_JSON).content("{\"q\":\"" + "x".repeat(2049) + "\"}")
+                        .with(senderOnly(keeper))).andReturn().getResponse().getStatus();
+        assertThat(refused).isIn(400, 422);
+        // Exactement 2048 caractères : acceptée (NOT_FOUND).
+        assertThat(lookupBody(keeper, paris, "x".repeat(2048))).isEqualTo("{\"match\":\"NOT_FOUND\"}");
     }
 
     @Test
@@ -470,13 +528,29 @@ class StoreGuichetIntegrationTest {
         assertThat(mapper.readTree(body).get(0).get("stepLabel").asText()).isEqualTo("Received at the store");
     }
 
+    @Test
+    void journal_index_of_external_events_exists_and_is_partial() {
+        String definition = jdbc.queryForObject("SELECT indexdef FROM pg_indexes WHERE indexname = "
+                + "'idx_external_parcel_events_store_time'", String.class);
+
+        assertThat(definition).contains("(store_id, occurred_at)").contains("WHERE (store_id IS NOT NULL)");
+    }
+
     // ── Outils ──────────────────────────────────────────────────────────────
 
-    /** {@code paging} : « page,size » ou nul. */
+    /** {@code paging} : « page,size » ou nul. Colis hors Yadony demandés ({@code includeExternal=true}). */
     private String parcels(UserEntity caller, StoreEntity store, String tab, String q, String paging)
             throws Exception {
+        return parcels(caller, store, tab, q, paging, true);
+    }
+
+    private String parcels(UserEntity caller, StoreEntity store, String tab, String q, String paging,
+                           Boolean includeExternal) throws Exception {
         var request = get("/company/stores/" + store.getId() + "/parcels").param("tab", tab)
                 .with(senderOnly(caller)).header(HttpHeaders.ACCEPT_LANGUAGE, "fr");
+        if (includeExternal != null) {
+            request = request.param("includeExternal", includeExternal.toString());
+        }
         if (q != null) {
             request = request.param("q", q);
         }
@@ -508,7 +582,8 @@ class StoreGuichetIntegrationTest {
     }
 
     private String lookupBody(UserEntity caller, StoreEntity store, String q) throws Exception {
-        return mockMvc.perform(get("/company/stores/" + store.getId() + "/lookup").param("q", q)
+        return mockMvc.perform(post("/company/stores/" + store.getId() + "/lookup").contentType(APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(java.util.Map.of("q", q)))
                         .with(senderOnly(caller)).header(HttpHeaders.ACCEPT_LANGUAGE, "fr"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     }

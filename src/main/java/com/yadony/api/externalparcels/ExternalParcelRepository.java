@@ -196,17 +196,24 @@ public interface ExternalParcelRepository extends JpaRepository<ExternalParcelEn
     String STORE_OF_TRIP_COMPANY = "AND EXISTS (SELECT 1 FROM StoreEntity s WHERE s.id = :storeId "
             + "AND s.companyId = a.travelerId) ";
 
+    /**
+     * Numéro exact, si la saisie en est un : filtré en SQL avant la coupe des 500 lignes, pour qu'un colis précis ne
+     * soit jamais écarté par la borne. {@code :number} vide : pas de filtre (pas de {@code IS NULL}, que PostgreSQL ne
+     * type pas sur un paramètre nul).
+     */
+    String EXACT_NUMBER = "AND (:number = '' OR p.trackingNumber = :number) ";
+
     /** Colis dans cet état sur les trajets dont {@code storeId} est le magasin d'arrivée, par date de départ puis numéro. */
     @Query(STORE_ROW + "WHERE a.arrivalStoreId = :storeId AND p.status = :status " + STORE_OF_TRIP_COMPANY
-            + "ORDER BY a.departureDate, p.trackingNumber, p.id")
+            + EXACT_NUMBER + "ORDER BY a.departureDate, p.trackingNumber, p.id")
     List<StoreRow> findAtArrivalStore(@Param("storeId") UUID storeId, @Param("status") ExternalParcelStatus status,
-                                      Pageable pageable);
+                                      @Param("number") String number, Pageable pageable);
 
     /** Colis dans cet état sur les trajets dont {@code storeId} est le magasin de départ, par date de départ puis numéro. */
     @Query(STORE_ROW + "WHERE a.departureStoreId = :storeId AND p.status = :status " + STORE_OF_TRIP_COMPANY
-            + "ORDER BY a.departureDate, p.trackingNumber, p.id")
+            + EXACT_NUMBER + "ORDER BY a.departureDate, p.trackingNumber, p.id")
     List<StoreRow> findAtDepartureStore(@Param("storeId") UUID storeId, @Param("status") ExternalParcelStatus status,
-                                        Pageable pageable);
+                                        @Param("number") String number, Pageable pageable);
 
     /** Le colis et son trajet, sans condition de magasin (recherche du guichet : c'est l'appelant qui tranche). */
     @Query(STORE_ROW + "WHERE p.id = :id")

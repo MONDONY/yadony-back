@@ -2,7 +2,10 @@ package com.yadony.api.externalparcels;
 
 import com.yadony.api.common.AccentFolding;
 import com.yadony.api.common.PublicNameFormatter;
+import com.yadony.api.common.tracking.TrackingNumbers;
 import com.yadony.api.company.port.ExternalParcelsAtStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +32,8 @@ import java.util.stream.Collectors;
 @Component
 public class ExternalParcelsAtStoreAdapter implements ExternalParcelsAtStore {
 
+    private static final Logger log = LoggerFactory.getLogger(ExternalParcelsAtStoreAdapter.class);
+
     /** Colis lus au plus par côté et par liste : un magasin en garde bien moins à la fois. */
     static final int MAX_ROWS = 500;
 
@@ -50,9 +55,11 @@ public class ExternalParcelsAtStoreAdapter implements ExternalParcelsAtStore {
             return List.of();
         }
         PageRequest limit = PageRequest.of(0, MAX_ROWS);
-        List<ExternalAtStore> out = new java.util.ArrayList<>(build(
-                parcels.findAtArrivalStore(storeId, ExternalParcelStatus.WITH_TRAVELER, limit), ARRIVAL, q));
-        out.addAll(build(parcels.findAtDepartureStore(storeId, ExternalParcelStatus.AT_DEPARTURE_STORE, limit),
+        String number = exactNumber(q);
+        List<ExternalAtStore> out = new java.util.ArrayList<>(build(warnIfCut(storeId, ARRIVAL,
+                parcels.findAtArrivalStore(storeId, ExternalParcelStatus.WITH_TRAVELER, number, limit)), ARRIVAL, q));
+        out.addAll(build(warnIfCut(storeId, DEPARTURE,
+                parcels.findAtDepartureStore(storeId, ExternalParcelStatus.AT_DEPARTURE_STORE, number, limit)),
                 DEPARTURE, q));
         out.sort(ORDER);
         return out;
@@ -64,8 +71,8 @@ public class ExternalParcelsAtStoreAdapter implements ExternalParcelsAtStore {
         if (!properties.enabled() || storeId == null) {
             return List.of();
         }
-        return build(parcels.findAtArrivalStore(storeId, ExternalParcelStatus.ARRIVED, PageRequest.of(0, MAX_ROWS)),
-                ARRIVAL, q);
+        return build(warnIfCut(storeId, ARRIVAL, parcels.findAtArrivalStore(storeId, ExternalParcelStatus.ARRIVED,
+                exactNumber(q), PageRequest.of(0, MAX_ROWS))), ARRIVAL, q);
     }
 
     @Override
@@ -111,6 +118,23 @@ public class ExternalParcelsAtStoreAdapter implements ExternalParcelsAtStore {
                 .map(r -> new JournalLine(r.getOccurredAt().toInstant(ZoneOffset.UTC), r.getParcelId(),
                         r.getTrackingNumber(), r.getType().name(), r.getActorId()))
                 .toList();
+    }
+
+    /** Le numéro de suivi exact de la saisie, filtré en SQL ; vide si la saisie n'est pas un numéro complet. */
+    private static String exactNumber(String q) {
+        return TrackingNumbers.normalize(q).orElse("");
+    }
+
+    /**
+     * Borne atteinte : les colis au-delà ne sont pas listés, sans que rien ne le dise. Une alerte dans les journaux, avec
+     * le magasin et le côté seulement (jamais un nom, un numéro ou un téléphone).
+     */
+    private static List<ExternalParcelRepository.StoreRow> warnIfCut(UUID storeId, String side,
+                                                                      List<ExternalParcelRepository.StoreRow> rows) {
+        if (rows.size() >= MAX_ROWS) {
+            log.warn("Colis hors Yadony du guichet tronqués à {} : magasin {}, côté {}", MAX_ROWS, storeId, side);
+        }
+        return rows;
     }
 
     private Optional<ExternalAtStore> single(UUID id) {
@@ -169,7 +193,9 @@ public class ExternalParcelsAtStoreAdapter implements ExternalParcelsAtStore {
             if (cleaned.isEmpty()) {
                 return new Search("", "");
             }
-            return new Search(cleaned.toUpperCase(Locale.ROOT), AccentFolding.fold(cleaned).split(" ")[0]);
+            // Un numéro saisi à la façon d'un lecteur (« don 77b1mn3p ») se compare sous sa forme enregistrée.
+            String number = TrackingNumbers.normalize(cleaned).orElse(cleaned.toUpperCase(Locale.ROOT));
+            return new Search(number, AccentFolding.fold(cleaned).split(" ")[0]);
         }
 
         boolean matches(String trackingNumber, String senderShortName, String recipientShortName) {

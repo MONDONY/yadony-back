@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -172,7 +173,9 @@ class StoreGuichetExternalOffIntegrationTest {
     }
 
     private String lookup(String q) throws Exception {
-        return mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/lookup").param("q", q).with(owner()))
+        return mockMvc.perform(post("/company/stores/" + abidjan.getId() + "/lookup")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(java.util.Map.of("q", q))).with(owner()))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 

@@ -5,6 +5,7 @@ import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
+import com.yadony.api.common.tracking.TrackingNumbers;
 import com.yadony.api.externalparcels.dto.MyExternalParcelResponse;
 import com.yadony.api.externalparcels.dto.MyExternalParcelResponse.StepDto;
 import com.yadony.api.externalparcels.port.PhonePort;
@@ -160,7 +161,7 @@ public class MyExternalParcelsService {
 
     /** « don 77b1mn3p » → {@code DON-77B1MN3P} ; vide si ce n'est pas un numéro de suivi. */
     static Optional<String> normalize(String raw) {
-        return com.yadony.api.common.tracking.TrackingNumbers.normalize(raw);
+        return TrackingNumbers.normalize(raw);
     }
 
     private MyExternalParcelResponse toResponse(ExternalParcelEntity p, UUID userId, Messages messages,

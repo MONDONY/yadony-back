@@ -115,26 +115,29 @@ public class StoreParcelQuery {
     }
 
     /**
-     * Colis du magasin, des deux types. Sans colis hors Yadony (drapeau éteint, ou aucun ne correspond), la page est
+     * Colis du magasin. Les colis hors Yadony n'y figurent que sur demande ({@code includeExternal}, faux par défaut :
+     * l'app mobile ne sait pas traiter une ligne {@code EXTERNAL}) ; sans elle, ni ligne hors Yadony ni compte de ces
+     * colis dans {@code tripParcelCount}, comme avant. Sans colis hors Yadony (non demandés, drapeau éteint, ou aucun ne correspond), la page est
      * celle de la requête SQL, comme avant. Sinon la page porte sur la liste fusionnée : même clé de tri (date de départ,
      * puis numéro), et pour lire la page {@code p} on prend les {@code (p+1) * size} premiers colis Yadony et tous les
      * colis hors Yadony (bornés par le port), on les fusionne dans l'ordre de chaque liste, puis on découpe.
      */
     @Transactional(readOnly = true)
     public PageResponse<StoreParcelResponse> list(UUID callerId, UUID storeId, StoreParcelTab tab, String q,
-                                                  int page, int size) {
+                                                  boolean includeExternal, int page, int size) {
         StoreEntity store = readableStore(callerId, storeId);
 
         Search search = Search.of(q);
         int pageNo = Math.max(page, 0);
         int pageSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
-        List<ExternalAtStore> externalParcels = tab == StoreParcelTab.TO_RECEIVE
-                ? external.toReceive(store.getId(), q) : external.toDeliver(store.getId(), q);
+        List<ExternalAtStore> externalParcels = !includeExternal ? List.of()
+                : tab == StoreParcelTab.TO_RECEIVE ? external.toReceive(store.getId(), q)
+                : external.toDeliver(store.getId(), q);
         if (externalParcels == null || externalParcels.isEmpty()) {
             Page<UUID> ids = stores.findStoreParcelIds(store.getId(), store.getCompanyId(), tab.name(),
                     search.folded(), search.numberPattern(), search.namePrefix(), ACCENTED_BOTH_CASES,
                     UNACCENTED_BOTH_CASES, PageRequest.of(pageNo, pageSize));
-            List<StoreParcelResponse> rows = rows(ids.getContent(), store);
+            List<StoreParcelResponse> rows = rows(ids.getContent(), store, includeExternal);
             return new PageResponse<>(rows, ids.getNumber(), ids.getSize(), ids.getTotalElements(),
                     ids.getTotalPages(), ids.isLast());
         }
@@ -142,7 +145,7 @@ public class StoreParcelQuery {
         Page<UUID> ids = stores.findStoreParcelIds(store.getId(), store.getCompanyId(), tab.name(), search.folded(),
                 search.numberPattern(), search.namePrefix(), ACCENTED_BOTH_CASES, UNACCENTED_BOTH_CASES,
                 PageRequest.of(0, wanted));
-        List<StoreParcelResponse> merged = merge(rows(ids.getContent(), store), externalRows(externalParcels));
+        List<StoreParcelResponse> merged = merge(rows(ids.getContent(), store, true), externalRows(externalParcels));
         long total = ids.getTotalElements() + externalParcels.size();
         int from = (int) Math.min((long) pageNo * pageSize, merged.size());
         int to = Math.min(from + pageSize, merged.size());
@@ -176,7 +179,7 @@ public class StoreParcelQuery {
     private List<StoreParcelResponse> externalRows(List<ExternalAtStore> parcels) {
         Map<UUID, Integer> counts = tripParcelCounts(parcels.stream()
                 .filter(p -> ExternalParcelsAtStore.DEPARTURE.equals(p.side()))
-                .map(ExternalAtStore::announcementId).distinct().toList());
+                .map(ExternalAtStore::announcementId).distinct().toList(), true);
         return parcels.stream().map(p -> {
             boolean departure = ExternalParcelsAtStore.DEPARTURE.equals(p.side());
             boolean arrived = !departure && "ARRIVED".equals(p.status());
@@ -245,7 +248,7 @@ public class StoreParcelQuery {
         return access.readableStore(callerId, storeId);
     }
 
-    private List<StoreParcelResponse> rows(List<UUID> ids, StoreEntity store) {
+    private List<StoreParcelResponse> rows(List<UUID> ids, StoreEntity store, boolean includeExternal) {
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -260,7 +263,8 @@ public class StoreParcelQuery {
         Map<UUID, BidRecipientLinkEntity> links = receptionLinks.findByBidIdIn(byId.keySet()).stream()
                 .collect(Collectors.toMap(BidRecipientLinkEntity::getBidId, Function.identity(), (a, b) -> a));
         Map<UUID, Integer> toHandOver = tripParcelCounts(trips.values().stream()
-                .filter(t -> store.getId().equals(t.getDepartureStoreId())).map(AnnouncementEntity::getId).toList());
+                .filter(t -> store.getId().equals(t.getDepartureStoreId())).map(AnnouncementEntity::getId).toList(),
+                includeExternal);
 
         return ids.stream().map(byId::get).filter(java.util.Objects::nonNull).map(bid -> {
             AnnouncementEntity trip = trips.get(bid.getAnnouncementId());
@@ -298,7 +302,7 @@ public class StoreParcelQuery {
      * ({@link StoreRepository#countParcelsToHandOver}) et colis hors Yadony ({@link ExternalParcelsAtStore#countAtDepartureStore}),
      * pour les seuls trajets dont ce magasin est le départ. Trajet absent de la table : 0.
      */
-    private Map<UUID, Integer> tripParcelCounts(Collection<UUID> departureTripIds) {
+    private Map<UUID, Integer> tripParcelCounts(Collection<UUID> departureTripIds, boolean includeExternal) {
         if (departureTripIds.isEmpty()) {
             return Map.of();
         }
@@ -307,7 +311,7 @@ public class StoreParcelQuery {
         if (app != null) {
             app.forEach(c -> counts.merge(c.getAnnouncementId(), Math.toIntExact(c.getParcelCount()), Integer::sum));
         }
-        Map<UUID, Integer> ext = external.countAtDepartureStore(departureTripIds);
+        Map<UUID, Integer> ext = includeExternal ? external.countAtDepartureStore(departureTripIds) : null;
         if (ext != null) {
             ext.forEach((id, n) -> counts.merge(id, n, Integer::sum));
         }

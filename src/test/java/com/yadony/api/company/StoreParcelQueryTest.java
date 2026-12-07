@@ -190,7 +190,7 @@ class StoreParcelQueryTest {
     }
 
     private List<StoreParcelResponse> list(UUID caller, StoreEntity store, StoreParcelTab tab) {
-        PageResponse<StoreParcelResponse> result = query.list(caller, store.getId(), tab, null, 0, 50);
+        PageResponse<StoreParcelResponse> result = query.list(caller, store.getId(), tab, null, true, 0, 50);
         return result.content();
     }
 
@@ -344,7 +344,7 @@ class StoreParcelQueryTest {
         bid(BidStatus.ARRIVED, "+2250707070707");
 
         PageResponse<StoreParcelResponse> result = query.list(keeper.getId(), arrival.getId(),
-                StoreParcelTab.TO_DELIVER, null, 0, 50);
+                StoreParcelTab.TO_DELIVER, null, true, 0, 50);
 
         assertThat(result.content()).singleElement().satisfies(r -> {
             assertThat(r.kind()).isEqualTo("APP");
@@ -390,9 +390,9 @@ class StoreParcelQueryTest {
                 external("DNY000000003", "ARRIVED", "ARRIVAL", LocalDate.of(2026, 12, 5), trip.getId())));
 
         PageResponse<StoreParcelResponse> first = query.list(keeper.getId(), arrival.getId(),
-                StoreParcelTab.TO_DELIVER, null, 0, 3);
+                StoreParcelTab.TO_DELIVER, null, true, 0, 3);
         PageResponse<StoreParcelResponse> second = query.list(keeper.getId(), arrival.getId(),
-                StoreParcelTab.TO_DELIVER, null, 1, 3);
+                StoreParcelTab.TO_DELIVER, null, true, 1, 3);
 
         assertThat(first.content()).extracting(StoreParcelResponse::trackingNumber)
                 .containsExactly("DNY000000000", "DNY000000001", "DNY000000002");
@@ -404,15 +404,40 @@ class StoreParcelQueryTest {
         assertThat(second.last()).isTrue();
         assertThat(second.page()).isEqualTo(1);
         // Page au-delà de la fin : vide.
-        assertThat(query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_DELIVER, null, 5, 3).content())
+        assertThat(query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_DELIVER, null, true, 5, 3).content())
                 .isEmpty();
+    }
+
+    @Test
+    void without_include_external_the_port_is_never_read_and_the_page_is_the_sql_page() {
+        keeperOf(departure);
+        handOverCount(2);
+        bid(BidStatus.HANDED_OVER, "+2250707070707");
+        // Le port a des colis (drapeau allumé), mais l'app mobile actuelle ne sait pas les traiter : non demandés.
+        when(external.toReceive(any(), any())).thenReturn(List.of(
+                external("DNY000000000", "AT_DEPARTURE_STORE", "DEPARTURE", LocalDate.of(2026, 12, 5), trip.getId())));
+        when(external.countAtDepartureStore(any())).thenReturn(java.util.Map.of(trip.getId(), 3));
+
+        PageResponse<StoreParcelResponse> result = query.list(keeper.getId(), departure.getId(),
+                StoreParcelTab.TO_RECEIVE, null, false, 0, 50);
+
+        assertThat(result.content()).singleElement().satisfies(r -> {
+            assertThat(r.kind()).isEqualTo("APP");
+            assertThat(r.externalParcelId()).isNull();
+            // Seulement les colis Yadony : le compte d'avant.
+            assertThat(r.tripParcelCount()).isEqualTo(2);
+        });
+        assertThat(result.totalElements()).isEqualTo(1);
+        verify(external, never()).toReceive(any(), any());
+        verify(external, never()).toDeliver(any(), any());
+        verify(external, never()).countAtDepartureStore(any());
     }
 
     @Test
     void search_text_is_passed_to_the_external_port() {
         keeperOf(arrival);
 
-        query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_RECEIVE, "awa", 0, 50);
+        query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_RECEIVE, "awa", true, 0, 50);
 
         verify(external).toReceive(arrival.getId(), "awa");
     }
@@ -706,7 +731,7 @@ class StoreParcelQueryTest {
     void search_and_page_are_passed_folded_and_capped() {
         keeperOf(arrival);
 
-        query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_RECEIVE, "  Éloïse%_ Traoré ", 3, 500);
+        query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_RECEIVE, "  Éloïse%_ Traoré ", false, 3, 500);
 
         verify(stores).findStoreParcelIds(eq(arrival.getId()), eq(company.getId()), eq("TO_RECEIVE"),
                 eq("eloise traore"), eq("%ÉLOÏSE TRAORÉ%"), eq("eloise%"), anyString(), anyString(),
@@ -725,7 +750,7 @@ class StoreParcelQueryTest {
     void blank_search_means_no_filter_and_page_size_at_least_one() {
         keeperOf(arrival);
 
-        query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_DELIVER, "   ", -2, 0);
+        query.list(keeper.getId(), arrival.getId(), StoreParcelTab.TO_DELIVER, "   ", false, -2, 0);
 
         verify(stores).findStoreParcelIds(eq(arrival.getId()), eq(company.getId()), eq("TO_DELIVER"),
                 eq(""), eq("%"), eq("%"), anyString(), anyString(),
