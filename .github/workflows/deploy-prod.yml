@@ -64,6 +64,18 @@ jobs:
           fi
           echo "✅ Tous les secrets critiques sont présents"
 
+      - name: Valider la durée de l'essai des sociétés
+        # Le back refuse de démarrer au-delà de 730 jours (BillingProperties). Sans ce contrôle,
+        # une variable mal saisie remplacerait le conteneur en marche par un conteneur qui ne démarre pas.
+        env:
+          COMPANY_TRIAL_DAYS: ${{ vars.YADONY_BILLING_COMPANY_TRIAL_DAYS || '90' }}
+        run: |
+          if ! [[ "$COMPANY_TRIAL_DAYS" =~ ^[0-9]+$ ]] || [ "$COMPANY_TRIAL_DAYS" -gt 730 ]; then
+            echo "❌ YADONY_BILLING_COMPANY_TRIAL_DAYS invalide : « $COMPANY_TRIAL_DAYS » (entier de 0 à 730 attendu)"
+            exit 1
+          fi
+          echo "✅ Essai des sociétés : $COMPANY_TRIAL_DAYS jours"
+
       - name: Créer .env depuis les secrets et variables
         run: |
           cat > .env << 'EOF'
@@ -232,6 +244,9 @@ jobs:
           ORANGE_MONEY_API_URL=${{ vars.ORANGE_MONEY_API_URL }}
           # Essai gratuit de l'abonnement PRO, en jours. Absente ou nulle : pas d'essai.
           YADONY_BILLING_TRIAL_DAYS=${{ vars.YADONY_BILLING_TRIAL_DAYS }}
+          # Essai gratuit des sociétés, en jours. Repli à 90 : une variable vide donnerait une valeur
+          # vide, donc pas d'essai, sans que rien ne le signale.
+          YADONY_BILLING_COMPANY_TRIAL_DAYS=${{ vars.YADONY_BILLING_COMPANY_TRIAL_DAYS || '90' }}
           # Rail mobile money pawaPay (docs/runbooks/pawapay.md). Jusqu'au 2026-09-19 ce
           # workflow n'écrivait aucune de ces clés : la prod tournait avec les défauts du
           # yml (rail fermé, URL sandbox). Les replis `|| '…'` sont volontaires : une

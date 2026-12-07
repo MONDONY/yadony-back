@@ -18,8 +18,31 @@ public record BillingProperties(
         String successUrl,
         String cancelUrl,
         String portalReturnUrl,
-        Integer trialDays
+        Integer trialDays,
+        Integer companyTrialDays
 ) {
+
+    /** Plus longue période d'essai que Stripe accepte pour {@code trial_period_days}. */
+    public static final int MAX_TRIAL_DAYS = 730;
+
+    /**
+     * Refuse au démarrage une durée d'essai que Stripe rejetterait : mieux vaut un message clair au
+     * déploiement qu'un Checkout qui échoue pour chaque abonné, ou qu'une durée rabotée en silence
+     * (l'essai annoncé au portail ne serait plus celui que le réglage dit). Une valeur nulle ou
+     * négative reste valide : elle signifie « pas d'essai ».
+     */
+    public BillingProperties {
+        requireTrialWithinStripeLimit("yadony.billing.trial-days (YADONY_BILLING_TRIAL_DAYS)", trialDays);
+        requireTrialWithinStripeLimit("yadony.billing.company-trial-days (YADONY_BILLING_COMPANY_TRIAL_DAYS)",
+                companyTrialDays);
+    }
+
+    private static void requireTrialWithinStripeLimit(String setting, Integer days) {
+        if (days != null && days > MAX_TRIAL_DAYS) {
+            throw new IllegalArgumentException(setting + " vaut " + days + " : Stripe n'accepte pas un essai de plus de "
+                    + MAX_TRIAL_DAYS + " jours. Choisir une durée de " + MAX_TRIAL_DAYS + " jours au plus.");
+        }
+    }
 
     /**
      * Interrupteur général des tâches planifiées de downgrade.
@@ -61,6 +84,19 @@ public record BillingProperties(
      */
     public Long trialDaysOrNull() {
         return trialDays != null && trialDays > 0 ? trialDays.longValue() : null;
+    }
+
+    /**
+     * Durée de l'essai gratuit réservé aux sociétés, en jours, ou {@code null} s'il n'y en a pas.
+     *
+     * <p>Même convention que {@link #trialDaysOrNull()} : absente, nulle ou négative signifie
+     * « pas d'essai pour les sociétés », car Stripe refuse un {@code trial_period_days} non
+     * positif. Une variable d'environnement posée mais vide se lie en {@code null} : les workflows
+     * de déploiement lui donnent donc un repli explicite (90), pour qu'une variable GitHub oubliée
+     * ne supprime pas l'essai sans que personne ne le voie.
+     */
+    public Long companyTrialDaysOrNull() {
+        return companyTrialDays != null && companyTrialDays > 0 ? companyTrialDays.longValue() : null;
     }
 
     public String priceFor(BillingCycle cycle) {

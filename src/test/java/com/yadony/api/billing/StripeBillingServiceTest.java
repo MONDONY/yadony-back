@@ -2,6 +2,7 @@ package com.yadony.api.billing;
 
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.billing.port.CompanyStatus;
 import com.yadony.api.common.YadonyBusinessException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,7 @@ class StripeBillingServiceTest {
 
     @Mock ProSubscriptionRepository repository;
     @Mock UserRepository userRepository;
+    @Mock CompanyStatus companyStatus;
 
     /**
      * Le service reçoit une VRAIE ProTrialPolicy, pas un mock : la règle d'essai est
@@ -37,7 +39,7 @@ class StripeBillingServiceTest {
      */
     private StripeBillingService service(BillingProperties props) {
         return new StripeBillingService(repository, props,
-                new ProTrialPolicy(userRepository, repository, props));
+                new ProTrialPolicy(userRepository, repository, props, companyStatus));
     }
 
     /** Voyageur ayant réalisé {@code trips} trajets, tel que la politique le lira. */
@@ -50,19 +52,25 @@ class StripeBillingServiceTest {
     private BillingProperties configured() {
         return new BillingProperties(false, 60, 5, "price_m", "price_y",
                 "https://yadony.com/pro/ok", "https://yadony.com/pro/ko",
-                "https://yadony.com/pro/parametres/abonnement", null);
+                "https://yadony.com/pro/parametres/abonnement", null, null);
     }
 
     private BillingProperties withTrial(int days) {
         return new BillingProperties(false, 60, 5, "price_m", "price_y",
                 "https://yadony.com/pro/ok", "https://yadony.com/pro/ko",
-                "https://yadony.com/pro/parametres/abonnement", days);
+                "https://yadony.com/pro/parametres/abonnement", days, null);
+    }
+
+    private BillingProperties withCompanyTrial(int standardDays, Integer companyDays) {
+        return new BillingProperties(false, 60, 5, "price_m", "price_y",
+                "https://yadony.com/pro/ok", "https://yadony.com/pro/ko",
+                "https://yadony.com/pro/parametres/abonnement", standardDays, companyDays);
     }
 
     private BillingProperties unconfigured() {
         return new BillingProperties(false, 60, 5, null, null,
                 "https://yadony.com/pro/ok", "https://yadony.com/pro/ko",
-                "https://yadony.com/pro/parametres/abonnement", null);
+                "https://yadony.com/pro/parametres/abonnement", null, null);
     }
 
     private ProSubscriptionEntity subscription(ProSubscriptionStatus status, String customerId) {
@@ -262,7 +270,6 @@ class StripeBillingServiceTest {
     void trialIsNotOfferedTwiceToAReturningCustomer() {
         when(repository.findByUserId(USER_ID))
                 .thenReturn(Optional.of(subscription(ProSubscriptionStatus.EXPIRED, "cus_existing")));
-        travelerWith(3);
 
         com.stripe.param.checkout.SessionCreateParams params =
                 captureSession(service(withTrial(14)));
@@ -316,5 +323,48 @@ class StripeBillingServiceTest {
                 captureSession(service(withTrial(7)));
 
         assertThat(params.getSubscriptionData().getTrialPeriodDays()).isNull();
+    }
+
+    @Test
+    @DisplayName("société sans trajet : 90 jours d'essai demandés à Stripe")
+    void companyGetsTheCompanyTrialWithoutAnyTrip() {
+        when(repository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+        when(companyStatus.isCompany(USER_ID)).thenReturn(true);
+
+        com.stripe.param.checkout.SessionCreateParams params =
+                captureSession(service(withCompanyTrial(7, 90)));
+
+        assertThat(params.getSubscriptionData().getTrialPeriodDays()).isEqualTo(90L);
+        assertThat(params.getSubscriptionData().getMetadata())
+                .containsEntry("user_id", USER_ID.toString());
+    }
+
+    @Test
+    @DisplayName("société déjà cliente Stripe : pas d'essai de société")
+    void returningCompanyDoesNotGetTheCompanyTrialAgain() {
+        when(repository.findByUserId(USER_ID))
+                .thenReturn(Optional.of(subscription(ProSubscriptionStatus.EXPIRED, "cus_existing")));
+
+        com.stripe.param.checkout.SessionCreateParams params =
+                captureSession(service(withCompanyTrial(7, 90)));
+
+        assertThat(params.getSubscriptionData().getTrialPeriodDays()).isNull();
+    }
+
+    @Test
+    @DisplayName("la carte est demandée au départ, essai ou pas")
+    void paymentMethodIsAlwaysCollectedUpFront() {
+        when(repository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+        when(companyStatus.isCompany(USER_ID)).thenReturn(true);
+
+        com.stripe.param.checkout.SessionCreateParams withTrial =
+                captureSession(service(withCompanyTrial(7, 90)));
+        assertThat(withTrial.getPaymentMethodCollection())
+                .isEqualTo(com.stripe.param.checkout.SessionCreateParams.PaymentMethodCollection.ALWAYS);
+        assertThat(withTrial.getPaymentMethodCollection().getValue()).isEqualTo("always");
+
+        com.stripe.param.checkout.SessionCreateParams noTrial =
+                captureSession(service(configured()));
+        assertThat(noTrial.getPaymentMethodCollection().getValue()).isEqualTo("always");
     }
 }

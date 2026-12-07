@@ -579,6 +579,11 @@ yadony:
     # Trois conditions cumulatives pour en bénéficier, cf. ProTrialPolicy : un essai
     # configuré, au moins un trajet réalisé, et n'avoir jamais été client Stripe.
     trial-days: ${YADONY_BILLING_TRIAL_DAYS:7}
+    # Essai gratuit des sociétés (cf. company/CompanyPolicy), en jours : 90 par défaut, sans
+    # trajet réalisé exigé ni autre condition que de n'avoir jamais été client Stripe. Même
+    # convention que trial-days : zéro ou négatif signifie « pas d'essai pour les sociétés ».
+    # Durée proposée, à valider par le propriétaire avant la mise en production.
+    company-trial-days: ${YADONY_BILLING_COMPANY_TRIAL_DAYS:90}
     price-monthly: ${STRIPE_BILLING_PRICE_MONTHLY:}
     price-yearly: ${STRIPE_BILLING_PRICE_YEARLY:}
     success-url: ${YADONY_BILLING_SUCCESS_URL:https://yadony.com/pro/parametres/abonnement?success=1}

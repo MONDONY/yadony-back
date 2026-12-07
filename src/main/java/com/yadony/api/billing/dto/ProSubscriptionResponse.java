@@ -1,6 +1,8 @@
 package com.yadony.api.billing.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.yadony.api.billing.ProSubscriptionEntity;
+import com.yadony.api.billing.ProTrialPolicy.TrialOffer;
 
 import java.time.Instant;
 
@@ -10,6 +12,7 @@ import java.time.Instant;
  * <p>Ne porte aucun identifiant Stripe : le client n'en a pas besoin, et les
  * exposer élargirait la surface sans contrepartie.
  */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record ProSubscriptionResponse(
         boolean active,
         String status,
@@ -26,18 +29,24 @@ public record ProSubscriptionResponse(
          */
         boolean trialEligible,
         /** Durée de cet essai en jours, ou {@code null} quand {@code trialEligible} est faux. */
-        Integer trialDays
+        Integer trialDays,
+        /**
+         * {@code STANDARD} ou {@code COMPANY} quand {@code trialEligible} est vrai, absent
+         * sinon. Le portail en tire ses libellés (« 3 mois » pour une société).
+         */
+        String trialKind
 ) {
     /**
      * Contrairement à {@link AdminProSubscriptionView#from}, {@code sub == null} ne
      * rend pas {@code null} : l'absence d'abonnement est un état représentable côté
      * client (statut {@code NONE}, inactif), pas une absence de réponse.
      */
-    public static ProSubscriptionResponse from(ProSubscriptionEntity sub, Long trialDays) {
-        Integer trial = trialDays == null ? null : trialDays.intValue();
+    public static ProSubscriptionResponse from(ProSubscriptionEntity sub, TrialOffer offer) {
+        Integer trial = offer == null ? null : Math.toIntExact(offer.days());
+        String kind = offer == null ? null : offer.kind().name();
         if (sub == null) {
             return new ProSubscriptionResponse(false, "NONE", null, null, null, false, null,
-                    trial != null, trial);
+                    trial != null, trial, kind);
         }
         return new ProSubscriptionResponse(
                 sub.getStatus().grantsProAccess(),
@@ -48,7 +57,8 @@ public record ProSubscriptionResponse(
                 sub.isCancelAtPeriodEnd(),
                 sub.getGraceExpiresAt(),
                 trial != null,
-                trial
+                trial,
+                kind
         );
     }
 }
