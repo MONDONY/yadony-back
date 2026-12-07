@@ -260,6 +260,120 @@ class StoreGuichetIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    // ── Recherche unique ────────────────────────────────────────────────────
+
+    @Test
+    void lookup_scanner_input_finds_a_yadony_parcel_at_the_departure_store() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        BidEntity accepted = persistBid(trip, aissata, BidStatus.ACCEPTED);
+        String scanned = accepted.getTrackingNumber().toLowerCase().replace("-", " ") + "\r\n";
+
+        JsonNode r = lookup(keeper, paris, scanned);
+
+        assertThat(r.get("match").asText()).isEqualTo("FOUND");
+        assertThat(r.get("kind").asText()).isEqualTo("APP");
+        assertThat(r.get("bidId").asText()).isEqualTo(accepted.getId().toString());
+        assertThat(r.has("externalParcelId")).isFalse();
+        assertThat(r.get("trackingNumber").asText()).isEqualTo(accepted.getTrackingNumber());
+        assertThat(r.get("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(r.get("side").asText()).isEqualTo("DEPARTURE");
+        assertThat(r.get("routeLabel").asText()).isEqualTo("Paris → Abidjan");
+        assertThat(r.get("senderShortName").asText()).isEqualTo("Aïssata K.");
+        assertThat(r.has("recipientShortName")).isFalse();
+        assertThat(numbersOf(r.get("actions"))).containsExactly("RECEIVE");
+    }
+
+    @Test
+    void lookup_qr_url_of_another_environment_with_a_deposit_key_reads_the_id_from_the_path() throws Exception {
+        UserEntity keeper = keeperOf(abidjan, "Fanta", "Cissé");
+        BidEntity arrived = persistBid(trip, aissata, BidStatus.ARRIVED);
+
+        JsonNode r = lookup(keeper, abidjan,
+                "https://staging.yadony.com/api/v1/tracking/" + arrived.getId() + "/scan?k=" + UUID.randomUUID());
+
+        assertThat(r.get("match").asText()).isEqualTo("FOUND");
+        assertThat(r.get("side").asText()).isEqualTo("ARRIVAL");
+        assertThat(r.get("recipientShortName").asText()).isEqualTo("Éloïse T.");
+        assertThat(numbersOf(r.get("actions"))).containsExactly("DELIVER_WITH_CODE");
+    }
+
+    @Test
+    void lookup_external_parcel_by_number_and_by_c_url() throws Exception {
+        UserEntity keeper = keeperOf(abidjan, "Fanta", "Cissé");
+        ExternalParcelEntity arrived = externalParcel(trip, ExternalParcelStatus.ARRIVED, "Awa Diallo",
+                "Moussa Traoré");
+
+        JsonNode byNumber = lookup(keeper, abidjan, arrived.getTrackingNumber().toLowerCase());
+        JsonNode byUrl = lookup(keeper, abidjan, "https://yadony.com/c/" + tokens.get(arrived.getId()) + "\n");
+
+        for (JsonNode r : new JsonNode[] {byNumber, byUrl}) {
+            assertThat(r.get("match").asText()).isEqualTo("FOUND");
+            assertThat(r.get("kind").asText()).isEqualTo("EXTERNAL");
+            assertThat(r.get("externalParcelId").asText()).isEqualTo(arrived.getId().toString());
+            assertThat(r.has("bidId")).isFalse();
+            assertThat(r.get("side").asText()).isEqualTo("ARRIVAL");
+            assertThat(r.get("senderShortName").asText()).isEqualTo("Awa D.");
+            assertThat(r.get("recipientShortName").asText()).isEqualTo("Moussa T.");
+            assertThat(numbersOf(r.get("actions"))).containsExactly("DELIVER");
+        }
+        // Un jeton inconnu ne trouve rien.
+        assertThat(lookup(keeper, abidjan, "https://yadony.com/c/" + "A".repeat(43)).get("match").asText())
+                .isEqualTo("NOT_FOUND");
+    }
+
+    @Test
+    void lookup_other_store_of_the_same_company_names_the_right_store() throws Exception {
+        UserEntity keeper = keeperOf(lyon, "Awa", "Diallo");
+        BidEntity accepted = persistBid(trip, aissata, BidStatus.ACCEPTED);
+        ExternalParcelEntity atStore = externalParcel(trip, ExternalParcelStatus.AT_DEPARTURE_STORE, "Awa Diallo",
+                "Moussa Traoré");
+
+        for (String number : new String[] {accepted.getTrackingNumber(), atStore.getTrackingNumber()}) {
+            JsonNode r = lookup(keeper, lyon, number);
+            assertThat(r.get("match").asText()).isEqualTo("OTHER_STORE");
+            assertThat(r.get("otherStoreName").asText()).isEqualTo("Paris 18e");
+            assertThat(r.size()).isEqualTo(3);
+        }
+    }
+
+    @Test
+    void lookup_other_company_is_not_found_like_an_unknown_number() throws Exception {
+        UserEntity keeper = keeperOf(paris, "Awa", "Diallo");
+        UserEntity rival = persistUser(Set.of(Role.SENDER, Role.TRAVELER), "Rival", "Cargo");
+        StoreEntity rivalParis = store(rival, "Rival Paris", "Paris", "FR", "Europe/Paris");
+        StoreEntity rivalAbidjan = store(rival, "Rival Abidjan", "Abidjan", "CI", "Africa/Abidjan");
+        AnnouncementEntity rivalTrip = trip(rival, rivalParis, rivalAbidjan, LocalDate.now().plusDays(3));
+        BidEntity rivalBid = persistBid(rivalTrip, aissata, BidStatus.ACCEPTED);
+        ExternalParcelEntity rivalExternal = externalParcel(rivalTrip, ExternalParcelStatus.AT_DEPARTURE_STORE,
+                "Awa Diallo", "Moussa Traoré");
+
+        for (String q : new String[] {rivalBid.getTrackingNumber(), rivalExternal.getTrackingNumber(),
+                "https://yadony.com/c/" + tokens.get(rivalExternal.getId()),
+                "https://yadony.com/api/v1/tracking/" + rivalBid.getId() + "/scan", "DON-ZZZZZZZZ", "n'importe quoi"}) {
+            assertThat(lookupBody(keeper, paris, q)).as(q).isEqualTo("{\"match\":\"NOT_FOUND\"}");
+        }
+    }
+
+    @Test
+    void lookup_is_refused_to_a_keeper_of_another_store_and_to_strangers() throws Exception {
+        UserEntity keeper = keeperOf(lyon, "Awa", "Diallo");
+        UserEntity stranger = persistUser(Set.of(Role.SENDER), "Moussa", "Sow");
+
+        mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/lookup").param("q", "DON-AAAAAAAA")
+                        .with(senderOnly(keeper))).andExpect(status().isForbidden());
+        mockMvc.perform(get("/company/stores/" + abidjan.getId() + "/lookup").param("q", "DON-AAAAAAAA")
+                        .with(senderOnly(stranger))).andExpect(status().isForbidden());
+        mockMvc.perform(get("/company/stores/" + UUID.randomUUID() + "/lookup").param("q", "DON-AAAAAAAA")
+                        .with(senderOnly(stranger))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void lookup_company_owner_reads_any_of_its_stores() throws Exception {
+        BidEntity accepted = persistBid(trip, aissata, BidStatus.ACCEPTED);
+
+        assertThat(lookup(company, paris, accepted.getTrackingNumber()).get("match").asText()).isEqualTo("FOUND");
+    }
+
     // ── Outils ──────────────────────────────────────────────────────────────
 
     /** {@code paging} : « page,size » ou nul. */
@@ -275,6 +389,22 @@ class StoreGuichetIntegrationTest {
         }
         return mockMvc.perform(request).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private JsonNode lookup(UserEntity caller, StoreEntity store, String q) throws Exception {
+        return mapper.readTree(lookupBody(caller, store, q));
+    }
+
+    private String lookupBody(UserEntity caller, StoreEntity store, String q) throws Exception {
+        return mockMvc.perform(get("/company/stores/" + store.getId() + "/lookup").param("q", q)
+                        .with(senderOnly(caller)).header(HttpHeaders.ACCEPT_LANGUAGE, "fr"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private static List<String> numbersOf(JsonNode array) {
+        List<String> out = new ArrayList<>();
+        array.forEach(n -> out.add(n.asText()));
+        return out;
     }
 
     private JsonNode rows(String body) throws Exception {
@@ -377,21 +507,27 @@ class StoreGuichetIntegrationTest {
         return bidRepository.saveAndFlush(bid);
     }
 
+    private final java.util.Map<UUID, String> tokens = new java.util.HashMap<>();
+
     private ExternalParcelEntity externalParcel(AnnouncementEntity a, ExternalParcelStatus status, String sender,
                                                 String recipient) {
-        String token = com.yadony.api.common.tracking.TrackingNumbers.random() + "x".repeat(31);
+        byte[] bytes = new byte[32];
+        new java.security.SecureRandom().nextBytes(bytes);
+        String token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         ExternalParcelEntity p = new ExternalParcelEntity(a.getId(), a.getTravelerId(), a.getTravelerId(), number(),
                 token, hashOf(token), null, new BigDecimal("2.50"), "CLOTHING");
         p.setSender(sender, "+33612345678", "k".repeat(64));
         p.setRecipient(recipient, "+2250707070707", "r".repeat(64));
         p.setStatus(status);
-        return externalParcels.saveAndFlush(p);
+        ExternalParcelEntity saved = externalParcels.saveAndFlush(p);
+        tokens.put(saved.getId(), token);
+        return saved;
     }
 
     private static String hashOf(String token) {
         try {
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest((token + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8));
+                    .digest(token.getBytes(StandardCharsets.UTF_8));
             return java.util.HexFormat.of().formatHex(digest);
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);

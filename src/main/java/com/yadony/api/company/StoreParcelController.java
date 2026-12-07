@@ -1,6 +1,7 @@
 package com.yadony.api.company;
 
 import com.yadony.api.common.PageResponse;
+import com.yadony.api.company.dto.StoreLookupResponse;
 import com.yadony.api.company.dto.StoreParcelResponse;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,10 +23,12 @@ import java.util.UUID;
 public class StoreParcelController {
 
     private final StoreParcelQuery query;
+    private final StoreLookupService lookupService;
     private final CompanyCaller caller;
 
-    public StoreParcelController(StoreParcelQuery query, CompanyCaller caller) {
+    public StoreParcelController(StoreParcelQuery query, StoreLookupService lookupService, CompanyCaller caller) {
         this.query = query;
+        this.lookupService = lookupService;
         this.caller = caller;
     }
 
@@ -37,6 +40,18 @@ public class StoreParcelController {
                                                      @RequestParam(defaultValue = "0") int page,
                                                      @RequestParam(defaultValue = "50") int size) {
         return query.list(caller.currentId(firebaseUid), storeId, tab, q, page, size);
+    }
+
+    /**
+     * Recherche unique du guichet : n'importe quelle saisie (numéro DON, URL du QR d'un colis Yadony, URL {@code /c/...}
+     * d'un colis hors Yadony) rend {@code FOUND}, {@code OTHER_STORE} ou {@code NOT_FOUND} (200 dans les trois cas, jamais
+     * 404 pour un colis inconnu). 403 {@code wrong-store}, 404 {@code store-not-found} drapeau éteint, 429 au-delà de
+     * {@code RateLimitRule#STORE_LOOKUP}.
+     */
+    @GetMapping("/company/stores/{storeId}/lookup")
+    public StoreLookupResponse lookup(@AuthenticationPrincipal String firebaseUid, @PathVariable UUID storeId,
+                                      @RequestParam(required = false) String q) {
+        return lookupService.lookup(caller.currentId(firebaseUid), storeId, q);
     }
 
     /**
