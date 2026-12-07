@@ -7,6 +7,8 @@ import com.stripe.model.EventDataObjectDeserializer;
 import com.stripe.model.Subscription;
 import com.stripe.net.ApiResource;
 import com.yadony.api.common.stripe.AdminAlertService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,6 +48,23 @@ class ProBillingStripeWebhookHandlerTest {
     @Mock ProSubscriptionRepository repository;
     @Mock ProSubscriptionService subscriptionService;
     @Mock AdminAlertService adminAlertService;
+
+    /**
+     * Toute la classe passe par ce mock : sans lui, {@code Subscription.retrieve} partirait vers
+     * api.stripe.com dès qu'un contexte Spring a posé {@code Stripe.apiKey} dans la JVM (suite complète).
+     * Non stubé, il rend {@code null} : le handler retombe sur l'échéance provisoire.
+     */
+    private MockedStatic<Subscription> stripeSubscriptions;
+
+    @BeforeEach
+    void mockStripeSubscriptions() {
+        stripeSubscriptions = mockStatic(Subscription.class);
+    }
+
+    @AfterEach
+    void closeStripeSubscriptions() {
+        stripeSubscriptions.close();
+    }
 
     private ProBillingStripeWebhookHandler handler() {
         return new ProBillingStripeWebhookHandler(repository, subscriptionService, new ObjectMapper(), adminAlertService);
@@ -91,6 +110,18 @@ class ProBillingStripeWebhookHandlerTest {
     }
 
     @Test
+    @DisplayName("checkout.session.completed n'appelle Stripe que par Subscription.retrieve, jamais par le réseau en test")
+    void checkoutCompletedReadsSubscriptionThroughMockedRetrieve() {
+        String data = "{\"id\":\"cs_1\",\"payment_status\":\"paid\",\"client_reference_id\":\"" + USER_ID
+                + "\",\"customer\":\"cus_1\",\"subscription\":\"" + SUBSCRIPTION_ID
+                + "\",\"metadata\":{\"billing_cycle\":\"MONTHLY\"}}";
+
+        handler().handle(event("checkout.session.completed", data));
+
+        stripeSubscriptions.verify(() -> Subscription.retrieve(SUBSCRIPTION_ID));
+    }
+
+    @Test
     @DisplayName("checkout.session.completed active l'abonnement pour l'utilisateur référencé")
     void checkoutCompletedActivates() {
         String data = "{\"id\":\"cs_1\",\"payment_status\":\"paid\",\"client_reference_id\":\"" + USER_ID
@@ -110,7 +141,8 @@ class ProBillingStripeWebhookHandlerTest {
         String data = "{\"id\":\"cs_2\",\"payment_status\":\"paid\",\"customer\":\"cus_1\",\"subscription\":\"sub_x\"}";
         Subscription stripeSubscription = stripeSubscriptionWithMetadata(new HashMap<>());
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve("sub_x")).thenReturn(stripeSubscription);
 
             handler().handle(event("checkout.session.completed", data));
@@ -303,7 +335,8 @@ class ProBillingStripeWebhookHandlerTest {
                 + "\"customer\":\"cus_1\",\"subscription\":\"" + SUBSCRIPTION_ID + "\"}";
         Subscription stripeSubscription = stripeSubscriptionWithMetadata(new HashMap<>());
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(stripeSubscription);
 
             handler().handle(event("checkout.session.completed", data));
@@ -322,7 +355,8 @@ class ProBillingStripeWebhookHandlerTest {
         metadata.put("user_id", USER_ID.toString());
         Subscription stripeSubscription = stripeSubscriptionWithMetadata(metadata);
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(stripeSubscription);
 
             handler().handle(event("checkout.session.completed", data));
@@ -343,7 +377,8 @@ class ProBillingStripeWebhookHandlerTest {
         metadata.put("user_id", USER_ID.toString());
         Subscription stripeSubscription = stripeSubscriptionWithMetadata(metadata);
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(stripeSubscription);
 
             handler().handle(event("checkout.session.completed", data));
@@ -585,7 +620,8 @@ class ProBillingStripeWebhookHandlerTest {
         Subscription live = stripeSubscription("active");
         Subscription duplicate = stripeSubscription("active");
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(live);
             subStatic.when(() -> Subscription.retrieve(NEW_SUBSCRIPTION_ID)).thenReturn(duplicate);
 
@@ -609,7 +645,8 @@ class ProBillingStripeWebhookHandlerTest {
         Subscription live = stripeSubscription("active");
         Subscription duplicate = stripeSubscription("canceled");
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(live);
             subStatic.when(() -> Subscription.retrieve(NEW_SUBSCRIPTION_ID)).thenReturn(duplicate);
 
@@ -626,7 +663,8 @@ class ProBillingStripeWebhookHandlerTest {
         when(repository.findByUserId(USER_ID)).thenReturn(Optional.of(existingSubscription(ProSubscriptionStatus.ACTIVE)));
         Subscription dead = stripeSubscription("canceled");
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dead);
 
             handler().handle(event("checkout.session.completed", paidCheckoutFor(NEW_SUBSCRIPTION_ID)));
@@ -643,7 +681,8 @@ class ProBillingStripeWebhookHandlerTest {
         when(repository.findByUserId(USER_ID)).thenReturn(Optional.of(existingSubscription(ProSubscriptionStatus.ACTIVE)));
         Subscription dated = stripeSubscriptionDated(null, Instant.now().plus(20, ChronoUnit.DAYS).getEpochSecond());
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
             handler().handle(event("checkout.session.completed", paidCheckoutFor(SUBSCRIPTION_ID)));
             // Le seul appel est la lecture de la date ; l'abonnement n'est jamais résilié comme doublon.
@@ -659,7 +698,8 @@ class ProBillingStripeWebhookHandlerTest {
     void recordedSubscriptionUnreadable_throwsSoTheEventIsReplayed() {
         when(repository.findByUserId(USER_ID)).thenReturn(Optional.of(existingSubscription(ProSubscriptionStatus.ACTIVE)));
 
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID))
                     .thenThrow(new com.stripe.exception.ApiConnectionException("timeout"));
 
@@ -713,7 +753,8 @@ class ProBillingStripeWebhookHandlerTest {
         verify(subscriptionService, never()).renew(any(), any());
 
         Subscription dated = stripeSubscriptionDated(trialEnd, Instant.now().plus(32, ChronoUnit.DAYS).getEpochSecond());
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
             h.handle(event("checkout.session.completed", paidCheckout()));
         }
@@ -727,7 +768,8 @@ class ProBillingStripeWebhookHandlerTest {
         long periodEnd = Instant.now().plus(31, ChronoUnit.DAYS).getEpochSecond();
 
         Subscription dated = stripeSubscriptionDated(null, periodEnd);
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
             handler().handle(event("checkout.session.completed", paidCheckout()));
         }
@@ -742,7 +784,8 @@ class ProBillingStripeWebhookHandlerTest {
         long periodEnd = Instant.now().plus(20, ChronoUnit.DAYS).getEpochSecond();
 
         Subscription dated = stripeSubscriptionDated(past, periodEnd);
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
             handler().handle(event("checkout.session.completed", paidCheckout()));
         }
@@ -753,7 +796,8 @@ class ProBillingStripeWebhookHandlerTest {
     @Test
     @DisplayName("appel Stripe en échec : la borne provisoire de 32 jours est gardée, sans lever d'exception")
     void stripeFailureKeepsProvisionalEnd() {
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID))
                     .thenThrow(new com.stripe.exception.ApiConnectionException("réseau coupé"));
             handler().handle(event("checkout.session.completed", paidCheckout()));
@@ -771,7 +815,8 @@ class ProBillingStripeWebhookHandlerTest {
                 + "\",\"metadata\":{\"billing_cycle\":\"YEARLY\"}}";
 
         Subscription dated = stripeSubscriptionDated(null, null);
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(dated);
             handler().handle(event("checkout.session.completed", data));
         }
@@ -785,7 +830,8 @@ class ProBillingStripeWebhookHandlerTest {
     @Test
     @DisplayName("abonnement introuvable chez Stripe (réponse nulle) : borne provisoire")
     void nullStripeSubscriptionKeepsProvisionalEnd() {
-        try (MockedStatic<Subscription> subStatic = mockStatic(Subscription.class)) {
+        {
+            MockedStatic<Subscription> subStatic = stripeSubscriptions;
             subStatic.when(() -> Subscription.retrieve(SUBSCRIPTION_ID)).thenReturn(null);
             handler().handle(event("checkout.session.completed", paidCheckout()));
         }

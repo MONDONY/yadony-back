@@ -64,6 +64,18 @@ jobs:
           fi
           echo "✅ Tous les secrets critiques sont présents"
 
+      - name: Valider la durée de l'essai des sociétés
+        # Le back refuse de démarrer au-delà de 730 jours (BillingProperties). Sans ce contrôle,
+        # une variable mal saisie remplacerait le conteneur en marche par un conteneur qui ne démarre pas.
+        env:
+          COMPANY_TRIAL_DAYS: ${{ vars.YADONY_BILLING_COMPANY_TRIAL_DAYS || '90' }}
+        run: |
+          if ! [[ "$COMPANY_TRIAL_DAYS" =~ ^[0-9]+$ ]] || [ "$COMPANY_TRIAL_DAYS" -gt 730 ]; then
+            echo "❌ YADONY_BILLING_COMPANY_TRIAL_DAYS invalide : « $COMPANY_TRIAL_DAYS » (entier de 0 à 730 attendu)"
+            exit 1
+          fi
+          echo "✅ Essai des sociétés : $COMPANY_TRIAL_DAYS jours"
+
       - name: Créer .env depuis les secrets et variables
         run: |
           cat > .env << 'EOF'
