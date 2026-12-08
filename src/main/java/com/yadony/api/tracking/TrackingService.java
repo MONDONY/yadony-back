@@ -617,7 +617,7 @@ public class TrackingService {
     /**
      * Effets d'une arrivée au magasin (point tranché 3), colis par colis : le colis passe ARRIVED avec son
      * {@code arrivedAt} (départ du délai d'absence du destinataire) et son expéditeur reçoit le push d'arrivée
-     * existant ({@link TripArrivedEvent} avec ce seul colis). Le trajet, lui, est traité une fois par {@code matching/}
+     * existant ({@link TripArrivedEvent#singleParcel}, sans effet sur les colis hors Yadony du trajet). Le trajet, lui, est traité une fois par {@code matching/}
      * ({@link StoreArrivalRecordedEvent} : instructions du magasin si vides, fermeture aux nouveaux colis). Un colis
      * déjà ARRIVED (« mark-arrived ») ne reçoit ni nouveau statut ni second push. Dans un lot ({@code batchArrivals}
      * non nul), les événements attendent la fin du lot ({@link #publishBatchArrivals}).
@@ -634,9 +634,9 @@ public class TrackingService {
             }
             boolean recipientIsSender = com.yadony.api.matching.RecipientIsSender.resolve(
                     bid, userRepository.findById(bid.getSenderId()).orElse(null), firebaseContact);
-            eventPublisher.publishEvent(new TripArrivedEvent(announcement.getId(), List.of(
+            eventPublisher.publishEvent(TripArrivedEvent.singleParcel(announcement.getId(),
                     new TripArrivedEvent.BidTarget(bid.getId(), bid.getSenderId(), bid.getRecipientName(),
-                            recipientIsSender))));
+                            recipientIsSender)));
         }
         eventPublisher.publishEvent(new StoreArrivalRecordedEvent(announcement.getId(), bid.getId(),
                 event.getStoreId(), event.getActorId()));
