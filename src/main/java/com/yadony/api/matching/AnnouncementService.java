@@ -2408,7 +2408,8 @@ public class AnnouncementService {
      * ayant déjà sollicité le voyageur a agi sur la foi de sa publication, et un brouillon peut être
      * supprimé. Refus (409 {@code announcement/has-bids}) dès qu'il existe un colis PENDING ou
      * PAYMENT_ESCROWED (hors ceux que le voyageur a masqués, {@code deletedByTraveler}), ou un colis
-     * engagé : AWAITING_PAYMENT, ACCEPTED, HANDED_OVER, IN_TRANSIT, ARRIVED, sans exception. Le
+     * engagé : AWAITING_PAYMENT, ACCEPTED, HANDED_OVER, IN_TRANSIT, ARRIVED, sans exception. Refusé aussi
+     * (409 {@code announcement/has-external-parcels}) tant qu'un colis hors Yadony est vivant. Le
      * voyageur qui porte des colis peut à la place {@linkplain #hideAnnouncement cacher} le trajet.
      */
     @Transactional
@@ -2432,6 +2433,11 @@ public class AnnouncementService {
         }
         if (negotiationThreadRepository.existsActiveByTravelerAnnouncementId(id)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "announcement/has-negotiations", "problem.announcement-has-negotiations");
+        }
+        // Colis hors Yadony vivant : en brouillon, le trajet ne partirait jamais et le colis resterait bloqué.
+        if (externalParcelCounts != null && externalParcelCounts.blocksTripRemoval(id)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "announcement/has-external-parcels",
+                    "problem.announcement-has-external-parcels");
         }
 
         YadonyConfigProperties.Limits limits = config.limits() != null
