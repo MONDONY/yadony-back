@@ -4955,6 +4955,55 @@ class AnnouncementServiceTest {
         }
     }
 
+    // ─── dépublier : colis hors Yadony vivants ────────────────────────────────
+
+    @Nested
+    @DisplayName("unpublishAnnouncement() — colis hors Yadony")
+    class UnpublishExternalParcelsTests {
+
+        private final com.yadony.api.matching.port.ExternalParcelCounts external =
+                org.mockito.Mockito.mock(com.yadony.api.matching.port.ExternalParcelCounts.class);
+
+        @Test
+        @DisplayName("un colis hors Yadony vivant → 409 announcement/has-external-parcels, trajet inchangé")
+        void unpublish_withLiveExternalParcel_throws409() {
+            UserEntity user = standardUser();
+            AnnouncementEntity active = buildAnnouncement(user);
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+            when(announcementRepository.findByIdForUpdate(active.getId())).thenReturn(Optional.of(active));
+            when(external.blocksTripRemoval(active.getId())).thenReturn(true);
+            announcementService.setExternalParcelCounts(external);
+
+            assertThatThrownBy(() -> announcementService.unpublishAnnouncement(active.getId(), FIREBASE_UID))
+                    .isInstanceOf(YadonyBusinessException.class)
+                    .satisfies(e -> {
+                        YadonyBusinessException ex = (YadonyBusinessException) e;
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                        assertThat(ex.getErrorCode()).isEqualTo("announcement/has-external-parcels");
+                    });
+            assertThat(active.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
+            verify(announcementRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("colis hors Yadony tous clos (livrés, rendus, annulés) → le trajet repasse en brouillon")
+        void unpublish_withClosedExternalParcels_becomesDraft() {
+            UserEntity user = standardUser();
+            AnnouncementEntity active = buildAnnouncement(user);
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+            when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+            when(announcementRepository.findByIdForUpdate(active.getId())).thenReturn(Optional.of(active));
+            when(announcementRepository.findById(active.getId())).thenReturn(Optional.of(active));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(external.blocksTripRemoval(active.getId())).thenReturn(false);
+            announcementService.setExternalParcelCounts(external);
+
+            announcementService.unpublishAnnouncement(active.getId(), FIREBASE_UID);
+
+            assertThat(active.getStatus()).isEqualTo(AnnouncementStatus.DRAFT);
+        }
+    }
+
     // ─── hideAnnouncement / showAnnouncement ───────────────────────────────────
 
     @Nested
