@@ -9,9 +9,10 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * Arrivée du trajet ({@link TripArrivedEvent} : « mark-arrived », « Je suis arrivé » avec ou sans magasin d'arrivée,
- * premier colis reçu au magasin d'arrivée) : les colis hors Yadony encore chez le voyageur passent {@code ARRIVED}
- * ({@link ExternalParcelService#arriveWithTrip}). Les cibles de l'événement (colis Yadony) ne servent pas ici : un
+ * Arrivée du trajet ({@link TripArrivedEvent} : « mark-arrived », « Je suis arrivé » avec ou sans magasin d'arrivée) :
+ * les colis hors Yadony encore chez le voyageur passent {@code ARRIVED} ({@link ExternalParcelService#arriveWithTrip}).
+ * Un colis Yadony lu seul au magasin d'arrivée ({@link TripArrivedEvent#isWholeTrip()} faux) ne les touche pas : au
+ * magasin, chaque colis se lit un par un, sinon un colis manquant serait déclaré arrivé. Les cibles de l'événement (colis Yadony) ne servent pas ici : un
  * trajet qui ne porte que des colis hors Yadony publie l'événement sans cible.
  *
  * <p>Après le commit, dans sa propre transaction (comme {@code matching/StoreArrivalTripListener}) : un échec ici
@@ -38,6 +39,9 @@ class TripArrivedListener {
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onTripArrived(TripArrivedEvent event) {
+        if (!event.isWholeTrip()) {
+            return;
+        }
         try {
             service.arriveWithTrip(event.getAnnouncementId());
         } catch (RuntimeException e) {

@@ -326,6 +326,8 @@ class StoreArrivalIT {
         assertThat(arrived).allSatisfy(e -> {
             assertThat(e.getAnnouncementId()).isEqualTo(trip.getId());
             assertThat(e.getTargets()).hasSize(1);
+            // Colis lu un par un : l'arrivée ne vaut que pour lui, pas pour les colis hors Yadony du trajet.
+            assertThat(e.isWholeTrip()).isFalse();
         });
         assertThat(arrived.get(0).getTargets().get(0).bidId()).isEqualTo(first.getId());
         assertThat(arrived.get(0).getTargets().get(0).senderId()).isEqualTo(first.getSenderId());
@@ -399,6 +401,7 @@ class StoreArrivalIT {
         // un seul TripArrivedEvent (un push par expéditeur) et une seule clôture du trajet pour le lot
         List<TripArrivedEvent> tripArrived = events.stream(TripArrivedEvent.class).toList();
         assertThat(tripArrived).hasSize(1);
+        assertThat(tripArrived.get(0).isWholeTrip()).isTrue();
         assertThat(tripArrived.get(0).getTargets()).extracting(TripArrivedEvent.BidTarget::bidId)
                 .containsExactlyInAnyOrder(first.getId(), second.getId());
         assertThat(events.stream(com.yadony.api.tracking.events.StoreArrivalRecordedEvent.class)).hasSize(1);

@@ -7,6 +7,7 @@ Le guichet se trouve sur le portail Yadony Pro, sur l'ordinateur du magasin. Un 
 Une seule case de saisie reconnaît un colis : numéro DON-… tapé, QR d'un colis Yadony ou QR d'un colis hors Yadony (lien /c/…), au lecteur de codes-barres ou à la caméra (Chrome, Edge). Majuscules et espaces ne gênent pas ; la case reste prête pour le colis suivant.
 Trois onglets : Réception, Remise et Livraison. Le guichet ne propose que le geste qui convient : « Colis reçu », « Remis au voyageur », « Arrivé au magasin » ou « Colis livré ». Un geste lancé par une lecture s'annule pendant 8 secondes (« Annuler 8 s »).
 Un colis d'un autre magasin de la société donne « Ce colis est à traiter au magasin … ». Un colis d'une autre société n'est jamais montré : même réponse qu'un numéro inconnu, « Colis introuvable ».
+Arrivée : chaque colis se lit un par un, « Arrivé au magasin » ne vaut que pour le colis lu. Seul « Je suis arrivé », touché par le voyageur, déclare arrivés tous les colis du trajet.
 Remise : « Remettre les N colis » remet au voyageur tous les colis du trajet encore au magasin, colis hors Yadony compris.
 Livraison : un colis Yadony se livre avec le code du destinataire (« Saisir le code », 3 essais) ; un colis hors Yadony se livre sans code (« Colis livré »). « Prévenir » ouvre WhatsApp ou les SMS de l'appareil : Yadony n'envoie rien.
 « Nouveau colis » enregistre au comptoir un colis hors Yadony sur un trajet qui part du magasin.
