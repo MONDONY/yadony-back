@@ -167,6 +167,20 @@ class ProfilePublicServiceTest {
     }
 
     @Test
+    @DisplayName("profil public : trajets réalisés comptés à part des envois")
+    void getProfilePublic_exposesCompletedTripsApartFromShipments() {
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(ratingService.getUserRatings(eq(USER_ID), eq(0), eq(3), eq(VIEWER_ID)))
+                .thenReturn(stubRatingSummary());
+
+        var response = profilePublicService.getProfilePublic(USER_ID, VIEWER_ID);
+
+        assertThat(response.completedTripsCount()).isEqualTo(7);
+        assertThat(response.completedBidsCount()).isEqualTo(12);
+        assertThat(response.withStores(List.of()).completedTripsCount()).isEqualTo(7);
+    }
+
+    @Test
     @DisplayName("profil public : gpPro suit le compte, kiloPro figé à false")
     void getProfilePublic_exposesGpProAndFreezesKiloPro() {
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));

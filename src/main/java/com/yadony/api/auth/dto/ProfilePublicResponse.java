@@ -43,7 +43,9 @@ public record ProfilePublicResponse(
         boolean phoneYadonyVerified,
         /** Section « Magasins » d'une société : ses magasins ACTIVE (horaires, ouvert ou fermé), jamais de
          * téléphone. Vide pour un compte qui n'est pas une société ou drapeau des magasins éteint. */
-        List<com.yadony.api.company.dto.PublicStoreView> stores
+        List<com.yadony.api.company.dto.PublicStoreView> stores,
+        /** Trajets réalisés comme voyageur (colis livrés comptés une fois par trajet), sans les envois. */
+        int completedTripsCount
 ) {
     public ProfilePublicResponse {
         stores = stores == null ? List.of() : List.copyOf(stores);
@@ -63,7 +65,7 @@ public record ProfilePublicResponse(
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
                 measuredResponseMinutes, lastSeenDaysAgo, travelerStatus, businessName,
-                businessRegistrationNumber, businessCountry, phoneYadonyVerified, List.of());
+                businessRegistrationNumber, businessCountry, phoneYadonyVerified, List.of(), 0);
     }
 
     /** Copie portant les magasins de la société. */
@@ -72,7 +74,7 @@ public record ProfilePublicResponse(
                 gpPro, completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
                 measuredResponseMinutes, lastSeenDaysAgo, travelerStatus, businessName,
-                businessRegistrationNumber, businessCountry, phoneYadonyVerified, stores);
+                businessRegistrationNumber, businessCountry, phoneYadonyVerified, stores, completedTripsCount);
     }
 
     /** Forme d'avant le statut légal du voyageur (lot 2) : aucun statut. */
@@ -86,7 +88,7 @@ public record ProfilePublicResponse(
         this(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro, gpPro,
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
-                measuredResponseMinutes, lastSeenDaysAgo, null, null, null, null, false, List.of());
+                measuredResponseMinutes, lastSeenDaysAgo, null, null, null, null, false, List.of(), 0);
     }
 
     public ProfilePublicResponse(String userId, String displayName, String avatarUrl,
@@ -97,6 +99,6 @@ public record ProfilePublicResponse(
         this(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro, gpPro,
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, false, false, null, null, null,
-                null, null, null, null, false, List.of());
+                null, null, null, null, false, List.of(), 0);
     }
 }

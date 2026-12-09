@@ -124,7 +124,9 @@ public class ProfilePublicService {
                 user.publicBusinessName(),
                 user.publicBusinessRegistrationNumber(),
                 user.publicBusinessCountry(),
-                phoneYadonyVerified
+                phoneYadonyVerified,
+                List.of(),
+                user.getTotalTrips()
         );
     }
 
