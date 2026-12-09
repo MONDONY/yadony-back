@@ -63,6 +63,23 @@ class KnowledgeBaseFichesTest {
         assertThat(firstHit(kb, "en", "How do I get notified of a new trip?")).isEqualTo("alertes-trajets");
     }
 
+    /**
+     * Nouvel accueil (test A/B « accueil-nouvelle-experience ») : la liste ouverte par « Voir tout » a sa
+     * propre explication, et la fiche des trajets répétés décrit le bandeau « Aussi les » et ses départs.
+     */
+    @Test
+    void nouvelAccueil_listeExpliquee_etBandeauAussiLesDecrit() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        KnowledgeBase kb = productionKb();
+        for (String locale : List.of("fr", "en")) {
+            assertThat(kb.screen(locale, "/home/recherche")).as(locale).map(KbArticle::id)
+                    .contains("ecran-liste-trajets");
+            KbArticle repetes = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("trajets-repetes-recherche")).findFirst().orElseThrow();
+            assertThat(repetes.body()).as(locale).contains(locale.equals("fr") ? "Aussi les" : "Also on");
+        }
+    }
+
     @Test
     void lesFichesDuDepotSontValides() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
