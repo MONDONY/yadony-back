@@ -238,6 +238,12 @@ class NotificationTextsTest {
         map.put("gpProApproved", NotificationTexts.gpProApproved(m));
         map.put("gpProRejected", NotificationTexts.gpProRejected(m));
         map.put("gpProRevoked", NotificationTexts.gpProRevoked(m));
+        map.put("vitrinePosterApproved", NotificationTexts.vitrinePosterApproved(m));
+        for (com.yadony.api.vitrine.VitrinePosterRejectReason r
+                : com.yadony.api.vitrine.VitrinePosterRejectReason.values()) {
+            map.put("vitrinePosterRejected " + r.name(), NotificationTexts.vitrinePosterRejected(m,
+                    m.get("vitrine.poster.reject-reason." + r.name())));
+        }
         map.put("travelerStatusConfirmation", NotificationTexts.travelerStatusConfirmation(m));
         map.put("taxInfoRequest", NotificationTexts.taxInfoRequest(m));
         map.put("taxInfoReminder", NotificationTexts.taxInfoReminder(m));

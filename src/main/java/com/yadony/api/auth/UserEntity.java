@@ -426,6 +426,10 @@ public class UserEntity extends BaseEntity {
     @Column(name = "bio", length = 280)
     private String bio;
 
+    /** Phrase d'accroche d'un GP Pro (V427), 40 caractères au plus, ni numéro ni lien ({@code vitrine/TaglinePolicy}). */
+    @Column(name = "tagline", length = 40)
+    private String tagline;
+
     @Column(name = "avatar_url", length = 512)
     private String avatarUrl;
 
@@ -914,6 +918,9 @@ public class UserEntity extends BaseEntity {
 
     public String getBio() { return bio; }
     public void setBio(String bio) { this.bio = bio; }
+
+    public String getTagline() { return tagline; }
+    public void setTagline(String tagline) { this.tagline = tagline; }
 
     public String getAvatarUrl() { return avatarUrl; }
     public void setAvatarUrl(String avatarUrl) { this.avatarUrl = avatarUrl; }

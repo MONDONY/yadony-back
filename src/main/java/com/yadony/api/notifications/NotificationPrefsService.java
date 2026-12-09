@@ -237,6 +237,8 @@ public class NotificationPrefsService {
             "REFERRAL_WELCOME",
             // Décision de l'admin sur le badge GP Pro
             "GP_PRO_APPROVED", "GP_PRO_REJECTED", "GP_PRO_REVOKED",
+            // Décision de l'équipe sur l'affiche de vitrine d'un GP Pro
+            "VITRINE_POSTER_APPROVED", "VITRINE_POSTER_REJECTED",
             // Décision de l'admin sur le justificatif de société : elle débloque ou laisse bloqués les versements
             "COMPANY_PROOF_ACCEPTED", "COMPANY_PROOF_REFUSED",
             // Récapitulatif annuel DAC7 : information légale (art. 1649 ter D, III du CGI), envoyé une fois par an

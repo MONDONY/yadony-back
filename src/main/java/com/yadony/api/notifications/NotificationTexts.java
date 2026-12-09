@@ -879,6 +879,18 @@ public final class NotificationTexts {
         return new NotificationText(m.get("notification.gp-pro-approved.title"), m.get("notification.gp-pro-approved.body"));
     }
 
+    /** Au GP Pro : l'équipe a validé son affiche, elle est en ligne. */
+    public static NotificationText vitrinePosterApproved(Messages m) {
+        return new NotificationText(m.get("notification.vitrine-poster-approved.title"),
+                m.get("notification.vitrine-poster-approved.body"));
+    }
+
+    /** Au GP Pro : l'équipe a refusé son affiche ; {@code reason} est le motif déjà traduit. */
+    public static NotificationText vitrinePosterRejected(Messages m, String reason) {
+        return new NotificationText(m.get("notification.vitrine-poster-rejected.title"),
+                m.get("notification.vitrine-poster-rejected.body", reason));
+    }
+
     public static NotificationText gpProRejected(Messages m) {
         return new NotificationText(m.get("notification.gp-pro-rejected.title"), m.get("notification.gp-pro-rejected.body"));
     }
