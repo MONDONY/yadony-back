@@ -36,6 +36,7 @@ class ProfilePublicControllerTest {
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
     @MockBean  ProfilePublicService profilePublicService;
+    @MockBean  PublicPosterPort publicPosters;
 
     private static final UUID TARGET_USER_ID = UUID.randomUUID();
     private static final String SENDER_UID = "uid-sender-profile";
@@ -148,5 +149,43 @@ class ProfilePublicControllerTest {
         // « phoneVerified » (booléen) est attendu ; jamais le numéro lui-même.
         assertThat(responseBody).doesNotContain("phoneNumber");
         assertThat(responseBody).doesNotContainPattern("\\+\\d{6,}");
+    }
+
+    @Test
+    void gpProProfile_carriesTheApprovedPoster() throws Exception {
+        when(profilePublicService.getProfilePublic(eq(TARGET_USER_ID), any())).thenReturn(stubProfile());
+        when(publicPosters.approvedPoster(TARGET_USER_ID)).thenReturn(java.util.Optional.of(
+                new PublicPosterPort.PublicPoster("https://r2.test/posters/live.jpg", 0.25)));
+
+        mockMvc.perform(get("/users/{userId}/profile-public", TARGET_USER_ID)
+                        .with(authentication(asRole(SENDER_UID, "SENDER"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.posterUrl").value("https://r2.test/posters/live.jpg"))
+                .andExpect(jsonPath("$.posterFocalY").value(0.25));
+    }
+
+    @Test
+    void profileWithoutApprovedPoster_hasNoPosterKeys() throws Exception {
+        when(profilePublicService.getProfilePublic(eq(TARGET_USER_ID), any())).thenReturn(stubProfile());
+        when(publicPosters.approvedPoster(TARGET_USER_ID)).thenReturn(java.util.Optional.empty());
+
+        mockMvc.perform(get("/users/{userId}/profile-public", TARGET_USER_ID)
+                        .with(authentication(asRole(SENDER_UID, "SENDER"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.posterUrl").doesNotExist())
+                .andExpect(jsonPath("$.posterFocalY").doesNotExist());
+    }
+
+    @Test
+    void profileThatIsNotGpPro_neverAsksForAPoster() throws Exception {
+        ProfilePublicResponse plain = new ProfilePublicResponse(TARGET_USER_ID.toString(), "Moussa D.", null,
+                true, false, false, false, 0, null, 0, "x", List.of(), null, null, null, null);
+        when(profilePublicService.getProfilePublic(eq(TARGET_USER_ID), any())).thenReturn(plain);
+
+        mockMvc.perform(get("/users/{userId}/profile-public", TARGET_USER_ID)
+                        .with(authentication(asRole(SENDER_UID, "SENDER"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.posterUrl").doesNotExist());
+        org.mockito.Mockito.verifyNoInteractions(publicPosters);
     }
 }

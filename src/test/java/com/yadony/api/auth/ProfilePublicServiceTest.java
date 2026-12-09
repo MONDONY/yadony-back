@@ -607,4 +607,21 @@ class ProfilePublicServiceTest {
         f.setAccessible(true);
         f.set(obj, value);
     }
+
+    @Test
+    @DisplayName("phrase d'accroche : seulement pour un GP Pro")
+    void getProfilePublic_taglineOnlyForAGpPro() {
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(ratingService.getUserRatings(USER_ID, 0, 3, VIEWER_ID)).thenReturn(stubRatingSummary());
+        user.setTagline("Paris Dakar chaque semaine");
+
+        assertThat(profilePublicService.getProfilePublic(USER_ID, VIEWER_ID).tagline()).isNull();
+
+        user.setGpPro(true);
+        ProfilePublicResponse gpPro = profilePublicService.getProfilePublic(USER_ID, VIEWER_ID);
+        assertThat(gpPro.tagline()).isEqualTo("Paris Dakar chaque semaine");
+        // L'affiche est posée par le contrôleur (PublicPosterPort), jamais par le service.
+        assertThat(gpPro.posterUrl()).isNull();
+        assertThat(gpPro.posterFocalY()).isNull();
+    }
 }

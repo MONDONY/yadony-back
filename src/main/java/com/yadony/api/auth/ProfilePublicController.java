@@ -21,10 +21,12 @@ public class ProfilePublicController {
 
     public ProfilePublicController(ProfilePublicService profilePublicService,
                                    UserRepository userRepository,
-                                   PublicStoresPort publicStores) {
+                                   PublicStoresPort publicStores,
+                                   PublicPosterPort publicPosters) {
         this.profilePublicService = profilePublicService;
         this.userRepository = userRepository;
         this.publicStores = publicStores;
+        this.publicPosters = publicPosters;
     }
 
     @GetMapping("/{userId}/profile-public")
@@ -32,8 +34,18 @@ public class ProfilePublicController {
     public ResponseEntity<ProfilePublicResponse> getProfilePublic(@PathVariable UUID userId) {
         ProfilePublicResponse profile = profilePublicService.getProfilePublic(userId, viewerUserIdOrNull());
         // Section « Magasins » (société seulement, drapeau allumé), après le contrôle de blocage du service.
-        return ResponseEntity.ok(profile == null ? null : profile.withStores(publicStores.forProfile(userId)));
+        if (profile == null) {
+            return ResponseEntity.ok(null);
+        }
+        ProfilePublicResponse withStores = profile.withStores(publicStores.forProfile(userId));
+        // Affiche de vitrine : GP Pro seulement, et seulement l'affiche validée par l'équipe.
+        return ResponseEntity.ok(profile.gpPro()
+                ? withStores.withPoster(publicPosters.approvedPoster(userId).orElse(null))
+                : withStores);
     }
+
+    /** Affiche validée d'un GP Pro ({@code vitrine/PublicVitrinePosters}). */
+    private final PublicPosterPort publicPosters;
 
     /** Magasins d'une société ({@code company/StoreViews}). */
     private final PublicStoresPort publicStores;

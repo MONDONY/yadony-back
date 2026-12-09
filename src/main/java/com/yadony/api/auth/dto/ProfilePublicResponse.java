@@ -45,7 +45,13 @@ public record ProfilePublicResponse(
          * téléphone. Vide pour un compte qui n'est pas une société ou drapeau des magasins éteint. */
         List<com.yadony.api.company.dto.PublicStoreView> stores,
         /** Trajets réalisés comme voyageur (colis livrés comptés une fois par trajet), sans les envois. */
-        int completedTripsCount
+        int completedTripsCount,
+        /** Affiche de couverture validée par l'équipe, GP Pro seulement ; null sinon (jamais une affiche en attente). */
+        String posterUrl,
+        /** Bande de l'affiche à montrer dans le bandeau : 0 = haut, 1 = bas ; null sans affiche. */
+        Double posterFocalY,
+        /** Phrase d'accroche, GP Pro seulement ; null sinon. */
+        String tagline
 ) {
     public ProfilePublicResponse {
         stores = stores == null ? List.of() : List.copyOf(stores);
@@ -65,7 +71,7 @@ public record ProfilePublicResponse(
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
                 measuredResponseMinutes, lastSeenDaysAgo, travelerStatus, businessName,
-                businessRegistrationNumber, businessCountry, phoneYadonyVerified, List.of(), 0);
+                businessRegistrationNumber, businessCountry, phoneYadonyVerified, List.of(), 0, null, null, null);
     }
 
     /** Copie portant les magasins de la société. */
@@ -74,7 +80,18 @@ public record ProfilePublicResponse(
                 gpPro, completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
                 measuredResponseMinutes, lastSeenDaysAgo, travelerStatus, businessName,
-                businessRegistrationNumber, businessCountry, phoneYadonyVerified, stores, completedTripsCount);
+                businessRegistrationNumber, businessCountry, phoneYadonyVerified, stores, completedTripsCount,
+                posterUrl, posterFocalY, tagline);
+    }
+
+    /** Copie portant l'affiche validée du GP Pro ({@code null} : aucune affiche). */
+    public ProfilePublicResponse withPoster(com.yadony.api.auth.PublicPosterPort.PublicPoster poster) {
+        return new ProfilePublicResponse(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro,
+                gpPro, completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
+                responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
+                measuredResponseMinutes, lastSeenDaysAgo, travelerStatus, businessName,
+                businessRegistrationNumber, businessCountry, phoneYadonyVerified, stores, completedTripsCount,
+                poster == null ? null : poster.url(), poster == null ? null : poster.focalY(), tagline);
     }
 
     /** Forme d'avant le statut légal du voyageur (lot 2) : aucun statut. */
@@ -88,7 +105,7 @@ public record ProfilePublicResponse(
         this(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro, gpPro,
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, phoneVerified, emailVerified, residenceCountry,
-                measuredResponseMinutes, lastSeenDaysAgo, null, null, null, null, false, List.of(), 0);
+                measuredResponseMinutes, lastSeenDaysAgo, null, null, null, null, false, List.of(), 0, null, null, null);
     }
 
     public ProfilePublicResponse(String userId, String displayName, String avatarUrl,
@@ -99,6 +116,6 @@ public record ProfilePublicResponse(
         this(userId, displayName, avatarUrl, kycVerified, isProAccount, isKiloPro, gpPro,
                 completedBidsCount, averageRating, ratingCount, memberSince, badges, contactMode,
                 responseDelayHours, bio, languages, false, false, null, null, null,
-                null, null, null, null, false, List.of(), 0);
+                null, null, null, null, false, List.of(), 0, null, null, null);
     }
 }

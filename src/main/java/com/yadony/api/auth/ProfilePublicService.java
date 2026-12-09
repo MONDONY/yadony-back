@@ -126,7 +126,11 @@ public class ProfilePublicService {
                 user.publicBusinessCountry(),
                 phoneYadonyVerified,
                 List.of(),
-                user.getTotalTrips()
+                user.getTotalTrips(),
+                // Affiche posée par le contrôleur (PublicPosterPort), seulement l'affiche validée.
+                null,
+                null,
+                user.isGpPro() ? user.getTagline() : null
         );
     }
 
