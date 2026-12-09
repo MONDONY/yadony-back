@@ -137,16 +137,27 @@ public class ConversationController {
     // conversations_inquiry_active_idx. getOrCreateInquiry est transactionnelle, la violation ne
     // s'y rattrape pas ; on la reprend ici, hors transaction, d'un seul nouvel appel qui trouve
     // alors la conversation du gagnant.
+    // Avec {travelerId} (question à un GP Pro sans trajet), même reprise sur
+    // conversations_inquiry_traveler_active_idx. L'un ou l'autre, sinon 400 inquiry-target-invalid.
     @PostMapping("/inquiry")
     public ResponseEntity<ConversationResponse> openInquiry(@Valid @RequestBody InquiryRequest body) {
+        if (!body.hasSingleTarget()) {
+            throw YadonyBusinessException.localized(HttpStatus.BAD_REQUEST, "inquiry-target-invalid", "problem.inquiry-target-invalid");
+        }
         UserEntity currentUser = resolveCurrentUser();
         ConversationEntity conv;
         try {
-            conv = conversationService.getOrCreateInquiry(currentUser.getId(), body.announcementId());
+            conv = openInquiryOnce(currentUser.getId(), body);
         } catch (DataIntegrityViolationException race) {
-            conv = conversationService.getOrCreateInquiry(currentUser.getId(), body.announcementId());
+            conv = openInquiryOnce(currentUser.getId(), body);
         }
         return ResponseEntity.ok(conversationService.toResponse(conv, currentUser.getId()));
+    }
+
+    private ConversationEntity openInquiryOnce(UUID askerId, InquiryRequest body) {
+        return body.travelerId() != null
+                ? conversationService.getOrCreateTravelerInquiry(askerId, body.travelerId())
+                : conversationService.getOrCreateInquiry(askerId, body.announcementId());
     }
 
     // POST /conversations/{id}/last-message — update Firestore last message preview

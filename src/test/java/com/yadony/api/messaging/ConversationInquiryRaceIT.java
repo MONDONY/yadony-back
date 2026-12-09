@@ -133,6 +133,48 @@ class ConversationInquiryRaceIT {
         assertThat(open).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("question à un GP Pro sans trajet : le perdant reprend une fois et reçoit la conversation du gagnant")
+    void travelerInquiry_loserOfTheRace_retriesAndGetsTheWinnersConversation() throws Exception {
+        UserEntity asker = persistUser("Awa");
+        UserEntity owner = persistUser("Ibrahima");
+        owner.setGpPro(true);
+        userRepository.save(owner);
+        String body = objectMapper.writeValueAsString(Map.of("travelerId", owner.getId()));
+
+        String winner = mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String winnerId = objectMapper.readTree(winner).get("id").asText();
+
+        ConversationEntity winnerEntity = conversationRepository.findById(UUID.fromString(winnerId)).orElseThrow();
+        doReturn(Optional.empty(), Optional.of(winnerEntity))
+                .when(conversationRepository).findOpenTravelerInquiry(any(), any());
+
+        java.util.concurrent.atomic.AtomicReference<org.springframework.dao.DataIntegrityViolationException> violation =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            try {
+                return inv.callRealMethod();
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                violation.set(e);
+                throw e;
+            }
+        }).when(conversationService).getOrCreateTravelerInquiry(any(), any());
+
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(winnerId));
+
+        assertThat(violation.get()).isNotNull();
+        assertThat(violation.get().getMessage()).contains("conversations_inquiry_traveler_active_idx");
+
+        long open = conversationRepository.findAll().stream()
+                .filter(c -> asker.getId().equals(c.getAskerId()) && c.getAnnouncementId() == null).count();
+        assertThat(open).isEqualTo(1);
+    }
+
     private static UsernamePasswordAuthenticationToken as(UserEntity user) {
         return new UsernamePasswordAuthenticationToken(user.getFirebaseUid(), null,
                 List.of(new SimpleGrantedAuthority("ROLE_SENDER"), new SimpleGrantedAuthority("ROLE_TRAVELER")));

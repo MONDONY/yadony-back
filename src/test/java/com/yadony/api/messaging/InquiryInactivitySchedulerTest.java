@@ -193,6 +193,38 @@ class InquiryInactivitySchedulerTest {
     }
 
     @Test
+    void purgeOfAQuestionWithoutTrip_auditsTheTraveler_neverTheStringNull() {
+        UUID travelerId = UUID.randomUUID();
+        ConversationEntity conv = ConversationEntity.forInquiry(UUID.randomUUID(), null, travelerId, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(conv, "id", UUID.randomUUID());
+        stale(conv);
+        reserved(conv, 1);
+
+        assertThat(scheduler.purgeStaleInquiries()).isEqualTo(1);
+
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> payload =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(auditService).log(eq("conversation"), eq(conv.getId()), eq("INQUIRY_PURGED"), isNull(), payload.capture());
+        assertThat(payload.getValue())
+                .containsEntry("travelerId", travelerId.toString())
+                .doesNotContainKey("announcementId")
+                .doesNotContainValue("null");
+    }
+
+    @Test
+    void purgeOfATripQuestion_stillAuditsTheAnnouncement() {
+        ConversationEntity conv = inquiry(null);
+        stale(conv);
+        reserved(conv, 1);
+
+        assertThat(scheduler.purgeStaleInquiries()).isEqualTo(1);
+
+        verify(auditService).log(eq("conversation"), eq(conv.getId()), eq("INQUIRY_PURGED"), isNull(),
+                org.mockito.ArgumentMatchers.argThat(m -> conv.getAnnouncementId().toString().equals(m.get("announcementId"))
+                        && !m.containsKey("travelerId")));
+    }
+
+    @Test
     void secondRun_isANoOp_whenNothingIsSelectedAnymore() {
         ConversationEntity conv = inquiry("conv_once");
         when(conversationRepository.findStaleInquiries(any())).thenReturn(List.of(conv)).thenReturn(List.of());

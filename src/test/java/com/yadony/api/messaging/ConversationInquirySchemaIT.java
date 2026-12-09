@@ -17,8 +17,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** V387 (conversations INQUIRY) sur un vrai PostgreSQL : unicité partielle et CHECK. */
-@DisplayName("Conversations INQUIRY - schéma V387")
+/** V387 + V428 (conversations INQUIRY) sur un vrai PostgreSQL : unicité partielle et CHECK. */
+@DisplayName("Conversations INQUIRY - schéma V387 et V428")
 class ConversationInquirySchemaIT {
 
     private static EmbeddedPostgres postgres;
@@ -82,12 +82,44 @@ class ConversationInquirySchemaIT {
     }
 
     @Test
-    @DisplayName("une INQUIRY sans announcement_id ou sans asker_id viole le CHECK")
-    void inquiryWithoutRefs_isRejected() {
-        assertThatThrownBy(() -> insertConversation("INQUIRY", null, asker, null))
-                .isInstanceOf(SQLException.class).hasMessageContaining("chk_conversations_inquiry_refs");
+    @DisplayName("une INQUIRY sans asker_id viole le CHECK (V428)")
+    void inquiryWithoutAsker_isRejected() {
         assertThatThrownBy(() -> insertConversation("INQUIRY", null, null, announcement))
                 .isInstanceOf(SQLException.class).hasMessageContaining("chk_conversations_inquiry_refs");
+        assertThatThrownBy(() -> insertConversation("INQUIRY", null, null, null))
+                .isInstanceOf(SQLException.class).hasMessageContaining("chk_conversations_inquiry_refs");
+    }
+
+    @Test
+    @DisplayName("V428 : une INQUIRY sans annonce (question à un GP Pro) est acceptée")
+    void inquiryWithoutAnnouncement_isAccepted() throws Exception {
+        UUID id = insertConversation("INQUIRY", null, asker, null);
+        assertThat(id).isNotNull();
+        exec("UPDATE conversations SET closed_at = now() WHERE id = '" + id + "'");
+    }
+
+    @Test
+    @DisplayName("V428 : deux INQUIRY sans annonce ouvertes du même couple (demandeur, voyageur) violent l'index, une fermée ne compte pas")
+    void duplicateTravelerInquiry_isRejected() throws Exception {
+        UUID first = insertConversation("INQUIRY", null, asker, null);
+        assertThatThrownBy(() -> insertConversation("INQUIRY", null, asker, null))
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("conversations_inquiry_traveler_active_idx");
+
+        // Une question sur un trajet du même couple n'entre pas dans cet index.
+        UUID ann = seedAnnouncement();
+        assertThat(insertConversation("INQUIRY", null, asker, ann)).isNotNull();
+
+        exec("UPDATE conversations SET closed_at = now() WHERE id = '" + first + "'");
+        UUID second = insertConversation("INQUIRY", null, asker, null);
+        assertThat(second).isNotNull();
+
+        // Promue (annonce posée), elle sort de l'index : une nouvelle question sans annonce peut naître.
+        exec("UPDATE conversations SET announcement_id = '" + seedAnnouncement() + "', kind = 'SENDER_TRAVELER', bid_id = '"
+                + seedBid() + "' WHERE id = '" + second + "'");
+        UUID third = insertConversation("INQUIRY", null, asker, null);
+        assertThat(third).isNotNull();
+        exec("UPDATE conversations SET closed_at = now() WHERE id = '" + third + "'");
     }
 
     @Test

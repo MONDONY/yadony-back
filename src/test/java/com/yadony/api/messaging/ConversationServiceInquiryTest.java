@@ -459,6 +459,100 @@ class ConversationServiceInquiryTest {
         assertError(HttpStatus.NOT_FOUND, "announcement-not-found");
     }
 
+    // ── Question à un GP Pro, sans trajet (lot C) ────────────────────────────
+
+    @Test
+    void traveler_createsInquiryWithoutAnnouncement_auditAndFirestoreWithoutNull() {
+        when(owner.isGpPro()).thenReturn(true);
+        when(conversationRepository.findOpenTravelerInquiry(askerId, ownerId)).thenReturn(Optional.empty());
+
+        ConversationEntity conv = service.getOrCreateTravelerInquiry(askerId, ownerId);
+
+        assertThat(conv.isInquiry()).isTrue();
+        assertThat(conv.getAskerId()).isEqualTo(askerId);
+        assertThat(conv.getTravelerId()).isEqualTo(ownerId);
+        assertThat(conv.getAnnouncementId()).isNull();
+        assertThat(conv.getFirestoreConversationId()).isEqualTo("conv_inq_" + conv.getId());
+
+        ArgumentCaptor<Map<String, Object>> audit = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).log(eq("conversation"), eq(conv.getId()), eq("INQUIRY_CREATED"), eq(askerId), audit.capture());
+        assertThat(audit.getValue())
+                .containsEntry("travelerId", ownerId.toString())
+                .containsEntry("firestoreId", "conv_inq_" + conv.getId())
+                .doesNotContainKey("announcementId");
+
+        ArgumentCaptor<Map<String, Object>> data = ArgumentCaptor.forClass(Map.class);
+        verify(firestoreService).createConversation(eq("conv_inq_" + conv.getId()), data.capture());
+        assertThat(data.getValue())
+                .containsEntry("senderId", "uid-asker")
+                .containsEntry("travelerId", "uid-owner")
+                .containsEntry("askerId", "uid-asker")
+                .containsEntry("kind", "INQUIRY")
+                .containsEntry("quotaLifted", false)
+                .doesNotContainKey("announcementId");
+        verify(announcementRepository, never()).findById(any());
+    }
+
+    @Test
+    void traveler_idempotent_returnsOpenInquiryAsIs() {
+        ConversationEntity existing = ConversationEntity.forInquiry(askerId, null, ownerId, "conv_inq_x");
+        ReflectionTestUtils.setField(existing, "id", UUID.randomUUID());
+        when(conversationRepository.findOpenTravelerInquiry(askerId, ownerId)).thenReturn(Optional.of(existing));
+        when(firestoreService.readConversation("conv_inq_x"))
+                .thenReturn(Optional.of(Map.of("kind", "INQUIRY", "quotaLifted", false)));
+
+        assertThat(service.getOrCreateTravelerInquiry(askerId, ownerId)).isSameAs(existing);
+        verify(conversationRepository, never()).saveAndFlush(any(ConversationEntity.class));
+        verify(blockVisibility).assertVisible(askerId, ownerId);
+    }
+
+    @Test
+    void traveler_refusesWithoutKyc() {
+        when(asker.getKycStatus()).thenReturn(KycStatus.PENDING);
+        assertTravelerError(ownerId, HttpStatus.FORBIDDEN, "kyc-required");
+    }
+
+    @Test
+    void traveler_refusesWhenMuted() {
+        when(asker.isMessagingMuted(any())).thenReturn(true);
+        assertTravelerError(ownerId, HttpStatus.FORBIDDEN, "messaging-muted");
+    }
+
+    @Test
+    void traveler_unknownUser_is404UserNotFound() {
+        UUID unknown = UUID.randomUUID();
+        when(userRepository.findById(unknown)).thenReturn(Optional.empty());
+        assertTravelerError(unknown, HttpStatus.NOT_FOUND, "user-not-found");
+    }
+
+    @Test
+    void traveler_blocked_isSame404AsUnknown() {
+        lenient().when(owner.isGpPro()).thenReturn(true);
+        when(blockVisibility.isHidden(askerId, ownerId)).thenReturn(true);
+        assertTravelerError(ownerId, HttpStatus.NOT_FOUND, "user-not-found");
+    }
+
+    @Test
+    void traveler_ownProfile_is403() {
+        assertTravelerError(askerId, HttpStatus.FORBIDDEN, "inquiry-own-profile");
+    }
+
+    @Test
+    void traveler_notGpPro_is422() {
+        when(owner.isGpPro()).thenReturn(false);
+        assertTravelerError(ownerId, HttpStatus.UNPROCESSABLE_ENTITY, "inquiry-traveler-not-gp-pro");
+    }
+
+    private void assertTravelerError(UUID travelerId, HttpStatus status, String code) {
+        lenient().when(conversationRepository.findOpenTravelerInquiry(any(), any())).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.getOrCreateTravelerInquiry(askerId, travelerId))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(status);
+                    assertThat(e.getErrorCode()).isEqualTo(code);
+                });
+        verify(conversationRepository, never()).saveAndFlush(any(ConversationEntity.class));
+    }
+
     private void assertError(HttpStatus status, String code) {
         assertThatThrownBy(() -> service.getOrCreateInquiry(askerId, announcementId))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {

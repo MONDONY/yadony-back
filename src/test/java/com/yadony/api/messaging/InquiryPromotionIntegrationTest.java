@@ -113,6 +113,41 @@ class InquiryPromotionIntegrationTest {
     }
 
     @Test
+    void gpProQuestionWithoutTrip_isPromotedOnTheBid_singleThread_thenRelockKeepsTheTrip() {
+        owner.setGpPro(true);
+        userRepository.save(owner);
+        ConversationEntity question = conversationService.getOrCreateTravelerInquiry(asker.getId(), owner.getId());
+        assertThat(question.getAnnouncementId()).isNull();
+
+        assertThat(conversationService.promoteInquiryToBid(asker.getId(), announcement.getId(), bid.getId())).isTrue();
+
+        ConversationEntity promoted = conversationRepository.findById(question.getId()).orElseThrow();
+        assertThat(promoted.getKind()).isEqualTo(ConversationKind.SENDER_TRAVELER);
+        assertThat(promoted.getBidId()).isEqualTo(bid.getId());
+        assertThat(promoted.getAnnouncementId()).isEqualTo(announcement.getId());
+        assertThat(promoted.isQuotaLifted()).isTrue();
+        verify(firestoreService).updateConversation(question.getFirestoreConversationId(), Map.of(
+                "kind", "SENDER_TRAVELER", "quotaLifted", true, "bidId", bid.getId().toString(),
+                "announcementId", announcement.getId().toString()));
+
+        // Un seul fil : l'acceptation retrouve la question promue, la recherche par trajet aussi.
+        assertThat(conversationService.createConversationForBid(bid.getId(), asker.getId(), owner.getId()).getId())
+                .isEqualTo(question.getId());
+        assertThat(conversationRepository.findByAskerAndAnnouncement(asker.getId(), announcement.getId()))
+                .get().extracting(ConversationEntity::getId).isEqualTo(question.getId());
+        assertThat(conversationRepository.findOpenTravelerInquiry(asker.getId(), owner.getId())).isEmpty();
+
+        // Demande annulée sans acceptation : le fil redevient une question, sur le trajet désormais posé.
+        bid.setStatus(BidStatus.CANCELLED);
+        bidRepository.saveAndFlush(bid);
+        assertThat(conversationService.relockInquiry(bid.getId())).isTrue();
+        ConversationEntity relocked = conversationRepository.findById(question.getId()).orElseThrow();
+        assertThat(relocked.getKind()).isEqualTo(ConversationKind.INQUIRY);
+        assertThat(relocked.getAnnouncementId()).isEqualTo(announcement.getId());
+        assertThat(relocked.getBidId()).isNull();
+    }
+
+    @Test
     void withoutAnInquiry_nothingHappens() {
         assertThat(conversationService.promoteInquiryToBid(asker.getId(), announcement.getId(), bid.getId())).isFalse();
         assertThat(conversationRepository.findByAskerAndAnnouncement(asker.getId(), announcement.getId())).isEmpty();

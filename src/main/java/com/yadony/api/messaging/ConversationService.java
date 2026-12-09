@@ -213,6 +213,64 @@ public class ConversationService {
         auditService.log("conversation", saved.getId(), "INQUIRY_CREATED", askerId,
             Map.of("announcementId", announcementId.toString(), "firestoreId", firestoreId));
 
+        createInquiryParent(firestoreId, asker, owner, announcementId);
+        return saved;
+    }
+
+    /**
+     * Ouvre (ou retrouve) la question d'un demandeur à un voyageur GP Pro, SANS trajet : la
+     * conversation est rattachée au voyageur ({@code traveler_id}), {@code announcement_id} reste nul
+     * jusqu'à ce que le demandeur crée une demande sur l'un de ses trajets (promotion). Idempotent :
+     * une question sans trajet déjà ouverte pour le couple est rendue telle quelle ; deux premiers
+     * appels simultanés violent {@code conversations_inquiry_traveler_active_idx}, l'appelant reprend.
+     *
+     * <p>Mêmes contrôles que la question sur un trajet (KYC, sourdine, blocage). Un voyageur inconnu
+     * et un voyageur bloqué rendent le même 404 {@code user-not-found}.
+     */
+    @Transactional
+    public ConversationEntity getOrCreateTravelerInquiry(UUID askerId, UUID travelerId) {
+        Optional<ConversationEntity> existing = conversationRepository.findOpenTravelerInquiry(askerId, travelerId);
+        if (existing.isPresent()) {
+            blockVisibility.assertVisible(askerId, otherUserId(existing.get(), askerId));
+            reconcileInquiryFirestore(existing.get());
+            return existing.get();
+        }
+
+        UserEntity asker = userRepository.findById(askerId)
+            .orElseThrow(ConversationService::kycRequired);
+        if (asker.getKycStatus() != KycStatus.VERIFIED) {
+            throw kycRequired();
+        }
+        if (asker.isMessagingMuted(Instant.now())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "messaging-muted", "problem.inquiry-messaging-muted");
+        }
+        if (askerId.equals(travelerId)) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "inquiry-own-profile", "problem.inquiry-own-profile");
+        }
+        UserEntity traveler = userRepository.findById(travelerId)
+            .orElseThrow(ConversationService::userNotFound);
+        // Blocage silencieux : même 404 qu'un compte inconnu.
+        if (blockVisibility.isHidden(askerId, travelerId)) {
+            throw userNotFound();
+        }
+        if (!traveler.isGpPro()) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "inquiry-traveler-not-gp-pro", "problem.inquiry-traveler-not-gp-pro");
+        }
+
+        ConversationEntity saved = conversationRepository.saveAndFlush(ConversationEntity.forInquiry(
+            askerId, null, travelerId, "conv_inq_pending_" + UUID.randomUUID()));
+        String firestoreId = "conv_inq_" + saved.getId();
+        saved.assignFirestoreConversationId(firestoreId);
+
+        auditService.log("conversation", saved.getId(), "INQUIRY_CREATED", askerId,
+            Map.of("travelerId", travelerId.toString(), "firestoreId", firestoreId));
+
+        createInquiryParent(firestoreId, asker, traveler, null);
+        return saved;
+    }
+
+    /** Document parent Firestore d'une question ; {@code announcementId} nul : question sans trajet. */
+    private void createInquiryParent(String firestoreId, UserEntity asker, UserEntity owner, UUID announcementId) {
         try {
             String now = Instant.now().toString();
             Map<String, Object> data = new java.util.HashMap<>();
@@ -221,7 +279,9 @@ public class ConversationService {
             data.put("askerId", asker.getFirebaseUid());
             data.put("kind", "INQUIRY");
             data.put("quotaLifted", false);
-            data.put("announcementId", announcementId.toString());
+            if (announcementId != null) {
+                data.put("announcementId", announcementId.toString());
+            }
             data.put("senderName", fullName(asker));
             data.put("travelerName", fullName(owner));
             data.put("createdAt", now);
@@ -231,10 +291,8 @@ public class ConversationService {
             data.put("lastMessagePreview", null);
             firestoreService.createConversation(firestoreId, data);
         } catch (Exception e) {
-            log.warn("Firestore inquiry init failed for announcement {}: {}", announcementId, e.getMessage());
+            log.warn("Firestore inquiry init failed for {}: {}", firestoreId, e.getMessage());
         }
-
-        return saved;
     }
 
     /**
@@ -253,7 +311,12 @@ public class ConversationService {
     public boolean promoteInquiryToBid(UUID askerId, UUID announcementId, UUID bidId) {
         Optional<ConversationEntity> found =
             conversationRepository.findByAskerAndAnnouncement(askerId, announcementId);
-        if (found.isEmpty() || !found.get().isInquiry()) {
+        if (found.isEmpty()) {
+            // Aucune question liée à ce trajet : la question sans trajet posée au voyageur (GP Pro)
+            // devient la conversation de cette demande. Jamais deux fils.
+            return promoteTravelerInquiryToBid(askerId, announcementId, bidId);
+        }
+        if (!found.get().isInquiry()) {
             return false;
         }
         if (conversationRepository.findByBidId(bidId).isPresent()) {
@@ -275,6 +338,47 @@ public class ConversationService {
                 "kind", ConversationKind.SENDER_TRAVELER.name(),
                 "quotaLifted", true,
                 "bidId", bidId.toString()));
+        } catch (Exception e) {
+            log.error("Firestore promotion update failed for conversation {} (bid {}): {}",
+                conv.getFirestoreConversationId(), bidId, e.getMessage());
+        }
+        return true;
+    }
+
+    /**
+     * Promotion de la question sans trajet du couple (demandeur, propriétaire de l'annonce) : bid,
+     * annonce, type SENDER_TRAVELER et quota levé, en un UPDATE gardé. Firestore reçoit en plus
+     * {@code announcementId}. Faux si l'annonce est inconnue, s'il n'y a pas de question sans trajet
+     * ouverte, si le bid a déjà son fil, ou si la garde refuse (supprimée par l'un des deux, déjà promue).
+     */
+    private boolean promoteTravelerInquiryToBid(UUID askerId, UUID announcementId, UUID bidId) {
+        Optional<UUID> ownerId = announcementRepository.findById(announcementId).map(AnnouncementEntity::getTravelerId);
+        if (ownerId.isEmpty()) {
+            return false;
+        }
+        Optional<ConversationEntity> found = conversationRepository.findOpenTravelerInquiry(askerId, ownerId.get());
+        if (found.isEmpty()) {
+            return false;
+        }
+        if (conversationRepository.findByBidId(bidId).isPresent()) {
+            return false;
+        }
+        ConversationEntity conv = found.get();
+        if (conversationRepository.promoteTravelerInquiryGuarded(conv.getId(), bidId, announcementId,
+                LocalDateTime.now(ZoneOffset.UTC)) == 0) {
+            return false;
+        }
+
+        auditService.log("conversation", conv.getId(), "INQUIRY_PROMOTED", askerId,
+            Map.of("bidId", bidId.toString(), "announcementId", announcementId.toString(),
+                "travelerId", ownerId.get().toString()));
+
+        try {
+            firestoreService.updateConversation(conv.getFirestoreConversationId(), Map.of(
+                "kind", ConversationKind.SENDER_TRAVELER.name(),
+                "quotaLifted", true,
+                "bidId", bidId.toString(),
+                "announcementId", announcementId.toString()));
         } catch (Exception e) {
             log.error("Firestore promotion update failed for conversation {} (bid {}): {}",
                 conv.getFirestoreConversationId(), bidId, e.getMessage());
@@ -337,6 +441,10 @@ public class ConversationService {
 
     private static YadonyBusinessException announcementNotFound() {
         return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found");
+    }
+
+    private static YadonyBusinessException userNotFound() {
+        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found");
     }
 
     private static YadonyBusinessException kycRequired() {
