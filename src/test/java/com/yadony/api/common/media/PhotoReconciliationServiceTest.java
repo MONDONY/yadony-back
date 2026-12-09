@@ -310,7 +310,7 @@ class PhotoReconciliationServiceTest {
         assertThat(PhotoReconciliationService.RECONCILED_PREFIXES).doesNotContain("messaging/");
         assertThat(PhotoReconciliationService.RECONCILED_PREFIXES).containsExactlyInAnyOrder(
                 "package_requests/", "bids/", "tracking/", "users/", "reports/", "support/", "requests/", "gp_pro/",
-                "external_parcels/");
+                "external_parcels/", "posters/");
     }
 
     @Test

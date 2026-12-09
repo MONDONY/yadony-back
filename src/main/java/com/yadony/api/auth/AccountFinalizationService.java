@@ -119,6 +119,9 @@ public class AccountFinalizationService {
         // Filet : si la purge R2 de l'avatar échoue après commit, l'objet devient orphelin
         // (plus référencé) et le rapprochement quotidien R2 <-> base le supprimera.
         user.setAvatarUrl(null);
+        // Phrase d'accroche de la vitrine (V427) : texte libre écrit par l'utilisateur. Les affiches, elles, partent
+        // avec VitrineAccountFinalizedListener.
+        user.setTagline(null);
         // Lot C — le SIRET est un identifiant d'entreprise reel : chiffre au repos, mais
         // parfaitement re-identifiant tant qu'il subsiste. Le laisser vidait l'anonymisation
         // de son sens pour tout compte PRO.
