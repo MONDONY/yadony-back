@@ -15,9 +15,9 @@ public final class TaglinePolicy {
 
     public static final int MAX_LENGTH = 40;
 
-    /** Six chiffres ou plus d'affilée, une fois les espaces, points et tirets retirés. */
+    /** Six chiffres ou plus d'affilée, une fois les espaces, points, tirets, barres obliques et parenthèses retirés. */
     private static final Pattern PHONE = Pattern.compile("\\d{6,}");
-    private static final Pattern SEPARATORS = Pattern.compile("[\\s.\\-]+");
+    private static final Pattern SEPARATORS = Pattern.compile("[\\s./()\\-]+");
     /** Nom de domaine : un mot collé à une extension connue (« gpdakar.com », « gp-express.sn »). */
     private static final Pattern DOMAIN = Pattern.compile(
             "[\\p{L}0-9-]+\\.(com|net|org|fr|info|biz|io|co|me|app|shop|store|site|online|xyz|link|ly|to|tv|gg"

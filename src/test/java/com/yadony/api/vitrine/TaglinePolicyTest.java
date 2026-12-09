@@ -51,6 +51,8 @@ class TaglinePolicyTest {
             "WhatsApp 77 123 45 67",
             "Tél 06.12.34.56.78",
             "+221-77-123-45-67",
+            "06/12/34/56/78",
+            "(06) 12 34 56 78",
             "Contact ０６１２３４５６７８",
             "Voir http://yadony.com",
             "HTTPS colis",

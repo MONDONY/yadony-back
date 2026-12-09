@@ -217,4 +217,20 @@ class AdminVitrineControllerIT {
                         user.getFirebaseUid(), null, List.of(new SimpleGrantedAuthority("ROLE_TRAVELER"))))))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void approve_ownerNoLongerGpPro_is409_andThePosterStaysPending() throws Exception {
+        VitrinePosterEntity pending = poster(VitrinePosterStatus.PENDING, "posters/u/new.jpg");
+        user.setGpPro(false);
+        userRepository.saveAndFlush(user);
+
+        mockMvc.perform(post("/admin/vitrine/posters/{id}/approve", pending.getId()).with(admin(AdminRole.ADMIN)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("vitrine-poster-owner-not-gp-pro"));
+
+        VitrinePosterEntity unchanged = posters.findById(pending.getId()).orElseThrow();
+        assertThat(unchanged.getStatus()).isEqualTo(VitrinePosterStatus.PENDING);
+        assertThat(unchanged.getReviewedAt()).isNull();
+        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).deleteQuietly(anyString());
+    }
 }

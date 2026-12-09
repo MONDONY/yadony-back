@@ -74,7 +74,7 @@ public class VitrineAdminService {
     /** Met l'affiche en ligne ; celle qui l'était passe {@code REPLACED} et son image est supprimée après commit. */
     @Transactional
     public void approve(UUID posterId, UUID adminId) {
-        VitrinePosterEntity poster = pendingPoster(posterId);
+        VitrinePosterEntity poster = pendingPoster(posterId, true);
         UUID userId = poster.getUserId();
         String previousKey = posters.findFirstByUserIdAndStatus(userId, VitrinePosterStatus.APPROVED)
                 .map(VitrinePosterEntity::getStorageKey).orElse(null);
@@ -96,7 +96,7 @@ public class VitrineAdminService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "vitrine-reject-reason-required",
                     "problem.vitrine-reject-reason-required");
         }
-        VitrinePosterEntity poster = pendingPoster(posterId);
+        VitrinePosterEntity poster = pendingPoster(posterId, false);
         UUID userId = poster.getUserId();
         String key = poster.getStorageKey();
         decideOrConflict(posterId, VitrinePosterStatus.REJECTED, reason, adminId, LocalDateTime.now(ZoneOffset.UTC));
@@ -106,13 +106,21 @@ public class VitrineAdminService {
         afterCommit(() -> storage.deleteQuietly(key));
     }
 
-    /** Affiche en attente, ligne du GP Pro verrouillée. 404 si elle n'existe pas, 409 si elle est déjà traitée. */
-    private VitrinePosterEntity pendingPoster(UUID posterId) {
+    /**
+     * Affiche en attente, ligne du GP Pro verrouillée. 404 si elle n'existe pas, 409 si elle est déjà traitée. Pour
+     * une validation ({@code requireGpPro}), 409 aussi si le propriétaire n'est plus GP Pro : l'affiche ne serait
+     * montrée nulle part. Un refus reste possible.
+     */
+    private VitrinePosterEntity pendingPoster(UUID posterId, boolean requireGpPro) {
         VitrinePosterEntity poster = posters.findById(posterId).orElseThrow(() -> YadonyBusinessException.localized(
                 HttpStatus.NOT_FOUND, "vitrine-poster-not-found", "problem.vitrine-poster-not-found"));
-        users.findByIdForUpdate(poster.getUserId());
+        boolean ownerGpPro = users.findByIdForUpdate(poster.getUserId()).map(UserEntity::isGpPro).orElse(false);
         if (poster.getStatus() != VitrinePosterStatus.PENDING) {
             throw notPending();
+        }
+        if (requireGpPro && !ownerGpPro) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "vitrine-poster-owner-not-gp-pro",
+                    "problem.vitrine-poster-owner-not-gp-pro");
         }
         return poster;
     }

@@ -60,7 +60,9 @@ class VitrineAdminServiceTest {
         service = new VitrineAdminService(posters, users, storage, audit, events);
         pending = poster(posterId, VitrinePosterStatus.PENDING, "posters/u/new.jpg");
         lenient().when(posters.findById(posterId)).thenReturn(Optional.of(pending));
-        lenient().when(users.findByIdForUpdate(userId)).thenReturn(Optional.of(new UserEntity()));
+        UserEntity owner = new UserEntity();
+        owner.setGpPro(true);
+        lenient().when(users.findByIdForUpdate(userId)).thenReturn(Optional.of(owner));
         lenient().when(storage.generatePresignedUrl(anyString(), any(Duration.class)))
                 .thenAnswer(inv -> "https://r2.test/" + inv.getArgument(0));
     }
@@ -205,5 +207,20 @@ class VitrineAdminServiceTest {
         assertThat(row.liveImageUrl()).isNull();
         assertThat(row.businessName()).isNull();
         assertThat(row.displayName()).isEqualTo(UserEntity.UNKNOWN_DISPLAY_NAME);
+    }
+
+    @Test
+    void approve_ownerNoLongerGpPro_is409_andChangesNothing() {
+        when(users.findByIdForUpdate(userId)).thenReturn(Optional.of(new UserEntity()));
+
+        assertThatThrownBy(() -> service.approve(posterId, adminId))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getErrorCode()).isEqualTo("vitrine-poster-owner-not-gp-pro");
+                });
+        verify(posters, never()).replace(any(), any(), any());
+        verify(posters, never()).decide(any(), any(), any(), any(), any());
+        verifyNoInteractions(events, audit);
+        verify(storage, never()).deleteQuietly(anyString());
     }
 }
