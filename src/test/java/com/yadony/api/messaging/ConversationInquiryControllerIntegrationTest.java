@@ -62,6 +62,7 @@ class ConversationInquiryControllerIntegrationTest {
     @Autowired ConversationRepository conversationRepository;
     @Autowired InquiryInactivityScheduler inquiryInactivityScheduler;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired com.yadony.api.auth.BlockService blockService;
     @MockitoBean FirestoreService firestoreService;
     @MockitoBean NotificationDispatcher notificationDispatcher;
 
@@ -109,6 +110,103 @@ class ConversationInquiryControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body(announcement.getId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id));
+    }
+
+    // ── Question à un GP Pro, sans trajet (lot C) ────────────────────────────
+
+    private String travelerBody(UUID travelerId) throws Exception {
+        return objectMapper.writeValueAsString(java.util.Map.of("travelerId", travelerId));
+    }
+
+    private UserEntity gpPro(UserEntity u) {
+        u.setGpPro(true);
+        return userRepository.save(u);
+    }
+
+    @Test
+    void openByTravelerId_returnsInquiryWithoutAnnouncement_andIsIdempotent() throws Exception {
+        gpPro(owner);
+        String json = mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(travelerBody(owner.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kind").value("INQUIRY"))
+                .andExpect(jsonPath("$.bidId").doesNotExist())
+                .andExpect(jsonPath("$.announcementId").doesNotExist())
+                .andExpect(jsonPath("$.inquiryMessageLimit").value(10))
+                .andExpect(jsonPath("$.otherParticipant.id").value(owner.getId().toString()))
+                .andExpect(jsonPath("$.otherParticipant.gpPro").value(true))
+                .andReturn().getResponse().getContentAsString();
+        String id = objectMapper.readTree(json).get("id").asText();
+
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(travelerBody(owner.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id));
+
+        // Une question sur un trajet du même voyageur reste un fil distinct.
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(body(announcement.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(not(id)))
+                .andExpect(jsonPath("$.announcementId").value(announcement.getId().toString()));
+    }
+
+    @Test
+    void openByTravelerId_notGpPro_returns422() throws Exception {
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(travelerBody(owner.getId())))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("inquiry-traveler-not-gp-pro"));
+    }
+
+    @Test
+    void openByTravelerId_ownProfile_returns403() throws Exception {
+        gpPro(asker);
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(travelerBody(asker.getId())))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("inquiry-own-profile"));
+    }
+
+    @Test
+    void openByTravelerId_blocked_returnsSame404AsUnknown() throws Exception {
+        gpPro(owner);
+        blockService.block(owner.getId(), asker.getId());
+
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(travelerBody(owner.getId())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("user-not-found"));
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(travelerBody(UUID.randomUUID())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("user-not-found"));
+    }
+
+    @Test
+    void openByTravelerId_withoutVerifiedKyc_returns403() throws Exception {
+        gpPro(owner);
+        UserEntity unverified = persistUser("Nouveau", KycStatus.PENDING);
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(unverified)))
+                        .contentType(MediaType.APPLICATION_JSON).content(travelerBody(owner.getId())))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("kyc-required"));
+    }
+
+    @Test
+    void open_withBothOrNoTarget_returns400InquiryTargetInvalid() throws Exception {
+        String both = objectMapper.writeValueAsString(java.util.Map.of(
+                "announcementId", announcement.getId(), "travelerId", owner.getId()));
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content(both))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("inquiry-target-invalid"));
+        mockMvc.perform(post("/conversations/inquiry").with(authentication(as(asker)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("inquiry-target-invalid"));
     }
 
     @Test

@@ -62,6 +62,16 @@ public interface ConversationRepository extends JpaRepository<ConversationEntity
                                                             @Param("announcementId") UUID announcementId);
 
     /**
+     * Question sans trajet ouverte du couple (demandeur, voyageur) : INQUIRY sans annonce, ni
+     * supprimée ni fermée. Une question promue reçoit son annonce et n'est plus rendue ici.
+     */
+    @Query("SELECT c FROM ConversationEntity c WHERE c.askerId = :askerId AND c.travelerId = :travelerId " +
+           "AND c.announcementId IS NULL AND c.kind = com.yadony.api.messaging.ConversationKind.INQUIRY " +
+           "AND c.closedAt IS NULL AND c.deletedAt IS NULL")
+    Optional<ConversationEntity> findOpenTravelerInquiry(@Param("askerId") UUID askerId,
+                                                         @Param("travelerId") UUID travelerId);
+
+    /**
      * Ligne de l'identifiant Firestore, supprimée ({@code deleted_at}) comprise : le notify doit la
      * voir pour répondre 200 sans rien réparer, et le choix d'un identifiant destinataire libre
      * doit compter toutes les lignes (l'unicité en base les couvre toutes). Tout appelant qui
@@ -254,6 +264,27 @@ public interface ConversationRepository extends JpaRepository<ConversationEntity
            "AND c.senderDeletedAt IS NULL AND c.travelerDeletedAt IS NULL")
     int promoteInquiryGuarded(@Param("id") UUID id, @Param("bidId") UUID bidId,
                               @Param("at") java.time.LocalDateTime at);
+
+    /**
+     * Promotion gardée d'une question SANS trajet (GP Pro) : mêmes gardes et mêmes effets que
+     * {@link #promoteInquiryGuarded}, et l'annonce de la demande est posée. La conversation devient
+     * celle de ce trajet (elle sort de {@code conversations_inquiry_traveler_active_idx} et entre
+     * dans {@code conversations_inquiry_active_idx}), ce qui permet aussi son reverrouillage.
+     * 0 ligne : plus une question sans trajet ouverte, ou supprimée par l'un des deux.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE ConversationEntity c SET c.bidId = :bidId, c.announcementId = :announcementId, " +
+           "c.kind = com.yadony.api.messaging.ConversationKind.SENDER_TRAVELER, " +
+           "c.quotaLiftedAt = :at, c.lastActivityAt = :at, " +
+           "c.inquiryFirstMessageAt = COALESCE(c.inquiryFirstMessageAt, :at) " +
+           "WHERE c.id = :id AND c.kind = com.yadony.api.messaging.ConversationKind.INQUIRY " +
+           "AND c.announcementId IS NULL " +
+           "AND c.deletedAt IS NULL AND c.closedAt IS NULL " +
+           "AND c.senderDeletedAt IS NULL AND c.travelerDeletedAt IS NULL")
+    int promoteTravelerInquiryGuarded(@Param("id") UUID id, @Param("bidId") UUID bidId,
+                                      @Param("announcementId") UUID announcementId,
+                                      @Param("at") java.time.LocalDateTime at);
 
     /** Re-verrouillage gardé d'une conversation promue ouverte en INQUIRY (même logique que la promotion). */
     @org.springframework.transaction.annotation.Transactional

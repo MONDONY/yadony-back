@@ -28,6 +28,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 /** {@code POST /conversations/inquiry} : chemin du contrôleur, dont la reprise après course. */
@@ -67,7 +68,7 @@ class ConversationControllerInquiryTest {
     void openInquiry_returnsTheConversationResponse() {
         when(conversationService.getOrCreateInquiry(askerId, announcementId)).thenReturn(conv);
 
-        ResponseEntity<ConversationResponse> r = controller.openInquiry(new InquiryRequest(announcementId));
+        ResponseEntity<ConversationResponse> r = controller.openInquiry(new InquiryRequest(announcementId, null));
 
         assertThat(r.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(r.getBody()).isSameAs(response);
@@ -80,7 +81,7 @@ class ConversationControllerInquiryTest {
                 .thenThrow(new DataIntegrityViolationException("conversations_inquiry_active_idx"))
                 .thenReturn(conv);
 
-        ResponseEntity<ConversationResponse> r = controller.openInquiry(new InquiryRequest(announcementId));
+        ResponseEntity<ConversationResponse> r = controller.openInquiry(new InquiryRequest(announcementId, null));
 
         assertThat(r.getBody()).isSameAs(response);
         verify(conversationService, times(2)).getOrCreateInquiry(askerId, announcementId);
@@ -91,9 +92,36 @@ class ConversationControllerInquiryTest {
         when(conversationService.getOrCreateInquiry(askerId, announcementId))
                 .thenThrow(new DataIntegrityViolationException("x"));
 
-        assertThatThrownBy(() -> controller.openInquiry(new InquiryRequest(announcementId)))
+        assertThatThrownBy(() -> controller.openInquiry(new InquiryRequest(announcementId, null)))
                 .isInstanceOf(DataIntegrityViolationException.class);
         verify(conversationService, times(2)).getOrCreateInquiry(askerId, announcementId);
+    }
+
+    @Test
+    void openTravelerInquiry_raceOnTravelerIndex_retriesOnceAndReturnsTheWinner() {
+        UUID travelerId = UUID.randomUUID();
+        when(conversationService.getOrCreateTravelerInquiry(askerId, travelerId))
+                .thenThrow(new DataIntegrityViolationException("conversations_inquiry_traveler_active_idx"))
+                .thenReturn(conv);
+
+        ResponseEntity<ConversationResponse> r = controller.openInquiry(new InquiryRequest(null, travelerId));
+
+        assertThat(r.getBody()).isSameAs(response);
+        verify(conversationService, times(2)).getOrCreateTravelerInquiry(askerId, travelerId);
+        verify(conversationService, never()).getOrCreateInquiry(any(), any());
+    }
+
+    @Test
+    void openInquiry_bothOrNoTarget_is400InquiryTargetInvalid() {
+        for (InquiryRequest bad : List.of(new InquiryRequest(null, null),
+                new InquiryRequest(announcementId, UUID.randomUUID()))) {
+            assertThatThrownBy(() -> controller.openInquiry(bad))
+                    .isInstanceOfSatisfying(com.yadony.api.common.YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(e.getErrorCode()).isEqualTo("inquiry-target-invalid");
+                    });
+        }
+        verifyNoInteractions(conversationService);
     }
 
     // ── Activation explicite : une app qui n'annonce pas `inquiry` ne voit jamais une INQUIRY ──

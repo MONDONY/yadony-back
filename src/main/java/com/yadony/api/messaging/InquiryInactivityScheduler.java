@@ -121,10 +121,16 @@ public class InquiryInactivityScheduler {
             log.warn("InquiryInactivity: purge de {} annulée : {}", conv.getId(), e.toString());
             return Outcome.FAILED;
         }
-        auditService.log("conversation", conv.getId(), "INQUIRY_PURGED", null,
-                Map.of("announcementId", String.valueOf(conv.getAnnouncementId()),
-                        "reason", "INACTIVITY",
-                        "days", InquiryPolicy.INACTIVITY_DAYS));
+        // Question sans trajet (GP Pro) : le voyageur à la place de l'annonce, jamais la chaîne « null ».
+        Map<String, Object> payload = new java.util.HashMap<>();
+        if (conv.getAnnouncementId() != null) {
+            payload.put("announcementId", conv.getAnnouncementId().toString());
+        } else {
+            payload.put("travelerId", String.valueOf(conv.getTravelerId()));
+        }
+        payload.put("reason", "INACTIVITY");
+        payload.put("days", InquiryPolicy.INACTIVITY_DAYS);
+        auditService.log("conversation", conv.getId(), "INQUIRY_PURGED", null, payload);
         return Outcome.PURGED;
     }
 

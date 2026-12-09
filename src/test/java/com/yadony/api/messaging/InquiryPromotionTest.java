@@ -8,6 +8,7 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.StorageService;
+import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidNegotiationMessageKind;
@@ -100,6 +101,66 @@ class InquiryPromotionTest {
         verify(firestoreService).updateConversation("conv_inq_abc",
                 Map.of("kind", "SENDER_TRAVELER", "quotaLifted", true, "bidId", bidId.toString()));
         verify(auditService).log(eq("conversation"), eq(inquiry.getId()), eq("INQUIRY_PROMOTED"), eq(askerId), anyMap());
+    }
+
+    // ── Question à un GP Pro sans trajet (lot C) ─────────────────────────────
+
+    @Test
+    void withoutTripInquiry_promotesTheTravelerInquiry_andPosesTheAnnouncement() {
+        ConversationEntity travelerInquiry = ConversationEntity.forInquiry(askerId, null, ownerId, "conv_inq_gp");
+        ReflectionTestUtils.setField(travelerInquiry, "id", UUID.randomUUID());
+        AnnouncementEntity ann = new AnnouncementEntity();
+        ann.setTravelerId(ownerId);
+        when(conversationRepository.findByAskerAndAnnouncement(askerId, announcementId)).thenReturn(Optional.empty());
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(conversationRepository.findOpenTravelerInquiry(askerId, ownerId)).thenReturn(Optional.of(travelerInquiry));
+        when(conversationRepository.promoteTravelerInquiryGuarded(eq(travelerInquiry.getId()), eq(bidId),
+                eq(announcementId), any())).thenReturn(1);
+
+        assertThat(service.promoteInquiryToBid(askerId, announcementId, bidId)).isTrue();
+
+        verify(conversationRepository, never()).promoteInquiryGuarded(any(), any(), any());
+        verify(firestoreService).updateConversation("conv_inq_gp", Map.of(
+                "kind", "SENDER_TRAVELER", "quotaLifted", true, "bidId", bidId.toString(),
+                "announcementId", announcementId.toString()));
+        verify(auditService).log("conversation", travelerInquiry.getId(), "INQUIRY_PROMOTED", askerId,
+                Map.of("bidId", bidId.toString(), "announcementId", announcementId.toString(),
+                        "travelerId", ownerId.toString()));
+    }
+
+    @Test
+    void withATripInquiry_theTravelerInquiryIsNeverLookedUp() {
+        assertThat(service.promoteInquiryToBid(askerId, announcementId, bidId)).isTrue();
+
+        verify(conversationRepository, never()).findOpenTravelerInquiry(any(), any());
+        verify(conversationRepository, never()).promoteTravelerInquiryGuarded(any(), any(), any(), any());
+    }
+
+    @Test
+    void withoutAnyInquiry_nothingIsPromoted() {
+        AnnouncementEntity ann = new AnnouncementEntity();
+        ann.setTravelerId(ownerId);
+        when(conversationRepository.findByAskerAndAnnouncement(askerId, announcementId)).thenReturn(Optional.empty());
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(conversationRepository.findOpenTravelerInquiry(askerId, ownerId)).thenReturn(Optional.empty());
+
+        assertThat(service.promoteInquiryToBid(askerId, announcementId, bidId)).isFalse();
+        verifyNoInteractions(firestoreService, auditService);
+    }
+
+    @Test
+    void travelerInquiry_whenTheBidAlreadyHasItsThread_isNotPromoted() {
+        ConversationEntity travelerInquiry = ConversationEntity.forInquiry(askerId, null, ownerId, "conv_inq_gp");
+        ReflectionTestUtils.setField(travelerInquiry, "id", UUID.randomUUID());
+        AnnouncementEntity ann = new AnnouncementEntity();
+        ann.setTravelerId(ownerId);
+        when(conversationRepository.findByAskerAndAnnouncement(askerId, announcementId)).thenReturn(Optional.empty());
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(ann));
+        when(conversationRepository.findOpenTravelerInquiry(askerId, ownerId)).thenReturn(Optional.of(travelerInquiry));
+        when(conversationRepository.findByBidId(bidId)).thenReturn(Optional.of(inquiry));
+
+        assertThat(service.promoteInquiryToBid(askerId, announcementId, bidId)).isFalse();
+        verify(conversationRepository, never()).promoteTravelerInquiryGuarded(any(), any(), any(), any());
     }
 
     @Test
