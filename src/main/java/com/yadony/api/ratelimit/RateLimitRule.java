@@ -122,7 +122,15 @@ public enum RateLimitRule {
      * magasinier qui scanne en continu passe largement (le lecteur de codes-barres tire quelques colis par minute au
      * plus) : 120 recherches par minute.
      */
-    STORE_LOOKUP(Key.ACCOUNT, Set.of("POST"), List.of("/company/stores/*/lookup"), 120, Duration.ofMinutes(1));
+    STORE_LOOKUP(Key.ACCOUNT, Set.of("POST"), List.of("/company/stores/*/lookup"), 120, Duration.ofMinutes(1)),
+
+    /**
+     * Recherches de personnes par leur nom ({@code GET /travelers/search}, {@code GET /package-requests/authors/search})
+     * par compte, invité compris : l'app les appelle pendant la frappe (après une pause), une personne qui cherche
+     * reste loin de 60 par minute. Sans borne, un script parcourrait l'annuaire deux lettres à la fois.
+     */
+    NAME_SEARCH(Key.ACCOUNT, Set.of("GET"), List.of("/travelers/search", "/package-requests/authors/search"), 60,
+            Duration.ofMinutes(1));
 
     /** Ce qui identifie le demandeur pour une règle. */
     enum Key { ACCOUNT, IP }

@@ -299,7 +299,12 @@ public class SecurityConfig {
                     // Suggestions de villes du filtre des trajets : référentiel public en
                     // lecture seule. Le @PreAuthorize de CityController.search ajoute GUEST ;
                     // /cities/corridors/popular reste fermé aux invités (règle finale).
-                    "/cities/search"
+                    "/cities/search",
+                    // Recherche de personnes par leur nom (champ de la recherche) : même ouverture
+                    // que la recherche de trajets et celle de colis. Les @PreAuthorize de
+                    // TravelerSearchController et PackageRequestAuthorSearchController ajoutent GUEST.
+                    "/travelers/search",
+                    "/package-requests/authors/search"
                 ).authenticated()
                 .requestMatchers(uuidPath(HttpMethod.GET, "/announcements"))
                     .authenticated()

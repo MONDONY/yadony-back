@@ -286,6 +286,21 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    @DisplayName("recherche par nom (voyageurs et auteurs) : comptée par compte (un autre compte passe), pas les autres chemins")
+    void nameSearchPerAccount() {
+        limit(properties, RateLimitRule.NAME_SEARCH, 2);
+        loggedInAs("uid-tsearch-1");
+        assertThat(pass(request("GET", "/travelers/search", "8.8.8.8"))).isTrue();
+        assertThat(pass(request("GET", "/package-requests/authors/search", "9.9.9.9"))).isTrue();
+        assertThatThrownBy(() -> pass(request("GET", "/travelers/search", "8.8.8.8")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", "/travelers/" + UUID.randomUUID() + "/announcements", "8.8.8.8"))).isTrue();
+        assertThat(pass(request("GET", "/package-requests", "8.8.8.8"))).isTrue();
+        loggedInAs("uid-tsearch-2");
+        assertThat(pass(request("GET", "/travelers/search", "8.8.8.8"))).isTrue();
+    }
+
+    @Test
     @DisplayName("supplément et avenant : création et paiement comptés, devis et options libres")
     void supplementAndAmendmentWrites() {
         limit(properties, RateLimitRule.PAYMENT_MINUTE, 3);

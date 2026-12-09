@@ -77,6 +77,14 @@ public final class PackageRequestSpecifications {
         };
     }
 
+    /** Demandes de ces expéditeurs ; une collection vide ne matche rien. */
+    public static Specification<PackageRequestEntity> senderIdIn(java.util.Collection<UUID> senderIds) {
+        return (root, query, cb) -> {
+            if (senderIds == null || senderIds.isEmpty()) return cb.disjunction();
+            return root.get("senderId").in(senderIds);
+        };
+    }
+
     /**
      * Exclut les demandes dont l'expéditeur est en relation de blocage avec le viewer,
      * dans un sens comme dans l'autre (masquage symétrique, confidentialité v2).
