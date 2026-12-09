@@ -1,7 +1,7 @@
 ---
 id: ecran-accueil
-title: L'écran Rechercher
-keywords: écran rechercher, à quoi sert cet écran, accueil, carte des voyageurs, trouver un voyageur, colis à transporter, près de moi, mode par défaut, ce que je fais sur Yadony
+title: L'écran d'accueil
+keywords: écran rechercher, à quoi sert cet écran, accueil, nos services, en ce moment, voyageurs disponibles, colis à transporter, carte des voyageurs, trouver un voyageur, près de moi, mode par défaut, ce que je fais sur Yadony
 screens:
   - /home
 questions:
@@ -9,4 +9,4 @@ questions:
   - Comment publier un trajet ?
   - Comment être prévenu d'un nouveau trajet ?
 ---
-Onglet Rechercher : « J'envoie » liste les voyageurs, « Je voyage » les colis à transporter. L'écran s'ouvre sur « Je voyage » seulement si vous avez choisi « Voyager avec des colis » ; le sélecteur change de mode à tout moment, et Paramètres › « Ce que je fais sur Yadony » fixe le mode au prochain lancement. Carte plein écran : touchez un prix pour voir le trajet. « Liste » affiche les résultats. Le bouton de localisation active « Près de moi » (5 à 200 km, puce « Rayon »). La barre de recherche règle villes et filtres, « + » publie, le marque-page ouvre vos favoris.
+Selon votre version de l'app, cet onglet s'appelle Accueil ou Rechercher. « J'envoie » montre les voyageurs, « Je voyage » les colis à transporter. Accueil : « En ce moment » en tête s'il y a une demande ou une discussion de prix à traiter, puis « Nos services » (Tout voir), les voyageurs ou colis (Voir tout), les offres et les billets d'avion. Rechercher : carte plein écran, touchez un prix ; « Liste » affiche les résultats. En haut : barre de recherche, filtres, « + » pour publier, marque-page des favoris.
