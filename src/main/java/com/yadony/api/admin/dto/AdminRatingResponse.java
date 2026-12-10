@@ -18,6 +18,8 @@ public record AdminRatingResponse(
         boolean flagged,
         boolean excluded,
         String excludedReason,
+        /** Faux tant que la note est cachée au noté (double aveugle en cours) : l'admin la voit quand même. */
+        boolean published,
         LocalDateTime createdAt,
         /** Date de suppression (soft delete) ; {@code null} pour un avis visible. */
         LocalDateTime deletedAt,
@@ -42,6 +44,7 @@ public record AdminRatingResponse(
                 e.isFlagged(),
                 e.isExcludedFromAverage(),
                 e.getExcludedReason(),
+                e.getPublishedAt() != null,
                 e.getCreatedAt(),
                 e.getDeletedAt(),
                 e.getDeletedAt() != null && trace != null ? trace.adminEmail() : null,

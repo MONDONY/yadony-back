@@ -80,4 +80,37 @@ class RatingRepositoryContextTest {
 
         assertThat(ratingRepository.countByRatedUserIdAndExcludedFromAverageTrue(rated)).isEqualTo(2);
     }
+
+    private RatingEntity hidden(UUID rated, int stars) {
+        RatingEntity r = rating(UUID.randomUUID(), rated, stars, false);
+        r.setPublishedAt(null);
+        return em.persistAndFlush(r);
+    }
+
+    private RatingEntity published(UUID rated, int stars) {
+        RatingEntity r = rating(UUID.randomUUID(), rated, stars, false);
+        r.setPublishedAt(java.time.LocalDateTime.now());
+        return em.persistAndFlush(r);
+    }
+
+    @Test
+    @DisplayName("une note non publiée n'entre dans aucune lecture publique ; l'admin la retrouve")
+    void unpublishedIsInvisibleEverywhereButAdmin() {
+        UUID rated = UUID.randomUUID();
+        published(rated, 5);
+        published(rated, 3);
+        hidden(rated, 1);
+        em.clear();
+
+        var page = org.springframework.data.domain.PageRequest.of(0, 20);
+        assertThat(ratingRepository.findByRatedUserId(rated)).extracting(RatingEntity::getStars)
+                .containsExactlyInAnyOrder(5, 3);
+        assertThat(ratingRepository.findByRatedUserId(rated, page).getContent()).hasSize(2);
+        assertThat(ratingRepository.findByRatedUserId(rated, page).getTotalElements()).isEqualTo(2);
+        assertThat(ratingRepository.findIncludedRatingsByRatedUserId(rated)).hasSize(2);
+        assertThat(ratingRepository.findRecentIncludedRatings(rated)).hasSize(2);
+        assertThat(ratingRepository.countIncludedByStars(rated))
+                .extracting(row -> ((Number) row[0]).intValue()).containsExactlyInAnyOrder(5, 3);
+        assertThat(ratingRepository.findAllByRatedUserId(rated, page).getContent()).hasSize(3);
+    }
 }

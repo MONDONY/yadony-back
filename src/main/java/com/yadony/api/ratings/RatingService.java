@@ -155,6 +155,8 @@ public class RatingService {
         rating.setBidId(bid.getId());
         rating.setStars(request.stars());
         rating.setComment(request.comment());
+        // Anciens parcours : pas de double aveugle, la note est publiée tout de suite.
+        rating.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC));
         ratingRepository.save(rating);
 
         recalculateAverageRating(travelerId);
@@ -193,6 +195,8 @@ public class RatingService {
         rating.setTrackingToken(request.trackingToken());
         rating.setStars(request.stars());
         rating.setComment(request.comment());
+        // Anciens parcours : pas de double aveugle, la note est publiée tout de suite.
+        rating.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC));
         ratingRepository.save(rating);
 
         recalculateAverageRating(travelerId);
@@ -249,6 +253,8 @@ public class RatingService {
         rating.setBidId(bid.getId());
         rating.setStars(request.stars());
         rating.setComment(request.comment());
+        // Anciens parcours : pas de double aveugle, la note est publiée tout de suite.
+        rating.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC));
         ratingRepository.save(rating);
 
         recalculateAverageRating(senderId);

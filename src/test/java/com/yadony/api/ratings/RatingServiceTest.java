@@ -109,7 +109,10 @@ class RatingServiceTest {
             RatingRequest request = new RatingRequest(BID_ID, 4, "Super voyageur");
             ratingService.createRating(SENDER_UID, request);
 
-            verify(ratingRepository).save(any(RatingEntity.class));
+            ArgumentCaptor<RatingEntity> saved = ArgumentCaptor.forClass(RatingEntity.class);
+            verify(ratingRepository).save(saved.capture());
+            // Ancien parcours : pas de double aveugle, la note est publiée à la création.
+            assertThat(saved.getValue().getPublishedAt()).isNotNull();
             ArgumentCaptor<RatingCreatedEvent> eventCaptor = ArgumentCaptor.forClass(RatingCreatedEvent.class);
             verify(eventPublisher).publishEvent(eventCaptor.capture());
             assertThat(eventCaptor.getValue().getRatedUserId()).isEqualTo(TRAVELER_ID);
@@ -203,7 +206,9 @@ class RatingServiceTest {
 
             ratingService.createRecipientRating(new RecipientRatingRequest(TRACKING_TOKEN, 5, null));
 
-            verify(ratingRepository).save(any(RatingEntity.class));
+            ArgumentCaptor<RatingEntity> saved = ArgumentCaptor.forClass(RatingEntity.class);
+            verify(ratingRepository).save(saved.capture());
+            assertThat(saved.getValue().getPublishedAt()).isNotNull();
             verify(eventPublisher).publishEvent(any(RatingCreatedEvent.class));
         }
 
@@ -328,6 +333,7 @@ class RatingServiceTest {
             assertThat(captor.getValue().getRatedUserId()).isEqualTo(SENDER_ID);
             assertThat(captor.getValue().getRaterId()).isEqualTo(TRAVELER_ID);
             assertThat(captor.getValue().getStars()).isEqualTo(5);
+            assertThat(captor.getValue().getPublishedAt()).isNotNull();
 
             ArgumentCaptor<RatingCreatedEvent> eventCaptor = ArgumentCaptor.forClass(RatingCreatedEvent.class);
             verify(eventPublisher).publishEvent(eventCaptor.capture());

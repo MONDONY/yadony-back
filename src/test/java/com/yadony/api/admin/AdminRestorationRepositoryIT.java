@@ -74,6 +74,7 @@ class AdminRestorationRepositoryIT {
         r.setRatedUserId(UUID.randomUUID());
         r.setBidId(UUID.randomUUID());
         r.setStars(stars);
+        r.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC)); // note publiée : seules celles-là comptent dans la moyenne
         r.setFlagged(flagged);
         if (deleted) {
             r.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
