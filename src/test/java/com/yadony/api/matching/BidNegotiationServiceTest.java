@@ -380,8 +380,8 @@ class BidNegotiationServiceTest {
         }
 
         @Test
-        @DisplayName("valeur ≤ 500 € cochée → valeur enregistrée, signature ignorée")
-        void propose_lowValue_savesValueAndNoAckTimestamp() {
+        @DisplayName("valeur ≤ 500 € cochée → valeur et signature enregistrées (avertissement à toute valeur)")
+        void propose_lowValueWithAck_savesValueAndAckTimestamp() {
             stubSizedTrip(null, null);
 
             service.propose(ANNOUNCEMENT_ID, SENDER_UID, withParcelValue("499.99", true), httpRequest);
@@ -390,7 +390,7 @@ class BidNegotiationServiceTest {
             assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("499.99");
             assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR");
             assertThat(bid.getParcelValueEur()).isEqualByComparingTo("499.9900");
-            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNotNull();
         }
 
         @Test

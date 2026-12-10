@@ -3403,8 +3403,8 @@ class PackageRequestServiceTest {
                 .containsEntry("customsRiskAcknowledgedAt", saved.getCustomsRiskAcknowledgedAt().toString());
         }
 
-        @Test @DisplayName("500 € exactement : case cochée ignorée (pas de signature), sans case accepté")
-        void create_publish_valueAtThreshold_ackIgnored() {
+        @Test @DisplayName("500 € exactement : case cochée enregistrée, sans case accepté (seuil strict) sans signature")
+        void create_publish_valueAtThreshold_ackRecordedWhenTicked() {
             stubPublishedCreateSaves();
 
             PackageRequestEntity acked = service.createAndReturnEntity(SENDER_ID,
@@ -3413,7 +3413,7 @@ class PackageRequestServiceTest {
                 withParcelValue(null, null, "500", null, null));
 
             assertThat(acked.getParcelValueEur()).isEqualByComparingTo("500.0000");
-            assertThat(acked.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(acked.getCustomsRiskAcknowledgedAt()).isNotNull();
             assertThat(notAcked.getParcelValueAmount()).isEqualByComparingTo("500");
             assertThat(notAcked.getCustomsRiskAcknowledgedAt()).isNull();
         }
@@ -3567,8 +3567,8 @@ class PackageRequestServiceTest {
 
         // --- édition ---
 
-        @Test @DisplayName("édition : valeur ramenée à 500 € → signature effacée, pastille retirée")
-        void update_valueLoweredToThreshold_clearsAckTimestamp() {
+        @Test @DisplayName("édition : valeur ramenée à 500 €, case cochée → signature gardée, pastille retirée")
+        void update_valueLoweredToThresholdWithAck_keepsAckTimestamp() {
             PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "800", "EUR", "800.0000",
                 LocalDateTime.of(2026, 11, 30, 18, 5));
             stubEditable(e);
@@ -3578,11 +3578,11 @@ class PackageRequestServiceTest {
             assertThat(e.getParcelValueAmount()).isEqualByComparingTo("500");
             assertThat(e.getParcelValueCurrency()).isEqualTo("EUR");
             assertThat(e.getParcelValueEur()).isEqualByComparingTo("500.0000");
-            assertThat(e.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(e.getCustomsRiskAcknowledgedAt()).isNotNull();
             assertThat(response.highValueParcel()).isFalse();
             assertThat(audit("UPDATED"))
                 .containsEntry("parcelValue", "500 EUR")
-                .containsEntry("customsRiskAcknowledgedAt", "null");
+                .containsEntry("customsRiskAcknowledgedAt", String.valueOf(e.getCustomsRiskAcknowledgedAt()));
         }
 
         @Test @DisplayName("édition d'une demande publiée : valeur portée au-delà de 500 € → case exigée (422), puis acceptée signée")
