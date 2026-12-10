@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -110,6 +111,13 @@ class RatingRequestQueryServiceTest {
         return b;
     }
 
+    private TrackingEventEntity photo(UUID bidId, String key) {
+        TrackingEventEntity e = new TrackingEventEntity();
+        e.setBidId(bidId);
+        e.setPhotoUrl(key);
+        return e;
+    }
+
     private LocalDateTime now() {
         return LocalDateTime.now(ZoneOffset.UTC);
     }
@@ -173,10 +181,8 @@ class RatingRequestQueryServiceTest {
         UUID other = UUID.randomUUID(), bid1 = UUID.randomUUID();
         when(userRepository.findAllById(anyCollection())).thenReturn(List.of(user(other, "Awa", "Diop", false)));
         givenRequests(request(other, now().minusDays(1), RatingRequestStatus.PENDING, bid1));
-        TrackingEventEntity event = new TrackingEventEntity();
-        event.setPhotoUrl("tracking/x/1_arrivee.jpg");
-        when(trackingEventRepository.findFirstByBidIdInAndEventTypeAndPhotoUrlIsNotNullAndPhotoPurgedAtIsNullOrderByScannedAtDesc(anyCollection(), any()))
-                .thenReturn(Optional.of(event));
+        when(trackingEventRepository.findLivePhotosByBidIdsAndType(anyCollection(), any()))
+                .thenReturn(List.of(photo(bid1, "tracking/x/1_arrivee.jpg")));
         when(storageService.generatePresignedUrl("tracking/x/1_arrivee.jpg", Duration.ofHours(1)))
                 .thenReturn("https://signed/photo");
 
@@ -189,8 +195,8 @@ class RatingRequestQueryServiceTest {
         UUID other = UUID.randomUUID();
         when(userRepository.findAllById(anyCollection())).thenReturn(List.of(user(other, "Awa", "Diop", false)));
         givenRequests(request(other, now().minusDays(1), RatingRequestStatus.PENDING, UUID.randomUUID()));
-        when(trackingEventRepository.findFirstByBidIdInAndEventTypeAndPhotoUrlIsNotNullAndPhotoPurgedAtIsNullOrderByScannedAtDesc(anyCollection(), any()))
-                .thenReturn(Optional.empty());
+        when(trackingEventRepository.findLivePhotosByBidIdsAndType(anyCollection(), any()))
+                .thenReturn(List.of());
 
         assertThat(service.listForUser(uid).get(0).photoUrl()).isNull();
         verify(storageService, never()).generatePresignedUrl(anyString(), any());
@@ -201,11 +207,10 @@ class RatingRequestQueryServiceTest {
     void list_photoNullWhenSigningFails() {
         UUID other = UUID.randomUUID();
         when(userRepository.findAllById(anyCollection())).thenReturn(List.of(user(other, "Awa", "Diop", false)));
-        givenRequests(request(other, now().minusDays(1), RatingRequestStatus.PENDING, UUID.randomUUID()));
-        TrackingEventEntity event = new TrackingEventEntity();
-        event.setPhotoUrl("tracking/x/1_arrivee.jpg");
-        when(trackingEventRepository.findFirstByBidIdInAndEventTypeAndPhotoUrlIsNotNullAndPhotoPurgedAtIsNullOrderByScannedAtDesc(anyCollection(), any()))
-                .thenReturn(Optional.of(event));
+        UUID bid1 = UUID.randomUUID();
+        givenRequests(request(other, now().minusDays(1), RatingRequestStatus.PENDING, bid1));
+        when(trackingEventRepository.findLivePhotosByBidIdsAndType(anyCollection(), any()))
+                .thenReturn(List.of(photo(bid1, "tracking/x/1_arrivee.jpg")));
         when(storageService.generatePresignedUrl(anyString(), any())).thenThrow(new IllegalStateException("R2 down"));
 
         List<RatingRequestResponse> result = service.listForUser(uid);
@@ -280,5 +285,71 @@ class RatingRequestQueryServiceTest {
         when(announcementRepository.findAllById(anyCollection())).thenReturn(List.of());
 
         assertThat(service.listForUser(uid)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("file de 1 puis 3 demandes : mêmes appels de repository (pas de N+1)")
+    void list_repositoryCallsConstantWhenQueueGrows() {
+        UUID o1 = UUID.randomUUID(), o2 = UUID.randomUUID(), o3 = UUID.randomUUID();
+        UUID b1 = UUID.randomUUID(), b2 = UUID.randomUUID(), b3 = UUID.randomUUID();
+        when(userRepository.findAllById(anyCollection())).thenReturn(List.of(
+                user(o1, "Awa", "Diop", false), user(o2, "Bob", "Martin", false), user(o3, "Cécile", "Faye", false)));
+        when(bidRepository.findAllById(anyCollection()))
+                .thenReturn(List.of(bid(b1, "1.00"), bid(b2, "2.00"), bid(b3, "3.00")));
+        when(trackingEventRepository.findLivePhotosByBidIdsAndType(anyCollection(), any()))
+                .thenReturn(List.of(photo(b1, "k1"), photo(b2, "k2"), photo(b3, "k3")));
+        when(storageService.generatePresignedUrl(anyString(), any())).thenReturn("https://signed");
+        RatingRequestEntity r1 = request(o1, now().minusDays(3), RatingRequestStatus.PENDING, b1);
+        RatingRequestEntity r2 = request(o2, now().minusDays(2), RatingRequestStatus.PENDING, b2);
+        RatingRequestEntity r3 = request(o3, now().minusDays(1), RatingRequestStatus.PENDING, b3);
+
+        when(requestRepository.findPendingForRater(eq(viewerId), any())).thenReturn(List.of(r1));
+        assertThat(service.listForUser(uid)).hasSize(1);
+        when(requestRepository.findPendingForRater(eq(viewerId), any())).thenReturn(List.of(r1, r2, r3));
+        assertThat(service.listForUser(uid)).hasSize(3);
+
+        // Deux appels de service (1 puis 3 demandes) : exactement une lecture par repository et par appel.
+        verify(bidRepository, times(2)).findAllById(anyCollection());
+        verify(trackingEventRepository, times(2)).findLivePhotosByBidIdsAndType(anyCollection(), any());
+        verify(userRepository, times(2)).findAllById(anyCollection());
+        verify(announcementRepository, times(2)).findAllById(anyCollection());
+        verify(blockVisibility, times(2)).hiddenUserIdsFor(viewerId);
+    }
+
+    @Test
+    @DisplayName("la photo d'une demande vient d'un de ses colis, pas de ceux des autres demandes")
+    void list_photoComesFromOwnBids() {
+        UUID o1 = UUID.randomUUID(), o2 = UUID.randomUUID(), b1 = UUID.randomUUID(), b2 = UUID.randomUUID();
+        when(userRepository.findAllById(anyCollection()))
+                .thenReturn(List.of(user(o1, "Awa", "Diop", false), user(o2, "Bob", "Martin", false)));
+        when(bidRepository.findAllById(anyCollection())).thenReturn(List.of(bid(b1, "1.00"), bid(b2, "2.00")));
+        when(trackingEventRepository.findLivePhotosByBidIdsAndType(anyCollection(), any()))
+                .thenReturn(List.of(photo(b2, "k2")));
+        when(storageService.generatePresignedUrl(eq("k2"), any())).thenReturn("https://signed/k2");
+        when(requestRepository.findPendingForRater(eq(viewerId), any())).thenReturn(List.of(
+                request(o1, now().minusDays(2), RatingRequestStatus.PENDING, b1),
+                request(o2, now().minusDays(1), RatingRequestStatus.PENDING, b2)));
+
+        List<RatingRequestResponse> result = service.listForUser(uid);
+
+        assertThat(result.get(0).photoUrl()).isNull();
+        assertThat(result.get(1).photoUrl()).isEqualTo("https://signed/k2");
+    }
+
+    @Test
+    @DisplayName("colis supprimé : absent de bidIds, parcelCount == bidIds.size()")
+    void list_bidIdsOnlyLoadedBids() {
+        UUID other = UUID.randomUUID(), alive = UUID.randomUUID(), deleted = UUID.randomUUID();
+        when(userRepository.findAllById(anyCollection())).thenReturn(List.of(user(other, "Awa", "Diop", false)));
+        when(requestRepository.findPendingForRater(eq(viewerId), any())).thenReturn(List.of(
+                request(other, now().minusDays(1), RatingRequestStatus.PENDING, alive, deleted)));
+        // Le colis supprimé n'est pas renvoyé par le repository (@Where deleted_at IS NULL).
+        when(bidRepository.findAllById(anyCollection())).thenReturn(List.of(bid(alive, "4.00")));
+
+        RatingRequestResponse response = service.listForUser(uid).get(0);
+
+        assertThat(response.bidIds()).containsExactly(alive);
+        assertThat(response.parcelCount()).isEqualTo(response.bidIds().size()).isEqualTo(1);
+        assertThat(response.totalWeightKg()).isEqualByComparingTo("4");
     }
 }

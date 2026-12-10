@@ -94,20 +94,38 @@ public class RatingRequestQueryService {
                         requests.stream().map(RatingRequestEntity::getAnnouncementId).distinct().toList()).stream()
                 .collect(Collectors.toMap(AnnouncementEntity::getId, Function.identity(), (a, b) -> a));
 
-        return requests.stream()
+        List<RatingRequestEntity> kept = requests.stream()
                 .filter(r -> others.containsKey(r.getRatedUserId()) && !hidden.contains(r.getRatedUserId()))
                 .filter(r -> trips.containsKey(r.getAnnouncementId()))
-                .map(r -> toResponse(r, others.get(r.getRatedUserId()), trips.get(r.getAnnouncementId())))
+                .toList();
+        if (kept.isEmpty()) {
+            return List.of();
+        }
+
+        // Colis et photos de toute la file en une requête chacun : le coût ne dépend pas du nombre de demandes.
+        List<UUID> allBidIds = kept.stream().flatMap(r -> r.getBidIds().stream()).distinct().toList();
+        Map<UUID, BidEntity> bids = allBidIds.isEmpty() ? Map.of()
+                : bidRepository.findAllById(allBidIds).stream()
+                        .collect(Collectors.toMap(BidEntity::getId, Function.identity(), (a, b) -> a));
+        List<TrackingEventEntity> photos = bids.isEmpty() ? List.of()
+                : trackingEventRepository.findLivePhotosByBidIdsAndType(bids.keySet(), TrackingEventType.ARRIVEE);
+
+        return kept.stream()
+                .map(r -> toResponse(r, others.get(r.getRatedUserId()), trips.get(r.getAnnouncementId()), bids, photos))
                 .toList();
     }
 
-    private RatingRequestResponse toResponse(RatingRequestEntity r, UserEntity other, AnnouncementEntity trip) {
-        List<BidEntity> bids = r.getBidIds().isEmpty() ? List.of() : bidRepository.findAllById(r.getBidIds());
-        BigDecimal totalWeight = bids.stream()
-                .map(BidEntity::getWeightKg)
+    /**
+     * {@code bidIds}, nombre de colis et poids ne portent que sur les colis effectivement chargés (un colis supprimé
+     * n'est compté nulle part), pour que {@code parcelCount == bidIds.size()}.
+     */
+    private RatingRequestResponse toResponse(RatingRequestEntity r, UserEntity other, AnnouncementEntity trip,
+                                             Map<UUID, BidEntity> allBids, List<TrackingEventEntity> photos) {
+        List<UUID> bidIds = r.getBidIds().stream().filter(allBids::containsKey).sorted().toList();
+        BigDecimal totalWeight = bidIds.stream()
+                .map(id -> allBids.get(id).getWeightKg())
                 .filter(w -> w != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        List<UUID> bidIds = r.getBidIds().stream().sorted().toList();
         return new RatingRequestResponse(
                 r.getId(),
                 r.getRaterRole().name(),
@@ -115,23 +133,20 @@ public class RatingRequestQueryService {
                         other.getAvatarUrl(), other.getKycStatus() == KycStatus.VERIFIED),
                 new RatingRequestResponse.Trip(trip.getDepartureCity(), trip.getArrivalCity(),
                         trip.getDepartureDate()),
-                bids.size(),
+                bidIds.size(),
                 totalWeight,
                 r.getLastDeliveredAt(),
                 r.getExpiresAt(),
-                deliveryPhotoUrl(bidIds),
+                deliveryPhotoUrl(Set.copyOf(bidIds), photos),
                 bidIds);
     }
 
-    /** Photo du dernier événement ARRIVEE non purgé de ces colis, signée ; null sans photo ou si le stockage échoue. */
-    private String deliveryPhotoUrl(List<UUID> bidIds) {
-        if (bidIds.isEmpty()) {
-            return null;
-        }
-        String key = trackingEventRepository
-                .findFirstByBidIdInAndEventTypeAndPhotoUrlIsNotNullAndPhotoPurgedAtIsNullOrderByScannedAtDesc(
-                        bidIds, TrackingEventType.ARRIVEE)
+    /** Photo de livraison la plus récente parmi ces colis, signée ; null sans photo ou si le stockage échoue. */
+    private String deliveryPhotoUrl(Set<UUID> bidIds, List<TrackingEventEntity> photos) {
+        String key = photos.stream()
+                .filter(e -> bidIds.contains(e.getBidId()))
                 .map(TrackingEventEntity::getPhotoUrl)
+                .findFirst()
                 .orElse(null);
         if (key == null || key.isBlank()) {
             return null;

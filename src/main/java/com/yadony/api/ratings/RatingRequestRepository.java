@@ -31,9 +31,9 @@ public interface RatingRequestRepository extends JpaRepository<RatingRequestEnti
     @Query("SELECT r FROM RatingRequestEntity r JOIN r.bidIds b WHERE b = :bidId AND r.raterId = :raterId")
     Optional<RatingRequestEntity> findByBidIdAndRaterId(@Param("bidId") UUID bidId, @Param("raterId") UUID raterId);
 
-    /** Demandes en attente d'un noteur, non échues, la plus pressée d'abord. */
+    /** Demandes en attente d'un noteur, non échues, la livraison la plus ancienne (donc la plus pressée) d'abord. */
     @Query("SELECT r FROM RatingRequestEntity r WHERE r.raterId = :raterId "
             + "AND r.status = com.yadony.api.ratings.RatingRequestStatus.PENDING AND r.expiresAt > :now "
-            + "ORDER BY r.expiresAt ASC")
+            + "ORDER BY r.lastDeliveredAt ASC, r.id ASC")
     List<RatingRequestEntity> findPendingForRater(@Param("raterId") UUID raterId, @Param("now") LocalDateTime now);
 }
