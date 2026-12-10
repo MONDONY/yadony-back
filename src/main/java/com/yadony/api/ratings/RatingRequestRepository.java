@@ -36,4 +36,15 @@ public interface RatingRequestRepository extends JpaRepository<RatingRequestEnti
             + "AND r.status = com.yadony.api.ratings.RatingRequestStatus.PENDING AND r.expiresAt > :now "
             + "ORDER BY r.lastDeliveredAt ASC, r.id ASC")
     List<RatingRequestEntity> findPendingForRater(@Param("raterId") UUID raterId, @Param("now") LocalDateTime now);
+    /**
+     * Verrou de ligne sur une demande, tenu jusqu'à la fin de la transaction (UPDATE neutre, comme
+     * {@link #lockByTriple}) : deux soumissions simultanées de la même demande se sérialisent.
+     */
+    @Modifying
+    @Query("UPDATE RatingRequestEntity r SET r.status = r.status WHERE r.id = :id")
+    int lockById(@Param("id") UUID id);
+
+    /** Statut lu en base, hors cache de session : à relire après {@link #lockById}. */
+    @Query("SELECT r.status FROM RatingRequestEntity r WHERE r.id = :id")
+    Optional<RatingRequestStatus> findStatusById(@Param("id") UUID id);
 }

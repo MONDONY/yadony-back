@@ -14,6 +14,8 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.ratings.dto.RatingItemResponse;
+import com.yadony.api.ratings.dto.RatingRequestSubmitRequest;
+import com.yadony.api.ratings.dto.RatingSubmitResponse;
 import com.yadony.api.ratings.dto.RatingRequest;
 import com.yadony.api.ratings.dto.RatingResponse;
 import com.yadony.api.ratings.dto.RecipientRatingRequest;
@@ -27,6 +29,8 @@ import com.yadony.api.ratings.events.RatingCreatedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +39,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +61,14 @@ public class RatingService {
     private final AuditService auditService;
     private final ApplicationEventPublisher eventPublisher;
     private final BlockVisibility blockVisibility;
+    private final RatingRequestRepository requestRepository;
+    private final RatingTagPolicy tagPolicy;
+    private final RatingPublicationService publicationService;
 
+    /**
+     * {@code publicationService} est injecté en {@link Lazy} : il dépend lui-même de ce service pour recalculer les
+     * moyennes, et le mandataire paresseux rompt le cycle.
+     */
     public RatingService(RatingRepository ratingRepository,
                          BidRepository bidRepository,
                          AnnouncementRepository announcementRepository,
@@ -64,7 +76,10 @@ public class RatingService {
                          CancellationRepository cancellationRepository,
                          AuditService auditService,
                          ApplicationEventPublisher eventPublisher,
-                         BlockVisibility blockVisibility) {
+                         BlockVisibility blockVisibility,
+                         RatingRequestRepository requestRepository,
+                         RatingTagPolicy tagPolicy,
+                         @Lazy RatingPublicationService publicationService) {
         this.ratingRepository = ratingRepository;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
@@ -73,6 +88,9 @@ public class RatingService {
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
         this.blockVisibility = blockVisibility;
+        this.requestRepository = requestRepository;
+        this.tagPolicy = tagPolicy;
+        this.publicationService = publicationService;
     }
 
     /**
@@ -242,6 +260,99 @@ public class RatingService {
 
         log.info("Traveler rating created: bid={} rater={} stars={}", bid.getId(), traveler.getId(), request.stars());
         return toResponse(rating);
+    }
+
+    /**
+     * Avis donné sur une demande de la file ({@code POST /ratings/requests/{id}}) : cases contrôlées selon le rôle et
+     * les étoiles. 404 si la demande n'est pas celle de l'appelant (on ne révèle pas son existence).
+     */
+    @Transactional
+    public RatingSubmitResponse submitForRequest(String firebaseUid, UUID requestId, RatingRequestSubmitRequest req) {
+        UserEntity rater = userRepository.findByFirebaseUid(firebaseUid)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthorized",
+                        "problem.auth.user-not-found"));
+        // Verrou avant la lecture : la demande est chargée telle que la dernière soumission concurrente l'a laissée.
+        requestRepository.lockById(requestId);
+        RatingRequestEntity request = requestRepository.findById(requestId)
+                .filter(r -> r.getRaterId().equals(rater.getId()))
+                .orElseThrow(RatingService::requestNotFound);
+        return submitForRequest(request, rater.getId(), req.stars(), req.tags(), req.comment(), true);
+    }
+
+    /**
+     * Crée la note d'une demande, la passe à {@code DONE} puis tente la publication en double aveugle.
+     * {@code validateTags} à false pour les anciens écrans (sans cases) qui passent par ce chemin.
+     */
+    RatingSubmitResponse submitForRequest(RatingRequestEntity request, UUID raterId, int stars, List<String> tags,
+                                          String comment, boolean validateTags) {
+        if (!request.getRaterId().equals(raterId)) {
+            throw requestNotFound();
+        }
+        requestRepository.lockById(request.getId());
+        // Statut relu en base après le verrou : l'entité reçue a pu être chargée avant une soumission concurrente.
+        RatingRequestStatus status = requestRepository.findStatusById(request.getId()).orElse(null);
+        if (status != RatingRequestStatus.PENDING
+                || !request.getExpiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            throw requestClosed();
+        }
+        List<String> safeTags = tags == null ? List.of() : List.copyOf(tags);
+        if (validateTags) {
+            tagPolicy.validate(request.getRaterRole(), stars, safeTags);
+        }
+
+        RatingEntity rating = new RatingEntity();
+        rating.setRaterId(raterId);
+        rating.setRatedUserId(request.getRatedUserId());
+        rating.setBidId(latestDeliveredBidId(request));
+        rating.setStars(stars);
+        rating.setTags(new java.util.ArrayList<>(safeTags));
+        rating.setComment(comment == null || comment.isBlank() ? null : comment.strip());
+        rating.setRatingRequestId(request.getId());
+        try {
+            ratingRepository.saveAndFlush(rating);
+        } catch (DataIntegrityViolationException e) {
+            // Index unique « une note par demande » : une autre soumission est passée avant celle-ci.
+            throw requestClosed();
+        }
+
+        request.setStatus(RatingRequestStatus.DONE);
+        request.setRatingId(rating.getId());
+        requestRepository.save(request);
+
+        auditService.log("RATING", rating.getId(), "RATING_CREATED", raterId,
+                Map.of("bidId", rating.getBidId().toString(),
+                        "ratingRequestId", request.getId().toString(),
+                        "stars", stars,
+                        "tagsCount", safeTags.size()));
+        // Seul écouteur : la détection de farming, qui ne publie rien (elle peut exclure la note de la moyenne).
+        eventPublisher.publishEvent(new RatingCreatedEvent(rating.getId(), request.getRatedUserId(), raterId, stars));
+
+        boolean published = publicationService.tryPublish(request);
+        log.info("Rating submitted: request={} rater={} stars={} published={}",
+                request.getId(), raterId, stars, published);
+        return new RatingSubmitResponse(rating.getId(), published);
+    }
+
+    /** Le colis du groupe livré en dernier ; à date de livraison égale ou absente, le plus récemment modifié. */
+    private UUID latestDeliveredBidId(RatingRequestEntity request) {
+        return bidRepository.findAllById(request.getBidIds()).stream()
+                .max(Comparator.comparing(BidEntity::getDeliveredAt,
+                                Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder()))
+                        .thenComparing(BidEntity::getUpdatedAt,
+                                Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder())))
+                .map(BidEntity::getId)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.INTERNAL_SERVER_ERROR,
+                        "data-inconsistency", "problem.data-inconsistency.announcement-shipment"));
+    }
+
+    private static YadonyBusinessException requestNotFound() {
+        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "rating-request-not-found",
+                "problem.rating.request-not-found");
+    }
+
+    private static YadonyBusinessException requestClosed() {
+        return YadonyBusinessException.localized(HttpStatus.CONFLICT, "rating-request-closed",
+                "problem.rating.request-closed");
     }
 
     @Transactional(readOnly = true)

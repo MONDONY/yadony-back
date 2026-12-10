@@ -52,6 +52,12 @@ public class YadonyBusinessException extends RuntimeException {
         this.messageArgs = messageArgs;
     }
 
+    /** Copie d'un refus (clés i18n comprises), pour les sous-classes nommées construites sur {@link #localized}. */
+    protected YadonyBusinessException(YadonyBusinessException source) {
+        this(source.status, source.errorCode, source.title, source.getMessage(), source.properties,
+                source.messageKey, source.messageArgs);
+    }
+
     /**
      * Refus dont le titre et le détail viennent des clés {@code messageKey + ".title"} et
      * {@code messageKey + ".detail"} ; {@code args} remplit les {@code {0}}, {@code {1}}... du détail.

@@ -81,6 +81,14 @@ public class RatingController {
         return ResponseEntity.ok(requestQueryService.listForUser(principal.getName()));
     }
 
+    // Avis donné sur une demande de la file : étoiles + cases, publié quand l'autre partie a donné le sien
+    @PostMapping("/requests/{id}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<RatingSubmitResponse> submitRatingRequest(Principal principal, @PathVariable UUID id,
+                                                                    @Valid @RequestBody RatingRequestSubmitRequest request) {
+        return ResponseEntity.ok(ratingService.submitForRequest(principal.getName(), id, request));
+    }
+
     // Notes reçues par l'utilisateur connecté (mes notes reçues)
     @GetMapping("/me/received")
     @PreAuthorize("hasAnyRole('SENDER', 'TRAVELER')")
