@@ -74,8 +74,14 @@ class RatingLifecycleSchedulerTest {
     }
 
     private RatingLifecycleScheduler schedulerWith(RatingRequestService service) {
-        return new RatingLifecycleScheduler(requestRepository, disputeRepository, service, publicationService,
-                auditService, transactionManager, Clock.fixed(now.toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
+        return schedulerWith(service, publicationService, RatingLifecycleScheduler.BATCH_SIZE);
+    }
+
+    private RatingLifecycleScheduler schedulerWith(RatingRequestService service, RatingPublicationService publication,
+                                                   int batchSize) {
+        return new RatingLifecycleScheduler(requestRepository, ratingRepository, disputeRepository, service,
+                publication, auditService, transactionManager,
+                Clock.fixed(now.toInstant(ZoneOffset.UTC), ZoneOffset.UTC), batchSize);
     }
 
     // --- Échéance (brief) ---
@@ -193,7 +199,9 @@ class RatingLifecycleSchedulerTest {
         org.mockito.Mockito.doAnswer(inv -> real.recordDelivery(inv.getArgument(0), inv.getArgument(1)))
                 .when(service).recordDelivery(eq(ok.bid.getId()), any());
 
-        schedulerWith(service).run();
+        // Lots d'un seul colis : le colis en échec ne bloque pas l'autre, quel que soit l'ordre des identifiants.
+        schedulerWith(service, publicationService, 1).run();
+        schedulerWith(service, publicationService, 1).run();
 
         assertThat(requestRepository.findAllByBidId(failing.bid.getId())).isEmpty();
         assertThat(requestRepository.findAllByBidId(ok.bid.getId())).hasSize(2);
@@ -265,6 +273,101 @@ class RatingLifecycleSchedulerTest {
         scheduler.run();
 
         assertThat(ratingRepository.findById(bySender.getId()).orElseThrow().getPublishedAt()).isNull();
+    }
+
+    // --- Correctif relecture : sélection alignée sur recordDelivery, lots jamais bloqués ---
+
+    private static final UUID FIRST = new UUID(0L, 0L);
+
+    private List<UUID> lostBidIds() {
+        return requestRepository.findLostDeliveries(now.minusDays(14), FIRST,
+                        org.springframework.data.domain.PageRequest.of(0, 100_000)).stream()
+                .map(RatingRequestRepository.LostDelivery::getBidId).toList();
+    }
+
+    @Test
+    void catchUp_ignoresBidWhoseSenderIsTheTraveler() {
+        Trip trip = trip(now.minusDays(2));
+        trip.bid.setSenderId(trip.traveler.getId());
+        bidRepository.saveAndFlush(trip.bid);
+
+        assertThat(lostBidIds()).doesNotContain(trip.bid.getId());
+        scheduler.run();
+        assertThat(requestRepository.findAllByBidId(trip.bid.getId())).isEmpty();
+    }
+
+    @Test
+    void catchUp_ignoresBidOfDeletedAnnouncement() {
+        Trip trip = trip(now.minusDays(2));
+        AnnouncementEntity announcement = announcementRepository.findById(trip.announcement.getId()).orElseThrow();
+        announcement.setDeletedAt(now);
+        announcementRepository.saveAndFlush(announcement);
+
+        assertThat(lostBidIds()).doesNotContain(trip.bid.getId());
+        scheduler.run();
+        assertThat(requestRepository.findAllByBidId(trip.bid.getId())).isEmpty();
+    }
+
+    @Test
+    void catchUp_selectsRecentCompletedBidWithoutRequest() {
+        Trip trip = trip(now.minusDays(2));
+
+        assertThat(lostBidIds()).contains(trip.bid.getId());
+    }
+
+    @Test
+    void expiry_alwaysFailingRequestDoesNotBlockTheOthers() {
+        Trip failingTrip = trip(now.minusDays(15));
+        RatingEntity rating = persistRating(failingTrip, failingTrip.sender, failingTrip.traveler);
+        RatingRequestEntity failing = persistRequest(failingTrip, failingTrip.sender, failingTrip.traveler,
+                RatingRequestStatus.DONE, now.minusDays(1), rating.getId());
+        Trip okTrip = trip(now.minusDays(15));
+        RatingRequestEntity pending = persistRequest(okTrip, okTrip.sender, okTrip.traveler,
+                RatingRequestStatus.PENDING, now.minusDays(1), null);
+        RatingPublicationService publication = mock(RatingPublicationService.class);
+        doThrow(new IllegalStateException("panne")).when(publication).forcePublish(any());
+
+        // Lots d'un seul élément : la demande en échec reste candidate, la suivante est quand même traitée.
+        schedulerWith(requestService, publication, 1).run();
+
+        assertThat(reload(pending).getStatus()).isEqualTo(RatingRequestStatus.EXPIRED);
+        assertThat(reload(failing).getStatus()).isEqualTo(RatingRequestStatus.DONE);
+        assertThat(ratingRepository.findById(rating.getId()).orElseThrow().getPublishedAt()).isNull();
+    }
+
+    @Test
+    void shouldHold_reusesTheQueryPredicate() {
+        Trip trip = trip(now.minusDays(3));
+        openDispute(trip);
+        RatingEntity published = persistRating(trip, trip.sender, trip.traveler);
+        published.setPublishedAt(now);
+        ratingRepository.saveAndFlush(published);
+        RatingEntity hidden = persistRating(trip, trip.traveler, trip.sender);
+
+        RatingRequestEntity donePublished = request(trip, RatingRequestStatus.DONE, published.getId(), false);
+        RatingRequestEntity doneHidden = request(trip, RatingRequestStatus.DONE, hidden.getId(), false);
+        RatingRequestEntity pending = request(trip, RatingRequestStatus.PENDING, null, false);
+        RatingRequestEntity expired = request(trip, RatingRequestStatus.EXPIRED, null, false);
+        RatingRequestEntity alreadyHeld = request(trip, RatingRequestStatus.PENDING, null, true);
+
+        assertThat(scheduler.shouldHold(donePublished)).isFalse();
+        assertThat(scheduler.shouldHold(doneHidden)).isTrue();
+        assertThat(scheduler.shouldHold(pending)).isTrue();
+        assertThat(scheduler.shouldHold(expired)).isFalse();
+        assertThat(scheduler.shouldHold(alreadyHeld)).isFalse();
+
+        Trip calm = trip(now.minusDays(3)); // aucun litige
+        assertThat(scheduler.shouldHold(request(calm, RatingRequestStatus.PENDING, null, false))).isFalse();
+    }
+
+    /** Demande en mémoire (non persistée) pour tester la revérification seule. */
+    private static RatingRequestEntity request(Trip trip, RatingRequestStatus status, UUID ratingId, boolean onHold) {
+        RatingRequestEntity r = new RatingRequestEntity();
+        r.setStatus(status);
+        r.setRatingId(ratingId);
+        r.setOnHold(onHold);
+        r.setBidIds(new HashSet<>(Set.of(trip.bid.getId())));
+        return r;
     }
 
     // --- Outils ---

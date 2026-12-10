@@ -242,10 +242,10 @@ class RatingRequestPostgresMappingIT {
     void lifecycleQueries_runOnPostgres() {
         var page = org.springframework.data.domain.PageRequest.of(0, 10);
         LocalDateTime now = LocalDateTime.now();
-        assertThat(requests.findLostDeliveries(now.minusDays(14), page)).isNotNull();
-        assertThat(requests.findReleasableHoldIds("RESOLVED", page)).isNotNull();
-        assertThat(requests.findHoldableIds("RESOLVED", page)).isNotNull();
-        assertThat(requests.findExpiredIds(now, page)).isNotNull();
-        assertThat(requests.findPublishableIds(now, page)).isNotNull();
+        assertThat(requests.findLostDeliveries(now.minusDays(14), new UUID(0L, 0L), page)).isNotNull();
+        assertThat(requests.findReleasableHoldIds("RESOLVED", new UUID(0L, 0L), page)).isNotNull();
+        assertThat(requests.findHoldableIds("RESOLVED", new UUID(0L, 0L), page)).isNotNull();
+        assertThat(requests.findExpiredIds(now, new UUID(0L, 0L), page)).isNotNull();
+        assertThat(requests.findPublishableIds(now, new UUID(0L, 0L), page)).isNotNull();
     }
 }
