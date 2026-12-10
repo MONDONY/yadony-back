@@ -54,11 +54,15 @@ class NotificationDeeplinkTest {
         assertThat(NotificationDeeplink.of("DELIVERY_CONFIRMED", Map.of())).isEmpty();
     }
 
-    /** Demande d'avis et rappel : la liste des avis à donner, sans identifiant. */
+    /**
+     * Demande d'avis au voyageur : le colis, sur l'invitation à noter (les apps installées n'ont pas de route
+     * /ratings/pending et planteraient). Le rappel garde la liste des avis à donner.
+     */
     @Test
-    void ratingRequestedAndReminderOpenPendingRatings() {
+    void ratingRequestedOpensTheBidAndReminderOpensPendingRatings() {
         assertThat(NotificationDeeplink.of("RATING_REQUESTED", Map.of("bidId", bidId)))
-                .contains("yadony://ratings/pending");
+                .contains("yadony://bids/" + bidId + "?action=rate");
+        assertThat(NotificationDeeplink.of("RATING_REQUESTED", Map.of())).isEmpty();
         assertThat(NotificationDeeplink.of("RATING_REMINDER", Map.of()))
                 .contains("yadony://ratings/pending");
     }

@@ -75,8 +75,12 @@ public final class NotificationDeeplink {
             // Colis livré : le colis s'ouvre sur l'invitation à noter. Une app antérieure qui ignore la query
             // ouvre le colis. Le lien ne dépend que du bidId : la demande d'avis naît après le push.
             case "DELIVERY_CONFIRMED" -> bidId.map(id -> "bids/" + id + "?action=rate");
-            // Avis à donner (demande au voyageur, rappels) : la liste des avis en attente.
-            case "RATING_REQUESTED", "RATING_REMINDER" -> Optional.of("ratings/pending");
+            // Demande d'avis au voyageur : le colis s'ouvre sur l'invitation à noter, comme DELIVERY_CONFIRMED.
+            // Les apps installées n'ont pas de route /ratings/pending : une app antérieure qui ignore la query
+            // ouvre le colis plutôt que de planter.
+            case "RATING_REQUESTED" -> bidId.map(id -> "bids/" + id + "?action=rate");
+            // Rappel d'avis : la liste des avis en attente.
+            case "RATING_REMINDER" -> Optional.of("ratings/pending");
 
             case "BID_AMENDMENT_REQUESTED", "BID_AMENDMENT_REMINDER", "BID_AMENDMENT_ACCEPTED" ->
                     bidId.map(id -> "bids/" + id + "?action=amendment");
