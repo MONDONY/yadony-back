@@ -1073,18 +1073,18 @@ class NotificationTextsTest {
     @Test
     void ratingRequested_bothLanguages() {
         NotificationText fr = NotificationTexts.ratingRequested(TestMessages.fr(), "Awa Diallo");
-        assertThat(fr.title()).isEqualTo("Colis bien reçu");
-        assertThat(fr.body()).isEqualTo("Awa D. a reçu son colis. Donnez votre avis sur ce trajet.");
+        assertThat(fr.title()).isEqualTo("Colis livré");
+        assertThat(fr.body()).isEqualTo("Le colis de Awa D. est livré. Donnez votre avis sur ce trajet.");
         NotificationText en = NotificationTexts.ratingRequested(TestMessages.en(), "Awa Diallo");
-        assertThat(en.title()).isEqualTo("Parcel received");
-        assertThat(en.body()).isEqualTo("Awa D. received the parcel. Leave a review for this trip.");
+        assertThat(en.title()).isEqualTo("Parcel delivered");
+        assertThat(en.body()).isEqualTo("Awa D.'s parcel was delivered. Leave a review for this trip.");
     }
 
     @Test
     void ratingRequested_sansNom_repliGenerique() {
         assertThat(NotificationTexts.ratingRequested(TestMessages.fr(), null).body())
-                .isEqualTo("Un expéditeur a reçu son colis. Donnez votre avis sur ce trajet.");
+                .isEqualTo("Le colis est livré. Donnez votre avis sur ce trajet.");
         assertThat(NotificationTexts.ratingRequested(TestMessages.en(), " ").body())
-                .isEqualTo("A sender received the parcel. Leave a review for this trip.");
+                .isEqualTo("The parcel was delivered. Leave a review for this trip.");
     }
 }

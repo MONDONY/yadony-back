@@ -418,13 +418,16 @@ public final class NotificationTexts {
         return new NotificationText(m.get("notification.delivery-confirmed.title"), body);
     }
 
-    /** Colis livré sans que le voyageur l'ait scanné : invitation à noter l'expéditeur. */
+    /**
+     * Colis livré sans que le voyageur l'ait confirmé lui-même : invitation à noter l'expéditeur. Le colis est celui
+     * de l'expéditeur (« Le colis de Awa D. est livré »), jamais « Awa a reçu son colis » qui laisse croire que
+     * c'est lui qui reçoit. Sans prénom, le corps reste générique plutôt que « Le colis de Un expéditeur ».
+     */
     public static NotificationText ratingRequested(Messages m, String senderName) {
-        String who = senderName == null || senderName.isBlank()
-                ? m.get("notification.fallback.sender")
-                : shortDisplayName(senderName);
-        return new NotificationText(m.get("notification.rating-requested.title"),
-                m.get("notification.rating-requested.body", who));
+        String body = senderName == null || senderName.isBlank()
+                ? m.get("notification.rating-requested.body-anonymous")
+                : m.get("notification.rating-requested.body", shortDisplayName(senderName));
+        return new NotificationText(m.get("notification.rating-requested.title"), body);
     }
 
     public static NotificationText deliveryNoShowForSender(Messages m) {

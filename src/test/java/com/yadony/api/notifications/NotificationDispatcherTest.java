@@ -1050,8 +1050,8 @@ class NotificationDispatcherTest {
                 new com.yadony.api.ratings.events.RatingRequestsCreatedEvent(bidId, senderId, travelerId, false));
 
         var dataCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(fcmService).sendToUser(eq(travelerId), eq("Colis bien reçu"),
-                eq("Awa D. a reçu son colis. Donnez votre avis sur ce trajet."), dataCaptor.capture());
+        verify(fcmService).sendToUser(eq(travelerId), eq("Colis livré"),
+                eq("Le colis de Awa D. est livré. Donnez votre avis sur ce trajet."), dataCaptor.capture());
         assertThat(dataCaptor.getValue()).containsEntry("type", "RATING_REQUESTED")
                 .containsEntry("bidId", bidId.toString());
         verify(notificationService).persist(eq(travelerId), eq("RATING_REQUESTED"), any(), any(), any(), eq(false));
@@ -1064,8 +1064,8 @@ class NotificationDispatcherTest {
         dispatcher.onRatingRequestsCreated(
                 new com.yadony.api.ratings.events.RatingRequestsCreatedEvent(bidId, senderId, travelerId, false));
 
-        verify(fcmService).sendToUser(eq(travelerId), eq("Colis bien reçu"),
-                eq("Un expéditeur a reçu son colis. Donnez votre avis sur ce trajet."), any());
+        verify(fcmService).sendToUser(eq(travelerId), eq("Colis livré"),
+                eq("Le colis est livré. Donnez votre avis sur ce trajet."), any());
     }
 
     @Test
