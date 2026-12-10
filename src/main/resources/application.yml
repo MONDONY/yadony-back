@@ -313,6 +313,10 @@ yadony:
     delivery-reminders: PT24H,PT44H
     unconfirmed-handover-after-departure: PT24H
     cron: "0 0/15 * * * *"
+  # Avis après livraison : cycle de vie des demandes (rattrapage, litiges, échéance J+14, publication).
+  ratings:
+    lifecycle:
+      cron: "0 */15 * * * *"
   # Colis hors Yadony (colis déposé en magasin et confié à un voyageur sans offre, suivi par lien public).
   # ÉTEINT par défaut (points d'accès 404 feature-disabled) ; allumer avec YADONY_EXTERNAL_PARCELS_ENABLED=true.
   external-parcels:

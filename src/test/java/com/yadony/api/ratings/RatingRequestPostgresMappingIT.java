@@ -236,4 +236,16 @@ class RatingRequestPostgresMappingIT {
         }
         jdbc.update("INSERT INTO " + table + " (" + names + ") VALUES (" + values + ")", params.toArray());
     }
+
+    @Test
+    @DisplayName("requêtes du cycle de vie : SQL valide sous Postgres")
+    void lifecycleQueries_runOnPostgres() {
+        var page = org.springframework.data.domain.PageRequest.of(0, 10);
+        LocalDateTime now = LocalDateTime.now();
+        assertThat(requests.findLostDeliveries(now.minusDays(14), page)).isNotNull();
+        assertThat(requests.findReleasableHoldIds("RESOLVED", page)).isNotNull();
+        assertThat(requests.findHoldableIds("RESOLVED", page)).isNotNull();
+        assertThat(requests.findExpiredIds(now, page)).isNotNull();
+        assertThat(requests.findPublishableIds(now, page)).isNotNull();
+    }
 }

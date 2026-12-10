@@ -73,6 +73,10 @@ yadony:
     enabled: true
     # Aucune tâche de relances dans les tests : ils appellent le runner à l'instant voulu.
     cron: "-"
+  # Aucun cycle de vie des avis planifié : RatingLifecycleSchedulerTest appelle run() avec une horloge fixe.
+  ratings:
+    lifecycle:
+      cron: "-"
   # Colis hors Yadony allumés : leurs tests d'intégration tournent dans le contexte partagé, sans tâche planifiée.
   external-parcels:
     enabled: true

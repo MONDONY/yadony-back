@@ -51,7 +51,7 @@ public class RatingRequestListener {
             }
         } catch (Exception e) {
             // Jamais propagé : la livraison est déjà commitée. Le rattrapage des demandes perdues revient à
-            // l'ordonnanceur de rappels.
+            // l'ordonnanceur du cycle de vie (RatingLifecycleScheduler).
             log.error("Demande d'avis non créée, bidId={}", event.getBidId(), e);
         }
     }

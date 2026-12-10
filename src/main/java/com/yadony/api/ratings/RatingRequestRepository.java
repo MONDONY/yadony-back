@@ -1,5 +1,6 @@
 package com.yadony.api.ratings;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -51,4 +52,67 @@ public interface RatingRequestRepository extends JpaRepository<RatingRequestEnti
     /** Statut lu en base, hors cache de session : à relire après {@link #lockByIdAndRaterId}. */
     @Query("SELECT r.status FROM RatingRequestEntity r WHERE r.id = :id")
     Optional<RatingRequestStatus> findStatusById(@Param("id") UUID id);
+
+    // --- Ordonnanceur du cycle de vie (RatingLifecycleScheduler) ---
+
+    /** Colis livré sans demande d'avis : identifiant et date de livraison. */
+    interface LostDelivery {
+        UUID getBidId();
+        LocalDateTime getDeliveredAt();
+    }
+
+    /**
+     * Colis livrés depuis {@code since}, non supprimés, sans aucune demande d'avis (événement perdu). Seuls les
+     * colis dont l'expéditeur n'est pas le voyageur du trajet : {@code recordDelivery} ignorerait les autres, ils
+     * reviendraient à chaque passage.
+     */
+    @Query("SELECT b.id AS bidId, b.deliveredAt AS deliveredAt FROM BidEntity b "
+            + "WHERE b.status = com.yadony.api.matching.BidStatus.COMPLETED AND b.deletedAt IS NULL "
+            + "AND b.deliveredAt IS NOT NULL AND b.deliveredAt >= :since AND b.senderId IS NOT NULL "
+            + "AND EXISTS (SELECT 1 FROM AnnouncementEntity a WHERE a.id = b.announcementId "
+            + "AND a.travelerId <> b.senderId) "
+            + "AND NOT EXISTS (SELECT 1 FROM RatingRequestEntity r JOIN r.bidIds rb WHERE rb = b.id) "
+            + "ORDER BY b.deliveredAt ASC, b.id ASC")
+    List<LostDelivery> findLostDeliveries(@Param("since") LocalDateTime since, Pageable page);
+
+    /** Demandes suspendues dont aucun colis n'a plus de litige ouvert. */
+    @Query("SELECT r.id FROM RatingRequestEntity r WHERE r.onHold = true AND NOT EXISTS ("
+            + "SELECT 1 FROM RatingRequestEntity r2 JOIN r2.bidIds b2, DisputeEntity d "
+            + "WHERE r2.id = r.id AND d.bidId = b2 AND d.deletedAt IS NULL AND d.status <> :resolved) "
+            + "ORDER BY r.id ASC")
+    List<UUID> findReleasableHoldIds(@Param("resolved") String resolved, Pageable page);
+
+    /**
+     * Demandes non suspendues encore actives (en attente, ou avis donné mais pas publié) dont un colis a un litige
+     * ouvert : elles auraient dû être suspendues (événement de litige perdu).
+     */
+    @Query("SELECT r.id FROM RatingRequestEntity r WHERE r.onHold = false "
+            + "AND (r.status = com.yadony.api.ratings.RatingRequestStatus.PENDING "
+            + "OR (r.status = com.yadony.api.ratings.RatingRequestStatus.DONE AND EXISTS ("
+            + "SELECT 1 FROM RatingEntity x WHERE x.id = r.ratingId AND x.publishedAt IS NULL))) "
+            + "AND EXISTS (SELECT 1 FROM RatingRequestEntity r2 JOIN r2.bidIds b2, DisputeEntity d "
+            + "WHERE r2.id = r.id AND d.bidId = b2 AND d.deletedAt IS NULL AND d.status <> :resolved) "
+            + "ORDER BY r.id ASC")
+    List<UUID> findHoldableIds(@Param("resolved") String resolved, Pageable page);
+
+    /** Demandes échues, non suspendues : en attente, ou avis donné dont la note n'est pas publiée. */
+    @Query("SELECT r.id FROM RatingRequestEntity r WHERE r.onHold = false AND r.expiresAt <= :now "
+            + "AND (r.status = com.yadony.api.ratings.RatingRequestStatus.PENDING "
+            + "OR (r.status = com.yadony.api.ratings.RatingRequestStatus.DONE AND EXISTS ("
+            + "SELECT 1 FROM RatingEntity x WHERE x.id = r.ratingId AND x.publishedAt IS NULL))) "
+            + "ORDER BY r.expiresAt ASC, r.id ASC")
+    List<UUID> findExpiredIds(@Param("now") LocalDateTime now, Pageable page);
+
+    /**
+     * Avis donnés, non échus, dont la note n'est pas publiée alors que rien ne la retient : ni suspension, ni miroir
+     * en suspens ou encore en attente dans son délai. Filet après une publication manquée.
+     */
+    @Query("SELECT r.id FROM RatingRequestEntity r WHERE r.onHold = false "
+            + "AND r.status = com.yadony.api.ratings.RatingRequestStatus.DONE AND r.expiresAt > :now "
+            + "AND EXISTS (SELECT 1 FROM RatingEntity x WHERE x.id = r.ratingId AND x.publishedAt IS NULL) "
+            + "AND NOT EXISTS (SELECT 1 FROM RatingRequestEntity m WHERE m.raterId = r.ratedUserId "
+            + "AND m.ratedUserId = r.raterId AND m.announcementId = r.announcementId AND (m.onHold = true "
+            + "OR (m.status = com.yadony.api.ratings.RatingRequestStatus.PENDING AND m.expiresAt > :now))) "
+            + "ORDER BY r.id ASC")
+    List<UUID> findPublishableIds(@Param("now") LocalDateTime now, Pageable page);
 }
