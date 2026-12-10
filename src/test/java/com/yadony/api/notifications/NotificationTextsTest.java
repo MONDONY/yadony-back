@@ -150,8 +150,7 @@ class NotificationTextsTest {
         map.put("deliveryDenied sans nom", NotificationTexts.deliveryDenied(m, " "));
         map.put("confirmationCodeBlocked", NotificationTexts.confirmationCodeBlocked(m));
         map.put("confirmationCodeRequested", NotificationTexts.confirmationCodeRequested(m));
-        map.put("deliveryConfirmed", NotificationTexts.deliveryConfirmed(m));
-        map.put("deliveryNoShowForSender", NotificationTexts.deliveryNoShowForSender(m));
+                map.put("deliveryNoShowForSender", NotificationTexts.deliveryNoShowForSender(m));
         map.put("deliveryNoShowForTraveler", NotificationTexts.deliveryNoShowForTraveler(m));
         map.put("deliveryRetryAppointmentForTraveler", NotificationTexts.deliveryRetryAppointmentForTraveler(m));
         map.put("parcelUnclaimedForSender", NotificationTexts.parcelUnclaimedForSender(m));
@@ -762,8 +761,10 @@ class NotificationTextsTest {
     void everyCatalogueEntryIsCoveredByTheWorstCase() {
         // kycVerificationReminder : textes produit plus longs que les caps push, testés à part (douze clés).
         // referralWelcome : texte produit (code + remise) plus long que le cap du corps, testé à part.
+        // deliveryConfirmed, ratingRequested : textes produit de la notation (prénom + invitation), plus longs que
+        // les caps push, testés à part (deliveryConfirmed_*, ratingRequested_*).
         Set<String> helpers = Set.of("corridor", "corridorFromLabel", "kg", "eur", "amount", "mobileMoneyAmount",
-                "kycVerificationReminder", "referralWelcome");
+                "kycVerificationReminder", "referralWelcome", "deliveryConfirmed", "ratingRequested");
         List<String> declared = new ArrayList<>();
         for (Method m : NotificationTexts.class.getDeclaredMethods()) {
             if (Modifier.isPublic(m.getModifiers()) && Modifier.isStatic(m.getModifiers())
@@ -1040,6 +1041,58 @@ class NotificationTextsTest {
         for (NotificationText t : textes) {
             assertThat(t.title()).as(t.title()).hasSizeLessThanOrEqualTo(NotificationCaps.TITLE_MAX);
             assertThat(t.body()).as(t.body()).hasSizeLessThanOrEqualTo(NotificationCaps.BODY_MAX);
+        }
+    }
+
+    @Test
+    void deliveryConfirmed_francais_prenomDuVoyageur() {
+        NotificationText t = NotificationTexts.deliveryConfirmed(TestMessages.fr(), "Karim Traoré");
+        assertThat(t.title()).isEqualTo("Votre colis est livré");
+        assertThat(t.body()).isEqualTo("Comment s'est passé le trajet avec Karim T. ? Donnez votre avis en 20 secondes.");
+    }
+
+    @Test
+    void deliveryConfirmed_anglais_prenomDuVoyageur() {
+        NotificationText t = NotificationTexts.deliveryConfirmed(TestMessages.en(), "Karim Traoré");
+        assertThat(t.title()).isEqualTo("Your parcel has been delivered");
+        assertThat(t.body()).isEqualTo("How did it go with Karim T.? Leave a review in 20 seconds.");
+    }
+
+    @Test
+    void deliveryConfirmed_sansNom_corpsSansPrenom() {
+        for (String name : new String[]{null, " "}) {
+            assertThat(NotificationTexts.deliveryConfirmed(TestMessages.fr(), name).body())
+                    .isEqualTo("Comment s'est passé le trajet ? Donnez votre avis en 20 secondes.");
+            assertThat(NotificationTexts.deliveryConfirmed(TestMessages.en(), name).body())
+                    .isEqualTo("How did it go? Leave a review in 20 seconds.");
+        }
+    }
+
+    @Test
+    void ratingRequested_bothLanguages() {
+        NotificationText fr = NotificationTexts.ratingRequested(TestMessages.fr(), "Awa Diallo");
+        assertThat(fr.title()).isEqualTo("Awa D. a bien reçu son colis");
+        assertThat(fr.body()).isEqualTo("Donnez votre avis sur ce trajet.");
+        NotificationText en = NotificationTexts.ratingRequested(TestMessages.en(), "Awa Diallo");
+        assertThat(en.title()).isEqualTo("Awa D. received the parcel");
+        assertThat(en.body()).isEqualTo("Leave a review for this trip.");
+    }
+
+    @Test
+    void ratingRequested_sansNom_repliGenerique() {
+        assertThat(NotificationTexts.ratingRequested(TestMessages.fr(), null).title())
+                .isEqualTo("Un expéditeur a bien reçu son colis");
+        assertThat(NotificationTexts.ratingRequested(TestMessages.en(), " ").title())
+                .isEqualTo("A sender received the parcel");
+    }
+
+    @ParameterizedTest
+    @MethodSource("deuxLangues")
+    void deliveryConfirmedEtRatingRequested_sansTiretNiPlaceholder(Messages m) {
+        for (NotificationText t : List.of(NotificationTexts.deliveryConfirmed(m, NOM),
+                NotificationTexts.deliveryConfirmed(m, null), NotificationTexts.ratingRequested(m, NOM),
+                NotificationTexts.ratingRequested(m, null))) {
+            assertThat(t.title() + t.body()).doesNotContain("—").doesNotContain("→").doesNotContain("{");
         }
     }
 }

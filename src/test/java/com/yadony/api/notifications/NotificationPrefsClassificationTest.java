@@ -51,6 +51,13 @@ class NotificationPrefsClassificationTest {
                 .isEmpty();
     }
 
+    /** Notation après livraison : une relance, réglable par « Rappels et conseils ». */
+    @Test
+    void invitationsEtRappelsDAvis_suiventRappelsEtConseils() {
+        assertThat(NotificationPrefsService.TYPE_TO_PREF.get("RATING_REQUESTED")).isEqualTo("pushRemindersTips");
+        assertThat(NotificationPrefsService.TYPE_TO_PREF.get("RATING_REMINDER")).isEqualTo("pushRemindersTips");
+    }
+
     /**
      * Remise ou livraison à confirmer : écran bloquant, action attendue avant la validation ou le litige à 48 h.
      * Toujours active, jamais coupée par un réglage (revue finale, Important 5).

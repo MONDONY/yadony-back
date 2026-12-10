@@ -995,8 +995,86 @@ class NotificationDispatcherTest {
         dispatcher.onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, senderId, travelerId));
 
         var dataCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(fcmService).sendToUser(eq(senderId), eq("Livraison confirmée"), any(), dataCaptor.capture());
-        assertThat(dataCaptor.getValue()).containsEntry("type", "DELIVERY_CONFIRMED");
+        verify(fcmService).sendToUser(eq(senderId), eq("Votre colis est livré"), any(), dataCaptor.capture());
+        assertThat(dataCaptor.getValue()).containsEntry("type", "DELIVERY_CONFIRMED")
+                .containsEntry("bidId", bidId.toString())
+                // La demande d'avis naît après commit, en course avec ce push asynchrone : jamais son id ici.
+                .doesNotContainKey("ratingRequestId");
+    }
+
+    @Test
+    void onDeliveryConfirmed_bodyNamesTheTravelerByFirstName() {
+        var traveler = new UserEntity();
+        traveler.setFirstName("Karim");
+        traveler.setLastName("Traoré");
+        when(userRepository.findById(travelerId)).thenReturn(Optional.of(traveler));
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, senderId, travelerId));
+
+        verify(fcmService).sendToUser(eq(senderId), eq("Votre colis est livré"),
+                eq("Comment s'est passé le trajet avec Karim T. ? Donnez votre avis en 20 secondes."), any());
+    }
+
+    // ── RatingRequestsCreatedEvent ────────────────────────────────────────────
+
+    @Test
+    void ratingRequestsCreated_isListenedAfterCommit() throws NoSuchMethodException {
+        var ann = NotificationDispatcher.class
+                .getMethod("onRatingRequestsCreated",
+                        com.yadony.api.ratings.events.RatingRequestsCreatedEvent.class)
+                .getAnnotation(TransactionalEventListener.class);
+        assertThat(ann).isNotNull();
+        assertThat(ann.phase()).isEqualTo(TransactionPhase.AFTER_COMMIT);
+        assertThat(ann.fallbackExecution()).isTrue();
+    }
+
+    @Test
+    void deliveryByTravelerScan_noRatingRequestedPush() {
+        dispatcher.onRatingRequestsCreated(
+                new com.yadony.api.ratings.events.RatingRequestsCreatedEvent(bidId, senderId, travelerId, true));
+
+        verifyNoInteractions(fcmService);
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void adminForcedDelivery_travelerGetsRatingRequestedPush() {
+        var sender = new UserEntity();
+        sender.setFirstName("Awa");
+        sender.setLastName("Diallo");
+        when(userRepository.findById(senderId)).thenReturn(Optional.of(sender));
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onRatingRequestsCreated(
+                new com.yadony.api.ratings.events.RatingRequestsCreatedEvent(bidId, senderId, travelerId, false));
+
+        var dataCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(fcmService).sendToUser(eq(travelerId), eq("Awa D. a bien reçu son colis"),
+                eq("Donnez votre avis sur ce trajet."), dataCaptor.capture());
+        assertThat(dataCaptor.getValue()).containsEntry("type", "RATING_REQUESTED")
+                .containsEntry("bidId", bidId.toString());
+        verify(notificationService).persist(eq(travelerId), eq("RATING_REQUESTED"), any(), any(), any(), eq(false));
+    }
+
+    @Test
+    void ratingRequestedPush_senderWithoutNameFallsBackToGeneric() {
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onRatingRequestsCreated(
+                new com.yadony.api.ratings.events.RatingRequestsCreatedEvent(bidId, senderId, travelerId, false));
+
+        verify(fcmService).sendToUser(eq(travelerId), eq("Un expéditeur a bien reçu son colis"), any(), any());
+    }
+
+    @Test
+    void ratingRequestedPush_hiddenSender_noPush() {
+        when(blockVisibility.isHidden(travelerId, senderId)).thenReturn(true);
+
+        dispatcher.onRatingRequestsCreated(
+                new com.yadony.api.ratings.events.RatingRequestsCreatedEvent(bidId, senderId, travelerId, false));
+
+        verifyNoInteractions(fcmService);
     }
 
     // ── TripArrivedEvent ──────────────────────────────────────────────────────

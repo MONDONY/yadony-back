@@ -2,12 +2,14 @@ package com.yadony.api.ratings;
 
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
+import com.yadony.api.ratings.events.RatingRequestsCreatedEvent;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 
@@ -21,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,6 +33,7 @@ class RatingRequestListenerTest {
 
     @Mock RatingRequestService service;
     @Mock BidRepository bidRepository;
+    @Mock ApplicationEventPublisher publisher;
 
     private DeliveryConfirmedEvent event(UUID bidId) {
         return new DeliveryConfirmedEvent(bidId, UUID.randomUUID(), UUID.randomUUID());
@@ -43,7 +47,7 @@ class RatingRequestListenerTest {
         LocalDateTime at = LocalDateTime.of(2026, 12, 1, 9, 0);
         bid.markDelivered(at);
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
-        RatingRequestListener listener = new RatingRequestListener(service, bidRepository);
+        RatingRequestListener listener = new RatingRequestListener(service, bidRepository, publisher);
 
         listener.onDeliveryConfirmed(event(bidId));
 
@@ -55,7 +59,7 @@ class RatingRequestListenerTest {
     void fallsBackToNow() {
         UUID bidId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
-        RatingRequestListener listener = new RatingRequestListener(service, bidRepository);
+        RatingRequestListener listener = new RatingRequestListener(service, bidRepository, publisher);
         LocalDateTime before = LocalDateTime.now(java.time.ZoneOffset.UTC);
 
         listener.onDeliveryConfirmed(event(bidId));
@@ -71,7 +75,7 @@ class RatingRequestListenerTest {
         UUID bidId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.empty());
 
-        new RatingRequestListener(service, bidRepository).onDeliveryConfirmed(event(bidId));
+        new RatingRequestListener(service, bidRepository, publisher).onDeliveryConfirmed(event(bidId));
 
         verify(service, never()).recordDelivery(any(), any());
     }
@@ -85,7 +89,7 @@ class RatingRequestListenerTest {
                 .thenThrow(new DataIntegrityViolationException("uq_rating_requests_triple"))
                 .thenReturn(List.of());
 
-        new RatingRequestListener(service, bidRepository).onDeliveryConfirmed(event(bidId));
+        new RatingRequestListener(service, bidRepository, publisher).onDeliveryConfirmed(event(bidId));
 
         verify(service, times(2)).recordDelivery(eq(bidId), any());
     }
@@ -99,7 +103,7 @@ class RatingRequestListenerTest {
                 .thenThrow(new PessimisticLockingFailureException("lock timeout"))
                 .thenReturn(List.of());
 
-        new RatingRequestListener(service, bidRepository).onDeliveryConfirmed(event(bidId));
+        new RatingRequestListener(service, bidRepository, publisher).onDeliveryConfirmed(event(bidId));
 
         verify(service, times(2)).recordDelivery(eq(bidId), any());
     }
@@ -110,7 +114,7 @@ class RatingRequestListenerTest {
         UUID bidId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
         when(service.recordDelivery(eq(bidId), any())).thenThrow(new DataIntegrityViolationException("x"));
-        RatingRequestListener listener = new RatingRequestListener(service, bidRepository);
+        RatingRequestListener listener = new RatingRequestListener(service, bidRepository, publisher);
 
         assertThatCode(() -> listener.onDeliveryConfirmed(event(bidId))).doesNotThrowAnyException();
         verify(service, times(2)).recordDelivery(eq(bidId), any());
@@ -122,9 +126,93 @@ class RatingRequestListenerTest {
         UUID bidId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
         when(service.recordDelivery(eq(bidId), any())).thenThrow(new IllegalStateException("boom"));
-        RatingRequestListener listener = new RatingRequestListener(service, bidRepository);
+        RatingRequestListener listener = new RatingRequestListener(service, bidRepository, publisher);
 
         assertThatCode(() -> listener.onDeliveryConfirmed(event(bidId))).doesNotThrowAnyException();
         verify(service, times(1)).recordDelivery(eq(bidId), any());
+    }
+
+    private static DeliveryConfirmedEvent travelerScan(UUID bidId, UUID senderId, UUID travelerId) {
+        return new DeliveryConfirmedEvent(bidId, senderId, travelerId, true);
+    }
+
+    @Test
+    @DisplayName("demandes créées : l'événement RatingRequestsCreatedEvent part, avec le drapeau du scan voyageur")
+    void publishesRatingRequestsCreatedAfterRecordDelivery() {
+        UUID bidId = UUID.randomUUID();
+        UUID senderId = UUID.randomUUID();
+        UUID travelerId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenReturn(List.of(new RatingRequestEntity()));
+
+        new RatingRequestListener(service, bidRepository, publisher)
+                .onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, senderId, travelerId, false));
+
+        org.mockito.ArgumentCaptor<RatingRequestsCreatedEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(RatingRequestsCreatedEvent.class);
+        verify(publisher).publishEvent(captor.capture());
+        assertThat(captor.getValue()).isEqualTo(new RatingRequestsCreatedEvent(bidId, senderId, travelerId, false));
+    }
+
+    @Test
+    @DisplayName("scan du voyageur : le drapeau confirmedByTraveler est transmis")
+    void publishesConfirmedByTravelerFlag() {
+        UUID bidId = UUID.randomUUID();
+        UUID senderId = UUID.randomUUID();
+        UUID travelerId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenReturn(List.of(new RatingRequestEntity()));
+
+        new RatingRequestListener(service, bidRepository, publisher)
+                .onDeliveryConfirmed(travelerScan(bidId, senderId, travelerId));
+
+        verify(publisher).publishEvent(new RatingRequestsCreatedEvent(bidId, senderId, travelerId, true));
+    }
+
+    @Test
+    @DisplayName("aucune demande créée (colis ou trajet introuvable) : pas d'événement")
+    void noRequests_noEvent() {
+        UUID bidId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenReturn(List.of());
+
+        new RatingRequestListener(service, bidRepository, publisher).onDeliveryConfirmed(event(bidId));
+
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    @DisplayName("échec de la création : pas d'événement, donc pas de push")
+    void failure_noEvent() {
+        UUID bidId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenThrow(new IllegalStateException("boom"));
+
+        new RatingRequestListener(service, bidRepository, publisher).onDeliveryConfirmed(event(bidId));
+
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    @DisplayName("réussite au 2e essai : un seul événement")
+    void retrySuccess_publishesOnce() {
+        UUID bidId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any()))
+                .thenThrow(new DataIntegrityViolationException("uq"))
+                .thenReturn(List.of(new RatingRequestEntity()));
+
+        new RatingRequestListener(service, bidRepository, publisher).onDeliveryConfirmed(event(bidId));
+
+        verify(publisher, times(1)).publishEvent(any(RatingRequestsCreatedEvent.class));
+    }
+
+    @Test
+    @DisplayName("l'événement est écouté après commit, même hors transaction")
+    void listenerIsAfterCommitWithFallback() throws NoSuchMethodException {
+        var ann = RatingRequestListener.class.getMethod("onDeliveryConfirmed", DeliveryConfirmedEvent.class)
+                .getAnnotation(org.springframework.transaction.event.TransactionalEventListener.class);
+        assertThat(ann.phase()).isEqualTo(org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT);
+        assertThat(ann.fallbackExecution()).isTrue();
     }
 }

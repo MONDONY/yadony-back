@@ -407,9 +407,24 @@ public final class NotificationTexts {
                 m.get("notification.confirmation-code-requested.body"));
     }
 
-    public static NotificationText deliveryConfirmed(Messages m) {
-        return new NotificationText(m.get("notification.delivery-confirmed.title"),
-                m.get("notification.delivery-confirmed.body"));
+    /**
+     * Colis livré, côté expéditeur : invitation à noter le voyageur. {@code travelerName} nul ou vide : le corps
+     * reste sans prénom (« avec Le voyageur » sonnerait faux), jamais de numéro ni d'e-mail à la place.
+     */
+    public static NotificationText deliveryConfirmed(Messages m, String travelerName) {
+        String body = travelerName == null || travelerName.isBlank()
+                ? m.get("notification.delivery-confirmed.body-anonymous")
+                : m.get("notification.delivery-confirmed.body", shortDisplayName(travelerName));
+        return new NotificationText(m.get("notification.delivery-confirmed.title"), body);
+    }
+
+    /** Colis livré sans que le voyageur l'ait scanné : invitation à noter l'expéditeur. */
+    public static NotificationText ratingRequested(Messages m, String senderName) {
+        String who = senderName == null || senderName.isBlank()
+                ? m.get("notification.fallback.sender")
+                : shortDisplayName(senderName);
+        return new NotificationText(m.get("notification.rating-requested.title", who),
+                m.get("notification.rating-requested.body"));
     }
 
     public static NotificationText deliveryNoShowForSender(Messages m) {
