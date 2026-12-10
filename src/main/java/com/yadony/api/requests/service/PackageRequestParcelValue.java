@@ -18,9 +18,9 @@ final class PackageRequestParcelValue {
     }
 
     /**
-     * Pose le montant saisi, sa devise, l'équivalent euros et, au-delà de 500 € avec la case cochée seulement,
-     * l'heure de la signature douane. Sinon l'heure est remise à null : à 500 € et moins la case est ignorée, et
-     * un brouillon au-delà de 500 € sans case n'a rien signé. Sans valeur ({@code assessment} nul), les quatre
+     * Pose le montant saisi, sa devise, l'équivalent euros et, case cochée, l'heure de la signature douane, quelle
+     * que soit la valeur : l'app affiche l'avertissement de saisie à toute valeur. Sinon l'heure est remise à
+     * null : un brouillon sans case n'a rien signé. Sans valeur ({@code assessment} nul), les quatre
      * champs sont remis à null.
      */
     static void apply(PackageRequestEntity request, CustomsValuePolicy.Assessment assessment, Boolean acknowledged,
@@ -36,7 +36,7 @@ final class PackageRequestParcelValue {
         request.setParcelValueCurrency(assessment.currency());
         request.setParcelValueEur(assessment.eur());
         request.setCustomsRiskAcknowledgedAt(
-                assessment.highValue() && Boolean.TRUE.equals(acknowledged) ? signedAt : null);
+                Boolean.TRUE.equals(acknowledged) ? signedAt : null);
     }
 
     /**

@@ -225,7 +225,8 @@ public class BidNegotiationService {
                 request.recipientName(), request.recipientPhone(), request.recipientUsername());
         bid.setDisclaimerSignedAt(LocalDateTime.now(ZoneOffset.UTC));
         bid.setDisclaimerSignedIp(bidService.resolveClientIp(httpRequest));
-        BidParcelValue.apply(bid, parcelValue, bid.getDisclaimerSignedAt());
+        BidParcelValue.apply(bid, parcelValue, request.customsRiskAcknowledged(),
+                bid.getDisclaimerSignedAt());
         if (paymentMethod != null) {
             bid.setPaymentMethod(paymentMethod);
         }

@@ -61,11 +61,23 @@ class PackageRequestParcelValueTest {
     }
 
     @Test
-    @DisplayName("500 € et moins → case ignorée, signature précédente effacée")
-    void apply_valueAtOrBelowThreshold_ignoresAckAndClearsSignature() {
+    @DisplayName("500 € et moins, case cochée → signature enregistrée (avertissement montré à toute valeur)")
+    void apply_valueAtOrBelowThresholdWithAck_recordsSignature() {
+        PackageRequestEntity e = new PackageRequestEntity();
+
+        PackageRequestParcelValue.apply(e, assessment("20", "EUR", "20.0000", false), true, SIGNED_AT);
+
+        assertThat(e.getParcelValueAmount()).isEqualByComparingTo("20");
+        assertThat(e.getParcelValueEur()).isEqualByComparingTo("20.0000");
+        assertThat(e.getCustomsRiskAcknowledgedAt()).isEqualTo(SIGNED_AT);
+    }
+
+    @Test
+    @DisplayName("500 € et moins sans case (ancienne app) → valeur posée, signature précédente effacée")
+    void apply_valueAtOrBelowThresholdWithoutAck_clearsSignature() {
         PackageRequestEntity e = signedRequest();
 
-        PackageRequestParcelValue.apply(e, assessment("500", "EUR", "500.0000", false), true, SIGNED_AT);
+        PackageRequestParcelValue.apply(e, assessment("500", "EUR", "500.0000", false), null, SIGNED_AT);
 
         assertThat(e.getParcelValueAmount()).isEqualByComparingTo("500");
         assertThat(e.getParcelValueCurrency()).isEqualTo("EUR");
