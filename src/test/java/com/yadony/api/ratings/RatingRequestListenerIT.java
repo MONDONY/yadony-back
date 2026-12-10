@@ -42,6 +42,7 @@ class RatingRequestListenerIT {
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
     @Autowired RatingRequestRepository requestRepository;
+    @Autowired RatingRepository ratingRepository;
     @Autowired AdminBidStatusService adminBidStatusService;
     @Autowired ApplicationEventPublisher publisher;
     @Autowired PlatformTransactionManager transactionManager;
@@ -131,5 +132,34 @@ class RatingRequestListenerIT {
                 sender.getId(), traveler.getId(), announcement.getId()).orElseThrow();
         assertThat(bySender.getBidIds()).containsExactlyInAnyOrder(first.getId(), second.getId());
         assertThat(requestRepository.findByBidIdAndRaterId(second.getId(), traveler.getId())).isPresent();
+    }
+
+    /** Avis posé par l'ancien écran avant l'enregistrement de la livraison : la demande naît close et liée à l'avis. */
+    @Test
+    void deliveryConfirmedEvent_bidAlreadyRatedByLegacyScreen_requestDoneAndLinked() {
+        UserEntity traveler = persistUser(Role.TRAVELER);
+        UserEntity sender = persistUser(Role.SENDER);
+        AnnouncementEntity announcement = persistAnnouncement(traveler.getId());
+        BidEntity bid = persistBid(announcement.getId(), sender.getId(), BidStatus.COMPLETED);
+        RatingEntity rating = new RatingEntity();
+        rating.setRaterId(sender.getId());
+        rating.setRatedUserId(traveler.getId());
+        rating.setBidId(bid.getId());
+        rating.setStars(5);
+        rating = ratingRepository.saveAndFlush(rating);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+        tx.executeWithoutResult(s -> publisher.publishEvent(
+                new DeliveryConfirmedEvent(bid.getId(), sender.getId(), traveler.getId(), true)));
+
+        RatingRequestEntity bySender = requestRepository.findByRaterIdAndRatedUserIdAndAnnouncementId(
+                sender.getId(), traveler.getId(), announcement.getId()).orElseThrow();
+        assertThat(bySender.getStatus()).isEqualTo(RatingRequestStatus.DONE);
+        assertThat(bySender.getRatingId()).isEqualTo(rating.getId());
+        assertThat(ratingRepository.findById(rating.getId()).orElseThrow().getRatingRequestId())
+                .isEqualTo(bySender.getId());
+        RatingRequestEntity byTraveler = requestRepository.findByRaterIdAndRatedUserIdAndAnnouncementId(
+                traveler.getId(), sender.getId(), announcement.getId()).orElseThrow();
+        assertThat(byTraveler.getStatus()).isEqualTo(RatingRequestStatus.PENDING);
     }
 }

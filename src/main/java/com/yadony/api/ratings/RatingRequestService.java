@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -28,13 +29,16 @@ public class RatingRequestService {
     private final AnnouncementRepository announcementRepository;
     private final RatingRequestRepository requestRepository;
     private final DisputeRepository disputeRepository;
+    private final RatingRepository ratingRepository;
 
     public RatingRequestService(BidRepository bidRepository, AnnouncementRepository announcementRepository,
-                                RatingRequestRepository requestRepository, DisputeRepository disputeRepository) {
+                                RatingRequestRepository requestRepository, DisputeRepository disputeRepository,
+                                RatingRepository ratingRepository) {
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.requestRepository = requestRepository;
         this.disputeRepository = disputeRepository;
+        this.ratingRepository = ratingRepository;
     }
 
     /**
@@ -51,6 +55,28 @@ public class RatingRequestService {
         if (bid == null) {
             return List.of();
         }
+        return recordFor(bid, bidId, deliveredAt);
+    }
+
+    /**
+     * Comme {@link #recordDelivery(UUID, LocalDateTime)}, la date de livraison étant lue sur le colis dans la même
+     * transaction (l'écouteur de livraison n'a ainsi pas besoin de sa propre transaction ni de sa propre lecture).
+     * {@code DeliveredAtListener} écoute le même événement sans ordre garanti : sa date peut ne pas être posée, on
+     * prend alors maintenant, en UTC.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public List<RatingRequestEntity> recordDelivery(UUID bidId) {
+        var bid = bidRepository.findById(bidId).orElse(null);
+        if (bid == null) {
+            return List.of();
+        }
+        LocalDateTime deliveredAt = bid.getDeliveredAt() != null
+                ? bid.getDeliveredAt() : LocalDateTime.now(ZoneOffset.UTC);
+        return recordFor(bid, bidId, deliveredAt);
+    }
+
+    private List<RatingRequestEntity> recordFor(com.yadony.api.matching.BidEntity bid, UUID bidId,
+                                                LocalDateTime deliveredAt) {
         var announcement = announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
         if (announcement == null) {
             return List.of();
@@ -85,7 +111,8 @@ public class RatingRequestService {
             request.setExpiresAt(deliveredAt.plusDays(DEADLINE_DAYS));
             request.getBidIds().add(bidId);
             request.setOnHold(hasOpenDispute(bidId));
-            return requestRepository.saveAndFlush(request);
+            request = requestRepository.saveAndFlush(request);
+            return closeIfAlreadyRated(request);
         }
         if (!request.getBidIds().add(bidId)) {
             return request; // colis déjà compté : rejeu de l'événement
@@ -111,7 +138,35 @@ public class RatingRequestService {
             }
             request.setStatus(RatingRequestStatus.PENDING);
         }
-        return requestRepository.saveAndFlush(request);
+        request = requestRepository.saveAndFlush(request);
+        return closeIfAlreadyRated(request);
+    }
+
+    /**
+     * Le noteur a déjà un avis sur un colis de la demande (ancien écran, avis posé avant la demande) : la demande
+     * naît ou passe {@code DONE}, liée à cet avis, qui pointe à son tour vers elle. Sans cela elle resterait à
+     * donner, et la soumission buterait sur l'index « un avis par colis et par noteur » (500).
+     */
+    private RatingRequestEntity closeIfAlreadyRated(RatingRequestEntity request) {
+        if (request.getStatus() == RatingRequestStatus.DONE) {
+            return request;
+        }
+        RatingEntity existing = ratingRepository.findByBidIdIn(request.getBidIds()).stream()
+                .filter(r -> request.getRaterId().equals(r.getRaterId())
+                        && request.getRatedUserId().equals(r.getRatedUserId()))
+                .findFirst()
+                .orElse(null);
+        if (existing == null) {
+            return request;
+        }
+        request.setStatus(RatingRequestStatus.DONE);
+        request.setRatingId(existing.getId());
+        RatingRequestEntity saved = requestRepository.saveAndFlush(request);
+        if (existing.getRatingRequestId() == null) {
+            existing.setRatingRequestId(saved.getId());
+            ratingRepository.save(existing);
+        }
+        return saved;
     }
 
     private boolean hasOpenDispute(UUID bidId) {

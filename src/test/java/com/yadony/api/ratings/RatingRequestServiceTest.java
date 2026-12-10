@@ -34,6 +34,7 @@ class RatingRequestServiceTest {
     @Mock AnnouncementRepository announcementRepository;
     @Mock RatingRequestRepository requestRepository;
     @Mock com.yadony.api.disputes.DisputeRepository disputeRepository;
+    @Mock RatingRepository ratingRepository;
 
     private final List<RatingRequestEntity> store = new ArrayList<>();
     private final UUID travelerId = UUID.randomUUID();
@@ -44,7 +45,7 @@ class RatingRequestServiceTest {
     @BeforeEach
     void setUp() {
         service = new RatingRequestService(bidRepository, announcementRepository, requestRepository,
-                disputeRepository);
+                disputeRepository, ratingRepository);
         when(requestRepository.findByRaterIdAndRatedUserIdAndAnnouncementId(any(), any(), any()))
                 .thenAnswer(inv -> store.stream()
                         .filter(r -> r.getRaterId().equals(inv.getArgument(0))
@@ -275,5 +276,112 @@ class RatingRequestServiceTest {
 
         assertThat(find(senderId, travelerId).isOnHold()).isTrue();
         assertThat(find(travelerId, senderId).isOnHold()).isTrue();
+    }
+
+    private RatingEntity existingRating(UUID rater, UUID rated, UUID bidId) {
+        RatingEntity rating = new RatingEntity();
+        org.springframework.test.util.ReflectionTestUtils.setField(rating, "id", UUID.randomUUID());
+        rating.setRaterId(rater);
+        rating.setRatedUserId(rated);
+        rating.setBidId(bidId);
+        when(ratingRepository.findByBidIdIn(any())).thenAnswer(inv -> {
+            java.util.Collection<UUID> ids = inv.getArgument(0);
+            return ids.contains(bidId) ? List.of(rating) : List.of();
+        });
+        return rating;
+    }
+
+    @Test
+    @DisplayName("avis déjà donné sur le colis (ancien écran) : la demande naît DONE, liée à l'avis, et l'avis pointe vers elle")
+    void alreadyRatedBid_requestBornDoneAndLinked() {
+        UUID bidId = bid(senderId, announcementId);
+        RatingEntity rating = existingRating(senderId, travelerId, bidId);
+
+        service.recordDelivery(bidId, LocalDateTime.of(2026, 12, 1, 10, 0));
+
+        RatingRequestEntity bySender = find(senderId, travelerId);
+        assertThat(bySender.getStatus()).isEqualTo(RatingRequestStatus.DONE);
+        assertThat(bySender.getRatingId()).isEqualTo(rating.getId());
+        assertThat(rating.getRatingRequestId()).isEqualTo(bySender.getId());
+        verify(ratingRepository).save(rating);
+        // L'autre sens n'a pas d'avis : il reste à donner.
+        assertThat(find(travelerId, senderId).getStatus()).isEqualTo(RatingRequestStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("avis déjà rattaché à une demande : il n'est pas réécrit")
+    void alreadyRatedBid_ratingAlreadyLinked_notRewritten() {
+        UUID bidId = bid(senderId, announcementId);
+        RatingEntity rating = existingRating(senderId, travelerId, bidId);
+        UUID other = UUID.randomUUID();
+        rating.setRatingRequestId(other);
+
+        service.recordDelivery(bidId, LocalDateTime.of(2026, 12, 1, 10, 0));
+
+        assertThat(rating.getRatingRequestId()).isEqualTo(other);
+        verify(ratingRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("2e colis d'une demande en attente dont le noteur a déjà noté ce colis : la demande passe DONE")
+    void secondBidAlreadyRated_pendingRequestClosed() {
+        UUID first = bid(senderId, announcementId);
+        UUID second = bid(senderId, announcementId);
+        service.recordDelivery(first, LocalDateTime.of(2026, 12, 1, 10, 0));
+        assertThat(find(senderId, travelerId).getStatus()).isEqualTo(RatingRequestStatus.PENDING);
+        RatingEntity rating = existingRating(senderId, travelerId, second);
+
+        service.recordDelivery(second, LocalDateTime.of(2026, 12, 2, 10, 0));
+
+        assertThat(find(senderId, travelerId).getStatus()).isEqualTo(RatingRequestStatus.DONE);
+        assertThat(find(senderId, travelerId).getRatingId()).isEqualTo(rating.getId());
+    }
+
+    @Test
+    @DisplayName("avis d'un autre noteur ou sur un autre noté : ignoré")
+    void ratingOfSomeoneElse_ignored() {
+        UUID bidId = bid(senderId, announcementId);
+        existingRating(UUID.randomUUID(), travelerId, bidId);
+
+        service.recordDelivery(bidId, LocalDateTime.of(2026, 12, 1, 10, 0));
+
+        assertThat(find(senderId, travelerId).getStatus()).isEqualTo(RatingRequestStatus.PENDING);
+        assertThat(find(travelerId, senderId).getStatus()).isEqualTo(RatingRequestStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("recordDelivery(bidId) lit la date de livraison sur le colis, dans la transaction du service")
+    void recordDeliveryWithoutDate_usesBidDeliveredAt() {
+        UUID bidId = UUID.randomUUID();
+        BidEntity bid = new BidEntity();
+        bid.setSenderId(senderId);
+        bid.setAnnouncementId(announcementId);
+        LocalDateTime at = LocalDateTime.of(2026, 12, 1, 9, 0);
+        bid.markDelivered(at);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+
+        assertThat(service.recordDelivery(bidId)).hasSize(2);
+
+        assertThat(find(senderId, travelerId).getLastDeliveredAt()).isEqualTo(at);
+        assertThat(find(senderId, travelerId).getExpiresAt()).isEqualTo(at.plusDays(14));
+    }
+
+    @Test
+    @DisplayName("recordDelivery(bidId) sans date posée (DeliveredAtListener pas encore passé) : maintenant, en UTC")
+    void recordDeliveryWithoutDate_fallsBackToNow() {
+        UUID bidId = bid(senderId, announcementId);
+        LocalDateTime before = LocalDateTime.now(java.time.ZoneOffset.UTC);
+
+        service.recordDelivery(bidId);
+
+        assertThat(find(senderId, travelerId).getLastDeliveredAt())
+                .isBetween(before, LocalDateTime.now(java.time.ZoneOffset.UTC));
+    }
+
+    @Test
+    @DisplayName("recordDelivery(bidId) : colis introuvable, rien")
+    void recordDeliveryWithoutDate_unknownBid() {
+        assertThat(service.recordDelivery(UUID.randomUUID())).isEmpty();
+        verify(requestRepository, never()).saveAndFlush(any());
     }
 }
