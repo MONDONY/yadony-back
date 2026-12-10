@@ -423,8 +423,8 @@ public final class NotificationTexts {
         String who = senderName == null || senderName.isBlank()
                 ? m.get("notification.fallback.sender")
                 : shortDisplayName(senderName);
-        return new NotificationText(m.get("notification.rating-requested.title", who),
-                m.get("notification.rating-requested.body"));
+        return new NotificationText(m.get("notification.rating-requested.title"),
+                m.get("notification.rating-requested.body", who));
     }
 
     public static NotificationText deliveryNoShowForSender(Messages m) {

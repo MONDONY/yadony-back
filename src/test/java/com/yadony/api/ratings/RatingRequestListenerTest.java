@@ -143,7 +143,8 @@ class RatingRequestListenerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
-        when(service.recordDelivery(eq(bidId), any())).thenReturn(List.of(new RatingRequestEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenReturn(requestsOf(senderId, travelerId,
+                RatingRequestStatus.PENDING, false));
 
         new RatingRequestListener(service, bidRepository, publisher)
                 .onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, senderId, travelerId, false));
@@ -161,7 +162,8 @@ class RatingRequestListenerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
-        when(service.recordDelivery(eq(bidId), any())).thenReturn(List.of(new RatingRequestEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenReturn(requestsOf(senderId, travelerId,
+                RatingRequestStatus.PENDING, false));
 
         new RatingRequestListener(service, bidRepository, publisher)
                 .onDeliveryConfirmed(travelerScan(bidId, senderId, travelerId));
@@ -197,14 +199,63 @@ class RatingRequestListenerTest {
     @DisplayName("réussite au 2e essai : un seul événement")
     void retrySuccess_publishesOnce() {
         UUID bidId = UUID.randomUUID();
+        UUID senderId = UUID.randomUUID();
+        UUID travelerId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
         when(service.recordDelivery(eq(bidId), any()))
                 .thenThrow(new DataIntegrityViolationException("uq"))
-                .thenReturn(List.of(new RatingRequestEntity()));
+                .thenReturn(requestsOf(senderId, travelerId, RatingRequestStatus.PENDING, false));
 
-        new RatingRequestListener(service, bidRepository, publisher).onDeliveryConfirmed(event(bidId));
+        new RatingRequestListener(service, bidRepository, publisher)
+                .onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, senderId, travelerId));
 
         verify(publisher, times(1)).publishEvent(any(RatingRequestsCreatedEvent.class));
+    }
+
+    private static List<RatingRequestEntity> requestsOf(UUID senderId, UUID travelerId,
+                                                        RatingRequestStatus travelerStatus, boolean travelerOnHold) {
+        RatingRequestEntity senderRequest = new RatingRequestEntity();
+        senderRequest.setRaterId(senderId);
+        senderRequest.setRatedUserId(travelerId);
+        senderRequest.setStatus(RatingRequestStatus.PENDING);
+        RatingRequestEntity travelerRequest = new RatingRequestEntity();
+        travelerRequest.setRaterId(travelerId);
+        travelerRequest.setRatedUserId(senderId);
+        travelerRequest.setStatus(travelerStatus);
+        travelerRequest.setOnHold(travelerOnHold);
+        return List.of(senderRequest, travelerRequest);
+    }
+
+    @Test
+    @DisplayName("demande du voyageur déjà DONE (avis déjà donné pour ce trajet) : pas d'événement")
+    void travelerRequestAlreadyDone_noEvent() {
+        UUID bidId = UUID.randomUUID();
+        UUID senderId = UUID.randomUUID();
+        UUID travelerId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenReturn(requestsOf(senderId, travelerId,
+                RatingRequestStatus.DONE, false));
+
+        new RatingRequestListener(service, bidRepository, publisher)
+                .onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, senderId, travelerId));
+
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    @DisplayName("demande du voyageur en pause pour litige : pas d'événement")
+    void travelerRequestOnHold_noEvent() {
+        UUID bidId = UUID.randomUUID();
+        UUID senderId = UUID.randomUUID();
+        UUID travelerId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenReturn(requestsOf(senderId, travelerId,
+                RatingRequestStatus.PENDING, true));
+
+        new RatingRequestListener(service, bidRepository, publisher)
+                .onDeliveryConfirmed(new DeliveryConfirmedEvent(bidId, senderId, travelerId));
+
+        verifyNoInteractions(publisher);
     }
 
     @Test
