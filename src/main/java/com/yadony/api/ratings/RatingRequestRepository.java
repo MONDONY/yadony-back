@@ -1,6 +1,7 @@
 package com.yadony.api.ratings;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -13,6 +14,18 @@ public interface RatingRequestRepository extends JpaRepository<RatingRequestEnti
 
     Optional<RatingRequestEntity> findByRaterIdAndRatedUserIdAndAnnouncementId(
             UUID raterId, UUID ratedUserId, UUID announcementId);
+
+    /**
+     * Verrou de ligne sur la demande de cette paire, tenu jusqu'à la fin de la transaction, par un UPDATE neutre
+     * (exécutable sous H2, comme {@code BidRepository.lockForUpdate}). À appeler AVANT de lire la demande : deux
+     * colis de la même paire livrés en même temps se sérialisent au lieu de s'écraser l'un l'autre. Renvoie 0 si la
+     * demande n'existe pas encore (la création concurrente est alors départagée par l'index unique).
+     */
+    @Modifying
+    @Query("UPDATE RatingRequestEntity r SET r.status = r.status WHERE r.raterId = :raterId "
+            + "AND r.ratedUserId = :ratedUserId AND r.announcementId = :announcementId")
+    int lockByTriple(@Param("raterId") UUID raterId, @Param("ratedUserId") UUID ratedUserId,
+                     @Param("announcementId") UUID announcementId);
 
     /** La demande de ce noteur qui couvre ce colis (liaison {@code rating_request_bids}). */
     @Query("SELECT r FROM RatingRequestEntity r JOIN r.bidIds b WHERE b = :bidId AND r.raterId = :raterId")

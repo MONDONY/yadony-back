@@ -34,6 +34,8 @@ class RatingRequestPostgresMappingIT {
     @Autowired RatingRequestRepository requests;
     @Autowired RatingRepository ratings;
     @Autowired JdbcTemplate jdbc;
+    @Autowired RatingRequestListener listener;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @BeforeAll
     static void startPostgres() throws Exception {
@@ -127,6 +129,71 @@ class RatingRequestPostgresMappingIT {
         assertThat(requests.findByBidIdAndRaterId(bid, sender)).isPresent();
         assertThat(requests.findPendingForRater(sender, delivered.plusDays(1))).hasSize(1);
         assertThat(requests.findPendingForRater(sender, delivered.plusDays(15))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("verrou de ligne : 1 sur une demande existante, 0 sinon (UPDATE neutre valide sous Postgres)")
+    void lockByTriple() {
+        UUID sender = user();
+        UUID traveler = user();
+        UUID announcement = UUID.randomUUID();
+        insertRow("announcements", java.util.Map.of("id", announcement, "traveler_id", traveler,
+                "transport_mode", "'PLANE'", "available_kg", "10", "total_kg", "10", "price_per_kg", "5"));
+        RatingRequestEntity r = new RatingRequestEntity();
+        r.setRaterId(sender);
+        r.setRatedUserId(traveler);
+        r.setAnnouncementId(announcement);
+        r.setRaterRole(RatingRaterRole.SENDER);
+        LocalDateTime delivered = LocalDateTime.of(2026, 12, 8, 10, 0);
+        r.setFirstDeliveredAt(delivered);
+        r.setLastDeliveredAt(delivered);
+        r.setExpiresAt(delivered.plusDays(14));
+        requests.saveAndFlush(r);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+
+        int locked = tx.execute(s -> requests.lockByTriple(sender, traveler, announcement));
+        int missing = tx.execute(s -> requests.lockByTriple(traveler, sender, announcement));
+        assertThat(locked).isEqualTo(1);
+        assertThat(missing).isZero();
+    }
+
+    @Test
+    @DisplayName("deux colis de la même paire livrés en même temps : une demande par sens, les deux colis liés")
+    void concurrentDeliveries_sameNewPair() throws Exception {
+        UUID sender = user();
+        UUID traveler = user();
+        UUID announcement = UUID.randomUUID();
+        insertRow("announcements", java.util.Map.of("id", announcement, "traveler_id", traveler,
+                "transport_mode", "'PLANE'", "available_kg", "10", "total_kg", "10", "price_per_kg", "5"));
+        UUID bidA = UUID.randomUUID();
+        UUID bidB = UUID.randomUUID();
+        for (UUID bid : List.of(bidA, bidB)) {
+            insertRow("bids", java.util.Map.of("id", bid, "announcement_id", announcement, "sender_id", sender,
+                    "status", "'COMPLETED'"));
+        }
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            List<java.util.concurrent.Future<?>> calls = new java.util.ArrayList<>();
+            for (UUID bid : List.of(bidA, bidB)) {
+                calls.add(pool.submit(() -> {
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    listener.onDeliveryConfirmed(
+                            new com.yadony.api.tracking.events.DeliveryConfirmedEvent(bid, sender, traveler));
+                    return null;
+                }));
+            }
+            for (var call : calls) call.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM rating_requests WHERE announcement_id = ?",
+                Integer.class, announcement)).isEqualTo(2);
+        assertThat(requests.findByRaterIdAndRatedUserIdAndAnnouncementId(sender, traveler, announcement)
+                .orElseThrow().getBidIds()).containsExactlyInAnyOrder(bidA, bidB);
+        assertThat(requests.findByRaterIdAndRatedUserIdAndAnnouncementId(traveler, sender, announcement)
+                .orElseThrow().getBidIds()).containsExactlyInAnyOrder(bidA, bidB);
     }
 
     /**

@@ -120,7 +120,7 @@ public class AdminBidStatusService {
             event.setScannedAt(LocalDateTime.now(ZoneOffset.UTC));
             trackingEventRepository.save(event);
             eventPublisher.publishEvent(
-                    new DeliveryConfirmedEvent(bidId, bid.getSenderId(), announcement.getTravelerId()));
+                    new DeliveryConfirmedEvent(bidId, bid.getSenderId(), announcement.getTravelerId(), false));
         }
 
         // L'étape forcée rend caduque la déclaration ouverte qui l'attendait : remise dès que le colis

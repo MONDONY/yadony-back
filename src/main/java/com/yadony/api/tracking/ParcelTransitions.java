@@ -255,7 +255,13 @@ public class ParcelTransitions {
         event.setStoreId(in.stepStoreId());
         trackingEventRepository.save(event);
 
-        eventPublisher.publishEvent(new DeliveryConfirmedEvent(bid.getId(), bid.getSenderId(), in.travelerId()));
+        // Scan fait par le voyageur lui-même (QR ou numéro saisi), sur une étape qu'il signe ou sans signataire :
+        // ni déclaration confirmée, ni décision admin, ni magasinier.
+        boolean scanMethod = in.method() == ScanMethod.QR || in.method() == ScanMethod.MANUAL;
+        boolean confirmedByTraveler = scanMethod && in.travelerId().equals(in.actorId())
+                && (in.stepActorId() == null || in.stepActorId().equals(in.travelerId()));
+        eventPublisher.publishEvent(new DeliveryConfirmedEvent(bid.getId(), bid.getSenderId(), in.travelerId(),
+                confirmedByTraveler));
 
         auditService.log("TRACKING_DELIVERY_CONFIRMED", event.getId(), in.auditAction(),
                 in.actorId(), Map.of("bidId", bid.getId().toString()));
