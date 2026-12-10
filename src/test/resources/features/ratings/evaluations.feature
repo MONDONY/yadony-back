@@ -16,6 +16,7 @@ Fonctionnalité: Évaluations après livraison
     Etant donné l'utilisateur "rate-traveler-001" est authentifié en tant que VOYAGEUR
     Et j'accepte l'offre "offre-rate"
     Et l'offre "offre-rate" est marquée comme livrée
+    Et la livraison de l'offre "offre-rate" est enregistrée dans la file d'avis
     Et le jeton de suivi de l'offre "offre-rate" est mémorisé
     Et l'identifiant du compte "rate-traveler-001" est sauvegardé sous "traveler-acct"
     Et l'identifiant du compte "rate-sender-001" est sauvegardé sous "sender-acct"
