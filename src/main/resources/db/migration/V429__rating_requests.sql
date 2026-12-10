@@ -116,3 +116,11 @@ FROM tmp_rating_request_src s
                   AND rr.deleted_at IS NULL;
 
 DROP TABLE tmp_rating_request_src;
+
+-- Remplissage 3 : la note qui a clos une demande DONE pointe vers elle.
+UPDATE ratings r SET rating_request_id = rr.id FROM rating_requests rr WHERE rr.rating_id = r.id;
+
+-- Une seule note par demande (créé après le remplissage, qui ne lie qu'une note par demande).
+CREATE UNIQUE INDEX uq_ratings_rating_request
+    ON ratings (rating_request_id)
+    WHERE rating_request_id IS NOT NULL AND deleted_at IS NULL;

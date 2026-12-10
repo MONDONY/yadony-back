@@ -136,7 +136,10 @@ class RatingRequestMigrationIT {
         assertThat(scalar("SELECT count(*)::text FROM ratings WHERE published_at IS DISTINCT FROM created_at"))
                 .isEqualTo("0");
         assertThat(scalar("SELECT count(*)::text FROM ratings WHERE tags = '{}'")).isEqualTo("2");
+        UUID requestId = requestId(SENDER, TRAVELER);
         assertThat(scalar("SELECT rating_request_id::text FROM ratings WHERE id = '" + RATING_S_TO_V + "'"))
+                .isEqualTo(requestId.toString());
+        assertThat(scalar("SELECT rating_request_id::text FROM ratings WHERE id = '" + RATING_ANONYMOUS + "'"))
                 .isNull();
     }
 
@@ -149,6 +152,10 @@ class RatingRequestMigrationIT {
         org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
                 () -> exec("INSERT INTO rating_request_bids (request_id, bid_id) VALUES ('" + requestId + "', '"
                         + BID_A + "')"));
+        org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
+                () -> exec("INSERT INTO ratings (id, rater_id, rated_user_id, bid_id, stars, created_at, updated_at, "
+                        + "rating_request_id) VALUES (gen_random_uuid(), '" + SENDER + "', '" + TRAVELER + "', '"
+                        + BID_B + "', 4, now(), now(), '" + requestId + "')"));
         org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
                 () -> exec("INSERT INTO rating_requests (id, rater_id, rated_user_id, announcement_id, rater_role, "
                         + "status, first_delivered_at, last_delivered_at, expires_at, created_at, updated_at) "
