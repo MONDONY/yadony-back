@@ -1483,8 +1483,8 @@ class BidServiceTest {
         }
 
         @Test
-        @DisplayName("500 € exactement, case cochée → valeur enregistrée, signature ignorée (pas d'horodatage)")
-        void createBid_lowValue_savesValueAndNoAckTimestamp() {
+        @DisplayName("500 € exactement, case cochée → valeur et signature enregistrées (avertissement à toute valeur)")
+        void createBid_lowValueWithAck_savesValueAndAckTimestamp() {
             stubCreatable(buildAnnouncement());
 
             BidResponse response = bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
@@ -1494,11 +1494,11 @@ class BidServiceTest {
             assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("500");
             assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR");
             assertThat(bid.getParcelValueEur()).isEqualByComparingTo("500.0000");
-            assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+            assertThat(bid.getCustomsRiskAcknowledgedAt()).isEqualTo(bid.getDisclaimerSignedAt());
             assertThat(response.parcelValue()).isEqualByComparingTo("500");
             assertThat(response.highValueParcel()).isFalse();
             assertThat(bidCreatedAudit()).containsEntry("parcelValue", "500 EUR")
-                    .containsEntry("customsRiskAcknowledgedAt", "null");
+                    .containsEntry("customsRiskAcknowledgedAt", String.valueOf(bid.getDisclaimerSignedAt()));
         }
 
         @Test

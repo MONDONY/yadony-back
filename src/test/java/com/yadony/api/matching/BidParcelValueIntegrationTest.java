@@ -227,8 +227,8 @@ class BidParcelValueIntegrationTest {
     // ── Paiement carte ───────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("paiement carte : 500 € exactement cochés → valeur enregistrée sans signature (seuil strict)")
-    void checkout_eurAtThreshold_persistsValueWithoutSignature() {
+    @DisplayName("paiement carte : 500 € exactement cochés → valeur et signature enregistrées (avertissement montré à toute valeur)")
+    void checkout_eurAtThreshold_persistsValueAndSignature() {
         AnnouncementEntity trip = planeTrip("EUR");
         Sender s = sender();
 
@@ -239,7 +239,7 @@ class BidParcelValueIntegrationTest {
         assertThat((BigDecimal) row.get("parcel_value_amount")).isEqualByComparingTo("500.00");
         assertThat(row.get("parcel_value_currency")).isEqualTo("EUR");
         assertThat((BigDecimal) row.get("parcel_value_eur")).isEqualByComparingTo("500.0000");
-        assertThat(row.get("customs_risk_acknowledged_at")).isNull();
+        assertThat(row.get("customs_risk_acknowledged_at")).isNotNull();
     }
 
     @Test

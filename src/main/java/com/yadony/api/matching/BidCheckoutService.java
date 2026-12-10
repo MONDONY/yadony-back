@@ -173,7 +173,8 @@ public class BidCheckoutService {
             // reposter sur ce trajet. Voir settleIfAlreadyEscrowed.
             settleIfAlreadyEscrowed(existing);
             // Le colis repris porte la déclaration de CETTE demande (entité gérée : écrite au commit).
-            BidParcelValue.apply(existing, parcelValue, LocalDateTime.now(ZoneOffset.UTC));
+            BidParcelValue.apply(existing, parcelValue, req.customsRiskAcknowledged(),
+                    LocalDateTime.now(ZoneOffset.UTC));
 
             CreatePaymentRequest resumeReq = new CreatePaymentRequest();
             resumeReq.setBidId(existing.getId());
@@ -253,7 +254,7 @@ public class BidCheckoutService {
                 req.recipientName(), req.recipientPhone(), req.recipientUsername());
         bid.setDisclaimerSignedAt(now);
         bid.setDisclaimerSignedIp(ip);
-        BidParcelValue.apply(bid, parcelValue, now);
+        BidParcelValue.apply(bid, parcelValue, req.customsRiskAcknowledged(), now);
         bid.setStatus(BidStatus.AWAITING_PAYMENT);
         bid.setAwaitingPaymentExpiresAt(now.plusMinutes(AWAITING_PAYMENT_GRACE_MINUTES));
         // Grille figée à la création (un bid repris plus haut garde celle qu'il porte déjà).

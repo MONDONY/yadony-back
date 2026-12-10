@@ -439,8 +439,9 @@ public class BidService {
                 request.recipientName(), request.recipientPhone(), request.recipientUsername());
         bid.setDisclaimerSignedAt(LocalDateTime.now(ZoneOffset.UTC));
         bid.setDisclaimerSignedIp(clientIp);
-        // Signature douane horodatée avec l'avertissement, au-delà de 500 € seulement.
-        BidParcelValue.apply(bid, parcelValue, bid.getDisclaimerSignedAt());
+        // Signature douane horodatée avec l'avertissement, dès que la case est cochée.
+        BidParcelValue.apply(bid, parcelValue, request.customsRiskAcknowledged(),
+                bid.getDisclaimerSignedAt());
         bid.setPaymentMethod(pm);
         if (pm == PaymentMethod.MOBILE_MONEY) {
             applyMobileMoneyPayer(bid, request.phoneNumber(), request.countryCode());

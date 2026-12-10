@@ -18,11 +18,14 @@ final class BidParcelValue {
     }
 
     /**
-     * Pose le montant saisi, sa devise (celle du trajet), l'équivalent euros et, au-delà de 500 €
-     * seulement, l'heure de la signature douane : à 500 € et moins, la case cochée est ignorée.
+     * Pose le montant saisi, sa devise (celle du trajet), l'équivalent euros et l'heure de la signature
+     * douane. L'app affiche l'avertissement de saisie quelle que soit la valeur : une case cochée est
+     * enregistrée à toute valeur (preuve). Au-delà de 500 €, {@code requireAcknowledgement} l'a déjà
+     * exigée ; en dessous, une ancienne app qui ne l'envoie pas n'a rien signé (heure nulle).
      * Sans valeur (ancienne app, {@code assessment} nul), les quatre champs sont remis à null.
      */
-    static void apply(BidEntity bid, CustomsValuePolicy.Assessment assessment, LocalDateTime signedAt) {
+    static void apply(BidEntity bid, CustomsValuePolicy.Assessment assessment, Boolean acknowledged,
+                      LocalDateTime signedAt) {
         if (assessment == null) {
             bid.setParcelValueAmount(null);
             bid.setParcelValueCurrency(null);
@@ -33,6 +36,7 @@ final class BidParcelValue {
         bid.setParcelValueAmount(assessment.amount());
         bid.setParcelValueCurrency(assessment.currency());
         bid.setParcelValueEur(assessment.eur());
-        bid.setCustomsRiskAcknowledgedAt(assessment.highValue() ? signedAt : null);
+        bid.setCustomsRiskAcknowledgedAt(
+                assessment.highValue() || Boolean.TRUE.equals(acknowledged) ? signedAt : null);
     }
 }

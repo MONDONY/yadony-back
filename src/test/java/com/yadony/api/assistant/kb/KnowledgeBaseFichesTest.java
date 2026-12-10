@@ -715,6 +715,11 @@ class KnowledgeBaseFichesTest {
         assertThat(body("en", "objets-interdits")).contains("weapons, drugs, flammable liquids and cash");
         assertThat(body("fr", "ecran-nouvelle-demande")).contains("Valeur estimée du colis").contains("500 €");
         assertThat(body("en", "ecran-nouvelle-demande")).contains("Estimated parcel value").contains("€500");
+        // La case douane est à cocher quelle que soit la valeur (10/12/2026).
+        for (String id : new String[] {"valeur-declaree", "douane", "ecran-nouvelle-offre", "ecran-nouvelle-demande"}) {
+            assertThat(body("fr", id)).as("fr " + id).containsIgnoringCase("quelle que soit la valeur");
+            assertThat(body("en", id)).as("en " + id).containsIgnoringCase("whatever the");
+        }
     }
 
     @Test

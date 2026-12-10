@@ -984,7 +984,7 @@ class BidCheckoutServiceTest {
     }
 
     @Test
-    void checkout_lowValue_savesValueAndNoAckTimestamp() {
+    void checkout_lowValueWithAck_savesValueAndAckTimestamp() {
         ArgumentCaptor<BidEntity> savedBid = stubNewBidAndEscrow();
 
         service.checkout("uid-sender", withParcelValue("80", true), httpRequest);
@@ -993,7 +993,8 @@ class BidCheckoutServiceTest {
         assertThat(bid.getParcelValueAmount()).isEqualByComparingTo("80");
         assertThat(bid.getParcelValueCurrency()).isEqualTo("EUR");
         assertThat(bid.getParcelValueEur()).isEqualByComparingTo("80.0000");
-        assertThat(bid.getCustomsRiskAcknowledgedAt()).isNull();
+        // L'app montre l'avertissement de saisie à toute valeur : la case cochée est enregistrée.
+        assertThat(bid.getCustomsRiskAcknowledgedAt()).isNotNull();
     }
 
     @Test
