@@ -159,6 +159,36 @@ class RatingRequestQueryServiceTest {
     }
 
     @Test
+    @DisplayName("demande dont tous les colis ont disparu : absente de la file")
+    void list_dropsRequestWithoutAnyLiveBid() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        UUID liveBid = UUID.randomUUID(), goneBid = UUID.randomUUID();
+        when(userRepository.findAllById(anyCollection()))
+                .thenReturn(List.of(user(a, "Awa", "Diop", true), user(b, "Bob", "Martin", false)));
+        RatingRequestEntity alive = request(a, now().minusDays(1), RatingRequestStatus.PENDING, liveBid);
+        RatingRequestEntity orphan = request(b, now().minusDays(2), RatingRequestStatus.PENDING, goneBid);
+        when(requestRepository.findPendingForRater(eq(viewerId), any())).thenReturn(List.of(alive, orphan));
+        when(bidRepository.findAllById(anyCollection())).thenReturn(List.of(bid(liveBid, "3.00")));
+
+        List<RatingRequestResponse> result = service.listForUser(uid);
+
+        assertThat(result).extracting(r -> r.otherParty().id()).containsExactly(a);
+    }
+
+    @Test
+    @DisplayName("toutes les demandes sans colis vivant : file vide, sans lire les photos")
+    void list_emptyWhenNoRequestHasALiveBid() {
+        UUID other = UUID.randomUUID();
+        when(userRepository.findAllById(anyCollection())).thenReturn(List.of(user(other, "Awa", "Diop", false)));
+        when(requestRepository.findPendingForRater(eq(viewerId), any())).thenReturn(List.of(
+                request(other, now().minusDays(1), RatingRequestStatus.PENDING, UUID.randomUUID())));
+        when(bidRepository.findAllById(anyCollection())).thenReturn(List.of());
+
+        assertThat(service.listForUser(uid)).isEmpty();
+        verify(trackingEventRepository, never()).findLivePhotosByBidIdsAndType(anyCollection(), any());
+    }
+
+    @Test
     @DisplayName("nombre de colis et poids total sommés sur les colis de la demande")
     void list_aggregatesParcelCountAndWeight() {
         UUID other = UUID.randomUUID(), bid1 = UUID.randomUUID(), bid2 = UUID.randomUUID();

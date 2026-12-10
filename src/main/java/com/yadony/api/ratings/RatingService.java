@@ -377,8 +377,10 @@ public class RatingService {
             ratingRepository.saveAndFlush(rating);
         } catch (DataIntegrityViolationException e) {
             // Index unique « une note par demande » : une autre soumission est passée avant celle-ci.
-            // Toute autre violation (colonne, clé étrangère) est un vrai défaut : on la laisse remonter.
-            if (violates(e, RATING_PER_REQUEST_INDEX)) {
+            // Index « un avis par colis et par noteur » : un avis existe déjà sur ce colis (ancien écran), la
+            // demande est de fait close. Toute autre violation (colonne, clé étrangère) est un vrai défaut : on la
+            // laisse remonter.
+            if (violates(e, RATING_PER_REQUEST_INDEX) || violates(e, RATING_PER_BID_RATER_INDEX)) {
                 throw requestClosed();
             }
             throw e;
@@ -410,11 +412,12 @@ public class RatingService {
                         .thenComparing(BidEntity::getUpdatedAt,
                                 Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder())))
                 .map(BidEntity::getId)
-                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.INTERNAL_SERVER_ERROR,
-                        "data-inconsistency", "problem.data-inconsistency.announcement-shipment"));
+                // Plus aucun colis vivant (supprimés depuis la livraison) : rien à noter, la demande est close.
+                .orElseThrow(RatingService::requestClosed);
     }
 
     private static final String RATING_PER_REQUEST_INDEX = "uq_ratings_rating_request";
+    private static final String RATING_PER_BID_RATER_INDEX = "idx_ratings_bid_rater";
 
     /** Vrai si la violation vient de cette contrainte (nom lu sur la cause Hibernate ou dans les messages, casse ignorée). */
     static boolean violates(Throwable e, String constraint) {

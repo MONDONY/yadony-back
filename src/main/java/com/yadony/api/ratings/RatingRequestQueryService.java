@@ -94,19 +94,26 @@ public class RatingRequestQueryService {
                         requests.stream().map(RatingRequestEntity::getAnnouncementId).distinct().toList()).stream()
                 .collect(Collectors.toMap(AnnouncementEntity::getId, Function.identity(), (a, b) -> a));
 
-        List<RatingRequestEntity> kept = requests.stream()
+        List<RatingRequestEntity> candidates = requests.stream()
                 .filter(r -> others.containsKey(r.getRatedUserId()) && !hidden.contains(r.getRatedUserId()))
                 .filter(r -> trips.containsKey(r.getAnnouncementId()))
                 .toList();
-        if (kept.isEmpty()) {
+        if (candidates.isEmpty()) {
             return List.of();
         }
 
         // Colis et photos de toute la file en une requête chacun : le coût ne dépend pas du nombre de demandes.
-        List<UUID> allBidIds = kept.stream().flatMap(r -> r.getBidIds().stream()).distinct().toList();
+        List<UUID> allBidIds = candidates.stream().flatMap(r -> r.getBidIds().stream()).distinct().toList();
         Map<UUID, BidEntity> bids = allBidIds.isEmpty() ? Map.of()
                 : bidRepository.findAllById(allBidIds).stream()
                         .collect(Collectors.toMap(BidEntity::getId, Function.identity(), (a, b) -> a));
+        // Une demande dont tous les colis ont disparu (supprimés) ne se note plus : elle n'apparaît pas.
+        List<RatingRequestEntity> kept = candidates.stream()
+                .filter(r -> r.getBidIds().stream().anyMatch(bids::containsKey))
+                .toList();
+        if (kept.isEmpty()) {
+            return List.of();
+        }
         List<TrackingEventEntity> photos = bids.isEmpty() ? List.of()
                 : trackingEventRepository.findLivePhotosByBidIdsAndType(bids.keySet(), TrackingEventType.ARRIVEE);
 

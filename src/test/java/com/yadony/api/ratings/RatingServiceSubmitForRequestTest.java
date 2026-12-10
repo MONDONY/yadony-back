@@ -144,6 +144,26 @@ class RatingServiceSubmitForRequestTest {
     }
 
     @Test
+    void perBidRaterIndexViolation_409() {
+        // Un avis du noteur existe déjà sur ce colis (ancien écran) : même 409 que « une note par demande ».
+        BidEntity b = bid(LocalDateTime.now(ZoneOffset.UTC), LocalDateTime.now(ZoneOffset.UTC));
+        request.setBidIds(Set.of(b.getId()));
+        pending();
+        when(bidRepository.findAllById(request.getBidIds())).thenReturn(List.of(b));
+        when(ratingRepository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("could not execute",
+                new org.hibernate.exception.ConstraintViolationException("dup", null, "PUBLIC.IDX_RATINGS_BID_RATER")));
+
+        assertThatThrownBy(() -> service.submitForRequest(request, RATER, 4, List.of(), null, true))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((YadonyBusinessException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(((YadonyBusinessException) e).getErrorCode()).isEqualTo("rating-request-closed");
+                });
+        assertThat(request.getStatus()).isEqualTo(RatingRequestStatus.PENDING);
+        verify(publicationService, never()).tryPublish(any());
+    }
+
+    @Test
     void otherIntegrityViolation_rethrown() {
         BidEntity b = bid(LocalDateTime.now(ZoneOffset.UTC), LocalDateTime.now(ZoneOffset.UTC));
         request.setBidIds(Set.of(b.getId()));
@@ -180,11 +200,16 @@ class RatingServiceSubmitForRequestTest {
     }
 
     @Test
-    void noBidInGroup_500() {
+    void noLiveBidInGroup_409RequestClosed() {
+        // Tous les colis de la demande ont été supprimés depuis la livraison : rien à noter, pas un 500.
         pending();
         when(bidRepository.findAllById(request.getBidIds())).thenReturn(List.of());
         assertThatThrownBy(() -> service.submitForRequest(request, RATER, 4, List.of(), null, true))
                 .isInstanceOf(YadonyBusinessException.class)
-                .extracting(e -> ((YadonyBusinessException) e).getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+                .satisfies(e -> {
+                    assertThat(((YadonyBusinessException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(((YadonyBusinessException) e).getErrorCode()).isEqualTo("rating-request-closed");
+                });
+        verify(ratingRepository, never()).saveAndFlush(any());
     }
 }
