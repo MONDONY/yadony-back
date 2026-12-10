@@ -1,5 +1,6 @@
 package com.yadony.api.ratings;
 
+import com.yadony.api.disputes.DisputeRepository;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidRepository;
 import org.springframework.stereotype.Service;
@@ -25,12 +26,14 @@ public class RatingRequestService {
     private final BidRepository bidRepository;
     private final AnnouncementRepository announcementRepository;
     private final RatingRequestRepository requestRepository;
+    private final DisputeRepository disputeRepository;
 
     public RatingRequestService(BidRepository bidRepository, AnnouncementRepository announcementRepository,
-                                RatingRequestRepository requestRepository) {
+                                RatingRequestRepository requestRepository, DisputeRepository disputeRepository) {
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
         this.requestRepository = requestRepository;
+        this.disputeRepository = disputeRepository;
     }
 
     /**
@@ -80,10 +83,14 @@ public class RatingRequestService {
             request.setLastDeliveredAt(deliveredAt);
             request.setExpiresAt(deliveredAt.plusDays(DEADLINE_DAYS));
             request.getBidIds().add(bidId);
+            request.setOnHold(hasOpenDispute(bidId));
             return requestRepository.saveAndFlush(request);
         }
         if (!request.getBidIds().add(bidId)) {
             return request; // colis déjà compté : rejeu de l'événement
+        }
+        if (hasOpenDispute(bidId)) {
+            request.setOnHold(true); // litige déjà ouvert sur ce colis : la demande attend sa résolution
         }
         if (request.getStatus() != RatingRequestStatus.DONE) {
             // Avis déjà donné : le colis rejoint la demande sans rouvrir d'échéance. Sinon (en attente ou échue),
@@ -97,12 +104,16 @@ public class RatingRequestService {
             request.setExpiresAt(request.getLastDeliveredAt().plusDays(DEADLINE_DAYS));
             if (request.getStatus() == RatingRequestStatus.EXPIRED) {
                 // Demande rouverte : nouveau cycle de rappels. Une demande en attente simplement prolongée garde
-                // ses compteurs (pas de rappel supplémentaire par trajet). onHold n'est pas touché.
+                // ses compteurs (pas de rappel supplémentaire par trajet). onHold n'est levé que par la résolution du litige.
                 request.setReminderCount((short) 0);
                 request.setLastReminderAt(null);
             }
             request.setStatus(RatingRequestStatus.PENDING);
         }
         return requestRepository.saveAndFlush(request);
+    }
+
+    private boolean hasOpenDispute(UUID bidId) {
+        return disputeRepository.existsByBidIdAndStatusNot(bidId, "RESOLVED");
     }
 }

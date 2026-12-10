@@ -33,6 +33,7 @@ class RatingRequestServiceTest {
     @Mock BidRepository bidRepository;
     @Mock AnnouncementRepository announcementRepository;
     @Mock RatingRequestRepository requestRepository;
+    @Mock com.yadony.api.disputes.DisputeRepository disputeRepository;
 
     private final List<RatingRequestEntity> store = new ArrayList<>();
     private final UUID travelerId = UUID.randomUUID();
@@ -42,7 +43,8 @@ class RatingRequestServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new RatingRequestService(bidRepository, announcementRepository, requestRepository);
+        service = new RatingRequestService(bidRepository, announcementRepository, requestRepository,
+                disputeRepository);
         when(requestRepository.findByRaterIdAndRatedUserIdAndAnnouncementId(any(), any(), any()))
                 .thenAnswer(inv -> store.stream()
                         .filter(r -> r.getRaterId().equals(inv.getArgument(0))
@@ -236,5 +238,42 @@ class RatingRequestServiceTest {
 
         assertThat(service.recordDelivery(bidId, LocalDateTime.now())).isEmpty();
         verify(requestRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("colis livré avec un litige déjà ouvert : les deux demandes naissent en attente")
+    void deliveryWithOpenDispute_requestsStartOnHold() {
+        UUID bidId = bid(senderId, announcementId);
+        when(disputeRepository.existsByBidIdAndStatusNot(bidId, "RESOLVED")).thenReturn(true);
+
+        service.recordDelivery(bidId, LocalDateTime.of(2026, 12, 1, 10, 0));
+
+        assertThat(find(senderId, travelerId).isOnHold()).isTrue();
+        assertThat(find(travelerId, senderId).isOnHold()).isTrue();
+    }
+
+    @Test
+    @DisplayName("colis livré sans litige ouvert : demandes pas en attente")
+    void deliveryWithoutDispute_requestsNotOnHold() {
+        UUID bidId = bid(senderId, announcementId);
+
+        service.recordDelivery(bidId, LocalDateTime.of(2026, 12, 1, 10, 0));
+
+        assertThat(find(senderId, travelerId).isOnHold()).isFalse();
+    }
+
+    @Test
+    @DisplayName("2e colis avec litige ouvert : la demande existante passe en attente")
+    void secondBidWithOpenDispute_existingRequestGoesOnHold() {
+        UUID first = bid(senderId, announcementId);
+        UUID second = bid(senderId, announcementId);
+        when(disputeRepository.existsByBidIdAndStatusNot(second, "RESOLVED")).thenReturn(true);
+        service.recordDelivery(first, LocalDateTime.of(2026, 12, 1, 10, 0));
+        assertThat(find(senderId, travelerId).isOnHold()).isFalse();
+
+        service.recordDelivery(second, LocalDateTime.of(2026, 12, 2, 10, 0));
+
+        assertThat(find(senderId, travelerId).isOnHold()).isTrue();
+        assertThat(find(travelerId, senderId).isOnHold()).isTrue();
     }
 }
