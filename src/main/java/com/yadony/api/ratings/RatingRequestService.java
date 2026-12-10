@@ -95,6 +95,12 @@ public class RatingRequestService {
                 request.setFirstDeliveredAt(deliveredAt);
             }
             request.setExpiresAt(request.getLastDeliveredAt().plusDays(DEADLINE_DAYS));
+            if (request.getStatus() == RatingRequestStatus.EXPIRED) {
+                // Demande rouverte : nouveau cycle de rappels. Une demande en attente simplement prolongée garde
+                // ses compteurs (pas de rappel supplémentaire par trajet). onHold n'est pas touché.
+                request.setReminderCount((short) 0);
+                request.setLastReminderAt(null);
+            }
             request.setStatus(RatingRequestStatus.PENDING);
         }
         return requestRepository.saveAndFlush(request);

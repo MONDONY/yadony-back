@@ -9,6 +9,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -16,7 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -90,15 +91,40 @@ class RatingRequestListenerTest {
     }
 
     @Test
-    @DisplayName("l'échec persiste au 2e essai : l'erreur remonte (rien n'est avalé)")
-    void persistentFailure_propagates() {
+    @DisplayName("verrou en échec : rejoué comme une violation d'unicité")
+    void lockFailure_isRetriedOnce() {
+        UUID bidId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any()))
+                .thenThrow(new PessimisticLockingFailureException("lock timeout"))
+                .thenReturn(List.of());
+
+        new RatingRequestListener(service, bidRepository).onDeliveryConfirmed(event(bidId));
+
+        verify(service, times(2)).recordDelivery(eq(bidId), any());
+    }
+
+    @Test
+    @DisplayName("échec au 2e essai : journalisé, jamais propagé")
+    void persistentFailure_isLoggedNotPropagated() {
         UUID bidId = UUID.randomUUID();
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
         when(service.recordDelivery(eq(bidId), any())).thenThrow(new DataIntegrityViolationException("x"));
         RatingRequestListener listener = new RatingRequestListener(service, bidRepository);
 
-        assertThatThrownBy(() -> listener.onDeliveryConfirmed(event(bidId)))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatCode(() -> listener.onDeliveryConfirmed(event(bidId))).doesNotThrowAnyException();
         verify(service, times(2)).recordDelivery(eq(bidId), any());
+    }
+
+    @Test
+    @DisplayName("autre exception : journalisée, jamais propagée, pas de rejeu")
+    void otherException_isLoggedNotPropagated() {
+        UUID bidId = UUID.randomUUID();
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(new BidEntity()));
+        when(service.recordDelivery(eq(bidId), any())).thenThrow(new IllegalStateException("boom"));
+        RatingRequestListener listener = new RatingRequestListener(service, bidRepository);
+
+        assertThatCode(() -> listener.onDeliveryConfirmed(event(bidId))).doesNotThrowAnyException();
+        verify(service, times(1)).recordDelivery(eq(bidId), any());
     }
 }

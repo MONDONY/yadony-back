@@ -5,6 +5,7 @@ import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,12 +40,19 @@ public class RatingRequestListener {
         LocalDateTime deliveredAt = bid.getDeliveredAt() != null
                 ? bid.getDeliveredAt() : LocalDateTime.now(ZoneOffset.UTC);
         try {
-            service.recordDelivery(event.getBidId(), deliveredAt);
-        } catch (DataIntegrityViolationException e) {
-            // Deux colis de la même paire livrés en même temps : l'autre a créé la demande entre-temps (index
-            // unique). Le service tourne dans sa propre transaction : on la rejoue, elle relit et complète.
-            log.info("Demande d'avis créée en parallèle, nouvel essai : bidId={}", event.getBidId());
-            service.recordDelivery(event.getBidId(), deliveredAt);
+            try {
+                service.recordDelivery(event.getBidId(), deliveredAt);
+            } catch (DataIntegrityViolationException | PessimisticLockingFailureException e) {
+                // Deux colis de la même paire livrés en même temps : l'autre a créé la demande entre-temps (index
+                // unique) ou tient le verrou de ligne. Le service tourne dans sa propre transaction : on la
+                // rejoue, elle relit et complète.
+                log.info("Demande d'avis en conflit, nouvel essai : bidId={}", event.getBidId());
+                service.recordDelivery(event.getBidId(), deliveredAt);
+            }
+        } catch (Exception e) {
+            // Jamais propagé : la livraison est déjà commitée. Le rattrapage des demandes perdues revient à
+            // l'ordonnanceur de rappels.
+            log.error("Demande d'avis non créée, bidId={}", event.getBidId(), e);
         }
     }
 }

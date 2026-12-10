@@ -142,12 +142,36 @@ class RatingRequestServiceTest {
         service.recordDelivery(first, LocalDateTime.of(2026, 12, 1, 10, 0));
         RatingRequestEntity bySender = find(senderId, travelerId);
         bySender.setStatus(RatingRequestStatus.EXPIRED);
+        bySender.setReminderCount((short) 2);
+        bySender.setLastReminderAt(LocalDateTime.of(2026, 12, 10, 9, 0));
+        bySender.setOnHold(true);
         LocalDateTime d2 = LocalDateTime.of(2026, 12, 20, 10, 0);
 
         service.recordDelivery(second, d2);
 
         assertThat(bySender.getStatus()).isEqualTo(RatingRequestStatus.PENDING);
         assertThat(bySender.getExpiresAt()).isEqualTo(d2.plusDays(14));
+        assertThat(bySender.getReminderCount()).isZero();
+        assertThat(bySender.getLastReminderAt()).isNull();
+        assertThat(bySender.isOnHold()).isTrue();
+    }
+
+    @Test
+    @DisplayName("2e colis sur une demande en attente : prolongée, compteurs de rappel conservés")
+    void secondBidWhilePending_keepsReminderCounters() {
+        UUID first = bid(senderId, announcementId);
+        UUID second = bid(senderId, announcementId);
+        service.recordDelivery(first, LocalDateTime.of(2026, 12, 1, 10, 0));
+        RatingRequestEntity bySender = find(senderId, travelerId);
+        LocalDateTime reminded = LocalDateTime.of(2026, 12, 4, 9, 0);
+        bySender.setReminderCount((short) 2);
+        bySender.setLastReminderAt(reminded);
+
+        service.recordDelivery(second, LocalDateTime.of(2026, 12, 5, 10, 0));
+
+        assertThat(bySender.getStatus()).isEqualTo(RatingRequestStatus.PENDING);
+        assertThat(bySender.getReminderCount()).isEqualTo((short) 2);
+        assertThat(bySender.getLastReminderAt()).isEqualTo(reminded);
     }
 
     @Test
