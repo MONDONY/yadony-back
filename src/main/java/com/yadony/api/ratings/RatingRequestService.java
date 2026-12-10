@@ -1,6 +1,7 @@
 package com.yadony.api.ratings;
 
 import com.yadony.api.disputes.DisputeRepository;
+import com.yadony.api.disputes.DisputeTypes;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidRepository;
 import org.springframework.stereotype.Service;
@@ -114,6 +115,6 @@ public class RatingRequestService {
     }
 
     private boolean hasOpenDispute(UUID bidId) {
-        return disputeRepository.existsByBidIdAndStatusNot(bidId, "RESOLVED");
+        return disputeRepository.existsByBidIdAndStatusNot(bidId, DisputeTypes.STATUS_RESOLVED);
     }
 }
