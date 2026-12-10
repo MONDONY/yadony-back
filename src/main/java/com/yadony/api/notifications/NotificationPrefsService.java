@@ -168,6 +168,10 @@ public class NotificationPrefsService {
             // Rappel du justificatif de société (hebdomadaire, après une livraison en espèces, ou par l'admin) :
             // un rappel, pas une décision ; même interrupteur que la demande du numéro fiscal.
             Map.entry("COMPANY_PROOF_REMINDER",       "pushRemindersTips"),
+            // Notation après livraison : l'invitation faite au voyageur et ses rappels sont une relance, pas
+            // une décision ; « Rappels et conseils » les coupe, la ligne reste lisible dans la boîte.
+            Map.entry("RATING_REQUESTED",             "pushRemindersTips"),
+            Map.entry("RATING_REMINDER",              "pushRemindersTips"),
             Map.entry("CALL_MISSED",                  "pushMissedCalls"),
             Map.entry("automation_capacity_free",     "pushTravelerAutomations"),
             Map.entry("automation_loyal_sender",      "pushTravelerAutomations"),

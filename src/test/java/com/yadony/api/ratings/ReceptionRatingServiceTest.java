@@ -103,6 +103,8 @@ class ReceptionRatingServiceTest {
         assertThat(r.getTrackingToken()).isEqualTo(TOKEN);
         assertThat(r.getStars()).isEqualTo(5);
         assertThat(r.getComment()).isEqualTo("Parfait");
+        // Pas de double aveugle sur ce parcours : publiée à la création.
+        assertThat(r.getPublishedAt()).isNotNull();
         assertThat(response.ratedUserId()).isEqualTo(travelerId);
         assertThat(response.stars()).isEqualTo(5);
 

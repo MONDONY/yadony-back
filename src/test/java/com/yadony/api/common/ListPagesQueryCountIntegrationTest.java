@@ -162,6 +162,7 @@ class ListPagesQueryCountIntegrationTest {
         r.setBidId(b.getId());
         r.setStars(4 + (i % 2));
         r.setComment("Merci");
+        r.setPublishedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
         ratingRepository.save(r);
     }
 

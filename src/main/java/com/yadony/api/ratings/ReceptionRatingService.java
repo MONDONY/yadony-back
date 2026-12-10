@@ -106,6 +106,8 @@ public class ReceptionRatingService {
         rating.setTrackingToken(bid.getTrackingToken());
         rating.setStars(request.stars());
         rating.setComment(request.comment());
+        // Pas de double aveugle sur ce parcours : la note est publiée tout de suite.
+        rating.setPublishedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
         try {
             ratingRepository.saveAndFlush(rating);
         } catch (DataIntegrityViolationException e) {

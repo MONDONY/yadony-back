@@ -4,8 +4,13 @@ import com.yadony.api.common.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.Where;
+import org.hibernate.type.SqlTypes;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -40,6 +45,18 @@ public class RatingEntity extends BaseEntity {
     @Column(name = "excluded_reason", columnDefinition = "TEXT")
     private String excludedReason;
 
+    /** Étiquettes choisies par le noteur (colonne {@code text[]}). */
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "tags", nullable = false)
+    private List<String> tags = new ArrayList<>();
+
+    /** Date de publication : tant qu'elle est nulle, la note est cachée au noté. */
+    @Column(name = "published_at")
+    private LocalDateTime publishedAt;
+
+    @Column(name = "rating_request_id")
+    private UUID ratingRequestId;
+
     public UUID getRaterId() { return raterId; }
     public void setRaterId(UUID raterId) { this.raterId = raterId; }
 
@@ -66,4 +83,13 @@ public class RatingEntity extends BaseEntity {
 
     public String getExcludedReason() { return excludedReason; }
     public void setExcludedReason(String excludedReason) { this.excludedReason = excludedReason; }
+
+    public List<String> getTags() { return tags; }
+    public void setTags(List<String> tags) { this.tags = tags; }
+
+    public LocalDateTime getPublishedAt() { return publishedAt; }
+    public void setPublishedAt(LocalDateTime publishedAt) { this.publishedAt = publishedAt; }
+
+    public UUID getRatingRequestId() { return ratingRequestId; }
+    public void setRatingRequestId(UUID ratingRequestId) { this.ratingRequestId = ratingRequestId; }
 }

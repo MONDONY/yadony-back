@@ -10,5 +10,7 @@ public record AdminUserRatingRow(
         int stars,
         String comment,
         boolean flagged,
+        /** Faux tant que la note est cachée au noté (double aveugle en cours). */
+        boolean published,
         Instant createdAt
 ) {}

@@ -150,7 +150,10 @@ class NotificationTextsTest {
         map.put("deliveryDenied sans nom", NotificationTexts.deliveryDenied(m, " "));
         map.put("confirmationCodeBlocked", NotificationTexts.confirmationCodeBlocked(m));
         map.put("confirmationCodeRequested", NotificationTexts.confirmationCodeRequested(m));
-        map.put("deliveryConfirmed", NotificationTexts.deliveryConfirmed(m));
+                map.put("deliveryConfirmed", NotificationTexts.deliveryConfirmed(m, NOM));
+        map.put("deliveryConfirmed sans nom", NotificationTexts.deliveryConfirmed(m, null));
+        map.put("ratingRequested", NotificationTexts.ratingRequested(m, NOM));
+        map.put("ratingRequested sans nom", NotificationTexts.ratingRequested(m, null));
         map.put("deliveryNoShowForSender", NotificationTexts.deliveryNoShowForSender(m));
         map.put("deliveryNoShowForTraveler", NotificationTexts.deliveryNoShowForTraveler(m));
         map.put("deliveryRetryAppointmentForTraveler", NotificationTexts.deliveryRetryAppointmentForTraveler(m));
@@ -1041,5 +1044,47 @@ class NotificationTextsTest {
             assertThat(t.title()).as(t.title()).hasSizeLessThanOrEqualTo(NotificationCaps.TITLE_MAX);
             assertThat(t.body()).as(t.body()).hasSizeLessThanOrEqualTo(NotificationCaps.BODY_MAX);
         }
+    }
+
+    @Test
+    void deliveryConfirmed_francais_prenomDuVoyageur() {
+        NotificationText t = NotificationTexts.deliveryConfirmed(TestMessages.fr(), "Karim Traoré");
+        assertThat(t.title()).isEqualTo("Votre colis est livré");
+        assertThat(t.body()).isEqualTo("Comment ça s'est passé avec Karim T. ? Donnez votre avis.");
+    }
+
+    @Test
+    void deliveryConfirmed_anglais_prenomDuVoyageur() {
+        NotificationText t = NotificationTexts.deliveryConfirmed(TestMessages.en(), "Karim Traoré");
+        assertThat(t.title()).isEqualTo("Your parcel was delivered");
+        assertThat(t.body()).isEqualTo("How did it go with Karim T.? Leave a review.");
+    }
+
+    @Test
+    void deliveryConfirmed_sansNom_corpsSansPrenom() {
+        for (String name : new String[]{null, " "}) {
+            assertThat(NotificationTexts.deliveryConfirmed(TestMessages.fr(), name).body())
+                    .isEqualTo("Comment ça s'est passé ? Donnez votre avis.");
+            assertThat(NotificationTexts.deliveryConfirmed(TestMessages.en(), name).body())
+                    .isEqualTo("How did it go? Leave a review.");
+        }
+    }
+
+    @Test
+    void ratingRequested_bothLanguages() {
+        NotificationText fr = NotificationTexts.ratingRequested(TestMessages.fr(), "Awa Diallo");
+        assertThat(fr.title()).isEqualTo("Colis livré");
+        assertThat(fr.body()).isEqualTo("Le colis de Awa D. est livré. Donnez votre avis sur ce trajet.");
+        NotificationText en = NotificationTexts.ratingRequested(TestMessages.en(), "Awa Diallo");
+        assertThat(en.title()).isEqualTo("Parcel delivered");
+        assertThat(en.body()).isEqualTo("Awa D.'s parcel was delivered. Leave a review for this trip.");
+    }
+
+    @Test
+    void ratingRequested_sansNom_repliGenerique() {
+        assertThat(NotificationTexts.ratingRequested(TestMessages.fr(), null).body())
+                .isEqualTo("Le colis est livré. Donnez votre avis sur ce trajet.");
+        assertThat(NotificationTexts.ratingRequested(TestMessages.en(), " ").body())
+                .isEqualTo("The parcel was delivered. Leave a review for this trip.");
     }
 }

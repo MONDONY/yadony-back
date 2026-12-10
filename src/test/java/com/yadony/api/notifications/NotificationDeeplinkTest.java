@@ -33,7 +33,7 @@ class NotificationDeeplinkTest {
 
     @Test
     void bidLifecycleOpensTheBid() {
-        for (String type : new String[]{"BID_ACCEPTED", "DELIVERY_CONFIRMED", "PAYMENT_RELEASED", "DISPUTE_OPENED",
+        for (String type : new String[]{"BID_ACCEPTED", "PAYMENT_RELEASED", "DISPUTE_OPENED",
                 "PARCEL_REFUSED", "BID_EXPIRED", "CONFIRMATION_CODE_READY", "CONFIRMATION_CODE_BLOCKED", "DELIVERY_NOSHOW_REPORTED",
                 "MM_PAYMENT_PENDING", "HANDOVER_REMINDER_H2", "MOBILE_MONEY_PAYMENT_CONFIRMED",
                 "MOBILE_MONEY_PAYMENT_FAILED", "MM_PAYMENT_EXPIRED", "BID_CANCELLED_BEFORE_PAYMENT", "TRIP_ARRIVED", "PARCEL_RETURNED",
@@ -42,6 +42,29 @@ class NotificationDeeplinkTest {
             assertThat(NotificationDeeplink.of(type, Map.of("bidId", bidId)))
                     .as(type).contains("yadony://bids/" + bidId);
         }
+    }
+
+    /** Livraison confirmée : le colis s'ouvre sur l'invitation à noter. Une app antérieure ignore la query. */
+    @Test
+    void deliveryConfirmedOpensTheBidOnTheRatingPrompt() {
+        assertThat(NotificationDeeplink.of("DELIVERY_CONFIRMED", Map.of("bidId", bidId)))
+                .contains("yadony://bids/" + bidId + "?action=rate");
+        // Les pushes déjà partis portent un bidId seul : même lien, jamais de dépendance à la demande d'avis.
+        assertThat(NotificationDeeplink.of("DELIVERY_CONFIRMED", Map.of("bidId", "../admin"))).isEmpty();
+        assertThat(NotificationDeeplink.of("DELIVERY_CONFIRMED", Map.of())).isEmpty();
+    }
+
+    /**
+     * Demande d'avis au voyageur : le colis, sur l'invitation à noter (les apps installées n'ont pas de route
+     * /ratings/pending et planteraient). Le rappel garde la liste des avis à donner.
+     */
+    @Test
+    void ratingRequestedOpensTheBidAndReminderOpensPendingRatings() {
+        assertThat(NotificationDeeplink.of("RATING_REQUESTED", Map.of("bidId", bidId)))
+                .contains("yadony://bids/" + bidId + "?action=rate");
+        assertThat(NotificationDeeplink.of("RATING_REQUESTED", Map.of())).isEmpty();
+        assertThat(NotificationDeeplink.of("RATING_REMINDER", Map.of()))
+                .contains("yadony://ratings/pending");
     }
 
     /** Revue finale, Important 5 : remise ou livraison à confirmer, la fiche du colis (comme les types voisins). */

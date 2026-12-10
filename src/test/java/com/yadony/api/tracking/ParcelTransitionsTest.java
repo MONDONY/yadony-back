@@ -262,6 +262,52 @@ class ParcelTransitionsTest {
         assertThat(delivered.getValue().getTravelerId()).isEqualTo(travelerId);
     }
 
+    private boolean deliveredByTraveler(ScanMethod method, UUID actorId, UUID stepActorId) {
+        BidEntity bid = bid(BidStatus.IN_TRANSIT, PayoutTrigger.DELIVERY);
+        transitions.markDelivered(new ParcelTransitions.DeliveryInput(bid, travelerId, actorId, method, null, null,
+                null, null, "DELIVERY_CONFIRMED", stepActorId, null));
+        ArgumentCaptor<DeliveryConfirmedEvent> delivered = ArgumentCaptor.forClass(DeliveryConfirmedEvent.class);
+        verify(eventPublisher).publishEvent(delivered.capture());
+        return delivered.getValue().isConfirmedByTraveler();
+    }
+
+    @Test
+    void markDelivered_qrScanByTraveler_eventCarriesConfirmedByTraveler() {
+        org.assertj.core.api.Assertions.assertThat(deliveredByTraveler(ScanMethod.QR, travelerId, null)).isTrue();
+    }
+
+    @Test
+    void markDelivered_qrScanByTravelerSigningTheStep_isConfirmedByTraveler() {
+        org.assertj.core.api.Assertions.assertThat(deliveredByTraveler(ScanMethod.QR, travelerId, travelerId)).isTrue();
+    }
+
+    @Test
+    void markDelivered_manualScanByTraveler_isConfirmedByTraveler() {
+        org.assertj.core.api.Assertions.assertThat(deliveredByTraveler(ScanMethod.MANUAL, travelerId, null)).isTrue();
+    }
+
+    @Test
+    void markDelivered_declaration_isNotConfirmedByTraveler() {
+        org.assertj.core.api.Assertions.assertThat(deliveredByTraveler(ScanMethod.DECLARATION, travelerId, null)).isFalse();
+    }
+
+    @Test
+    void markDelivered_noMethod_isNotConfirmedByTraveler() {
+        org.assertj.core.api.Assertions.assertThat(deliveredByTraveler(null, travelerId, null)).isFalse();
+    }
+
+    @Test
+    void markDelivered_scanByAnotherActor_isNotConfirmedByTraveler() {
+        UUID keeperId = UUID.randomUUID();
+        org.assertj.core.api.Assertions.assertThat(deliveredByTraveler(ScanMethod.QR, keeperId, keeperId)).isFalse();
+    }
+
+    @Test
+    void markDelivered_scanByTravelerOnStepSignedByKeeper_isNotConfirmedByTraveler() {
+        org.assertj.core.api.Assertions.assertThat(
+                deliveredByTraveler(ScanMethod.QR, travelerId, UUID.randomUUID())).isFalse();
+    }
+
     // ── assertTripDeparted ───────────────────────────────────────────────────
 
     @Test

@@ -407,9 +407,27 @@ public final class NotificationTexts {
                 m.get("notification.confirmation-code-requested.body"));
     }
 
-    public static NotificationText deliveryConfirmed(Messages m) {
-        return new NotificationText(m.get("notification.delivery-confirmed.title"),
-                m.get("notification.delivery-confirmed.body"));
+    /**
+     * Colis livré, côté expéditeur : invitation à noter le voyageur. {@code travelerName} nul ou vide : le corps
+     * reste sans prénom (« avec Le voyageur » sonnerait faux), jamais de numéro ni d'e-mail à la place.
+     */
+    public static NotificationText deliveryConfirmed(Messages m, String travelerName) {
+        String body = travelerName == null || travelerName.isBlank()
+                ? m.get("notification.delivery-confirmed.body-anonymous")
+                : m.get("notification.delivery-confirmed.body", shortDisplayName(travelerName));
+        return new NotificationText(m.get("notification.delivery-confirmed.title"), body);
+    }
+
+    /**
+     * Colis livré sans que le voyageur l'ait confirmé lui-même : invitation à noter l'expéditeur. Le colis est celui
+     * de l'expéditeur (« Le colis de Awa D. est livré »), jamais « Awa a reçu son colis » qui laisse croire que
+     * c'est lui qui reçoit. Sans prénom, le corps reste générique plutôt que « Le colis de Un expéditeur ».
+     */
+    public static NotificationText ratingRequested(Messages m, String senderName) {
+        String body = senderName == null || senderName.isBlank()
+                ? m.get("notification.rating-requested.body-anonymous")
+                : m.get("notification.rating-requested.body", shortDisplayName(senderName));
+        return new NotificationText(m.get("notification.rating-requested.title"), body);
     }
 
     public static NotificationText deliveryNoShowForSender(Messages m) {

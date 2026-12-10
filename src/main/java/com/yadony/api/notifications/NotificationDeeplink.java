@@ -72,12 +72,22 @@ public final class NotificationDeeplink {
             // Modification d'un colis accepté : la demande, son rappel et l'acceptation ouvrent le colis sur
             // l'encart de réponse ou de paiement ; les issues, sur le colis. Une app antérieure qui ignore la
             // query ouvre le colis.
+            // Colis livré : le colis s'ouvre sur l'invitation à noter. Une app antérieure qui ignore la query
+            // ouvre le colis. Le lien ne dépend que du bidId : la demande d'avis naît après le push.
+            case "DELIVERY_CONFIRMED" -> bidId.map(id -> "bids/" + id + "?action=rate");
+            // Demande d'avis au voyageur : le colis s'ouvre sur l'invitation à noter, comme DELIVERY_CONFIRMED.
+            // Les apps installées n'ont pas de route /ratings/pending : une app antérieure qui ignore la query
+            // ouvre le colis plutôt que de planter.
+            case "RATING_REQUESTED" -> bidId.map(id -> "bids/" + id + "?action=rate");
+            // Rappel d'avis : la liste des avis en attente.
+            case "RATING_REMINDER" -> Optional.of("ratings/pending");
+
             case "BID_AMENDMENT_REQUESTED", "BID_AMENDMENT_REMINDER", "BID_AMENDMENT_ACCEPTED" ->
                     bidId.map(id -> "bids/" + id + "?action=amendment");
             case "BID_AMENDMENT_CANCELLED", "BID_AMENDMENT_DECLINED", "BID_AMENDMENT_EXPIRED",
                  "BID_AMENDMENT_NOT_BROUGHT", "BID_AMENDMENT_REFUNDED" -> bidId.map(id -> "bids/" + id);
 
-            case "BID_ACCEPTED", "DELIVERY_CONFIRMED", "PAYMENT_RELEASED", "DISPUTE_OPENED", "PARCEL_REFUSED",
+            case "BID_ACCEPTED", "PAYMENT_RELEASED", "DISPUTE_OPENED", "PARCEL_REFUSED",
                  "CONFIRMATION_CODE_READY", "CONFIRMATION_CODE_BLOCKED", "DELIVERY_NOSHOW_REPORTED", "MM_PAYMENT_PENDING",
                  "HANDOVER_REMINDER_H2", "MOBILE_MONEY_PAYMENT_CONFIRMED", "SENDER_NOSHOW_REPORTED", "SENDER_NOSHOW_WITHDRAWN", "NOSHOW_DECISION", "MOBILE_MONEY_PAYMENT_FAILED",
                  "MM_PAYMENT_EXPIRED", "BID_CANCELLED_BEFORE_PAYMENT", "TRIP_ARRIVED",

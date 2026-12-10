@@ -33,6 +33,7 @@ import com.yadony.api.matching.events.ParcelRefusedEvent;
 import com.yadony.api.matching.events.TripArrivedEvent;
 import com.yadony.api.matching.events.TripDelayedEvent;
 import com.yadony.api.matching.events.TripRescheduledEvent;
+import com.yadony.api.ratings.events.RatingRequestsCreatedEvent;
 import com.yadony.api.tracking.TripPromptDueEvent;
 import com.yadony.api.messaging.SystemMessages;
 import com.yadony.api.matching.events.VoyageurNoShowEvent;
@@ -747,9 +748,35 @@ public class NotificationDispatcher {
 
     @EventListener @Async
     public void onDeliveryConfirmed(DeliveryConfirmedEvent event) {
-        var text = NotificationTexts.deliveryConfirmed(messagesFor(event.getSenderId()));
+        // Le prénom du voyageur tel que l'app l'affiche partout (publicDisplayName, réduit en « Prénom I. »),
+        // jamais un numéro. Pas de ratingRequestId dans les données : la demande d'avis naît après commit,
+        // en course avec ce push asynchrone ; le deeplink ne dépend que du bidId.
+        String travelerName = userRepository.findById(event.getTravelerId())
+                .map(com.yadony.api.auth.UserEntity::publicDisplayName)
+                .orElse(null);
+        var text = NotificationTexts.deliveryConfirmed(messagesFor(event.getSenderId()), travelerName);
         notifyCritical(event.getSenderId(), text.title(), text.body(),
                 Map.of("type", "DELIVERY_CONFIRMED", "bidId", event.getBidId().toString()));
+    }
+
+    /**
+     * Les demandes d'avis existent : le voyageur dont ce n'est pas le scan est invité à noter l'expéditeur.
+     * Après commit, pour que l'app trouve la demande en ouvrant le push ; {@code fallbackExecution} pour un
+     * événement publié hors transaction. Rien quand le voyageur a scanné lui-même : il sait déjà que le colis
+     * est arrivé.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    @Async
+    public void onRatingRequestsCreated(RatingRequestsCreatedEvent event) {
+        if (event.confirmedByTraveler()) {
+            return;
+        }
+        String senderName = userRepository.findById(event.senderId())
+                .map(com.yadony.api.auth.UserEntity::publicDisplayName)
+                .orElse(null);
+        var text = NotificationTexts.ratingRequested(messagesFor(event.travelerId()), senderName);
+        notifyUnlessBlocked(event.travelerId(), event.senderId(), text.title(), text.body(),
+                Map.of("type", "RATING_REQUESTED", "bidId", event.bidId().toString()));
     }
 
     // Trajet arrivé à destination — notif expéditeur par colis (instructions de retrait)

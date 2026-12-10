@@ -195,6 +195,22 @@ class AdminUserReportsRatingsIT {
     }
 
     @Test
+    void ratings_listsUnpublishedRatingsWithPublishedFlag() throws Exception {
+        RatingEntity shown = rating(user, other, 5);
+        shown.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC));
+        ratingRepository.save(shown);
+        RatingEntity hidden = rating(user, saveUser(), 1);
+        hidden.setPublishedAt(null);
+        ratingRepository.save(hidden);
+
+        mockMvc.perform(get("/admin/users/{id}/ratings", user.getId()).with(authentication(fullAuth())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[?(@.id == '" + hidden.getId() + "')].published").value(false))
+                .andExpect(jsonPath("$.content[?(@.id == '" + shown.getId() + "')].published").value(true));
+    }
+
+    @Test
     void overview_kpis_reportCounts() throws Exception {
         report(other, ReportTargetType.USER, user.getId(), ReportStatus.OPEN);
         report(other, ReportTargetType.USER, user.getId(), ReportStatus.OPEN);

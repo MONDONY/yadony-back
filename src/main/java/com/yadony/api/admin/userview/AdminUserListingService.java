@@ -174,10 +174,10 @@ public class AdminUserListingService {
 
     /** Avis reçus par l'utilisateur, du plus récent au plus ancien. */
     public Page<AdminUserRatingRow> ratings(UUID userId, int page, int size) {
-        return ratingRepository.findByRatedUserId(userId, pageable(page, size,
+        return ratingRepository.findAllByRatedUserId(userId, pageable(page, size,
                         Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "id"))))
                 .map(r -> new AdminUserRatingRow(r.getId(), r.getBidId(), r.getStars(), r.getComment(),
-                        r.isFlagged(), toInstant(r.getCreatedAt())));
+                        r.isFlagged(), r.getPublishedAt() != null, toInstant(r.getCreatedAt())));
     }
 
     /**

@@ -12,6 +12,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -20,10 +21,13 @@ public class RatingController {
 
     private final RatingService ratingService;
     private final UserRepository userRepository;
+    private final RatingRequestQueryService requestQueryService;
 
-    public RatingController(RatingService ratingService, UserRepository userRepository) {
+    public RatingController(RatingService ratingService, UserRepository userRepository,
+                            RatingRequestQueryService requestQueryService) {
         this.ratingService = ratingService;
         this.userRepository = userRepository;
+        this.requestQueryService = requestQueryService;
     }
 
     // Story 9.1 — Expéditeur authentifié note le voyageur
@@ -68,6 +72,21 @@ public class RatingController {
         return ratingService.getPendingRating(principal.getName())
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.noContent().build());
+    }
+
+    // File des avis à donner : demandes en attente de l'appelant, livraison la plus ancienne d'abord
+    @GetMapping("/requests")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<RatingRequestResponse>> getRatingRequests(Principal principal) {
+        return ResponseEntity.ok(requestQueryService.listForUser(principal.getName()));
+    }
+
+    // Avis donné sur une demande de la file : étoiles + cases, publié quand l'autre partie a donné le sien
+    @PostMapping("/requests/{id}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<RatingSubmitResponse> submitRatingRequest(Principal principal, @PathVariable UUID id,
+                                                                    @Valid @RequestBody RatingRequestSubmitRequest request) {
+        return ResponseEntity.ok(ratingService.submitForRequest(principal.getName(), id, request));
     }
 
     // Notes reçues par l'utilisateur connecté (mes notes reçues)

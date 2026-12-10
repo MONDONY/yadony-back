@@ -23,6 +23,9 @@ public class TestDataSteps extends AbstractSteps {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private com.yadony.api.ratings.RatingRequestService ratingRequestService;
+
     // ── Account state bridges ─────────────────────────────────────────────────
 
     @Etantdonné("le KYC de {string} est vérifié")
@@ -101,6 +104,15 @@ public class TestDataSteps extends AbstractSteps {
     @Etantdonné("l'offre {string} est marquée comme livrée")
     public void givenBidCompleted(String bidAlias) {
         jdbcTemplate.update("UPDATE bids SET status = 'COMPLETED' WHERE id = ?", ctx.getId(bidAlias));
+    }
+
+    /**
+     * Le pont SQL ci-dessus ne passe pas par l'événement de livraison : ce pas enregistre la livraison dans la file
+     * d'avis, comme le fait {@code DeliveryConfirmedEvent} en production.
+     */
+    @Etantdonné("la livraison de l'offre {string} est enregistrée dans la file d'avis")
+    public void givenDeliveryRecordedInRatingQueue(String bidAlias) {
+        ratingRequestService.recordDelivery(ctx.getId(bidAlias), java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
     }
 
     @Etantdonné("l'offre {string} est une remise cash dont l'horaire est dépassé")

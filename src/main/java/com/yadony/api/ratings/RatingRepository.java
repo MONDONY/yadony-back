@@ -20,11 +20,19 @@ public interface RatingRepository extends JpaRepository<RatingEntity, UUID> {
 
     Optional<RatingEntity> findByBidIdAndTrackingToken(UUID bidId, String trackingToken);
 
-    List<RatingEntity> findByRatedUserId(UUID ratedUserId);
+    /** Notes reçues et publiées : une note non publiée (double aveugle en cours) reste invisible du noté. */
+    @Query("SELECT r FROM RatingEntity r WHERE r.ratedUserId = :ratedUserId AND r.publishedAt IS NOT NULL")
+    List<RatingEntity> findByRatedUserId(@Param("ratedUserId") UUID ratedUserId);
 
-    Page<RatingEntity> findByRatedUserId(UUID ratedUserId, Pageable pageable);
+    @Query(value = "SELECT r FROM RatingEntity r WHERE r.ratedUserId = :ratedUserId AND r.publishedAt IS NOT NULL",
+            countQuery = "SELECT COUNT(r) FROM RatingEntity r WHERE r.ratedUserId = :ratedUserId AND r.publishedAt IS NOT NULL")
+    Page<RatingEntity> findByRatedUserId(@Param("ratedUserId") UUID ratedUserId, Pageable pageable);
 
-    @Query("SELECT r FROM RatingEntity r WHERE r.ratedUserId = :userId AND r.excludedFromAverage = false")
+    /** Toutes les notes reçues, publiées ou non : réservé à l'admin. */
+    Page<RatingEntity> findAllByRatedUserId(UUID ratedUserId, Pageable pageable);
+
+    @Query("SELECT r FROM RatingEntity r WHERE r.ratedUserId = :userId AND r.excludedFromAverage = false "
+            + "AND r.publishedAt IS NOT NULL")
     List<RatingEntity> findIncludedRatingsByRatedUserId(@Param("userId") UUID userId);
 
     /**
@@ -33,11 +41,13 @@ public interface RatingRepository extends JpaRepository<RatingEntity, UUID> {
      * valeur présente. Évite de charger toutes les notes d'un profil pour les compter.
      */
     @Query("SELECT r.stars, COUNT(r) FROM RatingEntity r "
-            + "WHERE r.ratedUserId = :userId AND r.excludedFromAverage = false GROUP BY r.stars")
+            + "WHERE r.ratedUserId = :userId AND r.excludedFromAverage = false AND r.publishedAt IS NOT NULL "
+            + "GROUP BY r.stars")
     List<Object[]> countIncludedByStars(@Param("userId") UUID userId);
 
-    // Last 5 non-excluded ratings ordered by creation date — used for GP Pro review alerts
-    @Query("SELECT r FROM RatingEntity r WHERE r.ratedUserId = :userId AND r.excludedFromAverage = false ORDER BY r.createdAt DESC")
+    // Last non-excluded, published ratings ordered by creation date — used for GP Pro review alerts
+    @Query("SELECT r FROM RatingEntity r WHERE r.ratedUserId = :userId AND r.excludedFromAverage = false "
+            + "AND r.publishedAt IS NOT NULL ORDER BY r.createdAt DESC")
     List<RatingEntity> findRecentIncludedRatings(@Param("userId") UUID userId);
 
     // Farming detection: ratings by same rater to same traveler in last 30 days
