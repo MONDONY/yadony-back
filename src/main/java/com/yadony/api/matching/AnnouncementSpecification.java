@@ -442,6 +442,28 @@ public class AnnouncementSpecification {
         return (root, query, cb) -> cb.isMember(contentType, root.get("acceptedContentTypes"));
     }
 
+    /**
+     * Trajet ouvert tel que le montre la recherche de trajets : réservable ({@code ACTIVE}), visible du public
+     * ({@link #publicOrOpenSurplus()}), date limite de remise non passée ({@link #handoverDeadlineNotPassed}),
+     * départ aujourd'hui ou plus tard. Un brouillon, un trajet caché, complet, annulé, terminé ou déjà parti n'y
+     * entre jamais. Sert à la recherche de voyageurs par leur nom ; son pendant SQL est
+     * {@code TravelerSearchReadModel.OPEN_TRIP}, à faire évoluer ensemble.
+     */
+    public static Specification<AnnouncementEntity> openInSearch(LocalDate today, LocalDateTime nowUtc) {
+        return hasStatus(AnnouncementStatus.ACTIVE)
+                .and(publicOrOpenSurplus())
+                .and(handoverDeadlineNotPassed(nowUtc))
+                .and(departureDateFrom(today));
+    }
+
+    /** Trajets de ces voyageurs ; une collection vide ne matche rien. */
+    public static Specification<AnnouncementEntity> travelerIdIn(Collection<UUID> travelerIds) {
+        return (root, query, cb) -> {
+            if (travelerIds == null || travelerIds.isEmpty()) return cb.disjunction();
+            return root.get("travelerId").in(travelerIds);
+        };
+    }
+
     public static Specification<AnnouncementEntity> idIn(Collection<UUID> ids) {
         return (root, query, cb) -> {
             if (ids == null || ids.isEmpty()) return cb.disjunction(); // always false → 0 rows

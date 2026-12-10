@@ -55,6 +55,7 @@ class TravelerTaxInfoIT {
     @Autowired Dac7Properties dac7Properties;
     @Autowired java.time.Clock clock;
     @Autowired com.yadony.api.config.PlatformSettingsService platformSettings;
+    @Autowired com.yadony.api.config.PlatformSettingsCache platformSettingsCache;
 
     /**
      * Écouteur d'acceptation avec les messages DAC7 allumés (le profil de test laisse
@@ -69,8 +70,17 @@ class TravelerTaxInfoIT {
 
     private UserEntity me;
 
+    /**
+     * Collecte allumée avant chaque test, cache vidé : la H2 et le contexte Spring sont partagés, l'état laissé par
+     * une classe passée avant dans la même JVM (table vidée puis réamorcée, cache chargé entre les deux) ne doit pas
+     * décider du résultat. {@code update} ne vide pas le cache quand la valeur en base est déjà la bonne, d'où
+     * l'{@code evict} explicite.
+     */
     @BeforeEach
     void setUp() {
+        platformSettings.update(java.util.Map.of(com.yadony.api.config.PlatformSettingKey.DAC7_ENABLED, "true"),
+                UUID.randomUUID());
+        platformSettingsCache.evict();
         me = traveler("FR");
     }
 
