@@ -50,6 +50,7 @@ class RatingServiceSubmitForRequestTest {
     @Mock RatingRequestRepository requestRepository;
     @Mock RatingTagPolicy tagPolicy;
     @Mock RatingPublicationService publicationService;
+    @Mock RatingRequestQueryService requestQueryService;
 
     RatingService service;
 
@@ -61,7 +62,7 @@ class RatingServiceSubmitForRequestTest {
     void setUp() {
         service = new RatingService(ratingRepository, bidRepository, announcementRepository, userRepository,
                 cancellationRepository, auditService, eventPublisher, blockVisibility, requestRepository,
-                tagPolicy, publicationService);
+                tagPolicy, publicationService, requestQueryService);
         request = new RatingRequestEntity();
         ReflectionTestUtils.setField(request, "id", UUID.randomUUID());
         request.setRaterId(RATER);

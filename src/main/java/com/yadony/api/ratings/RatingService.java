@@ -51,7 +51,8 @@ import java.util.stream.Collectors;
 public class RatingService {
 
     private static final Logger log = LoggerFactory.getLogger(RatingService.class);
-    private static final int RATING_WINDOW_DAYS = 7;
+    /** Délai laissé pour noter un colis hors file (sans demande d'avis) : même durée que l'échéance d'une demande. */
+    private static final int RATING_WINDOW_DAYS = 14;
 
     private final RatingRepository ratingRepository;
     private final BidRepository bidRepository;
@@ -64,6 +65,7 @@ public class RatingService {
     private final RatingRequestRepository requestRepository;
     private final RatingTagPolicy tagPolicy;
     private final RatingPublicationService publicationService;
+    private final RatingRequestQueryService requestQueryService;
 
     /**
      * {@code publicationService} est injecté en {@link Lazy} : il dépend lui-même de ce service pour recalculer les
@@ -79,7 +81,8 @@ public class RatingService {
                          BlockVisibility blockVisibility,
                          RatingRequestRepository requestRepository,
                          RatingTagPolicy tagPolicy,
-                         @Lazy RatingPublicationService publicationService) {
+                         @Lazy RatingPublicationService publicationService,
+                         RatingRequestQueryService requestQueryService) {
         this.ratingRepository = ratingRepository;
         this.bidRepository = bidRepository;
         this.announcementRepository = announcementRepository;
@@ -91,29 +94,77 @@ public class RatingService {
         this.requestRepository = requestRepository;
         this.tagPolicy = tagPolicy;
         this.publicationService = publicationService;
+        this.requestQueryService = requestQueryService;
     }
 
     /**
-     * L'expéditeur peut noter le voyageur si la livraison est confirmée (COMPLETED) OU si,
-     * après une annulation post-remise par le voyageur (D5), le colis a bien été restitué
-     * ({@code returnedAt != null}).
+     * Date de départ de la fenêtre de notation de l'expéditeur, ou null s'il ne peut pas noter. Il peut noter si la
+     * livraison est confirmée (COMPLETED : date de livraison) OU si, après une annulation post-remise par le voyageur
+     * (D5), le colis a bien été restitué ({@code returnedAt != null} : date de restitution).
      */
-    private boolean senderMayRate(BidEntity bid) {
-        return bid.getStatus() == BidStatus.COMPLETED || bid.getReturnedAt() != null;
-    }
-
-    /**
-     * Le voyageur peut noter l'expéditeur si la livraison est confirmée (COMPLETED) OU si un
-     * no-show expéditeur a été confirmé pour ce bid (D6 : droit de notation/commentaire).
-     */
-    private boolean travelerMayRate(BidEntity bid) {
+    private LocalDateTime senderRatingAnchor(BidEntity bid) {
         if (bid.getStatus() == BidStatus.COMPLETED) {
-            return true;
+            return deliveryDate(bid);
+        }
+        return bid.getReturnedAt();
+    }
+
+    /**
+     * Date de départ de la fenêtre de notation du voyageur, ou null s'il ne peut pas noter. Il peut noter si la
+     * livraison est confirmée (COMPLETED : date de livraison) OU si un no-show expéditeur a été confirmé pour ce bid
+     * (D6 : date de l'absence, soit la décision de l'administrateur si elle existe, sinon la création du signalement).
+     */
+    private LocalDateTime travelerRatingAnchor(BidEntity bid) {
+        if (bid.getStatus() == BidStatus.COMPLETED) {
+            return deliveryDate(bid);
         }
         return cancellationRepository.findByBidId(bid.getId())
-                .map(c -> CancellationReason.SENDER_NO_SHOW.name().equals(c.getReason())
+                .filter(c -> CancellationReason.SENDER_NO_SHOW.name().equals(c.getReason())
                         && c.getNoShowStatus() == CancellationStatus.CONFIRMED)
-                .orElse(false);
+                .map(c -> c.getDecidedAt() != null
+                        ? c.getDecidedAt().withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime()
+                        : c.getCreatedAt())
+                .orElse(null);
+    }
+
+    /** Date de livraison du colis ; {@code updatedAt} seulement pour une donnée ancienne sans {@code deliveredAt}. */
+    private static LocalDateTime deliveryDate(BidEntity bid) {
+        return bid.getDeliveredAt() != null ? bid.getDeliveredAt() : bid.getUpdatedAt();
+    }
+
+    /** 422 « fenêtre fermée » si la date de départ remonte à plus de {@value #RATING_WINDOW_DAYS} jours. */
+    private static void assertWithinWindow(LocalDateTime anchor) {
+        if (anchor.isBefore(LocalDateTime.now(ZoneOffset.UTC).minusDays(RATING_WINDOW_DAYS))) {
+            throw windowExpired();
+        }
+    }
+
+    private static YadonyBusinessException windowExpired() {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "rating-window-expired",
+                "problem.rating.window-expired");
+    }
+
+    /**
+     * Ancien écran (sans cases) sur un colis couvert par une demande d'avis : même chemin que la file, avec des cases
+     * vides et sans contrôle des cases, puis réponse dans la forme d'origine. Demande déjà traitée : 409 « déjà noté »
+     * ({@code alreadyRatedKey}, propre au rôle) ; demande échue : même refus qu'une fenêtre fermée.
+     */
+    private RatingResponse rateThroughRequest(RatingRequestEntity request, BidEntity bid, UUID raterId, int stars,
+                                              String comment, String alreadyRatedKey) {
+        if (request.getStatus() == RatingRequestStatus.DONE) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "already-rated", alreadyRatedKey);
+        }
+        if (request.getStatus() == RatingRequestStatus.EXPIRED
+                || !request.getExpiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            throw windowExpired();
+        }
+        RatingSubmitResponse submitted = submitForRequest(request, raterId, stars, List.of(), comment, false);
+        RatingEntity rating = ratingRepository.findById(submitted.ratingId())
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.INTERNAL_SERVER_ERROR,
+                        "data-inconsistency", "problem.data-inconsistency.announcement-shipment"));
+        // bidId : le colis dont l'appelant a parlé, pas celui que la demande retient pour son groupe.
+        return new RatingResponse(rating.getId(), rating.getRatedUserId(), bid.getId(),
+                rating.getStars(), rating.getComment(), rating.getCreatedAt());
     }
 
     // Story 9.1 — Notation par l'expéditeur authentifié
@@ -132,15 +183,19 @@ public class RatingService {
                     "problem.forbidden.rating-not-sender");
         }
 
-        if (!senderMayRate(bid)) {
+        LocalDateTime anchor = senderRatingAnchor(bid);
+        if (anchor == null) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-delivered",
                     "problem.rating.not-delivered");
         }
 
-        if (bid.getUpdatedAt().isBefore(LocalDateTime.now(ZoneOffset.UTC).minusDays(RATING_WINDOW_DAYS))) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "rating-window-expired",
-                    "problem.rating.window-expired");
+        Optional<RatingRequestEntity> covering = requestRepository.findByBidIdAndRaterId(bid.getId(), sender.getId());
+        if (covering.isPresent()) {
+            return rateThroughRequest(covering.get(), bid, sender.getId(), request.stars(), request.comment(),
+                    "problem.rating.already-rated-traveler-shipment");
         }
+
+        assertWithinWindow(anchor);
 
         if (ratingRepository.existsByBidIdAndRaterId(bid.getId(), sender.getId())) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "already-rated",
@@ -155,7 +210,7 @@ public class RatingService {
         rating.setBidId(bid.getId());
         rating.setStars(request.stars());
         rating.setComment(request.comment());
-        // Anciens parcours : pas de double aveugle, la note est publiée tout de suite.
+        // Sans demande d'avis (colis restitué, absence de l'expéditeur) : pas de double aveugle, publication immédiate.
         rating.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC));
         ratingRepository.save(rating);
 
@@ -230,15 +285,19 @@ public class RatingService {
                     "problem.forbidden.rating-not-traveler");
         }
 
-        if (!travelerMayRate(bid)) {
+        LocalDateTime anchor = travelerRatingAnchor(bid);
+        if (anchor == null) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-delivered",
                     "problem.rating.not-delivered");
         }
 
-        if (bid.getUpdatedAt().isBefore(LocalDateTime.now(ZoneOffset.UTC).minusDays(RATING_WINDOW_DAYS))) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "rating-window-expired",
-                    "problem.rating.window-expired");
+        Optional<RatingRequestEntity> covering = requestRepository.findByBidIdAndRaterId(bid.getId(), traveler.getId());
+        if (covering.isPresent()) {
+            return rateThroughRequest(covering.get(), bid, traveler.getId(), request.stars(), request.comment(),
+                    "problem.rating.already-rated-sender");
         }
+
+        assertWithinWindow(anchor);
 
         if (ratingRepository.existsByBidIdAndRaterId(bid.getId(), traveler.getId())) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "already-rated",
@@ -253,7 +312,7 @@ public class RatingService {
         rating.setBidId(bid.getId());
         rating.setStars(request.stars());
         rating.setComment(request.comment());
-        // Anciens parcours : pas de double aveugle, la note est publiée tout de suite.
+        // Sans demande d'avis (absence de l'expéditeur) : pas de double aveugle, publication immédiate.
         rating.setPublishedAt(LocalDateTime.now(ZoneOffset.UTC));
         ratingRepository.save(rating);
 
@@ -309,7 +368,7 @@ public class RatingService {
         RatingEntity rating = new RatingEntity();
         rating.setRaterId(raterId);
         rating.setRatedUserId(request.getRatedUserId());
-        rating.setBidId(latestDeliveredBidId(request));
+        rating.setBidId(latestDeliveredBidId(request.getBidIds()));
         rating.setStars(stars);
         rating.setTags(new java.util.ArrayList<>(safeTags));
         rating.setComment(comment == null || comment.isBlank() ? null : comment.strip());
@@ -344,8 +403,8 @@ public class RatingService {
     }
 
     /** Le colis du groupe livré en dernier ; à date de livraison égale ou absente, le plus récemment modifié. */
-    private UUID latestDeliveredBidId(RatingRequestEntity request) {
-        return bidRepository.findAllById(request.getBidIds()).stream()
+    private UUID latestDeliveredBidId(java.util.Collection<UUID> bidIds) {
+        return bidRepository.findAllById(bidIds).stream()
                 .max(Comparator.comparing(BidEntity::getDeliveredAt,
                                 Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder()))
                         .thenComparing(BidEntity::getUpdatedAt,
@@ -480,28 +539,20 @@ public class RatingService {
         }
     }
 
+    /**
+     * Ancien « avis en attente » des apps déjà en production : la première demande de la file (livraison la plus
+     * ancienne), dans la forme d'origine. {@code bidId} est le colis du groupe livré en dernier, {@code deliveredAt} la
+     * dernière livraison du groupe.
+     */
+    @Transactional(readOnly = true)
     public Optional<PendingRatingResponse> getPendingRating(String firebaseUid) {
-        UserEntity caller = userRepository.findByFirebaseUid(firebaseUid)
-                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthorized",
-                        "problem.auth.user-not-found"));
-
-        Optional<BidEntity> maybeBid = bidRepository.findPendingRatingForUser(
-                caller.getId(), LocalDateTime.now(ZoneOffset.UTC).minusDays(RATING_WINDOW_DAYS));
-        if (maybeBid.isEmpty()) return Optional.empty();
-
-        BidEntity bid = maybeBid.get();
-        AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId())
-                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.INTERNAL_SERVER_ERROR, "data-inconsistency",
-                        "problem.data-inconsistency.announcement"));
-
-        boolean isTravelerRating = announcement.getTravelerId().equals(caller.getId());
-        UUID otherPartyId = isTravelerRating ? bid.getSenderId() : announcement.getTravelerId();
-
-        UserEntity otherParty = userRepository.findById(otherPartyId).orElse(null);
-        String otherPartyName = buildDisplayName(otherParty);
-
-        return Optional.of(new PendingRatingResponse(
-                bid.getId(), otherPartyName, otherPartyId, bid.getUpdatedAt(), isTravelerRating));
+        return requestQueryService.listForUser(firebaseUid).stream()
+                .filter(r -> !r.bidIds().isEmpty()).findFirst().map(r -> new PendingRatingResponse(
+                latestDeliveredBidId(r.bidIds()),
+                r.otherParty().displayName(),
+                r.otherParty().id(),
+                r.lastDeliveredAt(),
+                RatingRaterRole.TRAVELER.name().equals(r.raterRole())));
     }
 
     /** « Prénom + initiale » sans PII complète. null si auteur inconnu. */
@@ -513,12 +564,6 @@ public class RatingService {
     private String authorShortName(UserEntity author) {
         if (author == null) return null;
         return author.publicDisplayName();
-    }
-
-    /** Délègue à {@link UserEntity#publicDisplayName()} : repli sur le username du compte. */
-    private String buildDisplayName(UserEntity user) {
-        if (user == null) return "Utilisateur";
-        return user.publicDisplayName();
     }
 
     @Transactional

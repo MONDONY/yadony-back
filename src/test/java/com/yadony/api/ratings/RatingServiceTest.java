@@ -58,6 +58,10 @@ class RatingServiceTest {
     @Mock private AuditService auditService;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private BlockVisibility blockVisibility;
+    @Mock private RatingRequestRepository requestRepository;
+    @Mock private RatingTagPolicy tagPolicy;
+    @Mock private RatingPublicationService publicationService;
+    @Mock private RatingRequestQueryService requestQueryService;
 
     @InjectMocks private RatingService ratingService;
 
@@ -86,6 +90,7 @@ class RatingServiceTest {
         setField(bid, "status", BidStatus.COMPLETED);
         setField(bid, "trackingToken", TRACKING_TOKEN);
         setField(bid, "updatedAt", LocalDateTime.now().minusDays(1));
+        bid.markDelivered(LocalDateTime.now().minusDays(1));
 
         announcement = new AnnouncementEntity();
         setId(announcement, ANNOUNCEMENT_ID);
@@ -135,7 +140,7 @@ class RatingServiceTest {
         @Test
         @DisplayName("fenêtre expirée → 422 UNPROCESSABLE_ENTITY")
         void createRating_windowExpired_throwsException() throws Exception {
-            setField(bid, "updatedAt", LocalDateTime.now().minusDays(10));
+            setField(bid, "deliveredAt", LocalDateTime.now().minusDays(15));
             when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
             when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
 
@@ -373,7 +378,7 @@ class RatingServiceTest {
         @Test
         @DisplayName("fenêtre expirée → 422 rating-window-expired")
         void createTravelerRating_windowExpired_throws422() throws Exception {
-            setField(bid, "updatedAt", LocalDateTime.now().minusDays(10));
+            setField(bid, "deliveredAt", LocalDateTime.now().minusDays(15));
             when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(traveler));
             when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
             when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
@@ -408,6 +413,7 @@ class RatingServiceTest {
             CancellationEntity c = new CancellationEntity();
             c.setReason(CancellationReason.SENDER_NO_SHOW.name());
             c.setNoShowStatus(CancellationStatus.CONFIRMED);
+            setField(c, "createdAt", LocalDateTime.now().minusHours(3));
             when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(traveler));
             when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
             when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
@@ -667,54 +673,326 @@ class RatingServiceTest {
     }
 
     @Nested
-    @DisplayName("getPendingRating()")
-    class GetPendingRatingTests {
+    @DisplayName("anciens endpoints de notation — branchés sur les demandes d'avis")
+    class LegacyEndpointsOnRequestsTests {
 
-        @Test
-        @DisplayName("bid en attente → retourne PendingRatingResponse avec isTravelerRating=false pour expéditeur")
-        void getPendingRating_senderPending_returnsResponse() throws Exception {
-            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
-            when(bidRepository.findPendingRatingForUser(eq(SENDER_ID), any(LocalDateTime.class))).thenReturn(Optional.of(bid));
-            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+        private static final String TRAVELER_UID = "uid-traveler-001";
+        private static final UUID RATING_ID = UUID.randomUUID();
+        private UserEntity traveler;
 
-            UserEntity traveler = new UserEntity();
+        @BeforeEach
+        void setUpTraveler() throws Exception {
+            traveler = new UserEntity();
             setId(traveler, TRAVELER_ID);
-            setField(traveler, "firstName", "Moussa");
-            setField(traveler, "lastName", "Diallo");
-            when(userRepository.findById(TRAVELER_ID)).thenReturn(Optional.of(traveler));
+            setField(traveler, "firebaseUid", TRAVELER_UID);
+        }
 
-            Optional<PendingRatingResponse> result = ratingService.getPendingRating(SENDER_UID);
+        private RatingRequestEntity request(UUID raterId, UUID ratedId, RatingRaterRole role,
+                                            RatingRequestStatus status, LocalDateTime expiresAt) throws Exception {
+            RatingRequestEntity r = new RatingRequestEntity();
+            setId(r, UUID.randomUUID());
+            r.setRaterId(raterId);
+            r.setRatedUserId(ratedId);
+            r.setAnnouncementId(ANNOUNCEMENT_ID);
+            r.setRaterRole(role);
+            r.setStatus(status);
+            r.setExpiresAt(expiresAt);
+            r.setBidIds(java.util.Set.of(BID_ID));
+            return r;
+        }
 
-            assertThat(result).isPresent();
-            assertThat(result.get().bidId()).isEqualTo(BID_ID);
-            assertThat(result.get().otherPartyId()).isEqualTo(TRAVELER_ID);
-            assertThat(result.get().isTravelerRating()).isFalse();
-            assertThat(result.get().otherPartyName()).contains("Moussa");
+        private void stubSenderOnRequest(RatingRequestEntity r) {
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(requestRepository.findByBidIdAndRaterId(BID_ID, SENDER_ID)).thenReturn(Optional.of(r));
+        }
+
+        private void stubSubmission(RatingRequestEntity r) {
+            when(requestRepository.findStatusById(r.getId())).thenReturn(Optional.of(RatingRequestStatus.PENDING));
+            when(bidRepository.findAllById(r.getBidIds())).thenReturn(List.of(bid));
+            when(ratingRepository.saveAndFlush(any(RatingEntity.class))).thenAnswer(inv -> {
+                RatingEntity saved = inv.getArgument(0);
+                setId(saved, RATING_ID);
+                setField(saved, "createdAt", LocalDateTime.of(2026, 12, 10, 9, 0));
+                return saved;
+            });
+            when(ratingRepository.findById(RATING_ID)).thenAnswer(inv ->
+                    Optional.of(captureSaved()));
+        }
+
+        private RatingEntity captureSaved() {
+            ArgumentCaptor<RatingEntity> c = ArgumentCaptor.forClass(RatingEntity.class);
+            verify(ratingRepository).saveAndFlush(c.capture());
+            return c.getValue();
         }
 
         @Test
-        @DisplayName("aucun bid en attente → Optional.empty()")
-        void getPendingRating_noPending_returnsEmpty() {
-            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
-            when(bidRepository.findPendingRatingForUser(eq(SENDER_ID), any(LocalDateTime.class))).thenReturn(Optional.empty());
+        @DisplayName("legacySenderRating_onRequestBid_marksRequestDone_noDuplicate")
+        void legacySenderRating_onRequestBid_marksRequestDone_noDuplicate() throws Exception {
+            RatingRequestEntity r = request(SENDER_ID, TRAVELER_ID, RatingRaterRole.SENDER,
+                    RatingRequestStatus.PENDING, LocalDateTime.now().plusDays(10));
+            stubSenderOnRequest(r);
+            stubSubmission(r);
+            when(publicationService.tryPublish(r)).thenReturn(false);
 
-            Optional<PendingRatingResponse> result = ratingService.getPendingRating(SENDER_UID);
-            assertThat(result).isEmpty();
+            RatingResponse response = ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 4, "Top"));
+
+            // Une seule note, liée à la demande, cachée jusqu'à publication ; aucune cases ; aucun ancien save.
+            RatingEntity saved = captureSaved();
+            assertThat(saved.getRatingRequestId()).isEqualTo(r.getId());
+            assertThat(saved.getTags()).isEmpty();
+            assertThat(saved.getPublishedAt()).isNull();
+            assertThat(saved.getRaterId()).isEqualTo(SENDER_ID);
+            assertThat(saved.getRatedUserId()).isEqualTo(TRAVELER_ID);
+            verify(ratingRepository, never()).save(any(RatingEntity.class));
+            verifyNoInteractions(tagPolicy);
+            assertThat(r.getStatus()).isEqualTo(RatingRequestStatus.DONE);
+            assertThat(r.getRatingId()).isEqualTo(RATING_ID);
+            verify(publicationService).tryPublish(r);
+            verify(eventPublisher, times(1)).publishEvent(any(RatingCreatedEvent.class));
+            // Réponse dans la forme d'origine.
+            assertThat(response).isEqualTo(new RatingResponse(RATING_ID, TRAVELER_ID, BID_ID, 4, "Top",
+                    LocalDateTime.of(2026, 12, 10, 9, 0)));
         }
 
         @Test
-        @DisplayName("FLUTTER-F1 — la recherche est bornée à la fenêtre de notation de 7 jours")
-        void getPendingRating_boundsQueryToRatingWindow() {
+        @DisplayName("l'ancien endpoint voyageur passe lui aussi par la demande (cases vides)")
+        void legacyTravelerRating_onRequestBid_marksRequestDone() throws Exception {
+            RatingRequestEntity r = request(TRAVELER_ID, SENDER_ID, RatingRaterRole.TRAVELER,
+                    RatingRequestStatus.PENDING, LocalDateTime.now().plusDays(10));
+            when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(traveler));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            when(requestRepository.findByBidIdAndRaterId(BID_ID, TRAVELER_ID)).thenReturn(Optional.of(r));
+            stubSubmission(r);
+            when(publicationService.tryPublish(r)).thenReturn(true);
+
+            RatingResponse response = ratingService.createTravelerRating(TRAVELER_UID,
+                    new TravelerRatingRequest(BID_ID, 5, null));
+
+            assertThat(r.getStatus()).isEqualTo(RatingRequestStatus.DONE);
+            assertThat(captureSaved().getTags()).isEmpty();
+            verify(ratingRepository, never()).save(any(RatingEntity.class));
+            assertThat(response.ratedUserId()).isEqualTo(SENDER_ID);
+            assertThat(response.bidId()).isEqualTo(BID_ID);
+            assertThat(response.stars()).isEqualTo(5);
+        }
+
+        @Test
+        @DisplayName("demande déjà traitée (DONE) → 409 already-rated comme avant, rien n'est créé")
+        void legacyRating_onDoneRequest_409AlreadyRated() throws Exception {
+            RatingRequestEntity r = request(SENDER_ID, TRAVELER_ID, RatingRaterRole.SENDER,
+                    RatingRequestStatus.DONE, LocalDateTime.now().plusDays(10));
+            stubSenderOnRequest(r);
+
+            assertThatThrownBy(() -> ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 4, null)))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                        assertThat(e.getErrorCode()).isEqualTo("already-rated");
+                    });
+            verify(ratingRepository, never()).saveAndFlush(any());
+            verify(ratingRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("demande échue (EXPIRED ou échéance passée) → 422 rating-window-expired")
+        void legacyRating_onExpiredRequest_422WindowExpired() throws Exception {
+            RatingRequestEntity expired = request(SENDER_ID, TRAVELER_ID, RatingRaterRole.SENDER,
+                    RatingRequestStatus.EXPIRED, LocalDateTime.now().minusDays(1));
+            stubSenderOnRequest(expired);
+            assertThatThrownBy(() -> ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 4, null)))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("rating-window-expired");
+                    });
+
+            // PENDING mais échéance dépassée (balayage pas encore passé) : même refus.
+            RatingRequestEntity late = request(SENDER_ID, TRAVELER_ID, RatingRaterRole.SENDER,
+                    RatingRequestStatus.PENDING, LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(1));
+            when(requestRepository.findByBidIdAndRaterId(BID_ID, SENDER_ID)).thenReturn(Optional.of(late));
+            assertThatThrownBy(() -> ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 4, null)))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("rating-window-expired"));
+            verify(ratingRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("legacyRating_onReturnedBid_withoutRequest_publishedImmediately — expéditeur, colis restitué")
+        void legacyRating_onReturnedBid_withoutRequest_publishedImmediately() throws Exception {
+            setField(bid, "status", BidStatus.CANCELLED);
+            setField(bid, "deliveredAt", null);
+            setField(bid, "returnedAt", LocalDateTime.now().minusDays(13));
+            // updatedAt récent : la fenêtre se lit sur returnedAt, plus sur updatedAt.
+            setField(bid, "updatedAt", LocalDateTime.now());
             when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
-            ArgumentCaptor<LocalDateTime> since = ArgumentCaptor.forClass(LocalDateTime.class);
-            when(bidRepository.findPendingRatingForUser(eq(SENDER_ID), since.capture()))
-                    .thenReturn(Optional.empty());
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            when(ratingRepository.save(any(RatingEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            LocalDateTime before = LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(7);
-            ratingService.getPendingRating(SENDER_UID);
-            LocalDateTime after = LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(7);
+            ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 3, "Colis rendu"));
 
-            assertThat(since.getValue()).isBetween(before, after);
+            ArgumentCaptor<RatingEntity> saved = ArgumentCaptor.forClass(RatingEntity.class);
+            verify(ratingRepository).save(saved.capture());
+            assertThat(saved.getValue().getPublishedAt()).isNotNull();
+            verifyNoInteractions(publicationService);
+        }
+
+        @Test
+        @DisplayName("legacyTravelerRating_onSenderNoShow_withoutRequest_publishedImmediately — fenêtre sur la date de l'absence")
+        void legacyTravelerRating_onSenderNoShow_withoutRequest_publishedImmediately() throws Exception {
+            setField(bid, "status", BidStatus.CANCELLED);
+            setField(bid, "deliveredAt", null);
+            setField(bid, "updatedAt", LocalDateTime.now());
+            CancellationEntity c = new CancellationEntity();
+            c.setReason(CancellationReason.SENDER_NO_SHOW.name());
+            c.setNoShowStatus(CancellationStatus.CONFIRMED);
+            setField(c, "createdAt", LocalDateTime.now().minusDays(13));
+            when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(traveler));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            when(cancellationRepository.findByBidId(BID_ID)).thenReturn(Optional.of(c));
+            when(ratingRepository.save(any(RatingEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            ratingService.createTravelerRating(TRAVELER_UID, new TravelerRatingRequest(BID_ID, 1, "Absent"));
+
+            ArgumentCaptor<RatingEntity> saved = ArgumentCaptor.forClass(RatingEntity.class);
+            verify(ratingRepository).save(saved.capture());
+            assertThat(saved.getValue().getPublishedAt()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("no-show tranché par un administrateur : la fenêtre part de la décision")
+        void legacyTravelerRating_noShowDecidedByAdmin_windowStartsAtDecision() throws Exception {
+            setField(bid, "status", BidStatus.CANCELLED);
+            CancellationEntity c = new CancellationEntity();
+            c.setReason(CancellationReason.SENDER_NO_SHOW.name());
+            c.setNoShowStatus(CancellationStatus.CONFIRMED);
+            setField(c, "createdAt", LocalDateTime.now().minusDays(30));
+            c.setDecidedAt(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).minusDays(2));
+            when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(traveler));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            when(cancellationRepository.findByBidId(BID_ID)).thenReturn(Optional.of(c));
+            when(ratingRepository.save(any(RatingEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            ratingService.createTravelerRating(TRAVELER_UID, new TravelerRatingRequest(BID_ID, 1, null));
+
+            verify(ratingRepository).save(any(RatingEntity.class));
+        }
+
+        @Test
+        @DisplayName("legacyRating_after14DaysOfDelivery_rejected — mesuré sur deliveredAt, pas sur updatedAt")
+        void legacyRating_after14DaysOfDelivery_rejected() throws Exception {
+            setField(bid, "deliveredAt", LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(14).minusMinutes(1));
+            // updatedAt vient d'être touché (ex. une photo) : il ne doit plus rouvrir la fenêtre.
+            setField(bid, "updatedAt", LocalDateTime.now());
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+
+            assertThatThrownBy(() -> ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 5, null)))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("rating-window-expired");
+                    });
+            verify(ratingRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("livré il y a 13 jours, sans demande → accepté (fenêtre de 14 jours)")
+        void legacyRating_13DaysAfterDelivery_accepted() throws Exception {
+            setField(bid, "deliveredAt", LocalDateTime.now().minusDays(13));
+            setField(bid, "updatedAt", LocalDateTime.now().minusDays(13));
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            when(ratingRepository.save(any(RatingEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 5, null));
+
+            verify(ratingRepository).save(any(RatingEntity.class));
+        }
+
+        @Test
+        @DisplayName("donnée ancienne sans deliveredAt : repli sur updatedAt")
+        void legacyRating_noDeliveredAt_fallsBackToUpdatedAt() throws Exception {
+            setField(bid, "deliveredAt", null);
+            setField(bid, "updatedAt", LocalDateTime.now().minusDays(15));
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+
+            assertThatThrownBy(() -> ratingService.createRating(SENDER_UID, new RatingRequest(BID_ID, 5, null)))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("rating-window-expired"));
+        }
+
+        private com.yadony.api.ratings.dto.RatingRequestResponse queued(UUID id, String role, UUID otherId,
+                                                                         String otherName, LocalDateTime lastDelivered,
+                                                                         List<UUID> bidIds) {
+            return new com.yadony.api.ratings.dto.RatingRequestResponse(id, role,
+                    new com.yadony.api.ratings.dto.RatingRequestResponse.OtherParty(otherId, otherName, null, true),
+                    new com.yadony.api.ratings.dto.RatingRequestResponse.Trip("Paris", "Dakar", null),
+                    bidIds.size(), BigDecimal.TEN, lastDelivered, lastDelivered.plusDays(14), null, bidIds);
+        }
+
+        @Test
+        @DisplayName("pending_returnsOldestRequestInLegacyShape")
+        void pending_returnsOldestRequestInLegacyShape() throws Exception {
+            BidEntity first = new BidEntity();
+            setId(first, UUID.randomUUID());
+            first.markDelivered(LocalDateTime.of(2026, 12, 1, 10, 0));
+            setField(first, "updatedAt", LocalDateTime.of(2026, 12, 1, 10, 0));
+            BidEntity last = new BidEntity();
+            setId(last, UUID.randomUUID());
+            last.markDelivered(LocalDateTime.of(2026, 12, 3, 10, 0));
+            setField(last, "updatedAt", LocalDateTime.of(2026, 12, 3, 10, 0));
+            UUID otherId = UUID.randomUUID();
+            LocalDateTime lastDelivered = LocalDateTime.of(2026, 12, 3, 10, 0);
+            var oldest = queued(UUID.randomUUID(), "TRAVELER", otherId, "Awa D.", lastDelivered,
+                    List.of(first.getId(), last.getId()));
+            var newer = queued(UUID.randomUUID(), "SENDER", UUID.randomUUID(), "Autre", lastDelivered.plusDays(2),
+                    List.of(UUID.randomUUID()));
+            when(requestQueryService.listForUser(SENDER_UID)).thenReturn(List.of(oldest, newer));
+            when(bidRepository.findAllById(List.of(first.getId(), last.getId()))).thenReturn(List.of(first, last));
+
+            Optional<PendingRatingResponse> result = ratingService.getPendingRating(SENDER_UID);
+
+            assertThat(result).contains(new PendingRatingResponse(last.getId(), "Awa D.", otherId, lastDelivered, true));
+        }
+
+        @Test
+        @DisplayName("pending : demande de l'expéditeur → isTravelerRating=false")
+        void pending_senderRequest_isTravelerRatingFalse() throws Exception {
+            var req = queued(UUID.randomUUID(), "SENDER", TRAVELER_ID, "Moussa D.", LocalDateTime.of(2026, 12, 3, 10, 0),
+                    List.of(BID_ID));
+            when(requestQueryService.listForUser(SENDER_UID)).thenReturn(List.of(req));
+            when(bidRepository.findAllById(List.of(BID_ID))).thenReturn(List.of(bid));
+
+            PendingRatingResponse r = ratingService.getPendingRating(SENDER_UID).orElseThrow();
+
+            assertThat(r.isTravelerRating()).isFalse();
+            assertThat(r.bidId()).isEqualTo(BID_ID);
+            assertThat(r.otherPartyId()).isEqualTo(TRAVELER_ID);
+        }
+
+        @Test
+        @DisplayName("pending : une demande dont tous les colis ont disparu est passée")
+        void pending_skipsRequestWithoutBids() throws Exception {
+            var empty = queued(UUID.randomUUID(), "SENDER", TRAVELER_ID, "Moussa D.", LocalDateTime.of(2026, 12, 1, 10, 0),
+                    List.of());
+            var ok = queued(UUID.randomUUID(), "SENDER", TRAVELER_ID, "Moussa D.", LocalDateTime.of(2026, 12, 3, 10, 0),
+                    List.of(BID_ID));
+            when(requestQueryService.listForUser(SENDER_UID)).thenReturn(List.of(empty, ok));
+            when(bidRepository.findAllById(List.of(BID_ID))).thenReturn(List.of(bid));
+
+            assertThat(ratingService.getPendingRating(SENDER_UID)).map(PendingRatingResponse::bidId).contains(BID_ID);
+        }
+
+        @Test
+        @DisplayName("pending_204WhenQueueEmpty — rien à rendre quand la file est vide")
+        void pending_204WhenQueueEmpty() {
+            when(requestQueryService.listForUser(SENDER_UID)).thenReturn(List.of());
+
+            assertThat(ratingService.getPendingRating(SENDER_UID)).isEmpty();
         }
     }
 
