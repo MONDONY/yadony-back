@@ -43,6 +43,7 @@ class RatingPublicationServiceTest {
         r.setRatedUserId(rated);
         r.setAnnouncementId(ANNOUNCEMENT);
         r.setStatus(status);
+        r.setExpiresAt(LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(5));
         return r;
     }
 
@@ -108,6 +109,36 @@ class RatingPublicationServiceTest {
         assertThat(myRating.getPublishedAt()).isNull();
         verify(ratingService, never()).recalculateAverageRating(any());
         verify(auditService, never()).log(any(), any(), eq("RATING_PUBLISHED"), any(), anyMap());
+    }
+
+    @Test
+    void mirrorExpired_publishes() {
+        RatingRequestEntity mine = request(SENDER, TRAVELER, RatingRequestStatus.DONE);
+        RatingEntity myRating = rating(mine);
+        RatingRequestEntity theirs = request(TRAVELER, SENDER, RatingRequestStatus.EXPIRED);
+        theirs.setExpiresAt(LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(1));
+        mirror(theirs);
+
+        assertThat(service.tryPublish(mine)).isTrue();
+
+        assertThat(myRating.getPublishedAt()).isNotNull();
+        verify(ratingService).recalculateAverageRating(TRAVELER);
+        verify(ratingService).recalculateAverageRating(SENDER);
+        verify(auditService, times(1)).log(eq("RATING"), any(), eq("RATING_PUBLISHED"), any(), anyMap());
+    }
+
+    @Test
+    void mirrorPendingButPastExpiry_publishes() {
+        RatingRequestEntity mine = request(SENDER, TRAVELER, RatingRequestStatus.DONE);
+        RatingEntity myRating = rating(mine);
+        RatingRequestEntity theirs = request(TRAVELER, SENDER, RatingRequestStatus.PENDING);
+        theirs.setExpiresAt(LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(1));
+        mirror(theirs);
+
+        assertThat(service.tryPublish(mine)).isTrue();
+
+        assertThat(myRating.getPublishedAt()).isNotNull();
+        verify(auditService, times(1)).log(eq("RATING"), eq(myRating.getId()), eq("RATING_PUBLISHED"), any(), anyMap());
     }
 
     @Test

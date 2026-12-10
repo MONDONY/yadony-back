@@ -131,13 +131,51 @@ class RatingServiceSubmitForRequestTest {
         request.setBidIds(Set.of(b.getId()));
         pending();
         when(bidRepository.findAllById(request.getBidIds())).thenReturn(List.of(b));
-        when(ratingRepository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("uq_ratings_rating_request"));
+        // Nom de contrainte en majuscules, comme le rend H2.
+        when(ratingRepository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("could not execute",
+                new org.hibernate.exception.ConstraintViolationException("dup", null, "PUBLIC.UQ_RATINGS_RATING_REQUEST")));
 
         assertThatThrownBy(() -> service.submitForRequest(request, RATER, 4, List.of(), null, true))
                 .isInstanceOf(YadonyBusinessException.class)
                 .extracting(e -> ((YadonyBusinessException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(request.getStatus()).isEqualTo(RatingRequestStatus.PENDING);
         verify(publicationService, never()).tryPublish(any());
+    }
+
+    @Test
+    void otherIntegrityViolation_rethrown() {
+        BidEntity b = bid(LocalDateTime.now(ZoneOffset.UTC), LocalDateTime.now(ZoneOffset.UTC));
+        request.setBidIds(Set.of(b.getId()));
+        pending();
+        when(bidRepository.findAllById(request.getBidIds())).thenReturn(List.of(b));
+        DataIntegrityViolationException fk = new DataIntegrityViolationException("could not execute",
+                new org.hibernate.exception.ConstraintViolationException("fk", null, "fk_ratings_rated_user"));
+        when(ratingRepository.saveAndFlush(any())).thenThrow(fk);
+
+        assertThatThrownBy(() -> service.submitForRequest(request, RATER, 4, List.of(), null, true)).isSameAs(fk);
+        assertThat(request.getStatus()).isEqualTo(RatingRequestStatus.PENDING);
+    }
+
+    @Test
+    void violates_readsConstraintNameOrMessage_caseInsensitive() {
+        assertThat(RatingService.violates(new DataIntegrityViolationException("x",
+                new RuntimeException("Unique index or primary key violation: \"PUBLIC.UQ_RATINGS_RATING_REQUEST ON ...\"")),
+                "uq_ratings_rating_request")).isTrue();
+        assertThat(RatingService.violates(new DataIntegrityViolationException("x",
+                new org.hibernate.exception.ConstraintViolationException("dup", null, "uq_ratings_rating_request")),
+                "uq_ratings_rating_request")).isTrue();
+        assertThat(RatingService.violates(new DataIntegrityViolationException("null value in column stars"),
+                "uq_ratings_rating_request")).isFalse();
+    }
+
+    @Test
+    void lockIsScopedToRater() {
+        BidEntity b = bid(LocalDateTime.now(ZoneOffset.UTC), LocalDateTime.now(ZoneOffset.UTC));
+        request.setBidIds(Set.of(b.getId()));
+        pending();
+        when(bidRepository.findAllById(request.getBidIds())).thenReturn(List.of(b));
+        service.submitForRequest(request, RATER, 4, List.of(), null, true);
+        verify(requestRepository).lockByIdAndRaterId(request.getId(), RATER);
     }
 
     @Test

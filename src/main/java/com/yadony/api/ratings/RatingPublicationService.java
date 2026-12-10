@@ -41,7 +41,7 @@ public class RatingPublicationService {
 
     /**
      * Publie la note de {@code r} et celle de sa demande miroir (noteur et noté inversés, même trajet) si aucune des
-     * deux n'est en suspens et si le miroir a reçu son avis ou n'existe pas.
+     * deux n'est en suspens et si le miroir a reçu son avis, n'existe pas ou est échu.
      *
      * @return true si la note de {@code r} est publiée à l'issue de l'appel
      */
@@ -52,13 +52,19 @@ public class RatingPublicationService {
         }
         Optional<RatingRequestEntity> mirror = requestRepository.findByRaterIdAndRatedUserIdAndAnnouncementId(
                 r.getRatedUserId(), r.getRaterId(), r.getAnnouncementId());
-        if (mirror.isPresent()
-                && (mirror.get().isOnHold() || mirror.get().getStatus() != RatingRequestStatus.DONE)) {
+        if (mirror.isPresent() && mirror.get().isOnHold()) {
+            return false;
+        }
+        // Un miroir échu (EXPIRED, ou PENDING au-delà de son échéance mais pas encore balayé) compte comme absent :
+        // l'autre partie n'a plus le droit de donner son avis, on n'attend plus.
+        if (mirror.isPresent() && mirror.get().getStatus() == RatingRequestStatus.PENDING
+                && mirror.get().getExpiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
             return false;
         }
         List<UUID> ratingIds = new ArrayList<>();
         ratingIds.add(r.getRatingId());
-        mirror.map(RatingRequestEntity::getRatingId).ifPresent(ratingIds::add);
+        mirror.filter(m -> m.getStatus() == RatingRequestStatus.DONE)
+                .map(RatingRequestEntity::getRatingId).ifPresent(ratingIds::add);
         publish(ratingIds);
         ratingService.recalculateAverageRating(r.getRatedUserId());
         ratingService.recalculateAverageRating(r.getRaterId());

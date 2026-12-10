@@ -21,7 +21,7 @@ public class RatingTagPolicy {
             RatingTag tag = RatingTag.lookup(role, code)
                     .orElseThrow(() -> new InvalidRatingTagsException("problem.rating.tags-unknown"));
             if (!seen.add(code)) {
-                throw new InvalidRatingTagsException("problem.rating.tags-unknown");
+                throw new InvalidRatingTagsException("problem.rating.tags-duplicate");
             }
             hasNegative |= tag.isNegative();
         }

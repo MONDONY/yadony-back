@@ -272,7 +272,7 @@ public class RatingService {
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthorized",
                         "problem.auth.user-not-found"));
         // Verrou avant la lecture : la demande est chargée telle que la dernière soumission concurrente l'a laissée.
-        requestRepository.lockById(requestId);
+        requestRepository.lockByIdAndRaterId(requestId, rater.getId());
         RatingRequestEntity request = requestRepository.findById(requestId)
                 .filter(r -> r.getRaterId().equals(rater.getId()))
                 .orElseThrow(RatingService::requestNotFound);
@@ -288,7 +288,7 @@ public class RatingService {
         if (!request.getRaterId().equals(raterId)) {
             throw requestNotFound();
         }
-        requestRepository.lockById(request.getId());
+        requestRepository.lockByIdAndRaterId(request.getId(), raterId);
         // Statut relu en base après le verrou : l'entité reçue a pu être chargée avant une soumission concurrente.
         RatingRequestStatus status = requestRepository.findStatusById(request.getId()).orElse(null);
         if (status != RatingRequestStatus.PENDING
@@ -312,7 +312,11 @@ public class RatingService {
             ratingRepository.saveAndFlush(rating);
         } catch (DataIntegrityViolationException e) {
             // Index unique « une note par demande » : une autre soumission est passée avant celle-ci.
-            throw requestClosed();
+            // Toute autre violation (colonne, clé étrangère) est un vrai défaut : on la laisse remonter.
+            if (violates(e, RATING_PER_REQUEST_INDEX)) {
+                throw requestClosed();
+            }
+            throw e;
         }
 
         request.setStatus(RatingRequestStatus.DONE);
@@ -343,6 +347,24 @@ public class RatingService {
                 .map(BidEntity::getId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.INTERNAL_SERVER_ERROR,
                         "data-inconsistency", "problem.data-inconsistency.announcement-shipment"));
+    }
+
+    private static final String RATING_PER_REQUEST_INDEX = "uq_ratings_rating_request";
+
+    /** Vrai si la violation vient de cette contrainte (nom lu sur la cause Hibernate ou dans les messages, casse ignorée). */
+    static boolean violates(Throwable e, String constraint) {
+        String needle = constraint.toLowerCase(java.util.Locale.ROOT);
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof org.hibernate.exception.ConstraintViolationException cve
+                    && cve.getConstraintName() != null
+                    && cve.getConstraintName().toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                return true;
+            }
+            if (t.getMessage() != null && t.getMessage().toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static YadonyBusinessException requestNotFound() {

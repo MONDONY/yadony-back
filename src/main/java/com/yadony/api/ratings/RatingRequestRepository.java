@@ -37,14 +37,14 @@ public interface RatingRequestRepository extends JpaRepository<RatingRequestEnti
             + "ORDER BY r.lastDeliveredAt ASC, r.id ASC")
     List<RatingRequestEntity> findPendingForRater(@Param("raterId") UUID raterId, @Param("now") LocalDateTime now);
     /**
-     * Verrou de ligne sur une demande, tenu jusqu'à la fin de la transaction (UPDATE neutre, comme
+     * Verrou de ligne sur une demande de ce noteur (jamais celle d'un tiers), tenu jusqu'à la fin de la transaction (UPDATE neutre, comme
      * {@link #lockByTriple}) : deux soumissions simultanées de la même demande se sérialisent.
      */
     @Modifying
-    @Query("UPDATE RatingRequestEntity r SET r.status = r.status WHERE r.id = :id")
-    int lockById(@Param("id") UUID id);
+    @Query("UPDATE RatingRequestEntity r SET r.status = r.status WHERE r.id = :id AND r.raterId = :raterId")
+    int lockByIdAndRaterId(@Param("id") UUID id, @Param("raterId") UUID raterId);
 
-    /** Statut lu en base, hors cache de session : à relire après {@link #lockById}. */
+    /** Statut lu en base, hors cache de session : à relire après {@link #lockByIdAndRaterId}. */
     @Query("SELECT r.status FROM RatingRequestEntity r WHERE r.id = :id")
     Optional<RatingRequestStatus> findStatusById(@Param("id") UUID id);
 }

@@ -77,7 +77,8 @@ class RatingTagPolicyTest {
     @Test
     void duplicateOrNullCode_rejected() {
         assertThatThrownBy(() -> policy.validate(RatingRaterRole.SENDER, 5, List.of("ON_TIME", "ON_TIME")))
-                .isInstanceOf(InvalidRatingTagsException.class);
+                .isInstanceOf(InvalidRatingTagsException.class)
+                .hasMessage("Une case est cochée deux fois");
         assertThatThrownBy(() -> policy.validate(RatingRaterRole.SENDER, 5, java.util.Arrays.asList("ON_TIME", null)))
                 .isInstanceOf(InvalidRatingTagsException.class);
     }
