@@ -18,6 +18,10 @@ public interface TrackingEventRepository extends JpaRepository<TrackingEventEnti
 
     List<TrackingEventEntity> findByBidIdInAndEventType(java.util.Collection<UUID> bidIds, TrackingEventType eventType);
 
+    /** Dernière photo non purgée d'un type d'étape sur ces colis (file des avis : photo de livraison). */
+    Optional<TrackingEventEntity> findFirstByBidIdInAndEventTypeAndPhotoUrlIsNotNullAndPhotoPurgedAtIsNullOrderByScannedAtDesc(
+            java.util.Collection<UUID> bidIds, TrackingEventType eventType);
+
     boolean existsByBidIdAndEventType(UUID bidId, TrackingEventType eventType);
 
     Optional<TrackingEventEntity> findFirstByBidIdAndEventTypeOrderByScannedAtAsc(UUID bidId,
