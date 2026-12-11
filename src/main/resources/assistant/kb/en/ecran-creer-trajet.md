@@ -12,4 +12,4 @@ routes:
   - path: /announcements/trips
     label: My trips
 ---
-Trip form, in up to five steps: "Mode" (if several modes), "Trip" (cities, dates, "Other date" to arrive later by road, drop-off deadline), "Capacity" (handover, kilos, optional "Max parcel size"), "Price" (currency, price, payments) and "Terms" ("Skip" possible; multi-leg trip at the bottom). "Continue" at each step, then "Preview" and "Post the listing". "Save as draft" keeps what you entered. A template is picked before the form, in "Start from a template?".
+Depending on your account, a trip is created in 6 screens (new) or 3 steps (old). New: cities, date and time, handover and pickup places, kilos and price, accepted or refused contents (optional, "Skip"), then summary and payments with "Post my trip" or "Save as draft". Old: "Trip", "Places and capacity", price and terms, then "Preview" and "Post the listing". A template is picked before, in "Start from a template?".

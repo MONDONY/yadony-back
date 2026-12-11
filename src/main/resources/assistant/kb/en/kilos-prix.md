@@ -12,4 +12,5 @@ For a boat trip, when it is offered, capacity is given as a volume (m³) with a 
 The price per kilo is prefilled with the most common price on your route: adjust it with − and +. Prices per item are optional: "Add my prices", below the price per kilo, prefills them for all your trips; added after posting, they apply to the next ones.
 Cash and card are ticked by default under "You accept"; at least one payment method is needed to publish.
 Yadony adds its service fee to the price you enter: you receive exactly your amount, and the screen shows what you get and what the sender pays, service fee included.
+In the new 6-screen flow, the "kilos and price" screen sets the kilos (− and +, shortcuts 5 to 46 kg) and the suggested price per kilo; prices per item are switched on with "Your prices per item", and payment methods are set in the summary.
 Turn on "I accept price proposals" so senders can negotiate.

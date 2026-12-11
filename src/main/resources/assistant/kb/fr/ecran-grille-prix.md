@@ -9,4 +9,4 @@ questions:
   - Comment fonctionnent les frais de service ?
   - Comment proposer un trajet ?
 ---
-Vous êtes sur Mes prix par article, valable sur tous vos trajets. Touchez « Nouvelle étiquette », choisissez un article (ou écrivez le vôtre) et saisissez ce que vous voulez encaisser : les frais de service Yadony s'ajoutent à ce montant, et l'écran indique ce que paiera l'expéditeur, frais de service compris. Chaque étiquette se modifie ou se supprime depuis son menu « Options », et « Réordonner » change leur ordre. Ces prix servent quand vous choisissez « Articles + kilo » en publiant un trajet.
+Vous êtes sur Mes prix par article, valable sur tous vos trajets. Touchez « Nouvelle étiquette », choisissez un article (ou écrivez le vôtre) et saisissez ce que vous voulez encaisser : les frais de service Yadony s'ajoutent à ce montant, et l'écran indique ce que paiera l'expéditeur, frais de service compris. Chaque étiquette se modifie ou se supprime depuis son menu « Options », et « Réordonner » change leur ordre. Ces prix servent quand vous choisissez « Articles + kilo » en publiant un trajet, ou avec l'interrupteur « Vos prix par article » du nouveau parcours.
