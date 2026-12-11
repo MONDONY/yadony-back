@@ -12,4 +12,4 @@ routes:
   - path: /announcements/trips
     label: Mes trajets
 ---
-Formulaire d'un trajet, en jusqu'à cinq étapes : « Mode » (si plusieurs modes), « Trajet » (villes, dates, « Autre date » pour arriver plus tard par la route, date limite de dépôt), « Capacité » (remise, kilos, « Taille max d'un colis » facultative), « Prix » (devise, prix, paiements) et « Conditions » (« Passer » possible ; voyage à étapes en bas). « Continuer » à chaque étape, puis « Aperçu » et « Publier l'annonce ». « Enregistrer en brouillon » garde la saisie ; le modèle se choisit avant, dans « Partir d'un modèle ? ».
+Selon votre compte, le trajet se crée en 6 écrans (nouveau) ou en 3 étapes (ancien). Nouveau : villes, date et heure, lieux de remise et de retrait, kilos et prix, contenu accepté ou refusé (facultatif, « Passer »), puis récapitulatif et paiements avec « Publier mon trajet » ou « Enregistrer en brouillon ». Ancien : « Trajet », « Lieux et capacité », prix et conditions, puis « Aperçu » et « Publier l'annonce ». Le modèle se choisit avant, dans « Partir d'un modèle ? ».

@@ -8,7 +8,7 @@ routes:
   - path: /home
     label: Rechercher un trajet
 ---
-Yadony propose le transport par avion, et par route ou par bateau quand Yadony ouvre ces modes. Si un seul mode est proposé, l'étape « Mode » du formulaire de trajet n'apparaît pas.
+Yadony propose le transport par avion, et par route ou par bateau quand Yadony ouvre ces modes. Le choix du mode se fait dans l'étape « Trajet » de l'ancien formulaire, sans question s'il n'y a qu'un mode ; le nouveau parcours en 6 écrans ne le demande jamais : c'est toujours l'avion.
 « Route » regroupe la voiture, le car et le camion, dans un même pays ou à l'international : on y transporte jusqu'à plusieurs tonnes, sans valises, avec une taille max de colis facultative (S sac, M carton, L valise ou chaise, XL meuble) et une arrivée jusqu'à 14 jours après le départ.
 Le bateau, quand il est proposé, couvre les traversées en mer (cargo, conteneur) et se vend au mètre cube : le voyageur fixe un volume et un prix au m³, l'expéditeur indique les dimensions de son colis (longueur, largeur, hauteur en cm) et Yadony en calcule le volume. Il est réservé aux voyageurs vérifiés (GP Pro ou compte PRO). L'arrivée est annoncée en fourchette de dates ; en cas de retard, le voyageur indique la nouvelle fourchette et un motif (port encombré, météo, escale prolongée, transport perturbé, autre) et les expéditeurs concernés sont prévenus.
 Un colis bateau accepté par un transporteur vérifié est payé au transporteur à son dépôt, pas à la livraison (QR de l'expéditeur et photo obligatoires, aucun remboursement automatique ensuite).

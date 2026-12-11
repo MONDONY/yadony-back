@@ -12,4 +12,5 @@ Pour un trajet bateau, quand il est proposé, la capacité se donne en volume (m
 Le prix au kilo est prérempli avec le prix le plus courant sur votre route : ajustez-le avec − et +. Les prix par article sont facultatifs : « Ajouter mes prix », sous le prix au kilo, les préremplit pour tous vos trajets ; ajoutés après la publication, ils valent pour les suivants.
 Espèces et carte sont cochées par défaut dans « Tu acceptes » ; il faut au moins un moyen de paiement pour publier.
 Yadony ajoute ses frais de service au prix que vous saisissez : vous encaissez exactement votre montant, et l'écran affiche ce que vous touchez et ce que l'expéditeur paie, frais de service compris.
+Dans le nouveau parcours en 6 écrans, l'écran « kilos et prix » donne les kilos (− et +, raccourcis 5 à 46 kg) et le prix au kilo conseillé ; les prix par article s'activent avec l'interrupteur « Vos prix par article », et les moyens de paiement se règlent au récapitulatif.
 Activez « J'accepte les propositions de prix » pour que les expéditeurs puissent négocier.
