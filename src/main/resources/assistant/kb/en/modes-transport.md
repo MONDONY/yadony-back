@@ -8,7 +8,7 @@ routes:
   - path: /home
     label: Search for a trip
 ---
-Yadony offers transport by air, and by road or boat when Yadony opens those modes. If only one mode is offered, the "Mode" step of the trip form does not appear.
+Yadony offers transport by air, and by road or boat when Yadony opens those modes. The mode is chosen in the "Trip" step of the old form, with no question if only one mode is offered; the new 6-screen flow never asks it: it is always plane.
 "Road" covers cars, coaches and trucks, within one country or international: up to several tons, no suitcases, an optional max parcel size (S bag, M box, L suitcase or chair, XL furniture) and arrival up to 14 days after departure.
 Boat, when it is offered, covers sea crossings (cargo, container) and is sold by the cubic meter: the traveler sets a volume and a price per m³, the sender gives the parcel's dimensions (length, width, height in cm) and Yadony works out its volume. It is reserved for verified travelers (GP Pro or PRO account). The arrival is announced as a date range; if the trip is delayed, the traveler gives the new range and a reason (port congestion, bad conditions, extended stopover, transport disruption, other) and the senders concerned are notified.
 A boat parcel accepted by a verified carrier is paid to the carrier when it is dropped off, not on delivery (sender's QR code and photo required, no automatic refund afterwards).
