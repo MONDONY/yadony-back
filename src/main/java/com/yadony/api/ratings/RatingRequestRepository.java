@@ -123,4 +123,35 @@ public interface RatingRequestRepository extends JpaRepository<RatingRequestEnti
             + "AND r.id > :after ORDER BY r.id ASC")
     List<UUID> findPublishableIds(@Param("now") LocalDateTime now,
                          @Param("after") UUID after, Pageable page);
+
+    // --- Rappels (RatingReminderScheduler) ---
+
+    /**
+     * Noteurs ayant au moins une demande peut-être à rappeler (en attente, non suspendue, non échue, moins de
+     * {@code max} rappels, livrée avant {@code deliveredBefore}), par identifiant croissant au-delà de {@code after}.
+     */
+    @Query("SELECT DISTINCT r.raterId FROM RatingRequestEntity r WHERE r.onHold = false "
+            + "AND r.status = com.yadony.api.ratings.RatingRequestStatus.PENDING AND r.expiresAt > :now "
+            + "AND r.reminderCount < :max AND r.lastDeliveredAt <= :deliveredBefore "
+            + "AND r.raterId > :after ORDER BY r.raterId ASC")
+    List<UUID> findRaterIdsToRemind(@Param("now") LocalDateTime now,
+                                    @Param("deliveredBefore") LocalDateTime deliveredBefore,
+                                    @Param("max") short max, @Param("after") UUID after, Pageable page);
+
+    /** Ce noteur a-t-il reçu un rappel après {@code since}, quelle que soit la demande ? */
+    boolean existsByRaterIdAndLastReminderAtAfter(UUID raterId, LocalDateTime since);
+
+    /**
+     * Réserve un rappel : n'écrit que si la demande est toujours à rappeler (en attente, non suspendue, non échue,
+     * compteur inchangé, dernière livraison avant {@code deliveredBefore}). Renvoie 1 si réservé, 0 sinon. Seules les
+     * colonnes de suivi (et {@code updatedAt}) sont écrites : un avis donné au même moment n'est jamais écrasé.
+     */
+    @Modifying
+    @Query("UPDATE RatingRequestEntity r SET r.reminderCount = :next, r.lastReminderAt = :now, "
+            + "r.updatedAt = :now WHERE r.id = :id "
+            + "AND r.deletedAt IS NULL AND r.onHold = false "
+            + "AND r.status = com.yadony.api.ratings.RatingRequestStatus.PENDING AND r.expiresAt > :now "
+            + "AND r.reminderCount = :current AND r.lastDeliveredAt <= :deliveredBefore")
+    int reserveReminder(@Param("id") UUID id, @Param("current") short current, @Param("next") short next,
+                        @Param("now") LocalDateTime now, @Param("deliveredBefore") LocalDateTime deliveredBefore);
 }

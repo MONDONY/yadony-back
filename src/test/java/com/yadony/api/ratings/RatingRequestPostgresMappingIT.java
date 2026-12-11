@@ -238,6 +238,44 @@ class RatingRequestPostgresMappingIT {
     }
 
     @Test
+    @DisplayName("requêtes des rappels : sélection, réservation et silence après envoi sous Postgres")
+    void reminderQueries_runOnPostgres() {
+        UUID sender = user();
+        UUID traveler = user();
+        UUID announcement = UUID.randomUUID();
+        insertRow("announcements", java.util.Map.of("id", announcement, "traveler_id", traveler,
+                "transport_mode", "'PLANE'", "available_kg", "10", "total_kg", "10", "price_per_kg", "5"));
+        LocalDateTime delivered = LocalDateTime.of(2026, 12, 8, 10, 0);
+        RatingRequestEntity r = new RatingRequestEntity();
+        r.setRaterId(sender);
+        r.setRatedUserId(traveler);
+        r.setAnnouncementId(announcement);
+        r.setRaterRole(RatingRaterRole.SENDER);
+        r.setFirstDeliveredAt(delivered);
+        r.setLastDeliveredAt(delivered);
+        r.setExpiresAt(delivered.plusDays(14));
+        UUID id = requests.saveAndFlush(r).getId();
+        LocalDateTime now = delivered.plusDays(2);
+        var page = org.springframework.data.domain.PageRequest.of(0, 1000);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+
+        assertThat(requests.findRaterIdsToRemind(now, now.minusDays(1), (short) 2, new UUID(0L, 0L), page))
+                .contains(sender);
+        assertThat(requests.existsByRaterIdAndLastReminderAtAfter(sender, now.minusHours(20))).isFalse();
+
+        int reserved = tx.execute(s -> requests.reserveReminder(id, (short) 0, (short) 1, now, now.minusDays(1)));
+        int again = tx.execute(s -> requests.reserveReminder(id, (short) 0, (short) 1, now, now.minusDays(1)));
+
+        assertThat(reserved).isEqualTo(1);
+        assertThat(again).isZero();
+        RatingRequestEntity found = requests.findById(id).orElseThrow();
+        assertThat(found.getReminderCount()).isEqualTo((short) 1);
+        assertThat(found.getLastReminderAt()).isEqualTo(now);
+        assertThat(found.getUpdatedAt()).isEqualTo(now);
+        assertThat(requests.existsByRaterIdAndLastReminderAtAfter(sender, now.minusHours(20))).isTrue();
+    }
+
+    @Test
     @DisplayName("requêtes du cycle de vie : SQL valide sous Postgres")
     void lifecycleQueries_runOnPostgres() {
         var page = org.springframework.data.domain.PageRequest.of(0, 10);
