@@ -35,8 +35,9 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Rappels J+1 et J+3 des avis à donner : un seul push par noteur et par passage, quel que soit le nombre de demandes
- * dues, dans sa plage horaire locale (sinon au passage suivant).
+ * Rappels J+1 et J+3 des avis à donner : au plus un push par noteur et par jour (rien pendant 20 h après le
+ * précédent), dans sa plage horaire locale (sinon au passage suivant). Dès qu'une demande est due, le push couvre aussi
+ * celles qui le deviendront dans les 24 h.
  *
  * <p>Une demande est due si elle est en attente, non suspendue, non échue, qu'il lui reste un rappel et que le délai
  * de ce rappel est passé depuis la dernière livraison. Le second rappel respecte en plus l'écart entre les deux délais
@@ -57,6 +58,10 @@ public class RatingReminderScheduler {
     /** Plafond de pages par passage ; le reste attend le suivant. */
     static final int MAX_PAGES = 50;
     private static final UUID FIRST = new UUID(0L, 0L);
+    /** Silence après un rappel : sous 24 h, pour que le passage du lendemain à la même heure ne soit pas manqué. */
+    static final Duration QUIET_PERIOD = Duration.ofHours(20);
+    /** Les demandes dues d'ici là partent dans le même push. */
+    static final Duration GROUPING_HORIZON = Duration.ofHours(24);
 
     private final RatingRequestRepository requestRepository;
     private final UserRepository userRepository;
@@ -147,16 +152,22 @@ public class RatingReminderScheduler {
         UserEntity rater = userRepository.findById(raterId).orElse(null);
         if (rater == null || rater.getDeletedAt() != null || rater.getStatus() != UserStatus.ACTIVE
                 || !UserZones.isWithinWindow(rater.getCountry(), instant,
-                        properties.windowStartHour(), properties.windowEndHour())) {
+                        properties.windowStartHour(), properties.windowEndHour())
+                || requestRepository.existsByRaterIdAndLastReminderAtAfter(raterId, now.minus(QUIET_PERIOD))) {
             return null;
         }
         Set<UUID> hidden = blockVisibility.hiddenUserIdsFor(raterId);
         // La plus ancienne livraison d'abord : c'est elle que le texte nomme en premier.
-        List<RatingRequestEntity> due = requestRepository.findPendingForRater(raterId, now).stream()
-                .filter(r -> isDue(r, now))
+        List<RatingRequestEntity> visible = requestRepository.findPendingForRater(raterId, now).stream()
                 .filter(r -> !hidden.contains(r.getRatedUserId()))
                 .toList();
-        List<Reserved> reserved = due.stream()
+        // Il faut une demande due maintenant pour envoyer ; celles des 24 h à venir l'accompagnent.
+        if (visible.stream().noneMatch(r -> isDue(r, now))) {
+            return null;
+        }
+        LocalDateTime horizon = now.plus(GROUPING_HORIZON);
+        List<Reserved> reserved = visible.stream()
+                .filter(r -> isDue(r, horizon))
                 .map(r -> reserveOne(r, now))
                 .filter(r -> r != null)
                 .toList();
@@ -180,18 +191,18 @@ public class RatingReminderScheduler {
         }
         short current = r.getReminderCount();
         int updated = requestRepository.reserveReminder(r.getId(), current, (short) (current + 1), now,
-                now.minus(properties.delays().get(current)));
+                now.plus(GROUPING_HORIZON).minus(properties.delays().get(current)));
         return updated == 1 ? new Reserved(r, rated) : null;
     }
 
-    private boolean isDue(RatingRequestEntity r, LocalDateTime now) {
+    private boolean isDue(RatingRequestEntity r, LocalDateTime at) {
         int count = r.getReminderCount();
         List<Duration> delays = properties.delays();
-        if (r.isOnHold() || count >= delays.size() || r.getLastDeliveredAt().plus(delays.get(count)).isAfter(now)) {
+        if (r.isOnHold() || count >= delays.size() || r.getLastDeliveredAt().plus(delays.get(count)).isAfter(at)) {
             return false;
         }
         return count == 0 || r.getLastReminderAt() == null
-                || !r.getLastReminderAt().plus(delays.get(count).minus(delays.get(count - 1))).isAfter(now);
+                || !r.getLastReminderAt().plus(delays.get(count).minus(delays.get(count - 1))).isAfter(at);
     }
 
     private void send(UUID raterId, Reminder reminder, LocalDateTime now) {

@@ -138,13 +138,17 @@ public interface RatingRequestRepository extends JpaRepository<RatingRequestEnti
                                     @Param("deliveredBefore") LocalDateTime deliveredBefore,
                                     @Param("max") short max, @Param("after") UUID after, Pageable page);
 
+    /** Ce noteur a-t-il reçu un rappel après {@code since}, quelle que soit la demande ? */
+    boolean existsByRaterIdAndLastReminderAtAfter(UUID raterId, LocalDateTime since);
+
     /**
      * Réserve un rappel : n'écrit que si la demande est toujours à rappeler (en attente, non suspendue, non échue,
-     * compteur inchangé, aucun colis livré depuis). Renvoie 1 si réservé, 0 sinon. Seules les deux colonnes de suivi
-     * sont écrites : un avis donné au même moment n'est jamais écrasé.
+     * compteur inchangé, dernière livraison avant {@code deliveredBefore}). Renvoie 1 si réservé, 0 sinon. Seules les
+     * colonnes de suivi (et {@code updatedAt}) sont écrites : un avis donné au même moment n'est jamais écrasé.
      */
     @Modifying
-    @Query("UPDATE RatingRequestEntity r SET r.reminderCount = :next, r.lastReminderAt = :now WHERE r.id = :id "
+    @Query("UPDATE RatingRequestEntity r SET r.reminderCount = :next, r.lastReminderAt = :now, "
+            + "r.updatedAt = :now WHERE r.id = :id "
             + "AND r.deletedAt IS NULL AND r.onHold = false "
             + "AND r.status = com.yadony.api.ratings.RatingRequestStatus.PENDING AND r.expiresAt > :now "
             + "AND r.reminderCount = :current AND r.lastDeliveredAt <= :deliveredBefore")

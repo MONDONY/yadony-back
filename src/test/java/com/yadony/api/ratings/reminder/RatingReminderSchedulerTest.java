@@ -260,6 +260,51 @@ class RatingReminderSchedulerTest {
         verify(dispatcher, times(1)).notifyUser(eq(rater.getId()), anyString(), anyString(), anyMap());
     }
 
+    @Test
+    void twoRequestsDueAtDifferentHours_sameDay_onePush() {
+        UserEntity rater = user("Awa");
+        RatingRequestEntity due = request(rater, user("Moussa"), now.minusHours(25));
+        RatingRequestEntity dueInFourHours = request(rater, user("Fatou"), now.minusHours(20));
+
+        scheduler(NOON, true).run();
+        scheduler(NOON.plus(Duration.ofHours(5)), true).run();
+
+        assertThat(onlyPush(rater).title()).isEqualTo("2 avis à donner");
+        assertThat(reload(due).getReminderCount()).isEqualTo((short) 1);
+        assertThat(reload(dueInFourHours).getReminderCount()).isEqualTo((short) 1);
+        assertThat(reload(dueInFourHours).getUpdatedAt()).isEqualTo(now);
+    }
+
+    /** Une demande qui devient due après le push (colis rattrapé) attend le lendemain. */
+    @Test
+    void alreadyRemindedLessThan20HoursAgo_waits() {
+        UserEntity rater = user("Awa");
+        request(rater, user("Moussa"), now.minusHours(25));
+        scheduler(NOON, true).run();
+        RatingRequestEntity late = request(rater, user("Fatou"), now.minusDays(2));
+
+        scheduler(NOON.plus(Duration.ofHours(3)), true).run();
+
+        assertThat(reload(late).getReminderCount()).isZero();
+        verify(dispatcher, times(1)).notifyUser(eq(rater.getId()), anyString(), anyString(), anyMap());
+
+        scheduler(NOON.plus(Duration.ofHours(23)), true).run();
+
+        assertThat(reload(late).getReminderCount()).isEqualTo((short) 1);
+        verify(dispatcher, times(2)).notifyUser(eq(rater.getId()), anyString(), anyString(), anyMap());
+    }
+
+    /** Rien n'est dû maintenant : une échéance dans les 24 h ne déclenche pas de push à elle seule. */
+    @Test
+    void dueOnlyWithinTheNext24Hours_nothingYet() {
+        UserEntity rater = user("Awa");
+        request(rater, user("Moussa"), now.minusHours(20));
+
+        scheduler(NOON, true).run();
+
+        assertNoPush(rater);
+    }
+
     /** La file des avis ne montre pas ces demandes : un rappel mènerait à un écran vide. */
     @Test
     void ratedUserBlockedOrDeleted_skipped() {
