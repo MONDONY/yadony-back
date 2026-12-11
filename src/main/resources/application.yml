@@ -317,6 +317,12 @@ yadony:
   ratings:
     lifecycle:
       cron: "0 */15 * * * *"
+    # Rappels des avis à donner, J+1 et J+3 après la livraison, un push par personne, de 10 h à 20 h (heure locale).
+    # Coupés par défaut ; allumés par la variable d'environnement GitHub.
+    reminders:
+      enabled: ${YADONY_RATING_REMINDERS_ENABLED:false}
+      delays: 1d,3d
+      cron: "0 20 * * * *"
   # Colis hors Yadony (colis déposé en magasin et confié à un voyageur sans offre, suivi par lien public).
   # ÉTEINT par défaut (points d'accès 404 feature-disabled) ; allumer avec YADONY_EXTERNAL_PARCELS_ENABLED=true.
   external-parcels:

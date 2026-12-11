@@ -77,6 +77,8 @@ yadony:
   ratings:
     lifecycle:
       cron: "-"
+    reminders:
+      cron: "-"
   # Colis hors Yadony allumés : leurs tests d'intégration tournent dans le contexte partagé, sans tâche planifiée.
   external-parcels:
     enabled: true

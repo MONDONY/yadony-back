@@ -226,6 +226,8 @@ jobs:
           YADONY_TRANSPORT_BOAT_ENABLED=${{ vars.YADONY_TRANSPORT_BOAT_ENABLED || 'false' }}
           # Relances de vérification d'identité (J+1/J+3/J+7) : éteintes par défaut.
           YADONY_KYC_VERIFICATION_REMINDERS_ENABLED=${{ vars.YADONY_KYC_VERIFICATION_REMINDERS_ENABLED || 'false' }}
+          # Rappels des avis à donner (J+1/J+3 après la livraison) : éteints par défaut.
+          YADONY_RATING_REMINDERS_ENABLED=${{ vars.YADONY_RATING_REMINDERS_ENABLED || 'false' }}
           # Alerte « particuliers à confirmer » (lot 4) : contrôle quotidien, signalement admin ET question
           # « Confirmez votre statut ». Éteint par défaut : l'allumer est une décision du propriétaire (au premier
           # passage, tous les particuliers déjà concernés sont signalés et questionnés d'un coup).

@@ -154,6 +154,13 @@ class NotificationTextsTest {
         map.put("deliveryConfirmed sans nom", NotificationTexts.deliveryConfirmed(m, null));
         map.put("ratingRequested", NotificationTexts.ratingRequested(m, NOM));
         map.put("ratingRequested sans nom", NotificationTexts.ratingRequested(m, null));
+        map.put("ratingReminder 1 jour", NotificationTexts.ratingReminder(m, NOM, 1));
+        map.put("ratingReminder 14 jours", NotificationTexts.ratingReminder(m, NOM, 14));
+        map.put("ratingReminderGrouped une personne", NotificationTexts.ratingReminderGrouped(m, 99, List.of(NOM)));
+        map.put("ratingReminderGrouped deux personnes",
+                NotificationTexts.ratingReminderGrouped(m, 99, List.of(NOM, NOM)));
+        map.put("ratingReminderGrouped trois personnes et plus",
+                NotificationTexts.ratingReminderGrouped(m, 99, java.util.Collections.nCopies(99, NOM)));
         map.put("deliveryNoShowForSender", NotificationTexts.deliveryNoShowForSender(m));
         map.put("deliveryNoShowForTraveler", NotificationTexts.deliveryNoShowForTraveler(m));
         map.put("deliveryRetryAppointmentForTraveler", NotificationTexts.deliveryRetryAppointmentForTraveler(m));

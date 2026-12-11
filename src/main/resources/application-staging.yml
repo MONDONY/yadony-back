@@ -71,6 +71,9 @@ yadony:
   kyc:
     verification-reminders:
       enabled: ${YADONY_KYC_VERIFICATION_REMINDERS_ENABLED:false}
+  ratings:
+    reminders:
+      enabled: ${YADONY_RATING_REMINDERS_ENABLED:false}
   stripe:
     connect:
       return-url: "https://api-staging.yadony.com/api/v1/payments/onboarding/return"

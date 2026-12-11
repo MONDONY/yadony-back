@@ -430,6 +430,27 @@ public final class NotificationTexts {
         return new NotificationText(m.get("notification.rating-requested.title"), body);
     }
 
+    /** Rappel d'un seul avis à donner, avec les jours restants. Le nom précède « : » (il peut finir par un point). */
+    public static NotificationText ratingReminder(Messages m, String name, long daysLeft) {
+        return new NotificationText(m.get("notification.rating-reminder.title"),
+                m.plural("notification.rating-reminder.body", daysLeft, shortDisplayName(name), daysLeft));
+    }
+
+    /**
+     * Rappel groupé de plusieurs avis. {@code names} : les personnes à noter, sans doublon, la plus pressée d'abord.
+     * Le trajet n'est pas cité : deux villes ne tiennent pas avec les noms, et les demandes peuvent en couvrir
+     * plusieurs.
+     */
+    public static NotificationText ratingReminderGrouped(Messages m, int count, java.util.List<String> names) {
+        String first = shortDisplayName(names.get(0));
+        String body = switch (names.size()) {
+            case 1 -> m.get("notification.rating-reminder.grouped.body-same-person", first, count);
+            case 2 -> m.get("notification.rating-reminder.grouped.body-two", first, shortDisplayName(names.get(1)));
+            default -> m.get("notification.rating-reminder.grouped.body-many", first, names.size() - 1);
+        };
+        return new NotificationText(m.get("notification.rating-reminder.grouped.title", count), body);
+    }
+
     public static NotificationText deliveryNoShowForSender(Messages m) {
         return new NotificationText(m.get("notification.delivery-no-show.title"),
                 m.get("notification.delivery-no-show.sender.body"));
