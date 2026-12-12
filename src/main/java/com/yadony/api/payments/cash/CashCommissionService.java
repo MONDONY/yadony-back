@@ -103,6 +103,17 @@ public class CashCommissionService {
     /** Succès carte d'un fil non réglé qui porte déjà un autre PaymentIntent. */
     static final String UNLINKED_CARD_ALERT_PREFIX = "COMMISSION_PI_UNLINKED_";
 
+    /**
+     * Colis achat en ligne (port {@code matching.ShoppingGate}, implémenté par {@code shopping/}) : pas d'acceptation en
+     * espèces sans l'accord de réception du voyageur. Mutateur : absent des tests qui construisent le service à la main.
+     */
+    private com.yadony.api.matching.ShoppingGate shoppingGate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setShoppingGate(com.yadony.api.matching.ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     private final CommissionProperties props;
     private final UserRepository userRepo;
     private final BidRepository bidRepo;
@@ -1261,6 +1272,11 @@ public class CashCommissionService {
         // débit, comme les gardes suivantes.
         if (bid.getStatus() != BidStatus.PENDING) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "bid-not-pending", "problem.bid-not-pending");
+        }
+        // Colis achat en ligne : pas d'acceptation sans l'adresse de réception du voyageur (422
+        // shopping-reception-consent-required), avant tout débit, comme les autres moyens de paiement.
+        if (bid.getParcelKind() == com.yadony.api.matching.ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(bid);
         }
         // Lot B (correction 2, round 2) : garde posée AVANT tout débit (wallet ou carte) —
         // une annonce retirée par la modération ne doit plus jamais transformer un bid en
