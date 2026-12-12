@@ -135,25 +135,4 @@ public record BidNegotiationResponse(
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
                 commissionDueBy, commissionRate, counterpartyGpPro, null, null, null, "STANDARD", null, null, false);
     }
-
-    /** Arité d'avant le colis achat en ligne ({@code parcelKind} et résumé de la fiche). */
-    public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
-                                  int maxRounds, boolean myTurn, boolean canCounter, String currency,
-                                  BigDecimal proposedGrossEur, BigDecimal netEur, BigDecimal commissionEur,
-                                  BigDecimal suggestedGrossEur, BigDecimal weightKg, String description,
-                                  String contentCategory, List<BidGridItemLine> gridItems,
-                                  List<BidCustomItemResponse> customItems, List<String> photoUrls,
-                                  String counterpartyName, String departureCity, String arrivalCity,
-                                  LocalDate departureDate, LocalDateTime expiresAt,
-                                  List<BidNegotiationMessageResponse> messages, String paymentMethod,
-                                  UUID counterpartyId, LocalDateTime commissionDueBy, BigDecimal commissionRate,
-                                  boolean counterpartyGpPro, UUID commissionGridId,
-                                  BigDecimal commissionOverrideRate, BigDecimal commissionVoucherFactor) {
-        this(bidId, announcementId, status, role, round, maxRounds, myTurn, canCounter, currency,
-                proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
-                contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
-                arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
-                commissionDueBy, commissionRate, counterpartyGpPro, commissionGridId, commissionOverrideRate,
-                commissionVoucherFactor, "STANDARD", null, null, false);
-    }
 }

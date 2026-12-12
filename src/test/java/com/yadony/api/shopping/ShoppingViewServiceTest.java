@@ -1,5 +1,9 @@
 package com.yadony.api.shopping;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.yadony.api.auth.DeclaredPhoneLevel;
 import com.yadony.api.auth.DeclaredPhoneResolver;
 import com.yadony.api.auth.FirebaseContactService;
@@ -15,9 +19,11 @@ import com.yadony.api.matching.dto.ShoppingView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -33,6 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -292,5 +299,68 @@ class ShoppingViewServiceTest {
         assertThat(reception.problemReason()).isEqualTo("DAMAGED");
         assertThat(reception.problemComment()).isEqualTo("Boîte écrasée");
         assertThat(reception.photoUrls()).isEmpty();
+    }
+
+    // ── Robustesse de la première révélation ─────────────────────────────────
+
+    @Test
+    @DisplayName("audit en échec : la lecture n'échoue pas, aucune adresse n'est servie, WARN avec le seul identifiant")
+    void failingAuditServesNoAddress() {
+        doThrow(new IllegalStateException("audit_log indisponible rue des Lilas"))
+                .when(audit).log(eq("BID"), eq(bid.getId()), eq("SHOPPING_ADDRESS_REVEALED"), any(), anyMap());
+        Logger logger = (Logger) LoggerFactory.getLogger(ShoppingViewService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ShoppingView view = view(true, false);
+
+            assertThat(view.receptionAddress()).isNull();
+            assertThat(view.merchantName()).isEqualTo("Zara");
+            assertThat(appender.list).filteredOn(e -> e.getLevel() == Level.WARN).singleElement().satisfies(event -> {
+                assertThat(event.getFormattedMessage()).contains(bid.getId().toString())
+                        .doesNotContain("Lilas").doesNotContain("Sylla").doesNotContain(PHONE);
+                assertThat(event.getThrowableProxy()).as("pas de trace : le message d'erreur peut citer une donnée")
+                        .isNull();
+            });
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    @DisplayName("mise à jour de la révélation en échec : même issue, pas d'adresse ni d'erreur")
+    void failingUpdateServesNoAddress() {
+        when(parcels.markAddressRevealed(eq(parcel.getId()), any())).thenThrow(new IllegalStateException("base"));
+
+        assertThat(view(true, false).receptionAddress()).isNull();
+
+        verifyNoInteractions(audit);
+    }
+
+    @Test
+    @DisplayName("transaction indisponible : même issue, pas d'adresse ni d'erreur")
+    void unavailableTransactionServesNoAddress() {
+        when(transactionManager.getTransaction(any())).thenThrow(new IllegalStateException("pool épuisé"));
+
+        assertThat(view(true, false).receptionAddress()).isNull();
+
+        verifyNoInteractions(audit);
+    }
+
+    @Test
+    @DisplayName("révélation dans une transaction en écriture : l'entité gérée porte l'horodatage posé en base")
+    void joinedWriteTransactionKeepsTheManagedEntityInSync() {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+        try {
+            assertThat(view(true, false).receptionAddress()).isNotNull();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+        }
+
+        assertThat(parcel.getAddressRevealedAt()).isNotNull();
+        verifyNoInteractions(transactionManager);
     }
 }

@@ -3,6 +3,7 @@ package com.yadony.api.shopping;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yadony.api.auth.FirebaseContactService;
+import com.yadony.api.common.AuditService;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
@@ -27,6 +28,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -46,6 +48,7 @@ import static com.yadony.api.shopping.ShoppingBidFixtures.shopping;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -85,6 +88,7 @@ class ShoppingVisibilityIT {
     @MockitoBean StripeGateway stripeGateway;
     @MockitoBean FirebaseContactService firebaseContact;
     @MockitoBean StorageService storage;
+    @MockitoSpyBean AuditService auditService;
 
     private ShoppingBidFixtures fx;
     private AnnouncementEntity trip;
@@ -278,6 +282,27 @@ class ShoppingVisibilityIT {
 
         assertThat(revealedAt(bidId)).isNull();
         assertThat(revealAudits(bidId)).isEmpty();
+        assertThat(read(sender.uid(), bidId)).contains(STREET);
+        assertThat(revealAudits(bidId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("audit en échec à la première lecture : 200 sans adresse, rien d'horodaté, puis révélée à la lecture suivante")
+    void failingRevealWriteServesNoAddress() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        doThrow(new IllegalStateException("audit_log indisponible")).when(auditService).log(
+                eq("BID"), eq(bidId), eq("SHOPPING_ADDRESS_REVEALED"), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any());
+
+        String body = read(sender.uid(), bidId);
+
+        assertNoPersonalData(body);
+        assertThat(objectMapper.readTree(body).path("shopping").has("receptionAddress")).isFalse();
+        assertThat(objectMapper.readTree(body).path("shopping").path("merchantName").asText()).isEqualTo("Zara");
+        assertThat(revealedAt(bidId)).as("la mise à jour part avec la transaction annulée").isNull();
+        assertThat(revealAudits(bidId)).isEmpty();
+
+        org.mockito.Mockito.reset(auditService);
         assertThat(read(sender.uid(), bidId)).contains(STREET);
         assertThat(revealAudits(bidId)).hasSize(1);
     }

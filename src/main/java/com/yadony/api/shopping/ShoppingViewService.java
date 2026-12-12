@@ -11,6 +11,8 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.dto.ShoppingView;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -40,12 +42,20 @@ import java.util.UUID;
  * {@code SHOPPING_ADDRESS_REVEALED} avant que l'adresse ne soit rendue. La lecture d'un colis tourne en transaction en
  * lecture seule, où rien ne s'écrit : l'écriture part alors dans sa propre transaction ({@code REQUIRES_NEW}), sans
  * quoi elle échouerait ou se perdrait. Dans une transaction en écriture, elle rejoint celle de l'appelant (un
- * {@code REQUIRES_NEW} y attendrait un verrou que l'appelant garde). La pose est une mise à jour conditionnelle
- * ({@code WHERE address_revealed_at IS NULL}) : un seul appel gagne, l'audit est donc écrit une seule fois même sous
- * lectures simultanées.
+ * {@code REQUIRES_NEW} y attendrait un verrou que l'appelant garde) ; la mise à jour en bloc ne passant pas par le
+ * contexte de persistance, l'entité gérée reçoit aussi l'horodatage, sans quoi un flush ultérieur de l'appelant
+ * réécrirait NULL. La pose est une mise à jour conditionnelle ({@code WHERE address_revealed_at IS NULL}) : un seul
+ * appel gagne, l'audit est donc écrit une seule fois même sous lectures simultanées.
+ *
+ * <p>Si l'écriture échoue, la lecture ne tombe pas en 500 et ne montre pas l'adresse : la fiche est rendue sans
+ * adresse, un WARN (identifiant du colis seul) est journalisé, et la révélation sera retentée à la lecture suivante.
+ * Réserve : dans une transaction en écriture de l'appelant, un échec de l'écriture peut marquer cette transaction
+ * en annulation seule (l'insertion d'audit y rejoint la transaction) ; la lecture, elle, n'échoue pas ici.
  */
 @Service
 public class ShoppingViewService {
+
+    private static final Logger log = LoggerFactory.getLogger(ShoppingViewService.class);
 
     /** Statuts où l'expéditeur lit l'adresse : transport payé et colis accepté, jusqu'à l'arrivée. */
     static final Set<BidStatus> ADDRESS_VISIBLE_TO_SENDER = EnumSet.of(
@@ -92,9 +102,9 @@ public class ShoppingViewService {
         if (hasAddress(parcel)) {
             if (callerIsTraveler) {
                 address = address(parcel, null);
-            } else if (callerIsSender && ADDRESS_VISIBLE_TO_SENDER.contains(bid.getStatus())) {
+            } else if (callerIsSender && ADDRESS_VISIBLE_TO_SENDER.contains(bid.getStatus())
+                    && markRevealed(bid, parcel)) {
                 // L'écriture et l'audit passent avant le rendu : sans trace, pas d'adresse.
-                markRevealed(bid, parcel);
                 address = address(parcel, travelerPhone(bid));
             }
         }
@@ -122,25 +132,41 @@ public class ShoppingViewService {
 
     // ── Première révélation ──────────────────────────────────────────────────
 
-    private void markRevealed(BidEntity bid, ShoppingParcelEntity parcel) {
+    /**
+     * Pose et audite la première révélation. Vrai quand l'adresse peut être rendue (révélation écrite, perdue face à
+     * une lecture simultanée, ou déjà faite) ; faux quand l'écriture échoue (mise à jour, audit ou obtention de la
+     * transaction) : la lecture n'échoue alors pas, elle rend la fiche sans adresse, et un WARN ne porte que
+     * l'identifiant du colis (l'exception peut citer une donnée, elle n'est pas journalisée).
+     */
+    private boolean markRevealed(BidEntity bid, ShoppingParcelEntity parcel) {
         if (parcel.getAddressRevealedAt() != null) {
-            return;
+            return true;
         }
-        Runnable write = () -> {
-            int won = parcels.markAddressRevealed(parcel.getId(), LocalDateTime.now(ZoneOffset.UTC));
-            if (won == 1) {
-                // Jamais d'adresse, de nom ni de téléphone dans l'audit : il est immuable.
-                auditService.log("BID", bid.getId(), "SHOPPING_ADDRESS_REVEALED", bid.getSenderId(), Map.of(
-                        "announcementId", bid.getAnnouncementId().toString(),
-                        "bidStatus", bid.getStatus().name()));
+        try {
+            Runnable write = () -> {
+                LocalDateTime at = LocalDateTime.now(ZoneOffset.UTC);
+                int won = parcels.markAddressRevealed(parcel.getId(), at);
+                if (won == 1) {
+                    // Jamais d'adresse, de nom ni de téléphone dans l'audit : il est immuable.
+                    auditService.log("BID", bid.getId(), "SHOPPING_ADDRESS_REVEALED", bid.getSenderId(), Map.of(
+                            "announcementId", bid.getAnnouncementId().toString(),
+                            "bidStatus", bid.getStatus().name()));
+                    // La mise à jour en bloc ne touche pas le contexte de persistance : sans cette ligne, l'entité
+                    // gérée garderait NULL et un flush ultérieur de la transaction de l'appelant l'écrirait en base.
+                    parcel.setAddressRevealedAt(at);
+                }
+            };
+            boolean writable = TransactionSynchronizationManager.isActualTransactionActive()
+                    && !TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+            if (writable) {
+                write.run();
+            } else {
+                newTransaction.executeWithoutResult(tx -> write.run());
             }
-        };
-        boolean writable = TransactionSynchronizationManager.isActualTransactionActive()
-                && !TransactionSynchronizationManager.isCurrentTransactionReadOnly();
-        if (writable) {
-            write.run();
-        } else {
-            newTransaction.executeWithoutResult(tx -> write.run());
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("Shopping: révélation de l'adresse du colis {} impossible, fiche rendue sans adresse", bid.getId());
+            return false;
         }
     }
 
