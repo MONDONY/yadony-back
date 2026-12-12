@@ -12,4 +12,4 @@ routes:
   - path: /announcements/trips
     label: Mes trajets
 ---
-Selon votre compte, le trajet se crée en 6 écrans (nouveau) ou en 3 étapes (ancien). Nouveau : villes, date et heure, lieux de remise et de retrait, kilos et prix, contenu accepté ou refusé (facultatif, « Passer »), puis récapitulatif et paiements avec « Publier mon trajet » ou « Enregistrer en brouillon ». Ancien : « Trajet », « Lieux et capacité », prix et conditions, puis « Aperçu » et « Publier l'annonce ». Le modèle se choisit avant, dans « Partir d'un modèle ? ».
+Selon votre compte, le trajet se crée en 9 écrans (nouveau) ou en 3 étapes (ancien). Nouveau : villes, date et heure, adresse de remise, adresse de retrait, kilos, prix au kilo, prix par article (facultatif), contenu (facultatif, « Passer »), puis récapitulatif avec « Publier mon trajet » ou « Enregistrer en brouillon ». Ancien : « Trajet », « Lieux et capacité », prix et conditions, « Aperçu », « Publier l'annonce ». Modèle : « Partir d'un modèle ? ».

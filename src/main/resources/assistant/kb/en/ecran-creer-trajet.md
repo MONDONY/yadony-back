@@ -12,4 +12,4 @@ routes:
   - path: /announcements/trips
     label: My trips
 ---
-Depending on your account, a trip is created in 6 screens (new) or 3 steps (old). New: cities, date and time, handover and pickup places, kilos and price, accepted or refused contents (optional, "Skip"), then summary and payments with "Post my trip" or "Save as draft". Old: "Trip", "Places and capacity", price and terms, then "Preview" and "Post the listing". A template is picked before, in "Start from a template?".
+Depending on your account, a trip is created in 9 screens (new) or 3 steps (old). New: cities, date and time, handover address, pickup address, kilos, price per kilo, prices per item (optional), contents (optional, "Skip"), then summary with "Post my trip" or "Save as draft". Old: "Trip", "Places and capacity", price and terms, "Preview", "Post the listing". Template: "Start from a template?".
