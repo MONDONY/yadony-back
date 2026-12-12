@@ -1,11 +1,18 @@
 package com.yadony.api.shopping;
 
+import com.yadony.api.matching.BidService;
+import com.yadony.api.matching.dto.BidResponse;
 import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
+import com.yadony.api.shopping.dto.ShoppingOrderRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,27 +20,66 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * Points d'accès du voyageur sur un colis achat en ligne. Drapeau {@code yadony.shopping.enabled} éteint : 404
- * {@code feature-disabled}. Le contrôle des droits (voyageur du trajet) est dans le service.
+ * Points d'accès d'un colis achat en ligne : l'accord de réception du voyageur, les commandes de l'expéditeur.
+ * Drapeau {@code yadony.shopping.enabled} éteint : 404 {@code feature-disabled}. Le contrôle des droits sur le colis
+ * (voyageur du trajet, expéditeur de l'offre) est dans le service.
+ *
+ * <p>Les routes de commande répondent le colis à jour ({@link BidResponse}, comme {@code GET /bids/{id}}), lu après
+ * la mutation par {@link BidService#getBidAfterOwnMutation} : {@code shopping/} dépend de {@code matching/}, jamais
+ * l'inverse (le port {@code ShoppingGate} reste le seul pont dans l'autre sens).
  */
 @RestController
-@PreAuthorize("hasRole('TRAVELER')")
 public class ShoppingController {
 
     private final ShoppingService service;
     private final ShoppingProperties properties;
+    private final BidService bidService;
 
-    public ShoppingController(ShoppingService service, ShoppingProperties properties) {
+    public ShoppingController(ShoppingService service, ShoppingProperties properties, BidService bidService) {
         this.service = service;
         this.properties = properties;
+        this.bidService = bidService;
     }
 
     /** Accord de réception (adresse, nom sur le colis, case cochée), modifiable tant que le colis n'est pas accepté. */
     @PutMapping("/bids/{bidId}/shopping/reception-consent")
+    @PreAuthorize("hasRole('TRAVELER')")
     public ReceptionConsentResponse receptionConsent(@AuthenticationPrincipal String firebaseUid,
                                                      @PathVariable UUID bidId,
                                                      @Valid @RequestBody ReceptionConsentRequest request) {
         properties.requireEnabled();
         return service.recordConsent(bidId, firebaseUid, request);
+    }
+
+    /** L'expéditeur enregistre une commande passée chez le marchand (colis accepté, pas encore reçu). */
+    @PostMapping("/bids/{bidId}/shopping/orders")
+    @PreAuthorize("hasRole('SENDER')")
+    public ResponseEntity<BidResponse> addOrder(@AuthenticationPrincipal String firebaseUid,
+                                                @PathVariable UUID bidId,
+                                                @Valid @RequestBody ShoppingOrderRequest request) {
+        properties.requireEnabled();
+        service.addOrder(bidId, firebaseUid, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
+    }
+
+    /** L'expéditeur corrige une commande. */
+    @PutMapping("/bids/{bidId}/shopping/orders/{orderId}")
+    @PreAuthorize("hasRole('SENDER')")
+    public ResponseEntity<BidResponse> updateOrder(@AuthenticationPrincipal String firebaseUid,
+                                                   @PathVariable UUID bidId, @PathVariable UUID orderId,
+                                                   @Valid @RequestBody ShoppingOrderRequest request) {
+        properties.requireEnabled();
+        service.updateOrder(bidId, orderId, firebaseUid, request);
+        return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
+    }
+
+    /** L'expéditeur retire une commande (suppression logique). */
+    @DeleteMapping("/bids/{bidId}/shopping/orders/{orderId}")
+    @PreAuthorize("hasRole('SENDER')")
+    public ResponseEntity<BidResponse> deleteOrder(@AuthenticationPrincipal String firebaseUid,
+                                                   @PathVariable UUID bidId, @PathVariable UUID orderId) {
+        properties.requireEnabled();
+        service.deleteOrder(bidId, orderId, firebaseUid);
+        return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
 }

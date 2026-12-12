@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -128,5 +129,26 @@ class ShoppingHttpFlagOffIT {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("feature-disabled"))
                 .andExpect(jsonPath("$.type").value(endsWith("/feature-disabled")));
+    }
+
+    @Test
+    @DisplayName("commandes de l'expéditeur (création, modification, suppression) : 404 feature-disabled en problem+json")
+    void ordersAnswer404FeatureDisabled() throws Exception {
+        UUID bidId = UUID.randomUUID();
+        String uid = fx.sender().uid();
+        String body = "{\"orderNumber\":\"ZA-1\",\"amount\":39.90,\"currency\":\"EUR\"}";
+
+        for (var request : List.of(
+                post("/bids/{id}/shopping/orders", bidId).content(body),
+                put("/bids/{id}/shopping/orders/{orderId}", bidId, UUID.randomUUID()).content(body),
+                delete("/bids/{id}/shopping/orders/{orderId}", bidId, UUID.randomUUID()))) {
+            mockMvc.perform(request.with(authentication(new UsernamePasswordAuthenticationToken(uid, null,
+                            List.of(new SimpleGrantedAuthority("ROLE_SENDER")))))
+                            .contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isNotFound())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("feature-disabled"))
+                    .andExpect(jsonPath("$.type").value(endsWith("/feature-disabled")));
+        }
     }
 }

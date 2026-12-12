@@ -4,6 +4,7 @@ import com.yadony.api.addressbook.pickup.PickupAddressEntity;
 import com.yadony.api.addressbook.pickup.PickupAddressRepository;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
+import com.yadony.api.common.StorageKeys;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -11,21 +12,27 @@ import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
+import com.yadony.api.shopping.dto.ShoppingOrderRequest;
+import com.yadony.api.shopping.events.ShoppingFirstOrderRecordedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * Écritures du voyageur sur un colis achat en ligne. Pour l'instant : l'accord de réception (adresse chez lui où le
- * marchand livre l'achat, nom écrit sur le colis, case cochée), sans lequel il ne peut ni contre-proposer ni accepter
- * ({@code ShoppingGate.requireReceptionConsent}).
+ * Écritures sur un colis achat en ligne. Du voyageur : l'accord de réception (adresse chez lui où le marchand livre
+ * l'achat, nom écrit sur le colis, case cochée), sans lequel il ne peut ni contre-proposer ni accepter
+ * ({@code ShoppingGate.requireReceptionConsent}). De l'expéditeur : les commandes passées chez le marchand, une fois
+ * le colis accepté et tant que le voyageur ne l'a pas reçu.
  */
 @Service
 public class ShoppingService {
@@ -34,26 +41,47 @@ public class ShoppingService {
     private static final Set<BidStatus> CONSENT_EDITABLE = EnumSet.of(
             BidStatus.NEGOTIATING, BidStatus.PENDING, BidStatus.AWAITING_PAYMENT, BidStatus.PAYMENT_ESCROWED);
 
+    /** Les commandes ne s'enregistrent qu'une fois le colis accepté (transport payé), jamais après. */
+    private static final Set<BidStatus> ORDERS_EDITABLE = EnumSet.of(BidStatus.ACCEPTED);
+
+    /** États de la fiche où le voyageur a reçu le colis (ou clos le dossier) : les commandes ne bougent plus. */
+    private static final Set<ShoppingParcelState> PARCEL_RECEIVED = EnumSet.of(ShoppingParcelState.RECEIVED,
+            ShoppingParcelState.PROBLEM, ShoppingParcelState.RECEIVED_DEFERRED, ShoppingParcelState.CLOSED);
+
+    static final int MAX_ORDERS = 10;
+
+    /**
+     * Préfixe des clés de captures : le même que les photos de colis ({@code BidPhotoService}), rangées par
+     * l'expéditeur sous {@code bids/{senderId}/}.
+     */
+    private static final String CAPTURE_PREFIX = "bids/";
+
     private static final int STREET_MAX = 200;
 
     private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
+    private final ShoppingOrderRepository orders;
     private final BidRepository bids;
     private final AnnouncementRepository announcements;
     private final UserRepository users;
     private final PickupAddressRepository pickupAddresses;
     private final AuditService auditService;
+    private final ApplicationEventPublisher events;
 
-    public ShoppingService(ShoppingProperties properties, ShoppingParcelRepository parcels, BidRepository bids,
+    public ShoppingService(ShoppingProperties properties, ShoppingParcelRepository parcels,
+                           ShoppingOrderRepository orders, BidRepository bids,
                            AnnouncementRepository announcements, UserRepository users,
-                           PickupAddressRepository pickupAddresses, AuditService auditService) {
+                           PickupAddressRepository pickupAddresses, AuditService auditService,
+                           ApplicationEventPublisher events) {
         this.properties = properties;
         this.parcels = parcels;
+        this.orders = orders;
         this.bids = bids;
         this.announcements = announcements;
         this.users = users;
         this.pickupAddresses = pickupAddresses;
         this.auditService = auditService;
+        this.events = events;
     }
 
     /**
@@ -105,6 +133,153 @@ public class ShoppingService {
                 "bidStatus", bid.getStatus().name(),
                 "source", fromAddressBook ? "ADDRESS_BOOK" : "MANUAL"));
         return new ReceptionConsentResponse(bidId, parcel.getState().name(), now);
+    }
+
+    // ── Commandes de l'expéditeur ────────────────────────────────────────────
+
+    /**
+     * Enregistre une commande passée chez le marchand. Refus : 404 {@code feature-disabled}, {@code user-not-found},
+     * {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire) ; 403 (pas l'expéditeur du colis) ;
+     * 409 {@code shopping-orders-locked} (colis pas accepté, ou déjà reçu) ; 422 {@code shopping-too-many-orders}
+     * (dix au plus), {@code shopping-invalid-tracking-url}, {@code invalid-photo-key}. La première commande du colis
+     * publie {@link ShoppingFirstOrderRecordedEvent} (push au voyageur après le commit).
+     */
+    @Transactional
+    public void addOrder(UUID bidId, String firebaseUid, ShoppingOrderRequest request) {
+        OrderContext ctx = lockForOrders(bidId, firebaseUid);
+        String trackingUrl = validTrackingUrl(request.trackingUrl());
+        String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
+        long existing = orders.countByBidId(bidId);
+        if (existing >= MAX_ORDERS) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-too-many-orders",
+                    "problem.shopping-too-many-orders", MAX_ORDERS);
+        }
+
+        ShoppingOrderEntity order = new ShoppingOrderEntity(bidId, request.orderNumber().strip(),
+                request.amount(), normalizedCurrency(request.currency()));
+        order.setExpectedDeliveryDate(request.expectedDeliveryDate());
+        order.setTrackingUrl(trackingUrl);
+        order.setCaptureKey(captureKey);
+        orders.save(order);
+
+        // Ni numéro de commande, ni montant, ni lien dans l'audit : il est immuable.
+        auditService.log("BID", bidId, "SHOPPING_ORDER_RECORDED", ctx.senderId(), Map.of(
+                "orderId", order.getId().toString(),
+                "bidStatus", ctx.bid().getStatus().name()));
+        if (existing == 0) {
+            events.publishEvent(new ShoppingFirstOrderRecordedEvent(bidId, ctx.senderId(), ctx.travelerId()));
+        }
+    }
+
+    /**
+     * Remplace les champs d'une commande. Mêmes refus que {@link #addOrder}, hors la limite de dix, plus 404
+     * {@code shopping-order-not-found} (commande d'un autre colis, ou supprimée).
+     */
+    @Transactional
+    public void updateOrder(UUID bidId, UUID orderId, String firebaseUid, ShoppingOrderRequest request) {
+        OrderContext ctx = lockForOrders(bidId, firebaseUid);
+        ShoppingOrderEntity order = findOrder(bidId, orderId);
+        String trackingUrl = validTrackingUrl(request.trackingUrl());
+        String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
+
+        order.setOrderNumber(request.orderNumber().strip());
+        order.setAmount(request.amount());
+        order.setCurrency(normalizedCurrency(request.currency()));
+        order.setExpectedDeliveryDate(request.expectedDeliveryDate());
+        order.setTrackingUrl(trackingUrl);
+        if (!java.util.Objects.equals(order.getCaptureKey(), captureKey)) {
+            order.setCaptureKey(captureKey);
+            order.setCapturePurgedAt(null);
+        }
+        orders.save(order);
+    }
+
+    /** Retire une commande (suppression logique). Mêmes refus que {@link #updateOrder}. */
+    @Transactional
+    public void deleteOrder(UUID bidId, UUID orderId, String firebaseUid) {
+        lockForOrders(bidId, firebaseUid);
+        ShoppingOrderEntity order = findOrder(bidId, orderId);
+        order.softDelete();
+        orders.save(order);
+    }
+
+    private record OrderContext(BidEntity bid, UUID senderId, UUID travelerId) {
+    }
+
+    /**
+     * Verrouille le colis (sérialise deux commandes simultanées, donc la limite de dix et la « première commande »)
+     * et vérifie que l'appelant en est l'expéditeur, que c'est un colis achat en ligne, accepté et pas encore reçu.
+     */
+    private OrderContext lockForOrders(UUID bidId, String firebaseUid) {
+        properties.requireEnabled();
+        UUID userId = users.findIdByFirebaseUid(firebaseUid).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
+        BidEntity bid = bids.findByIdForUpdate(bidId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found"));
+        if (!userId.equals(bid.getSenderId())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                    "problem.forbidden.shopping-sender-only");
+        }
+        ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "shopping-parcel-not-found",
+                        "problem.shopping-parcel-not-found"));
+        if (!ORDERS_EDITABLE.contains(bid.getStatus()) || parcel.getReceivedAt() != null
+                || PARCEL_RECEIVED.contains(parcel.getState())) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-orders-locked",
+                    "problem.shopping-orders-locked");
+        }
+        UUID travelerId = announcements.findById(bid.getAnnouncementId())
+                .map(trip -> trip.getTravelerId()).orElse(null);
+        return new OrderContext(bid, userId, travelerId);
+    }
+
+    private ShoppingOrderEntity findOrder(UUID bidId, UUID orderId) {
+        return orders.findByIdAndBidId(orderId, bidId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "shopping-order-not-found",
+                        "problem.shopping-order-not-found"));
+    }
+
+    /** Lien de suivi du transporteur : vide = aucun ; sinon une URL HTTPS avec un hôte (jamais {@code http:} ni {@code javascript:}). */
+    private static String validTrackingUrl(String raw) {
+        if (isBlank(raw)) {
+            return null;
+        }
+        String url = raw.strip();
+        boolean valid = false;
+        if (url.toLowerCase(Locale.ROOT).startsWith("https://")) {
+            try {
+                URI uri = new URI(url);
+                valid = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
+            } catch (java.net.URISyntaxException e) {
+                valid = false;
+            }
+        }
+        if (!valid) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-invalid-tracking-url",
+                    "problem.shopping-invalid-tracking-url");
+        }
+        return url;
+    }
+
+    /**
+     * Clé de la capture d'écran : produite par le serveur pour cet expéditeur, donc sous {@code bids/{senderId}/}
+     * (même contrôle que {@code BidPhotoService.attachPhotos}), avant toute écriture : {@code ShoppingViewService}
+     * signe la clé stockée, elle ne doit jamais pointer sur l'objet d'un autre (KYC, suivi, photos d'autrui).
+     */
+    private static String validCaptureKey(String raw, UUID senderId) {
+        if (isBlank(raw)) {
+            return null;
+        }
+        String key = raw.strip();
+        if (!StorageKeys.isOwnedKey(key, CAPTURE_PREFIX + senderId + "/")) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key",
+                    "problem.invalid-photo-key");
+        }
+        return key;
+    }
+
+    private static String normalizedCurrency(String currency) {
+        return currency.strip().toUpperCase(Locale.ROOT);
     }
 
     private void copyFromAddressBook(ShoppingParcelEntity parcel, UUID userId, UUID pickupAddressId) {

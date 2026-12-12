@@ -5,12 +5,19 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface ShoppingOrderRepository extends JpaRepository<ShoppingOrderEntity, UUID> {
 
     /** Les commandes de l'offre, de la plus ancienne à la plus récente. */
     List<ShoppingOrderEntity> findByBidIdOrderByCreatedAtAsc(UUID bidId);
+
+    /** Commandes vivantes de l'offre (les supprimées en douceur ne comptent pas, {@code @Where} de l'entité). */
+    long countByBidId(UUID bidId);
+
+    /** Une commande vivante de l'offre : une commande d'un autre colis ne se résout pas. */
+    Optional<ShoppingOrderEntity> findByIdAndBidId(UUID id, UUID bidId);
 
     /** Captures de commande non encore purgées sous {@code prefix}, commandes supprimées logiquement comprises. */
     @Query(value = "SELECT capture_key FROM shopping_orders WHERE capture_key LIKE CONCAT(:prefix, '%') "
