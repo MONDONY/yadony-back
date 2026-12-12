@@ -41,13 +41,14 @@ class ShoppingStrayNotificationListenerTest {
 
         listener.onDeferralExpired(new ShoppingDeferralExpiredEvent(bidId, senderId, travelerId));
 
+        // Aucune promesse de remboursement à qui a payé en espèces : seul un paiement en ligne est remboursé.
         verify(dispatcher).notifyUser(senderId, "Achat annulé",
-                "Votre achat n'a pas pu être remis au voyageur dans les délais. Le colis est annulé et vous allez "
-                        + "être remboursé intégralement.",
+                "Votre achat n'a pas pu être remis au voyageur dans les délais : votre demande est annulée. Si vous "
+                        + "avez payé le transport par carte ou Mobile Money, vous allez être remboursé intégralement.",
                 Map.of("type", "SHOPPING_DEFERRAL_EXPIRED", "bidId", bidId.toString()));
         verify(dispatcher).notifyUser(travelerId, "Parcel cancelled",
-                "A purchase postponed for too long is cancelled and the sender will be refunded. If you received the "
-                        + "item, the Yadony team will contact you to hand it back.",
+                "A purchase postponed for too long is cancelled. If you received the item, the Yadony team will "
+                        + "contact you to hand it back.",
                 Map.of("type", "SHOPPING_DEFERRAL_EXPIRED_TRAVELER", "bidId", bidId.toString()));
     }
 
@@ -58,9 +59,29 @@ class ShoppingStrayNotificationListenerTest {
         listener.onDeferralExpired(new ShoppingDeferralExpiredEvent(bidId, senderId, null));
 
         verify(dispatcher).notifyUser(senderId, "Purchase cancelled",
-                "Your purchase could not be handed to the traveler in time. The parcel is cancelled and you will be "
-                        + "refunded in full.",
+                "Your purchase could not be handed to the traveler in time: your request is cancelled. If you paid "
+                        + "for transport by card or Mobile Money, you will be refunded in full.",
                 Map.of("type", "SHOPPING_DEFERRAL_EXPIRED", "bidId", bidId.toString()));
+    }
+
+    @Test
+    void expiredDeferral_frenchTravelerIsNotToldAboutARefund() {
+        when(dispatcher.messagesFor(travelerId)).thenReturn(TestMessages.fr());
+
+        listener.onDeferralExpired(new ShoppingDeferralExpiredEvent(bidId, null, travelerId));
+
+        verify(dispatcher).notifyUser(travelerId, "Colis annulé",
+                "Un achat reporté depuis trop longtemps est annulé. Si vous avez reçu l'objet, l'équipe Yadony vous "
+                        + "contactera pour le lui rendre.",
+                Map.of("type", "SHOPPING_DEFERRAL_EXPIRED_TRAVELER", "bidId", bidId.toString()));
+    }
+
+    @Test
+    void receptionNotAllowed_saysAcceptedWithoutClaimingAPayment() {
+        assertThat(TestMessages.fr().get("problem.shopping-reception-not-allowed.detail"))
+                .isEqualTo("Le colis doit être accepté avant que vous confirmiez sa réception.");
+        assertThat(TestMessages.en().get("problem.shopping-reception-not-allowed.detail"))
+                .isEqualTo("The parcel must be accepted before you confirm its reception.");
     }
 
     @Test

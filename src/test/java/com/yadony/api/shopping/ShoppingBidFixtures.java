@@ -136,17 +136,6 @@ final class ShoppingBidFixtures {
         return jdbc.queryForObject("SELECT count(*) FROM bids WHERE announcement_id = ?", Long.class, tripId);
     }
 
-    /** Accord de réception du voyageur posé en base (adresse et nom sur le colis), fiche {@code CONSENTED}. */
-    void consent(UUID bidId) {
-        jdbc.update("""
-                UPDATE shopping_parcels
-                SET state = 'CONSENTED', consent_at = now(), reception_label = 'Chez moi',
-                    reception_street = '12 rue des Lilas', reception_postal_code = '75019',
-                    reception_city = 'Paris', reception_country = 'FR', reception_recipient_name = 'Fatou Sylla'
-                WHERE bid_id = ?
-                """, bidId);
-    }
-
     long shoppingRowsOnTrip(UUID tripId) {
         return jdbc.queryForObject("""
                 SELECT count(*) FROM shopping_parcels sp JOIN bids b ON b.id = sp.bid_id

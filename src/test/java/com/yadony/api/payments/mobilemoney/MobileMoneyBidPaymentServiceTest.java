@@ -267,7 +267,23 @@ class MobileMoneyBidPaymentServiceTest {
     }
 
     @Test
-    void acceptBid_shoppingParcelWithConsent_isAccepted_andAStandardParcelNeverAsksTheGate() {
+    void acceptBid_standardParcel_neverAsksTheShoppingGate() {
+        stubLocks();
+        when(userRepository.findById(traveler.getId())).thenReturn(Optional.of(traveler));
+        when(pricing.price(bid, announcement)).thenReturn(quote(new PriceBreakdown(new BigDecimal("15000"), new BigDecimal("1800"), new BigDecimal("16800"))));
+        when(paymentRepository.save(any())).thenAnswer(inv -> { PaymentEntity p = inv.getArgument(0); ReflectionTestUtils.setField(p, "id", UUID.randomUUID()); return p; });
+        com.yadony.api.matching.ShoppingGate gate = org.mockito.Mockito.mock(com.yadony.api.matching.ShoppingGate.class);
+        service.setShoppingGate(gate);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.STANDARD);
+
+        service.acceptBid(bid.getId(), traveler.getId());
+
+        verifyNoInteractions(gate);
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
+    }
+
+    @Test
+    void acceptBid_shoppingParcelWithConsent_isAccepted() {
         stubLocks();
         when(userRepository.findById(traveler.getId())).thenReturn(Optional.of(traveler));
         when(pricing.price(bid, announcement)).thenReturn(quote(new PriceBreakdown(new BigDecimal("15000"), new BigDecimal("1800"), new BigDecimal("16800"))));
