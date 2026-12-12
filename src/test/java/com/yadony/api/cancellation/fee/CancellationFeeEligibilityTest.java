@@ -175,6 +175,45 @@ class CancellationFeeEligibilityTest {
         assertThat(assessed.get().rate()).isEqualByComparingTo("0.20");
     }
 
+    // --- colis achat en ligne reporté : aucun frais ---
+
+    @Test
+    void deferredShoppingParcel_noFee_evenWhenEverythingElseIsCovered() {
+        com.yadony.api.matching.ShoppingGate gate = mock(com.yadony.api.matching.ShoppingGate.class);
+        CancellationFeeEligibility eligibility = eligibility(true, EFFECTIVE_FROM);
+        eligibility.setShoppingGate(gate);
+        BidEntity bid = bid(EFFECTIVE_FROM.plusSeconds(60), PaymentMethod.STRIPE);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        when(gate.isDeferred(bid.getId())).thenReturn(true);
+
+        assertThat(eligibility.assess(bid, BidStatus.ACCEPTED, NOW)).isEmpty();
+    }
+
+    @Test
+    void shoppingParcelNotDeferred_keepsTheNormalScale() {
+        com.yadony.api.matching.ShoppingGate gate = mock(com.yadony.api.matching.ShoppingGate.class);
+        CancellationFeeEligibility eligibility = eligibility(true, EFFECTIVE_FROM);
+        eligibility.setShoppingGate(gate);
+        BidEntity bid = bid(EFFECTIVE_FROM.plusSeconds(60), PaymentMethod.STRIPE);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        when(gate.isDeferred(bid.getId())).thenReturn(false);
+
+        assertThat(eligibility.assess(bid, BidStatus.ACCEPTED, NOW)).hasValueSatisfying(assessed ->
+                assertThat(assessed.rate()).isEqualByComparingTo("0.20"));
+    }
+
+    @Test
+    void standardParcel_neverAsksTheShoppingGate() {
+        com.yadony.api.matching.ShoppingGate gate = mock(com.yadony.api.matching.ShoppingGate.class);
+        CancellationFeeEligibility eligibility = eligibility(true, EFFECTIVE_FROM);
+        eligibility.setShoppingGate(gate);
+
+        assertThat(eligibility.assess(bid(EFFECTIVE_FROM.plusSeconds(60), PaymentMethod.STRIPE), BidStatus.ACCEPTED,
+                NOW)).isPresent();
+
+        org.mockito.Mockito.verifyNoInteractions(gate);
+    }
+
     // --- helpers ---
 
     private CancellationFeeEligibility eligibility(boolean enabled, Instant effectiveFrom) {

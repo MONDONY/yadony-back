@@ -46,4 +46,12 @@ public interface ShoppingGate {
      * lecteur qui n'est ni l'un ni l'autre reçoit le résumé seul (marchand, date, accord), sans commande ni adresse.
      */
     Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler);
+
+    /**
+     * Le colis achat en ligne est-il reporté ? Vrai si et seulement si sa fiche porte une date de report
+     * ({@code deferred_at}), quel que soit son état (reporté, problème signalé, reçu après report) : c'est l'unique
+     * vérité du report. Faux pour un colis ordinaire, une fiche absente ou jamais reportée. Un colis reporté reste
+     * accepté, ne retient plus son trajet et s'annule sans frais.
+     */
+    boolean isDeferred(java.util.UUID bidId);
 }

@@ -142,6 +142,9 @@ public class NotificationPrefsService {
             // Réception de l'achat par le voyageur (reçu, ou problème signalé), vue par l'expéditeur qui suit son colis.
             Map.entry("SHOPPING_RECEIVED",            "pushActivityBids"),
             Map.entry("SHOPPING_PROBLEM",             "pushActivityBids"),
+            // Report d'un achat au départ du trajet : l'expéditeur suit son colis, le voyageur son trajet.
+            Map.entry("SHOPPING_DEFERRED",            "pushActivityBids"),
+            Map.entry("SHOPPING_DEFERRED_TRAVELER",   "pushMyTrips"),
             // Retard annoncé par le voyageur (bateau surtout) : l'expéditeur suit son colis en route.
             Map.entry("TRIP_DELAYED",                 "pushActivityBids"),
             Map.entry("PACKAGE_REQUEST_REMOVED",      "pushActivityBids"),

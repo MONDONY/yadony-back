@@ -8,6 +8,7 @@ import com.yadony.api.matching.events.ParcelRefusedEvent;
 import com.yadony.api.matching.events.TripActivityChangedEvent;
 import com.yadony.api.matching.events.VoyageurNoShowEvent;
 import com.yadony.api.matching.port.ExternalParcelCounts;
+import com.yadony.api.shopping.events.ShoppingParcelDeferredEvent;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,6 +69,8 @@ public class AnnouncementCompletionListener {
     /** Déclencheurs audités sans colis Yadony : dernier colis hors Yadony clos, rattrapage planifié. */
     static final String TRIGGER_EXTERNAL_PARCEL_CLOSED = "LAST_EXTERNAL_PARCEL_CLOSED";
     static final String TRIGGER_SWEEP = "COMPLETION_SWEEP";
+    /** Dernier colis à bord reporté au départ : un achat en ligne non reçu ne retient plus le trajet. */
+    static final String TRIGGER_SHOPPING_PARCEL_DEFERRED = "SHOPPING_PARCEL_DEFERRED";
 
     private final BidRepository bidRepository;
     private final AnnouncementRepository announcementRepository;
@@ -132,6 +135,20 @@ public class AnnouncementCompletionListener {
             return;
         }
         checkAndCompleteIfDone(event.announcementId(), event.bidId(), false, null);
+    }
+
+    /**
+     * Un colis achat en ligne vient d'être reporté au départ du trajet : s'il n'y avait plus que des colis reportés à
+     * bord, le trajet se termine. Même contrôle que les autres déclencheurs, sous le verrou du trajet ; relancé par
+     * chaque colis reporté, idempotent.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onShoppingParcelDeferred(ShoppingParcelDeferredEvent event) {
+        if (event.announcementId() == null) {
+            return;
+        }
+        checkAndCompleteIfDone(event.announcementId(), null, false, TRIGGER_SHOPPING_PARCEL_DEFERRED);
     }
 
     /**
@@ -204,7 +221,10 @@ public class AnnouncementCompletionListener {
         // the other parcels are still waiting to be picked up.
         boolean stillHasInFlightBids = bidRepository.existsByAnnouncementIdAndStatusIn(
                 announcementId, List.copyOf(BidStatus.IN_FLIGHT));
-        if (stillHasInFlightBids) {
+        // Un colis achat en ligne accepté et reporté (pas reçu au départ) ne retient pas le trajet : il n'est pas à
+        // bord et reste annulable sans frais. Dès qu'un autre colis est en vol, le trajet reste ouvert.
+        if (stillHasInFlightBids
+                && !bidRepository.onlyDeferredShoppingInFlight(announcementId, List.copyOf(BidStatus.IN_FLIGHT))) {
             return false;
         }
         // Colis hors Yadony encore à livrer ou à rendre : le trajet reste « En cours », sinon il passait dans

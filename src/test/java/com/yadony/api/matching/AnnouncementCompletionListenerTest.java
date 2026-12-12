@@ -607,4 +607,60 @@ class AnnouncementCompletionListenerTest {
         verify(announcementRepository, never()).findById(any());
         verify(announcementRepository, never()).save(any());
     }
+    // ── Colis achat en ligne reporté ─────────────────────────────────────────
+
+    @Test
+    @DisplayName("seuls des colis achat en ligne reportés en vol, trajet parti → COMPLETED (ils ne retiennent plus le trajet)")
+    void onlyDeferredShoppingBidsInFlight_completesTheTrip() {
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(eq(announcementId), any())).thenReturn(true);
+        when(bidRepository.onlyDeferredShoppingInFlight(eq(announcementId), any())).thenReturn(true);
+
+        assertThat(listener.completeIfDone(announcementId)).isTrue();
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.COMPLETED);
+    }
+
+    @Test
+    @DisplayName("un colis en vol qui n'est pas un achat reporté retient le trajet")
+    void anotherInFlightBid_keepsTheTripOpen() {
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(eq(announcementId), any())).thenReturn(true);
+        when(bidRepository.onlyDeferredShoppingInFlight(eq(announcementId), any())).thenReturn(false);
+
+        assertThat(listener.completeIfDone(announcementId)).isFalse();
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.IN_PROGRESS);
+        verify(announcementRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("report d'un achat au départ : le contrôle de fin du trajet est relancé, audité SHOPPING_PARCEL_DEFERRED")
+    void shoppingParcelDeferred_reRunsTheCompletionCheck() {
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(eq(announcementId), any())).thenReturn(true);
+        when(bidRepository.onlyDeferredShoppingInFlight(eq(announcementId), any())).thenReturn(true);
+
+        listener.onShoppingParcelDeferred(new com.yadony.api.shopping.events.ShoppingParcelDeferredEvent(bidId,
+                UUID.randomUUID(), travelerId, announcementId));
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.COMPLETED);
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Map> captor = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).log(eq("ANNOUNCEMENT"), eq(travelerId), eq("ANNOUNCEMENT_COMPLETED"),
+                eq(announcementId), captor.capture());
+        assertThat(captor.getValue()).containsEntry("trigger", "SHOPPING_PARCEL_DEFERRED");
+    }
+
+    @Test
+    @DisplayName("événement de report sans trajet : ignoré")
+    void shoppingParcelDeferredWithoutTrip_isIgnored() {
+        listener.onShoppingParcelDeferred(new com.yadony.api.shopping.events.ShoppingParcelDeferredEvent(bidId,
+                UUID.randomUUID(), travelerId, null));
+
+        verify(announcementRepository, never()).findByIdForUpdate(any());
+    }
 }

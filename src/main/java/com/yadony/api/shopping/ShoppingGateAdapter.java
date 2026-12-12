@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Règles de création d'un colis achat en ligne ({@link ShoppingGate}) et écriture de sa fiche. Appelé dans la
@@ -97,6 +98,11 @@ public class ShoppingGateAdapter implements ShoppingGate {
             return Optional.empty();
         }
         return viewService.viewFor(bid, callerIsSender, callerIsTraveler);
+    }
+
+    @Override
+    public boolean isDeferred(UUID bidId) {
+        return bidId != null && parcels.findByBidId(bidId).map(parcel -> parcel.getDeferredAt() != null).orElse(false);
     }
 
     private static String blankToNull(String value) {

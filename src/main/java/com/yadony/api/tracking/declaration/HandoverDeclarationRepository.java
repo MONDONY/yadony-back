@@ -94,7 +94,8 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
 
     /**
      * Colis à qui poser la première question « Avez-vous remis votre colis ? » : {@code ACCEPTED}, remise non
-     * scannée, date limite de dépôt connue et échue à {@code deadlineBefore} (instant courant + délai de la première
+     * scannée (jamais un colis achat en ligne : il se remet par la réception du voyageur), date limite de dépôt connue
+     * et échue à {@code deadlineBefore} (instant courant + délai de la première
      * question), et aucune déclaration de remise qui bloque : toute déclaration bloque (question posée, déclarée,
      * contestée…), sauf une déclaration retirée avant {@code withdrawnBefore} (24 h ; le retrait
      * date {@code respondedAt}). Trajet
@@ -104,6 +105,7 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
             SELECT b.id FROM BidEntity b
             WHERE b.status = com.yadony.api.matching.BidStatus.ACCEPTED
               AND b.deletedAt IS NULL
+              AND b.parcelKind <> com.yadony.api.matching.ParcelKind.SHOPPING
               AND b.handoverDeadline IS NOT NULL
               AND b.handoverDeadline <= :deadlineBefore
               AND NOT EXISTS (SELECT t.id FROM TrackingEventEntity t WHERE t.bidId = b.id
@@ -117,7 +119,8 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
                                          @Param("withdrawnBefore") LocalDateTime withdrawnBefore);
 
     /**
-     * Colis {@code ACCEPTED} sans scan DEPART dont le trajet part au plus tard {@code departedOnOrBefore} (dates en
+     * Colis {@code ACCEPTED} (jamais un colis achat en ligne : un achat non reçu est reporté, pas escaladé) sans scan
+     * DEPART dont le trajet part au plus tard {@code departedOnOrBefore} (dates en
      * UTC, marge d'un jour sur les fuseaux : l'instant exact est revérifié sous verrou), sans litige de remise déjà
      * ouvert ({@code CONTESTED} ou {@code DENIED}).
      */
@@ -125,6 +128,7 @@ public interface HandoverDeclarationRepository extends JpaRepository<HandoverDec
             SELECT b.id FROM BidEntity b JOIN AnnouncementEntity a ON b.announcementId = a.id
             WHERE b.status = com.yadony.api.matching.BidStatus.ACCEPTED
               AND b.deletedAt IS NULL
+              AND b.parcelKind <> com.yadony.api.matching.ParcelKind.SHOPPING
               AND a.departureDate IS NOT NULL
               AND a.departureDate <= :departedOnOrBefore
               AND NOT EXISTS (SELECT t.id FROM TrackingEventEntity t WHERE t.bidId = b.id
