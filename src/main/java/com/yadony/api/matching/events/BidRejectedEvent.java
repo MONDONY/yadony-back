@@ -9,6 +9,11 @@ public class BidRejectedEvent {
     public static final String REASON_CANCELLED_BY_SENDER = "CANCELLED_BY_SENDER";
     /** Motif posé par {@code cancellation.AdminBidCancellationService} : colis annulé par l'administration. */
     public static final String REASON_CANCELLED_BY_ADMIN = "CANCELLED_BY_ADMIN";
+    /**
+     * Motif posé par {@code BidService.cancelBySystem} quand un achat en ligne reporté depuis trop longtemps est annulé
+     * par le système : les deux parties sont prévenues par {@code notifications/ShoppingStrayNotificationListener}.
+     */
+    public static final String REASON_SHOPPING_DEFERRAL_EXPIRED = "SHOPPING_DEFERRAL_EXPIRED";
 
     private final UUID bidId;
     private final UUID senderId;

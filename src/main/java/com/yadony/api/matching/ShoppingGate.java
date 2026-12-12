@@ -1,0 +1,79 @@
+package com.yadony.api.matching;
+
+import com.yadony.api.matching.dto.ShoppingDetailsRequest;
+import com.yadony.api.matching.dto.ShoppingView;
+import com.yadony.api.payments.cash.PaymentMethod;
+
+import java.math.BigDecimal;
+import java.util.Optional;
+
+/**
+ * Le colis achat en ligne (shopping) vu depuis {@code matching/} : port implémenté par {@code shopping/}
+ * ({@code ShoppingGateAdapter}), pour que la création d'un colis n'injecte jamais un service de {@code shopping/}.
+ * Même schéma que les ports de {@code externalparcels/port/}, dans l'autre sens.
+ */
+public interface ShoppingGate {
+
+    /**
+     * Contrôle une demande de colis achat en ligne, avant toute écriture : drapeau allumé (404
+     * {@code feature-disabled} sinon : c'est le seul endroit où le drapeau compte), trajet en avion, sans magasin de
+     * départ ({@code shopping-store-trip-not-supported}), paiement par carte, valeur du colis connue, date de livraison
+     * ni passée ni trop proche du départ (422 sinon).
+     *
+     * @param method moyen de paiement résolu de la demande ({@code STRIPE} pour le paiement carte direct)
+     */
+    void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details, PaymentMethod method,
+                          BigDecimal parcelValue);
+
+    /**
+     * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}.
+     * Idempotent, pour la reprise d'un paiement en attente : une fiche déjà là est mise à jour, jamais doublée.
+     * {@code details} nul = colis ordinaire : une fiche laissée par la demande précédente est retirée.
+     */
+    void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details);
+
+    /**
+     * Garde de l'accord de réception : un colis achat en ligne ne reçoit ni contre-offre ni acceptation du voyageur
+     * tant que celui-ci n'a pas donné l'adresse où recevoir l'achat et coché son accord (422
+     * {@code shopping-reception-consent-required} sinon). Sans effet pour un colis ordinaire.
+     */
+    void requireReceptionConsent(BidEntity bid);
+
+    /**
+     * Fiche du colis achat en ligne telle que la lit l'appelant ; vide pour un colis ordinaire ou une fiche absente.
+     * L'adresse de réception et le nom sur le colis n'y figurent que pour le voyageur du trajet, ou pour l'expéditeur
+     * dont le colis est {@code ACCEPTED}, {@code HANDED_OVER}, {@code IN_TRANSIT} ou {@code ARRIVED}, à la lecture du
+     * colis seulement ({@code singleBid}) : la première fois, la révélation est horodatée et auditée (sans donnée
+     * personnelle). Dans une liste, l'expéditeur reçoit tout le reste sans adresse et rien n'est révélé. Jamais le
+     * téléphone du voyageur ({@code GET /bids/{id}/contact}). Un lecteur qui n'est ni l'un ni l'autre reçoit le résumé
+     * seul (marchand, date, accord), sans commande ni adresse.
+     *
+     * @param singleBid lecture d'un colis isolé ({@code GET /bids/{id}}, relecture après une mutation), faux pour une
+     *                  liste
+     */
+    Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler, boolean singleBid);
+
+    /**
+     * Le colis achat en ligne est-il reporté ? Vrai si et seulement si sa fiche porte une date de report
+     * ({@code deferred_at}), quel que soit son état (reporté, problème signalé, reçu après report) : c'est l'unique
+     * vérité du report. Faux pour un colis ordinaire, une fiche absente ou jamais reportée. Un colis reporté reste
+     * accepté, ne retient plus son trajet et s'annule sans frais.
+     */
+    boolean isDeferred(java.util.UUID bidId);
+
+    /**
+     * Le voyageur a-t-il confirmé une réception conforme de l'achat ({@code received_at} posé et
+     * {@code received_conform} vrai), quel que soit l'état de la fiche ? Faux pour un colis ordinaire, une fiche absente,
+     * un achat pas encore reçu ou reçu avec un problème. Après une réception conforme, l'expéditeur n'annule plus depuis
+     * l'app (409 {@code shopping-cancel-after-reception}) : il passe par « Signaler un problème ».
+     */
+    boolean isReceivedConform(java.util.UUID bidId);
+
+    /**
+     * Le voyageur a-t-il signalé un problème à la réception de l'achat (dernière réception non conforme :
+     * {@code received_at} posé et {@code received_conform} faux) ? Seule condition du refus d'un achat en ligne
+     * ({@code POST /bids/{id}/refuse-parcel}) : sans elle, le voyageur se retire par l'annulation, comptée dans sa
+     * fiabilité. Faux pour un colis ordinaire ou une fiche absente.
+     */
+    boolean hasProblemReported(java.util.UUID bidId);
+}

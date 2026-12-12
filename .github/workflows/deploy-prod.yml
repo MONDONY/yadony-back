@@ -231,6 +231,8 @@ jobs:
           # Colis hors Yadony (enregistrement par le voyageur ou le magasin, page publique /c/, suivi) : éteint par défaut.
           # Exige le secret DECLARED_PHONE_HASH_KEY : sans lui, la création d'un colis échoue.
           YADONY_EXTERNAL_PARCELS_ENABLED=${{ vars.YADONY_EXTERNAL_PARCELS_ENABLED || 'false' }}
+          # Colis achat en ligne (shopping) : éteint par défaut.
+          YADONY_SHOPPING_ENABLED=${{ vars.YADONY_SHOPPING_ENABLED || 'false' }}
           # Relance J+1/J+3 des comptes vérifiés sans première action : éteinte par défaut.
           # Manquait ici (staging l'allume par son application-staging.yml) : la variable posée
           # en production restait sans effet, comme BID_AMENDMENT_ENABLED avant elle.

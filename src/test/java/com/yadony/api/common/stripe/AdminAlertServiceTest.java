@@ -302,6 +302,14 @@ class AdminAlertServiceTest {
     }
 
     @Test
+    void graviteDe_cartonOrphelinAchatEnLigne_enAvertissement() {
+        String bid = java.util.UUID.randomUUID().toString();
+        assertThat(AdminAlertService.graviteDe("SHOPPING_STRAY_" + bid))
+                .isEqualTo(AdminAlertService.Gravite.AVERTISSEMENT);
+        assertThat(AdminAlertService.severityOf("SHOPPING_STRAY_" + bid)).isEqualTo("WARN");
+    }
+
+    @Test
     void raise_evenementMetier_neJournalisePasEnError() {
         ListAppender<ILoggingEvent> appender = brancherAppender();
         try (MockedStatic<Sentry> sentryMock = mockStatic(Sentry.class)) {

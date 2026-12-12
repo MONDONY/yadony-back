@@ -4,10 +4,13 @@ import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
+import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.TripRescheduleRules;
 import com.yadony.api.payments.cash.PaymentMethod;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -32,6 +35,8 @@ import java.util.Optional;
  *       voyageur a déplacé son départ, l'expéditeur peut se retirer sans frais tant que sa décision est ouverte, par le
  *       bouton du report ({@code RescheduleDecisionService}, qui n'enregistre jamais de retenue) comme par l'annulation
  *       ordinaire du colis.</li>
+ *   <li>ce n'est pas un colis achat en ligne reporté ({@link ShoppingGate#isDeferred}) : non reçu au départ du trajet,
+ *       il n'est pas la faute de l'expéditeur et s'annule sans frais.</li>
  * </ul>
  * La faute elle-même (annulation par l'expéditeur d'un colis accepté ou remis, absence confirmée) est l'affaire des
  * appelants.
@@ -54,6 +59,14 @@ public class CancellationFeeEligibility {
 
     private final CancellationFeeProperties properties;
     private final AnnouncementRepository announcements;
+
+    /** Colis achat en ligne ({@code shopping/}) : absent dans les tests qui construisent la décision à la main. */
+    private ShoppingGate shoppingGate;
+
+    @Autowired(required = false)
+    void setShoppingGate(ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
 
     public CancellationFeeEligibility(CancellationFeeProperties properties, AnnouncementRepository announcements) {
         this.properties = properties;
@@ -84,6 +97,12 @@ public class CancellationFeeEligibility {
      */
     public Optional<Assessment> assess(BidEntity bid, BidStatus statusAtFault, Instant now) {
         if (!active() || !createdSinceActivation(bid) || !paidOnline(bid.getPaymentMethod())) {
+            return Optional.empty();
+        }
+        // Colis achat en ligne reporté (pas reçu au départ du trajet) : ce n'est pas la faute de l'expéditeur, il
+        // s'annule sans frais, quel que soit le barème.
+        if (bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null && shoppingGate.isDeferred(bid.getId())) {
+            log.info("Aucun frais d'annulation sur le colis {} : achat en ligne reporté", bid.getId());
             return Optional.empty();
         }
         Optional<AnnouncementEntity> trip = Optional.ofNullable(bid.getAnnouncementId()).flatMap(announcements::findById);

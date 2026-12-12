@@ -147,6 +147,14 @@ public class BidService {
         this.supplementSummary = supplementSummary;
     }
 
+    /** Colis achat en ligne (port implémenté par shopping/) : règles de création et fiche du colis. */
+    private ShoppingGate shoppingGate;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setShoppingGate(ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     /** Magasins des trajets de société (company/) : fiche colis, rubrique Lieux. */
     private final TripStorePort tripStorePort;
 
@@ -422,6 +430,11 @@ public class BidService {
 
         PaymentMethod pm = resolvePaymentMethodFor(announcement, request.paymentMethod());
 
+        // Colis achat en ligne : avion, carte, valeur et délai contrôlés (404 si le drapeau est éteint), AVANT toute écriture.
+        if (request.shopping() != null) {
+            shoppingGate.validateCreation(announcement, request.shopping(), pm, request.parcelValue());
+        }
+
         String clientIp = resolveClientIp(httpRequest);
 
         BidEntity bid = new BidEntity();
@@ -443,6 +456,9 @@ public class BidService {
         BidParcelValue.apply(bid, parcelValue, request.customsRiskAcknowledged(),
                 bid.getDisclaimerSignedAt());
         bid.setPaymentMethod(pm);
+        if (request.shopping() != null) {
+            bid.setParcelKind(ParcelKind.SHOPPING);
+        }
         if (pm == PaymentMethod.MOBILE_MONEY) {
             applyMobileMoneyPayer(bid, request.phoneNumber(), request.countryCode());
         }
@@ -458,6 +474,9 @@ public class BidService {
         }
 
         BidEntity saved = bidRepository.save(bid);
+        if (request.shopping() != null) {
+            shoppingGate.recordCreation(saved, request.shopping());
+        }
         recipientDesignation.audit(saved, sender.getId());
 
         auditService.log("BID", saved.getId(), "BID_CREATED", sender.getId(),
@@ -1060,6 +1079,10 @@ public class BidService {
     }
 
     private BidResponse doAcceptBid(BidEntity bid, AnnouncementEntity announcement, UserEntity traveler) {
+        // Colis achat en ligne : pas d'acceptation sans l'adresse de réception du voyageur.
+        if (bid.getParcelKind() == ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(bid);
+        }
         if (bid.getPaymentMethod() == PaymentMethod.MOBILE_MONEY) {
             // Le parcours mobile money accepte par POST /bids/{id}/mobile-money/accept, qui
             // crée le paiement en attente dans la même transaction (comme accept-with-commission
@@ -1248,6 +1271,9 @@ public class BidService {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "invalid-status", "problem.invalid-status.impossible-annuler-termine");
         }
 
+        // Achat en ligne reçu conforme : l'expéditeur n'annule plus (409), avant toute écriture.
+        com.yadony.api.cancellation.CancellationGuard.assertSenderMayCancelShopping(bid, isSender && !isTraveler,
+                shoppingGate);
         // Verrou D3 : pas d'annulation en transit ni après le départ réel (colis remis).
         com.yadony.api.cancellation.CancellationGuard.assertCancellable(bid, announcement);
         // Colis payé au dépôt dont le transporteur a déjà reçu l'argent : aucun remboursement automatique (409
@@ -1369,6 +1395,45 @@ public class BidService {
                 bid.getAnnouncementId(), false, statusBeforeCancel));
     }
 
+    /**
+     * Annulation par le système d'un colis accepté, sans acteur, avec remboursement intégral : un achat en ligne
+     * reporté depuis plus de {@code deferralMaxDays} jours ({@code shopping/}). Même effet que {@link #cancelBid} sur
+     * un colis {@code ACCEPTED} : statut {@code CANCELLED}, audit {@code BID_CANCELLED} (acteur nul), puis
+     * {@link BidRejectedEvent} (sans rematch), qui déclenche le remboursement par {@code payments.RefundProcessor}, la
+     * libération d'un code promo et le reste. Différences voulues : aucune retenue ({@code SenderCancellationFeeRecorder}
+     * n'écoute que {@link BidCancelledByParticipantEvent}, non publié ici) et aucun compteur de fiabilité (l'annulation
+     * n'est celle de personne). La capacité n'est rendue que si le trajet est encore à venir : un trajet parti ne doit
+     * pas réapparaître en recherche (même règle que l'annulation par l'équipe).
+     *
+     * <p>Idempotent : sans effet si le colis n'existe plus ou n'est plus {@code ACCEPTED} (déjà annulé, livré...).
+     */
+    @Transactional
+    @CacheEvict(value = {"announcements-search", "traveler-bids-me", "bids-me"}, allEntries = true)
+    public void cancelBySystem(UUID bidId, String reason) {
+        // Verrou du colis : sérialisé avec la confirmation de livraison, l'annulation de l'expéditeur et celle de l'équipe.
+        bidRepository.lockForUpdate(bidId);
+        BidEntity bid = bidRepository.findById(bidId).orElse(null);
+        if (bid == null || bid.getStatus() != BidStatus.ACCEPTED) {
+            return;
+        }
+        AnnouncementEntity announcement =
+                announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
+        if (announcement != null
+                && !com.yadony.api.cancellation.CancellationGuard.hasDeparted(announcement)
+                && (announcement.getStatus() == AnnouncementStatus.ACTIVE
+                    || announcement.getStatus() == AnnouncementStatus.FULL)) {
+            restoreCapacityIfNeeded(bid, announcement);
+        }
+
+        bid.setStatus(BidStatus.CANCELLED);
+        bidRepository.save(bid);
+
+        auditService.log("BID", bidId, "BID_CANCELLED", null, Map.of("actor", "SYSTEM", "reason", reason));
+
+        eventPublisher.publishEvent(new BidRejectedEvent(
+                bid.getId(), bid.getSenderId(), reason, bid.getAnnouncementId(), false, BidStatus.ACCEPTED));
+    }
+
     @Transactional
     public void hideBidForSender(UUID bidId, String firebaseUid) {
         BidEntity bid = findBid(bidId);
@@ -1427,6 +1492,14 @@ public class BidService {
                 && com.yadony.api.cancellation.CancellationGuard.hasDeparted(announcement)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "parcel-refusal-locked", "problem.parcel-refusal-locked");
         }
+        // Achat en ligne : le refus suit un problème signalé à la réception (conception, § 7 bis). Sans lui, refuser serait
+        // un retrait gratuit hors de la fiabilité du voyageur, qui se retire par l'annulation (avant réception) ou par
+        // l'annulation après remise (reçu conforme), toutes deux comptées. 409, avant toute écriture.
+        if (bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
+                && !shoppingGate.hasProblemReported(bidId)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-refusal-requires-problem",
+                    "problem.shopping-refusal-requires-problem");
+        }
         // Colis payé au dépôt dont le transporteur a déjà reçu l'argent : refuser le colis rembourserait l'expéditeur
         // après ce versement. 409 deposit-paid-no-refund, le support ouvre un litige.
         com.yadony.api.cancellation.CancellationGuard.assertNoRefundAfterDepositPayout(bid, depositPayouts);
@@ -1448,7 +1521,10 @@ public class BidService {
         // Colis refusé après un supplément refusé ou expiré, ou pendant qu'il attend la réponse de
         // l'expéditeur : l'écart de prix est réglé par le refus, l'expéditeur n'est pas sanctionné
         // (décisions du propriétaire du 19/10/2026). La demande ouverte est fermée par la fin du colis.
-        if (sender != null && !supplementSummary.excusesParcelRefusal(bid.getId())) {
+        // Colis achat en ligne : l'expéditeur n'a pas choisi ce que le marchand envoie (article manquant, différent,
+        // abîmé, interdit), le refus ne compte jamais contre lui.
+        if (sender != null && bid.getParcelKind() != ParcelKind.SHOPPING
+                && !supplementSummary.excusesParcelRefusal(bid.getId())) {
             sender.setRefusedCount(sender.getRefusedCount() + 1);
             userRepository.save(sender);
         }
@@ -1926,6 +2002,15 @@ public class BidService {
                         ? declarationsPort.declarationsOf(bid.getId())
                         : null;
 
+        // Colis achat en ligne : la fiche (dont l'adresse de réception, selon l'appelant et le statut) vient du port.
+        // Seuls ces colis le sollicitent : un colis ordinaire ne coûte aucune lecture de plus. L'adresse n'est servie
+        // à l'expéditeur, et sa première révélation écrite et auditée, qu'à la lecture d'un colis isolé (prefetch nul),
+        // jamais dans une liste.
+        boolean shoppingParcel = bid.getParcelKind() == ParcelKind.SHOPPING;
+        com.yadony.api.matching.dto.ShoppingView shoppingView = shoppingParcel && shoppingGate != null
+                ? shoppingGate.viewFor(bid, callerIsSender, callerIsTraveler, prefetch == null).orElse(null)
+                : null;
+
         return new BidResponse(
                 bid.getId(),
                 bid.getAnnouncementId(),
@@ -1953,7 +2038,8 @@ public class BidService {
                                 : recipientPhoneForTraveler(bid.getRecipientPhone(), bid.getStatus()),
                 bid.getStatus().name(),
                 bid.getRejectionReason(),
-                bid.getHandoverLocation(),
+                // Achat en ligne : la remise se fait chez le voyageur, jamais au lieu de remise du trajet.
+                shoppingParcel ? null : bid.getHandoverLocation(),
                 bid.getHandoverDeadline(),
                 bid.isVoyageurConfirmed(),
                 bid.getDisclaimerSignedAt(),
@@ -2009,7 +2095,7 @@ public class BidService {
                 rescheduleInfo(bid, announcement),
                 recipientAppStatus(recipientLink, callerIsSender),
                 recipientPhoneHidden,
-                handoverAddress(announcement),
+                shoppingParcel ? null : handoverAddress(announcement),
                 ARRIVAL_INSTRUCTIONS_VISIBLE_STATUSES.contains(bid.getStatus())
                         ? deliveryAddress(announcement)
                         : null,
@@ -2048,7 +2134,9 @@ public class BidService {
                 bid.getParcelValueCurrency(),
                 // Pastille lue sur l'équivalent euros figé à la création, jamais reconverti au taux du jour.
                 bid.getParcelValueEur() != null
-                        && bid.getParcelValueEur().compareTo(CustomsValuePolicy.THRESHOLD_EUR) > 0
+                        && bid.getParcelValueEur().compareTo(CustomsValuePolicy.THRESHOLD_EUR) > 0,
+                (bid.getParcelKind() != null ? bid.getParcelKind() : ParcelKind.STANDARD).name(),
+                shoppingView
         );
     }
 

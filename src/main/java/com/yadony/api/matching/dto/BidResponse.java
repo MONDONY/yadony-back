@@ -233,5 +233,13 @@ public record BidResponse(
          * ({@link com.yadony.api.common.customs.CustomsValuePolicy#THRESHOLD_EUR}) : l'expéditeur a signé le risque
          * de saisie douanière (pastille « Colis > 500 € »). false sans valeur. Champ ajouté : absent chez un ancien
          * back, l'app le lit {@code false}. */
-        boolean highValueParcel
+        boolean highValueParcel,
+        /** Nature du colis : {@code STANDARD} (remis au voyageur par l'expéditeur) ou {@code SHOPPING} (achat en ligne
+         * livré chez le voyageur). Toujours servie, champ ajouté : une ancienne app l'ignore et lit un colis ordinaire. */
+        String parcelKind,
+        /** Fiche du colis achat en ligne (marchand, accord, commandes, réception) ; absente d'un colis ordinaire.
+         * L'adresse de réception, le nom sur le colis et le téléphone du voyageur n'y figurent que selon
+         * {@link ShoppingView} : voyageur du trajet, ou expéditeur d'un colis accepté (ACCEPTED à ARRIVED). Pour un
+         * colis achat en ligne, {@code handoverLocation} et {@code handoverAddress} sont toujours absents. */
+        ShoppingView shopping
 ) {}

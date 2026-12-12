@@ -59,6 +59,19 @@ class NotificationPrefsClassificationTest {
     }
 
     /**
+     * Rappels J-2 et J-1 d'un achat en ligne pas encore reçu : opérationnels (sans réception avant le départ, le colis est
+     * reporté), classés avec les notifications du colis engagé, comme une échéance de retour. Couper « Rappels et
+     * conseils » ne les fait jamais taire.
+     */
+    @Test
+    void rappelsDAchatEnLigne_suiventLeColisEtPasLesConseils() {
+        assertThat(NotificationPrefsService.TYPE_TO_PREF.get("SHOPPING_REMINDER"))
+                .isEqualTo(NotificationPrefsService.SENDER_OR_TRAVELER)
+                .isEqualTo(NotificationPrefsService.TYPE_TO_PREF.get("RETURN_DEADLINE_WARNING"))
+                .isNotEqualTo("pushRemindersTips");
+    }
+
+    /**
      * Remise ou livraison à confirmer : écran bloquant, action attendue avant la validation ou le litige à 48 h.
      * Toujours active, jamais coupée par un réglage (revue finale, Important 5).
      */

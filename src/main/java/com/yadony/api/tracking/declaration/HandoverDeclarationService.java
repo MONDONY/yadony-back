@@ -168,6 +168,7 @@ public class HandoverDeclarationService {
 
         bidRepository.lockForUpdate(bidId);
         BidEntity bid = loadBid(bidId);
+        ParcelTransitions.assertNotShoppingHandover(bid);
         Optional<HandoverDeclarationEntity> open = declarations.findOpenByBidIdAndStage(bidId, DeclarationStage.HANDOVER);
         if (open.isPresent() && open.get().getStatus() != DeclarationStatus.ASKED) {
             return open.get();
@@ -307,6 +308,7 @@ public class HandoverDeclarationService {
                 throw listStale();
             }
             BidEntity bid = loadBid(d.getBidId());
+            ParcelTransitions.assertNotShoppingHandover(bid);
             if (bid.getStatus() != BidStatus.ACCEPTED) {
                 throw listStale();
             }
@@ -873,6 +875,7 @@ public class HandoverDeclarationService {
 
     private void markReceived(HandoverDeclarationEntity d, UserEntity traveler, String photoKey, String auditAction) {
         BidEntity bid = loadBid(d.getBidId());
+        ParcelTransitions.assertNotShoppingHandover(bid);
         requireAccepted(bid);
         requireReceivable(bid);
         String key = ParcelTransitions.validatedPhotoKey(bid, photoKey);

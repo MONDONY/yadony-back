@@ -555,6 +555,9 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
             @Param("status") BidStatus status, @Param("method") PaymentMethod paymentMethod,
             @Param("threshold") LocalDateTime threshold, Pageable pageable);
 
+    // Colis achat en ligne exclus (parcel_kind = SHOPPING) : l'expéditeur ne remet rien au voyageur, il n'y a pas de
+    // « 2 h pour remettre votre colis ». L'exclusion tient au type du colis, pas au drapeau : un achat déjà créé reste
+    // protégé même si le drapeau est éteint plus tard.
     // Rappel H-2 : l'alerte se cale désormais sur la date limite de dépôt (il
     // n'y a plus de début de fenêtre). On prévient donc l'expéditeur quand il
     // ne lui reste que 2 h pour remettre son colis, ce qui est le moment utile.
@@ -563,10 +566,13 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
            "AND b.handoverDeadline <= :threshold " +
            "AND b.handoverDeadline > :now " +
            "AND b.voyageurConfirmed = false " +
-           "AND b.h2AlertSentAt IS NULL")
+           "AND b.h2AlertSentAt IS NULL " +
+           "AND b.parcelKind <> com.yadony.api.matching.ParcelKind.SHOPPING")
     List<BidEntity> findBidsNeedingH2Alert(@Param("now") LocalDateTime now,
                                             @Param("threshold") LocalDateTime threshold);
 
+    // Colis achat en ligne exclus : il n'a pas de remise à scanner, le voyageur le reçoit chez lui. Un achat non reçu
+    // au départ est reporté (ShoppingDepartureListener), jamais déclaré en absence ni remboursé d'office.
     // No-show detection: ACCEPTED bids with handoverDeadline before :cutoff, no DEPART scan, not yet marked NO_SHOW.
     // handoverDeadline est stockée en UTC : :cutoff (now - 1 h, UTC) est une borne exacte
     // (YADONY-FLUTTER-PROD-1R).
@@ -584,6 +590,7 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
            "AND b.handoverDeadline < :cutoff " +
            "AND b.noShowAt IS NULL " +
            "AND b.deletedAt IS NULL " +
+           "AND b.parcelKind <> com.yadony.api.matching.ParcelKind.SHOPPING " +
            "AND NOT EXISTS (SELECT t FROM TrackingEventEntity t WHERE t.bidId = b.id AND t.eventType = 'DEPART') " +
            "AND NOT EXISTS (SELECT c FROM CancellationEntity c WHERE c.bidId = b.id " +
            "AND c.scope = com.yadony.api.cancellation.CancellationScope.HANDOVER " +
@@ -598,6 +605,29 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
            "AND r.updatedAt > :resolvedSince)")
     List<BidEntity> findNoShowBids(@Param("cutoff") LocalDateTime cutoff,
                                    @Param("resolvedSince") LocalDateTime resolvedSince);
+
+    /**
+     * Colis achat en ligne acceptés d'un trajet (identifiants seuls) : ceux que le départ du trajet reporte s'ils ne
+     * sont pas encore reçus ({@code ShoppingDepartureListener}).
+     */
+    @Query("SELECT b.id FROM BidEntity b WHERE b.announcementId = :announcementId "
+            + "AND b.status = com.yadony.api.matching.BidStatus.ACCEPTED "
+            + "AND b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING ORDER BY b.id")
+    List<UUID> findAcceptedShoppingBidIds(@Param("announcementId") UUID announcementId);
+
+    /**
+     * Vrai quand chaque colis de {@code statuses} (ceux en vol) du trajet est un colis achat en ligne accepté et
+     * reporté ({@code shopping_parcels.deferred_at} posé) : ces colis ne retiennent plus le trajet, qui peut se
+     * terminer. Faux dès qu'un autre colis est en vol. À n'appeler que s'il y a au moins un colis en vol.
+     */
+    @Query("SELECT CASE WHEN COUNT(b) = 0 THEN true ELSE false END FROM BidEntity b "
+            + "WHERE b.announcementId = :announcementId AND b.status IN :statuses "
+            + "AND NOT (b.status = com.yadony.api.matching.BidStatus.ACCEPTED "
+            + "AND b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING "
+            + "AND EXISTS (SELECT 1 FROM ShoppingParcelEntity sp WHERE sp.bidId = b.id "
+            + "AND sp.deletedAt IS NULL AND sp.deferredAt IS NOT NULL))")
+    boolean onlyDeferredShoppingInFlight(@Param("announcementId") UUID announcementId,
+                                         @Param("statuses") java.util.Collection<BidStatus> statuses);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT b FROM BidEntity b WHERE b.id = :id AND b.deletedAt IS NULL")

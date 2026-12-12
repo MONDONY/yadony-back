@@ -7,6 +7,7 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.DepartureRules;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
 import org.springframework.context.event.EventListener;
@@ -22,7 +23,8 @@ import java.time.Instant;
  * <ul>
  *   <li>{@code HANDED_OVER} : colis {@code ACCEPTED} seulement, mêmes gardes et mêmes effets qu'un scan DEPART
  *       ({@link ParcelTransitions#markHandedOver}, audit {@code source=ADMIN}) ; déclarations de remise
- *       {@code CONFIRMED}.</li>
+ *       {@code CONFIRMED}. Jamais pour un achat en ligne, remis par la réception du voyageur seulement : la décision
+ *       est refusée ({@code parcel-decision-incompatible}).</li>
  *   <li>{@code DELIVERED} : colis en route seulement (un colis encore {@code ACCEPTED} doit d'abord être décidé
  *       remis), trajet parti ; mêmes effets que le code de retrait ({@link ParcelTransitions#markDelivered}, donc
  *       versement du voyageur) ; déclarations de livraison {@code CONFIRMED}.</li>
@@ -67,6 +69,12 @@ public class AdminParcelDecisionListener {
     }
 
     private void handedOver(BidEntity bid, AdminParcelDecisionEvent event) {
+        // Un achat en ligne ne passe HANDED_OVER que par la réception du voyageur (photos, poids, conformité) : la
+        // décision « remis » de l'admin est refusée, ce qui annule toute la décision (litige non résolu, ni audit ni
+        // événement) et revient à l'admin.
+        if (bid.getParcelKind() == ParcelKind.SHOPPING) {
+            throw incompatible();
+        }
         requireStatus(AdminParcelDecisionEvent.isCompatible(AdminParcelDecisionEvent.HANDED_OVER, bid.getStatus()));
         parcelTransitions.assertHandoverNotBlocked(bid);
         AnnouncementEntity announcement = loadAnnouncement(bid);

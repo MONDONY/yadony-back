@@ -137,6 +137,23 @@ public class NotificationPrefsService {
             // rattaché (colis qu'il attend).
             Map.entry("EXTERNAL_PARCEL_UPDATE",       "pushActivityBids"),
             Map.entry("EXTERNAL_PARCEL_RECIPIENT_UPDATE", "pushRecipientParcels"),
+            // Colis achat en ligne : première commande de l'expéditeur, vue par le voyageur qui attend l'achat chez lui.
+            Map.entry("SHOPPING_FIRST_ORDER",         "pushMyTrips"),
+            // Réception de l'achat par le voyageur (reçu, ou problème signalé), vue par l'expéditeur qui suit son colis.
+            Map.entry("SHOPPING_RECEIVED",            "pushActivityBids"),
+            Map.entry("SHOPPING_PROBLEM",             "pushActivityBids"),
+            // Report d'un achat au départ du trajet : l'expéditeur suit son colis, le voyageur son trajet.
+            Map.entry("SHOPPING_DEFERRED",            "pushActivityBids"),
+            Map.entry("SHOPPING_DEFERRED_TRAVELER",   "pushMyTrips"),
+            // Rappels J-2 et J-1 avant le départ, à l'expéditeur et au voyageur : opérationnels (sans réception avant le
+            // départ, le colis est reporté), classés avec le colis engagé comme une échéance de retour, jamais avec les
+            // conseils. Pas critiques : aucun SMS de repli pour un rappel.
+            Map.entry("SHOPPING_REMINDER",            SENDER_OR_TRAVELER),
+            // Report échu (annulé et remboursé) : l'expéditeur suit son colis, le voyageur son trajet.
+            Map.entry("SHOPPING_DEFERRAL_EXPIRED",    "pushActivityBids"),
+            Map.entry("SHOPPING_DEFERRAL_EXPIRED_TRAVELER", "pushMyTrips"),
+            // Carton arrivé chez le voyageur après l'annulation : l'expéditeur doit le récupérer dans le délai.
+            Map.entry("SHOPPING_STRAY_ARRIVAL",       "pushActivityBids"),
             // Retard annoncé par le voyageur (bateau surtout) : l'expéditeur suit son colis en route.
             Map.entry("TRIP_DELAYED",                 "pushActivityBids"),
             Map.entry("PACKAGE_REQUEST_REMOVED",      "pushActivityBids"),

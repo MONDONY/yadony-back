@@ -22,9 +22,10 @@ class ReferenceSourceCoverageIT {
 
     /** Source dédiée attendue par préfixe (les sources « tous préfixes » des saisies libres ne suffisent pas). */
     private static final Map<String, Set<String>> DEDICATED_SOURCES = Map.of(
-            "tracking/", Set.of("TrackingPhotoReferenceSource", "BidSupplementPhotoReferenceSource"),
+            "tracking/", Set.of("TrackingPhotoReferenceSource", "BidSupplementPhotoReferenceSource",
+                    "ShoppingPhotoReferenceSource"),
             "package_requests/", Set.of("PackageRequestPhotoReferenceSource"),
-            "bids/", Set.of("BidPhotoReferenceSource"),
+            "bids/", Set.of("BidPhotoReferenceSource", "ShoppingPhotoReferenceSource"),
             "users/", Set.of("AvatarReferenceSource"),
             "reports/", Set.of("ReportPhotoReferenceSource"),
             "support/", Set.of("SupportAttachmentReferenceSource"),

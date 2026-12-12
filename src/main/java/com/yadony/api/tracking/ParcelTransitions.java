@@ -8,6 +8,7 @@ import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.PayoutTrigger;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
@@ -44,6 +45,22 @@ public class ParcelTransitions {
 
     /** Livraison confirmée avant le départ du trajet (FLUTTER-CB). */
     public static final String TRIP_NOT_DEPARTED = "trip-not-departed";
+
+    /** Un colis achat en ligne ne se remet que par la réception du voyageur (409). */
+    public static final String SHOPPING_HANDOVER_BY_RECEPTION_ONLY = "shopping-handover-by-reception-only";
+
+    /**
+     * Refuse (409 {@code shopping-handover-by-reception-only}) toute remise d'un colis achat en ligne par un scan DEPART
+     * ou une déclaration : l'expéditeur ne lui remet rien, le voyageur reçoit l'achat chez lui et le remet au transport
+     * par la réception ({@code ShoppingService#confirmReception}, qui n'appelle pas cette garde). Sans effet pour un
+     * colis ordinaire.
+     */
+    public static void assertNotShoppingHandover(BidEntity bid) {
+        if (bid.getParcelKind() == ParcelKind.SHOPPING) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, SHOPPING_HANDOVER_BY_RECEPTION_ONLY,
+                    "problem." + SHOPPING_HANDOVER_BY_RECEPTION_ONLY);
+        }
+    }
 
     /**
      * Remise à enregistrer.

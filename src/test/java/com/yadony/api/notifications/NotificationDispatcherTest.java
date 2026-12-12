@@ -595,6 +595,16 @@ class NotificationDispatcherTest {
         verifyNoInteractions(fcmService, notificationService);
     }
 
+    // Report échu d'un achat en ligne, annulé par le système : l'expéditeur reçoit le push dédié
+    // (ShoppingStrayNotificationListener), jamais le générique « Demande refusée ».
+    @Test
+    void onBidRejected_shoppingDeferralExpired_sendsNoGenericRefusalPush() {
+        dispatcher.onBidRejected(new BidRejectedEvent(
+                bidId, senderId, BidRejectedEvent.REASON_SHOPPING_DEFERRAL_EXPIRED, annId, false));
+
+        verifyNoInteractions(fcmService, notificationService);
+    }
+
     @Test
     void onBidRejected_pendingBidWithdrawnByTraveler_stillNotifiesSender() {
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);

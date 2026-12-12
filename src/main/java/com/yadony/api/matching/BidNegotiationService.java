@@ -134,6 +134,14 @@ public class BidNegotiationService {
         this.minPriceGuard = minPriceGuard;
     }
 
+    /** Colis achat en ligne (port implémenté par shopping/) : règles de création et fiche du colis. */
+    private ShoppingGate shoppingGate;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setShoppingGate(ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     // ── Ouverture du fil ─────────────────────────────────────────────────────
 
     @Transactional
@@ -193,6 +201,11 @@ public class BidNegotiationService {
         PaymentMethod paymentMethod =
                 bidService.resolvePaymentMethodFor(announcement, request.paymentMethod());
 
+        // Colis achat en ligne : avion, carte, valeur et délai contrôlés (404 si le drapeau est éteint), avant tout fil.
+        if (request.shopping() != null) {
+            shoppingGate.validateCreation(announcement, request.shopping(), paymentMethod, request.parcelValue());
+        }
+
         // Taux figé ICI et nulle part ailleurs — accept() relira ce snapshot.
         BigDecimal rate = commissionRateResolver.resolve(announcement.getTravelerId(), sender.getId());
         // Grille et réductions personnelles figées avec le taux : les rails de paiement les
@@ -230,6 +243,9 @@ public class BidNegotiationService {
         if (paymentMethod != null) {
             bid.setPaymentMethod(paymentMethod);
         }
+        if (request.shopping() != null) {
+            bid.setParcelKind(ParcelKind.SHOPPING);
+        }
         if (paymentMethod == PaymentMethod.MOBILE_MONEY) {
             bidService.applyMobileMoneyPayer(bid, request.phoneNumber(), request.countryCode());
         }
@@ -244,6 +260,9 @@ public class BidNegotiationService {
         bid.setNegotiationRound(1);
 
         BidEntity saved = bidRepository.save(bid);
+        if (request.shopping() != null) {
+            shoppingGate.recordCreation(saved, request.shopping());
+        }
         recipientDesignation.audit(saved, sender.getId());
 
         persistGridItems(saved, announcement, gridItems);
@@ -290,6 +309,11 @@ public class BidNegotiationService {
 
         BidNegotiationMessageEntity last = lastMessage(bidId);
         assertMyTurn(last, ctx.userId());
+        // Colis achat en ligne : le voyageur ne s'engage (contre-offre ou accord) qu'une fois l'adresse de réception
+        // donnée. Avant toute écriture ; un colis ordinaire n'y passe pas.
+        if (ctx.viewerIsTraveler() && ctx.bid().getParcelKind() == ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(ctx.bid());
+        }
 
         if (ctx.bid().getNegotiationRound() >= config.maxRounds()) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "negotiation-round-limit-reached", "problem.negotiation-round-limit-reached");
@@ -376,6 +400,10 @@ public class BidNegotiationService {
 
         BidNegotiationMessageEntity last = lastMessage(bidId);
         assertMyTurn(last, ctx.userId());
+        // Colis achat en ligne : pas d'accord du voyageur sans adresse de réception (voir counter).
+        if (ctx.viewerIsTraveler() && ctx.bid().getParcelKind() == ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(ctx.bid());
+        }
 
         BigDecimal gross = last != null ? last.getProposedGrossEur() : null;
         if (gross == null) {
@@ -1002,6 +1030,13 @@ public class BidNegotiationService {
         UUID counterpartyId = viewerIsTraveler ? bid.getSenderId() : announcement.getTravelerId();
         Optional<UserEntity> counterparty = userRepository.findById(counterpartyId);
 
+        // Colis achat en ligne : résumé de la fiche (marchand, date, accord), jamais l'adresse (lecteur sans rôle de
+        // partie pour le port : seul le résumé revient).
+        com.yadony.api.matching.dto.ShoppingView shopping =
+                bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
+                        ? shoppingGate.viewFor(bid, false, false, false).orElse(null)
+                        : null;
+
         return new BidNegotiationResponse(
                 bid.getId(),
                 announcement.getId(),
@@ -1035,7 +1070,14 @@ public class BidNegotiationService {
                 counterparty.map(UserEntity::isGpPro).orElse(false),
                 bid.getCommissionGridId(),
                 viewerIsTraveler ? bid.getCommissionOverrideRate() : null,
-                viewerIsTraveler ? bid.getCommissionVoucherFactor() : null);
+                viewerIsTraveler ? bid.getCommissionVoucherFactor() : null,
+                bid.getParcelKind() != null ? bid.getParcelKind().name() : ParcelKind.STANDARD.name(),
+                shopping != null ? shopping.merchantName() : null,
+                shopping != null ? shopping.expectedDeliveryDate() : null,
+                shopping != null && shopping.consentGiven(),
+                // « Boutique, valeur, date » : la valeur de l'achat telle que l'offre la stocke (montant et devise).
+                shopping != null ? bid.getParcelValueAmount() : null,
+                shopping != null ? bid.getParcelValueCurrency() : null);
     }
 
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */

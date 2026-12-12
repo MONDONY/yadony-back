@@ -2,12 +2,18 @@ package com.yadony.api.cancellation;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
+import com.yadony.api.matching.ShoppingGate;
 import java.time.OffsetDateTime;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -97,5 +103,45 @@ class CancellationGuardTest {
         assertThatCode(() -> CancellationGuard.assertCancellable(
                 bid(BidStatus.ACCEPTED), announcement(OffsetDateTime.now().minusHours(1))))
                 .doesNotThrowAnyException();
+    }
+
+    // ── Achat en ligne reçu conforme : l'expéditeur n'annule plus ────────────
+
+    private BidEntity shoppingBid() {
+        BidEntity b = bid(BidStatus.ACCEPTED);
+        ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+        b.setParcelKind(ParcelKind.SHOPPING);
+        return b;
+    }
+
+    @Test
+    void sender_cannot_cancel_a_shopping_parcel_received_conform() {
+        BidEntity b = shoppingBid();
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.isReceivedConform(b.getId())).thenReturn(true);
+
+        assertThatThrownBy(() -> CancellationGuard.assertSenderMayCancelShopping(b, true, gate))
+                .isInstanceOf(YadonyBusinessException.class)
+                .satisfies(e -> org.assertj.core.api.Assertions.assertThat(((YadonyBusinessException) e).getErrorCode())
+                        .isEqualTo("shopping-cancel-after-reception"));
+    }
+
+    @Test
+    void traveler_and_unreceived_or_standard_parcels_keep_their_paths() {
+        BidEntity b = shoppingBid();
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.isReceivedConform(b.getId())).thenReturn(false);
+        assertThatCode(() -> CancellationGuard.assertSenderMayCancelShopping(b, true, gate)).doesNotThrowAnyException();
+
+        ShoppingGate received = mock(ShoppingGate.class);
+        assertThatCode(() -> CancellationGuard.assertSenderMayCancelShopping(b, false, received))
+                .as("le voyageur garde son annulation").doesNotThrowAnyException();
+        assertThatCode(() -> CancellationGuard.assertSenderMayCancelShopping(b, true, null))
+                .as("sans port").doesNotThrowAnyException();
+
+        BidEntity standard = bid(BidStatus.ACCEPTED);
+        assertThatCode(() -> CancellationGuard.assertSenderMayCancelShopping(standard, true, received))
+                .doesNotThrowAnyException();
+        verifyNoInteractions(received);
     }
 }

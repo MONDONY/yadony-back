@@ -27,7 +27,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-/** {@link ScanMethod#DECLARATION} n'est posée que par le serveur : une app qui l'envoie reçoit un 422. */
+/**
+ * {@link ScanMethod#DECLARATION} et {@link ScanMethod#SHOPPING_RECEPTION} ne sont posées que par le serveur : une app
+ * qui les envoie reçoit un 422.
+ */
 @ExtendWith(MockitoExtension.class)
 class TrackingServiceScanMethodGuardTest {
 
@@ -79,6 +82,27 @@ class TrackingServiceScanMethodGuardTest {
     @Test
     void confirmDelivery_declarationMethodSentByClient_isRefusedBeforeAnyRead() {
         ConfirmDeliveryRequest request = new ConfirmDeliveryRequest("123456", null, ScanMethod.DECLARATION);
+
+        Throwable thrown = catchThrowable(() -> service.confirmDelivery(bidId, request, "uid-traveler"));
+
+        assertInvalidScanMethod(thrown);
+        verifyNoInteractions(bidRepository, trackingEventRepository, auditService, eventPublisher, parcelTransitions);
+    }
+
+    @Test
+    void recordScan_shoppingReceptionMethodSentByClient_isRefusedBeforeAnyRead() {
+        QrScanRequest request = new QrScanRequest(bidId, TrackingEventType.DEPART, null, null, null, null, null,
+                ScanMethod.SHOPPING_RECEPTION);
+
+        Throwable thrown = catchThrowable(() -> service.recordScan(request, "uid-traveler"));
+
+        assertInvalidScanMethod(thrown);
+        verifyNoInteractions(bidRepository, trackingEventRepository, auditService, eventPublisher, parcelTransitions);
+    }
+
+    @Test
+    void confirmDelivery_shoppingReceptionMethodSentByClient_isRefusedBeforeAnyRead() {
+        ConfirmDeliveryRequest request = new ConfirmDeliveryRequest("123456", null, ScanMethod.SHOPPING_RECEPTION);
 
         Throwable thrown = catchThrowable(() -> service.confirmDelivery(bidId, request, "uid-traveler"));
 

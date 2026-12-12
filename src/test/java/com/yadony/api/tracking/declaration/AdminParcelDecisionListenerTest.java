@@ -88,6 +88,22 @@ class AdminParcelDecisionListenerTest {
         assertThat(input.getValue().photoKey()).isNull();
     }
 
+    /**
+     * Un achat en ligne ne passe {@code HANDED_OVER} que par la réception du voyageur (photos, poids, conformité) : la
+     * décision « remis » est refusée en 422 {@code parcel-decision-incompatible}, ce qui annule toute la décision de
+     * l'admin (litige non résolu, ni audit ni événement), et rien ne change sur le colis.
+     */
+    @Test
+    void handedOver_shoppingParcel_isIncompatible_nothingChanged() {
+        withBid(BidStatus.ACCEPTED);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+
+        assertIncompatible(AdminParcelDecisionEvent.HANDED_OVER);
+
+        verifyNoInteractions(parcelTransitions, declarations);
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.ACCEPTED);
+    }
+
     @Test
     void handedOver_onBidAlreadyHandedOver_isIncompatible_nothingChanged() {
         withBid(BidStatus.HANDED_OVER);

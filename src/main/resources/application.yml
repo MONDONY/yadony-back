@@ -345,6 +345,19 @@ yadony:
     # Rattrapage horaire de la fin des trajets qui portent des colis hors Yadony (fin asynchrone perdue, colis
     # jamais clos au-delà de `trip-close-grace`). Tourne même drapeau éteint.
     trip-completion-cron: "0 20 * * * *"
+  # Colis achat en ligne (shopping) : ÉTEINT par défaut (points d'accès 404 feature-disabled) ;
+  # allumer avec YADONY_SHOPPING_ENABLED=true.
+  shopping:
+    enabled: ${YADONY_SHOPPING_ENABLED:false}
+    min-days-before-departure: ${YADONY_SHOPPING_MIN_DAYS:2}
+    deferral-max-days: 60
+    stray-pickup-days: 30
+    # Rattrapage horaire du report d'un achat au départ du trajet (ShoppingDeferralCatchUpJob) ; « - » = jamais.
+    catch-up-cron: "0 35 * * * *"
+    # Rappels J-2 / J-1 avant le départ (ShoppingScheduler), toutes les heures ; « - » = jamais.
+    reminder-cron: "0 5 * * * *"
+    # Annulation avec remboursement des achats reportés depuis plus de deferral-max-days jours, chaque jour ; « - » = jamais.
+    expiry-cron: "0 15 3 * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès
   # qu'il est envoyé ; exigé seulement si ce réglage est vrai (allumer une fois l'app à jour).
   tracking:

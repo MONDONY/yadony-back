@@ -480,6 +480,12 @@ public class TrackingService {
             }
         }
 
+        // Un colis achat en ligne ne se remet que par la réception du voyageur (rejeu d'un DEPART déjà enregistré
+        // ci-dessus : inchangé). Refusé avant tout contrôle du colis, QR comme saisie du numéro.
+        if (request.eventType() == TrackingEventType.DEPART) {
+            ParcelTransitions.assertNotShoppingHandover(bid);
+        }
+
         // Point tranché 5 : sur un trajet avec magasin de départ, la remise au voyageur (TRANSIT, passage 2) ne
         // compte qu'une fois ; un second TRANSIT renvoie l'étape existante, sans ligne, audit ni événement. Sans
         // magasin de départ, le TRANSIT reste répétable (escales).
@@ -1181,11 +1187,12 @@ public class TrackingService {
     }
 
     /**
-     * Seul le serveur enregistre une étape {@link ScanMethod#DECLARATION} (déclaration confirmée, décision admin) :
-     * envoyée par une app, elle ferait passer un scan pour une déclaration.
+     * Seul le serveur enregistre une étape {@link ScanMethod#DECLARATION} (déclaration confirmée, décision admin) ou
+     * {@link ScanMethod#SHOPPING_RECEPTION} (réception d'un achat en ligne) : envoyée par une app, elle ferait passer
+     * un scan pour l'une d'elles.
      */
     private static void rejectDeclarationMethod(ScanMethod scanMethod) {
-        if (scanMethod == ScanMethod.DECLARATION) {
+        if (scanMethod == ScanMethod.DECLARATION || scanMethod == ScanMethod.SHOPPING_RECEPTION) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-scan-method",
                     "problem.invalid-scan-method");
         }

@@ -82,6 +82,13 @@ public class AdminAlertService {
      */
     public static final String PREFIXE_REMISE_TARDIVE_NON_VERIFIEE = "LATE_HANDOVER_CLAIM_";
 
+    /**
+     * Préfixe des alertes « carton arrivé chez le voyageur après l'annulation d'un colis achat en ligne »
+     * ({@code admin/ShoppingStrayArrivalAlertListener}) : un objet à rendre, à suivre avec les deux parties, sans
+     * argent en jeu. Avertissement, jamais un incident (ni ERROR, ni Sentry).
+     */
+    public static final String PREFIXE_CARTON_ORPHELIN = "SHOPPING_STRAY_";
+
     /** Préfixe des alertes nées d'un webhook Sentry. Voir {@link #raise}. */
     private static final String PREFIXE_SENTRY = "SENTRY_ISSUE_";
 
@@ -200,6 +207,7 @@ public class AdminAlertService {
         if (CODES_INFO.contains(code)) return Gravite.INFO;
         if (CODES_AVERTISSEMENT.contains(code)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_REMISE_TARDIVE_NON_VERIFIEE)) return Gravite.AVERTISSEMENT;
+        if (code.startsWith(PREFIXE_CARTON_ORPHELIN)) return Gravite.AVERTISSEMENT;
         return Gravite.INCIDENT;
     }
 
