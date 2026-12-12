@@ -1030,6 +1030,13 @@ public class BidNegotiationService {
         UUID counterpartyId = viewerIsTraveler ? bid.getSenderId() : announcement.getTravelerId();
         Optional<UserEntity> counterparty = userRepository.findById(counterpartyId);
 
+        // Colis achat en ligne : résumé de la fiche (marchand, date, accord), jamais l'adresse (lecteur sans rôle de
+        // partie pour le port : seul le résumé revient).
+        com.yadony.api.matching.dto.ShoppingView shopping =
+                bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
+                        ? shoppingGate.viewFor(bid, false, false).orElse(null)
+                        : null;
+
         return new BidNegotiationResponse(
                 bid.getId(),
                 announcement.getId(),
@@ -1063,7 +1070,11 @@ public class BidNegotiationService {
                 counterparty.map(UserEntity::isGpPro).orElse(false),
                 bid.getCommissionGridId(),
                 viewerIsTraveler ? bid.getCommissionOverrideRate() : null,
-                viewerIsTraveler ? bid.getCommissionVoucherFactor() : null);
+                viewerIsTraveler ? bid.getCommissionVoucherFactor() : null,
+                bid.getParcelKind() != null ? bid.getParcelKind().name() : ParcelKind.STANDARD.name(),
+                shopping != null ? shopping.merchantName() : null,
+                shopping != null ? shopping.expectedDeliveryDate() : null,
+                shopping != null && shopping.consentGiven());
     }
 
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */

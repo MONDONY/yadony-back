@@ -1949,6 +1949,13 @@ public class BidService {
                         ? declarationsPort.declarationsOf(bid.getId())
                         : null;
 
+        // Colis achat en ligne : la fiche (dont l'adresse de réception, selon l'appelant et le statut) vient du port.
+        // Seuls ces colis le sollicitent : un colis ordinaire ne coûte aucune lecture de plus.
+        boolean shoppingParcel = bid.getParcelKind() == ParcelKind.SHOPPING;
+        com.yadony.api.matching.dto.ShoppingView shoppingView = shoppingParcel && shoppingGate != null
+                ? shoppingGate.viewFor(bid, callerIsSender, callerIsTraveler).orElse(null)
+                : null;
+
         return new BidResponse(
                 bid.getId(),
                 bid.getAnnouncementId(),
@@ -1976,7 +1983,8 @@ public class BidService {
                                 : recipientPhoneForTraveler(bid.getRecipientPhone(), bid.getStatus()),
                 bid.getStatus().name(),
                 bid.getRejectionReason(),
-                bid.getHandoverLocation(),
+                // Achat en ligne : la remise se fait chez le voyageur, jamais au lieu de remise du trajet.
+                shoppingParcel ? null : bid.getHandoverLocation(),
                 bid.getHandoverDeadline(),
                 bid.isVoyageurConfirmed(),
                 bid.getDisclaimerSignedAt(),
@@ -2032,7 +2040,7 @@ public class BidService {
                 rescheduleInfo(bid, announcement),
                 recipientAppStatus(recipientLink, callerIsSender),
                 recipientPhoneHidden,
-                handoverAddress(announcement),
+                shoppingParcel ? null : handoverAddress(announcement),
                 ARRIVAL_INSTRUCTIONS_VISIBLE_STATUSES.contains(bid.getStatus())
                         ? deliveryAddress(announcement)
                         : null,
@@ -2071,7 +2079,9 @@ public class BidService {
                 bid.getParcelValueCurrency(),
                 // Pastille lue sur l'équivalent euros figé à la création, jamais reconverti au taux du jour.
                 bid.getParcelValueEur() != null
-                        && bid.getParcelValueEur().compareTo(CustomsValuePolicy.THRESHOLD_EUR) > 0
+                        && bid.getParcelValueEur().compareTo(CustomsValuePolicy.THRESHOLD_EUR) > 0,
+                (bid.getParcelKind() != null ? bid.getParcelKind() : ParcelKind.STANDARD).name(),
+                shoppingView
         );
     }
 

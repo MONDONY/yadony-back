@@ -7,6 +7,7 @@ import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.TransportMode;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
+import com.yadony.api.matching.dto.ShoppingView;
 import com.yadony.api.payments.cash.PaymentMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Optional;
 
 /**
  * Règles de création d'un colis achat en ligne ({@link ShoppingGate}) et écriture de sa fiche. Appelé dans la
@@ -24,10 +26,13 @@ public class ShoppingGateAdapter implements ShoppingGate {
 
     private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
+    private final ShoppingViewService viewService;
 
-    ShoppingGateAdapter(ShoppingProperties properties, ShoppingParcelRepository parcels) {
+    ShoppingGateAdapter(ShoppingProperties properties, ShoppingParcelRepository parcels,
+                        ShoppingViewService viewService) {
         this.properties = properties;
         this.parcels = parcels;
+        this.viewService = viewService;
     }
 
     @Override
@@ -84,6 +89,14 @@ public class ShoppingGateAdapter implements ShoppingGate {
         if (!consented) {
             throw unprocessable("shopping-reception-consent-required");
         }
+    }
+
+    @Override
+    public Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler) {
+        if (bid.getParcelKind() != ParcelKind.SHOPPING) {
+            return Optional.empty();
+        }
+        return viewService.viewFor(bid, callerIsSender, callerIsTraveler);
     }
 
     private static String blankToNull(String value) {

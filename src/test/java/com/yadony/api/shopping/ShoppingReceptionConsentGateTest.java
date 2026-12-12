@@ -26,8 +26,9 @@ import static org.mockito.Mockito.when;
 class ShoppingReceptionConsentGateTest {
 
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
+    private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
-            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels);
+            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels, viewService);
 
     private static BidEntity bid(ParcelKind kind) {
         BidEntity bid = new BidEntity();
@@ -100,5 +101,24 @@ class ShoppingReceptionConsentGateTest {
         assertThat(shopping.getHandoverLocation()).isNull();
         assertThat(standard.getHandoverDeadline()).isEqualTo(deadline);
         assertThat(shopping.getHandoverDeadline()).isEqualTo(deadline);
+    }
+
+    @Test
+    @DisplayName("fiche : un colis ordinaire n'a jamais de vue et n'interroge rien")
+    void standardParcelHasNoView() {
+        assertThat(gate.viewFor(bid(ParcelKind.STANDARD), true, false)).isEmpty();
+
+        verifyNoInteractions(viewService);
+    }
+
+    @Test
+    @DisplayName("fiche : un colis shopping passe par le service de vue avec le rôle de l'appelant")
+    void shoppingParcelDelegatesToTheViewService() {
+        BidEntity bid = bid(ParcelKind.SHOPPING);
+        var view = new com.yadony.api.matching.dto.ShoppingView("CONSENTED", null, "Zara", LocalDate.now(), true,
+                null, java.util.List.of(), null, null);
+        when(viewService.viewFor(bid, true, false)).thenReturn(Optional.of(view));
+
+        assertThat(gate.viewFor(bid, true, false)).contains(view);
     }
 }

@@ -1,9 +1,11 @@
 package com.yadony.api.matching;
 
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
+import com.yadony.api.matching.dto.ShoppingView;
 import com.yadony.api.payments.cash.PaymentMethod;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 
 /**
  * Le colis achat en ligne (shopping) vu depuis {@code matching/} : port implémenté par {@code shopping/}
@@ -35,4 +37,13 @@ public interface ShoppingGate {
      * {@code shopping-reception-consent-required} sinon). Sans effet pour un colis ordinaire.
      */
     void requireReceptionConsent(BidEntity bid);
+
+    /**
+     * Fiche du colis achat en ligne telle que la lit l'appelant ; vide pour un colis ordinaire ou une fiche absente.
+     * L'adresse de réception, le nom sur le colis et le téléphone du voyageur n'y figurent que pour le voyageur du
+     * trajet, ou pour l'expéditeur dont le colis est {@code ACCEPTED}, {@code HANDED_OVER}, {@code IN_TRANSIT} ou
+     * {@code ARRIVED} : la première fois, la révélation est horodatée et auditée (sans donnée personnelle). Un
+     * lecteur qui n'est ni l'un ni l'autre reçoit le résumé seul (marchand, date, accord), sans commande ni adresse.
+     */
+    Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler);
 }
