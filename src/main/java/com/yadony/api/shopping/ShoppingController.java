@@ -24,8 +24,11 @@ import java.util.UUID;
 /**
  * Points d'accès d'un colis achat en ligne : l'accord de réception du voyageur, sa réception de l'achat, sa déclaration
  * d'un carton arrivé après l'annulation, les commandes de l'expéditeur.
- * Drapeau {@code yadony.shopping.enabled} éteint : 404 {@code feature-disabled}. Le contrôle des droits sur le colis
- * (voyageur du trajet, expéditeur de l'offre) est dans le service.
+ * Toutes agissent sur un colis qui existe déjà : elles répondent quel que soit le drapeau {@code yadony.shopping.enabled},
+ * qui ne ferme que la création ({@code ShoppingGate#validateCreation}). Éteindre le drapeau ne fige donc jamais un achat
+ * accepté (scan, déclarations et absences lui sont refusés : sans ces routes, il ne pourrait plus être reçu). Un colis
+ * ordinaire ou inconnu reçoit sa réponse normale (404, 409). Le contrôle des droits sur le colis (voyageur du trajet,
+ * expéditeur de l'offre) est dans le service.
  *
  * <p>Les routes de commande et de réception répondent le colis à jour ({@link BidResponse}, comme {@code GET /bids/{id}}), lu après
  * la mutation par {@link BidService#getBidAfterOwnMutation} : {@code shopping/} dépend de {@code matching/}, jamais
@@ -35,12 +38,10 @@ import java.util.UUID;
 public class ShoppingController {
 
     private final ShoppingService service;
-    private final ShoppingProperties properties;
     private final BidService bidService;
 
-    public ShoppingController(ShoppingService service, ShoppingProperties properties, BidService bidService) {
+    public ShoppingController(ShoppingService service, BidService bidService) {
         this.service = service;
-        this.properties = properties;
         this.bidService = bidService;
     }
 
@@ -50,7 +51,6 @@ public class ShoppingController {
     public ReceptionConsentResponse receptionConsent(@AuthenticationPrincipal String firebaseUid,
                                                      @PathVariable UUID bidId,
                                                      @Valid @RequestBody ReceptionConsentRequest request) {
-        properties.requireEnabled();
         return service.recordConsent(bidId, firebaseUid, request);
     }
 
@@ -63,7 +63,6 @@ public class ShoppingController {
     public ResponseEntity<BidResponse> confirmReception(@AuthenticationPrincipal String firebaseUid,
                                                         @PathVariable UUID bidId,
                                                         @Valid @RequestBody ReceptionRequest request) {
-        properties.requireEnabled();
         service.confirmReception(bidId, firebaseUid, request);
         return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
@@ -77,7 +76,6 @@ public class ShoppingController {
     public ResponseEntity<BidResponse> declareStrayArrival(@AuthenticationPrincipal String firebaseUid,
                                                            @PathVariable UUID bidId,
                                                            @Valid @RequestBody StrayArrivalRequest request) {
-        properties.requireEnabled();
         service.declareStrayArrival(bidId, firebaseUid, request);
         return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
@@ -88,7 +86,6 @@ public class ShoppingController {
     public ResponseEntity<BidResponse> addOrder(@AuthenticationPrincipal String firebaseUid,
                                                 @PathVariable UUID bidId,
                                                 @Valid @RequestBody ShoppingOrderRequest request) {
-        properties.requireEnabled();
         service.addOrder(bidId, firebaseUid, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
@@ -99,7 +96,6 @@ public class ShoppingController {
     public ResponseEntity<BidResponse> updateOrder(@AuthenticationPrincipal String firebaseUid,
                                                    @PathVariable UUID bidId, @PathVariable UUID orderId,
                                                    @Valid @RequestBody ShoppingOrderRequest request) {
-        properties.requireEnabled();
         service.updateOrder(bidId, orderId, firebaseUid, request);
         return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
@@ -109,7 +105,6 @@ public class ShoppingController {
     @PreAuthorize("hasRole('SENDER')")
     public ResponseEntity<BidResponse> deleteOrder(@AuthenticationPrincipal String firebaseUid,
                                                    @PathVariable UUID bidId, @PathVariable UUID orderId) {
-        properties.requireEnabled();
         service.deleteOrder(bidId, orderId, firebaseUid);
         return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }

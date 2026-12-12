@@ -53,6 +53,9 @@ import java.util.UUID;
  * ({@code ShoppingGate.requireReceptionConsent}), puis la réception de l'achat (photos, poids réel, conformité), qui
  * remplace le scan DEPART. De l'expéditeur : les commandes passées chez le marchand, une fois le colis accepté et tant
  * que le voyageur ne l'a pas reçu.
+ *
+ * <p>Ces écritures portent sur un colis qui existe déjà : elles ne lisent pas le drapeau {@code yadony.shopping.enabled},
+ * qui ne ferme que la création ({@code ShoppingGate#validateCreation}).
  */
 @Service
 public class ShoppingService {
@@ -91,7 +94,6 @@ public class ShoppingService {
 
     private static final java.util.regex.Pattern CURRENCY_CODE = java.util.regex.Pattern.compile("[A-Z]{3}");
 
-    private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
     private final ShoppingOrderRepository orders;
     private final BidRepository bids;
@@ -103,13 +105,12 @@ public class ShoppingService {
     private final ParcelTransitions parcelTransitions;
     private final TrackingEventRepository trackingEvents;
 
-    public ShoppingService(ShoppingProperties properties, ShoppingParcelRepository parcels,
+    public ShoppingService(ShoppingParcelRepository parcels,
                            ShoppingOrderRepository orders, BidRepository bids,
                            AnnouncementRepository announcements, UserRepository users,
                            PickupAddressRepository pickupAddresses, AuditService auditService,
                            ApplicationEventPublisher events, ParcelTransitions parcelTransitions,
                            TrackingEventRepository trackingEvents) {
-        this.properties = properties;
         this.parcels = parcels;
         this.orders = orders;
         this.bids = bids;
@@ -123,15 +124,13 @@ public class ShoppingService {
     }
 
     /**
-     * Enregistre (ou remplace) l'accord de réception du voyageur du trajet. Refus : 404 {@code feature-disabled},
-     * {@code user-not-found}, {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire),
+     * Enregistre (ou remplace) l'accord de réception du voyageur du trajet. Refus : 404 {@code user-not-found}, {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire),
      * {@code shopping-pickup-address-not-found} (carnet d'un autre) ; 403 (pas le voyageur du trajet) ;
      * 409 {@code shopping-consent-locked} (colis déjà accepté ou clos) ; 422
      * {@code shopping-reception-address-required}.
      */
     @Transactional
     public ReceptionConsentResponse recordConsent(UUID bidId, String firebaseUid, ReceptionConsentRequest request) {
-        properties.requireEnabled();
         UUID userId = users.findIdByFirebaseUid(firebaseUid).orElseThrow(() ->
                 YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
         // Verrou du colis : sérialise l'accord avec l'acceptation du voyageur (qui relit l'accord sous le même verrou).
@@ -187,7 +186,7 @@ public class ShoppingService {
      *       {@code ACCEPTED}. Un nouvel appel conforme reste possible et efface le problème.</li>
      * </ul>
      *
-     * Refus : 404 {@code feature-disabled}, {@code user-not-found}, {@code bid-not-found},
+     * Refus : 404 {@code user-not-found}, {@code bid-not-found},
      * {@code shopping-parcel-not-found} (colis ordinaire) ; 403 (pas le voyageur du trajet) ; 409
      * {@code shopping-already-received} (déjà reçu conforme, étape DEPART déjà présente),
      * {@code shopping-reception-not-allowed} (colis pas accepté, ou dossier clos) ; 422 {@code invalid-photo-url} (clé
@@ -196,7 +195,6 @@ public class ShoppingService {
      */
     @Transactional
     public void confirmReception(UUID bidId, String firebaseUid, ReceptionRequest request) {
-        properties.requireEnabled();
         UUID userId = users.findIdByFirebaseUid(firebaseUid).orElseThrow(() ->
                 YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
         // Verrou du colis : sérialise deux envois simultanés (la seconde relit l'état commité de la première).
@@ -283,13 +281,12 @@ public class ShoppingService {
      * Le voyageur déclare qu'un carton est arrivé chez lui alors que le colis est annulé ou refusé : photos
      * facultatives (zéro à quatre, sous {@code tracking/{bidId}/}) et commentaire. Pose {@code stray_arrival_at}, audit
      * {@code SHOPPING_STRAY_ARRIVAL}, puis {@link ShoppingStrayArrivalEvent} (push à l'expéditeur avec le délai de
-     * retrait, alerte au support). Refus : 404 {@code feature-disabled}, {@code user-not-found}, {@code bid-not-found},
+     * retrait, alerte au support). Refus : 404 {@code user-not-found}, {@code bid-not-found},
      * {@code shopping-parcel-not-found} ; 403 (pas le voyageur du trajet) ; 409 {@code shopping-stray-not-allowed}
      * (colis ordinaire, offre ni annulée ni refusée, ou adresse jamais révélée à l'expéditeur), {@code shopping-stray-already-declared} ; 422 {@code invalid-photo-url}.
      */
     @Transactional
     public void declareStrayArrival(UUID bidId, String firebaseUid, StrayArrivalRequest request) {
-        properties.requireEnabled();
         UUID userId = users.findIdByFirebaseUid(firebaseUid).orElseThrow(() ->
                 YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
         // Verrou du colis : deux déclarations simultanées se sérialisent, la seconde lit l'état commité de la première.
@@ -413,7 +410,7 @@ public class ShoppingService {
     // ── Commandes de l'expéditeur ────────────────────────────────────────────
 
     /**
-     * Enregistre une commande passée chez le marchand. Refus : 404 {@code feature-disabled}, {@code user-not-found},
+     * Enregistre une commande passée chez le marchand. Refus : 404 {@code user-not-found},
      * {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire) ; 403 (pas l'expéditeur du colis) ;
      * 409 {@code shopping-orders-locked} (colis pas accepté, ou déjà reçu) ; 422 {@code shopping-too-many-orders}
      * (dix au plus), {@code shopping-invalid-tracking-url}, {@code invalid-photo-key}. La première commande du colis
@@ -486,7 +483,6 @@ public class ShoppingService {
      * et vérifie que l'appelant en est l'expéditeur, que c'est un colis achat en ligne, accepté et pas encore reçu.
      */
     private OrderContext lockForOrders(UUID bidId, String firebaseUid) {
-        properties.requireEnabled();
         UUID userId = users.findIdByFirebaseUid(firebaseUid).orElseThrow(() ->
                 YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
         BidEntity bid = bids.findByIdForUpdate(bidId).orElseThrow(() ->

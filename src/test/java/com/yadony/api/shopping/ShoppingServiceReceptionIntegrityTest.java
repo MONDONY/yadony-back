@@ -42,7 +42,6 @@ import static org.mockito.Mockito.when;
 @DisplayName("Réception d'un colis achat en ligne : violations d'intégrité à la remise")
 class ShoppingServiceReceptionIntegrityTest {
 
-    private final ShoppingProperties properties = mock(ShoppingProperties.class);
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
     private final BidRepository bids = mock(BidRepository.class);
     private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
@@ -50,7 +49,7 @@ class ShoppingServiceReceptionIntegrityTest {
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final ParcelTransitions transitions = mock(ParcelTransitions.class);
     private final TrackingEventRepository trackingEvents = mock(TrackingEventRepository.class);
-    private final ShoppingService service = new ShoppingService(properties, parcels,
+    private final ShoppingService service = new ShoppingService(parcels,
             mock(ShoppingOrderRepository.class), bids, announcements, users, mock(PickupAddressRepository.class),
             mock(AuditService.class), events, transitions, trackingEvents);
 
