@@ -428,6 +428,20 @@ class ShoppingOrderIT {
         assertThat(allOrders(bidId)).isZero();
     }
 
+    @Test
+    @DisplayName("devise de 3 caractères mais pas 3 lettres une fois normalisée (« eu », « e1u ») : 422, rien d'écrit")
+    void currencyMustBeThreeLettersAfterNormalisation() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        for (String currency : List.of("eu ", " eu", "e1u", "€UR")) {
+            Map<String, Object> body = order("ZA-1");
+            body.put("currency", currency);
+            add(sender.uid(), bidId, body).andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("shopping-invalid-currency"))
+                    .andExpect(jsonPath("$.violations.currency").exists());
+        }
+        assertThat(allOrders(bidId)).isZero();
+    }
+
     // ── Modification et suppression ──────────────────────────────────────────
 
     @Test

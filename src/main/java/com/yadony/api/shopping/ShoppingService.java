@@ -58,6 +58,8 @@ public class ShoppingService {
 
     private static final int STREET_MAX = 200;
 
+    private static final java.util.regex.Pattern CURRENCY_CODE = java.util.regex.Pattern.compile("[A-Z]{3}");
+
     private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
     private final ShoppingOrderRepository orders;
@@ -278,8 +280,18 @@ public class ShoppingService {
         return key;
     }
 
+    /**
+     * Code ISO à trois lettres, contrôlé APRÈS normalisation : {@code @Size(3)} sur la requête laisse passer
+     * {@code "eu "}, qui serait stocké « EU ». Refus : 422 {@code shopping-invalid-currency}, même forme que la
+     * validation du corps ({@code violations.currency}).
+     */
     private static String normalizedCurrency(String currency) {
-        return currency.strip().toUpperCase(Locale.ROOT);
+        String code = currency.strip().toUpperCase(Locale.ROOT);
+        if (!CURRENCY_CODE.matcher(code).matches()) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-invalid-currency",
+                    "problem.shopping-invalid-currency", Map.of("violations", Map.of("currency", "invalid")));
+        }
+        return code;
     }
 
     private void copyFromAddressBook(ShoppingParcelEntity parcel, UUID userId, UUID pickupAddressId) {

@@ -147,13 +147,14 @@ public class ShoppingViewService {
                 LocalDateTime at = LocalDateTime.now(ZoneOffset.UTC);
                 int won = parcels.markAddressRevealed(parcel.getId(), at);
                 if (won == 1) {
+                    // La mise à jour en bloc ne touche pas le contexte de persistance : sans cette ligne, l'entité
+                    // gérée garderait NULL et un flush ultérieur de la transaction de l'appelant l'écrirait en base.
+                    // Posée AVANT l'audit : un flush déclenché par l'insertion d'audit verrait déjà l'horodatage.
+                    parcel.setAddressRevealedAt(at);
                     // Jamais d'adresse, de nom ni de téléphone dans l'audit : il est immuable.
                     auditService.log("BID", bid.getId(), "SHOPPING_ADDRESS_REVEALED", bid.getSenderId(), Map.of(
                             "announcementId", bid.getAnnouncementId().toString(),
                             "bidStatus", bid.getStatus().name()));
-                    // La mise à jour en bloc ne touche pas le contexte de persistance : sans cette ligne, l'entité
-                    // gérée garderait NULL et un flush ultérieur de la transaction de l'appelant l'écrirait en base.
-                    parcel.setAddressRevealedAt(at);
                 }
             };
             boolean writable = TransactionSynchronizationManager.isActualTransactionActive()

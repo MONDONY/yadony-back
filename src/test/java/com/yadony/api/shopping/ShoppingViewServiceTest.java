@@ -39,6 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -362,5 +363,26 @@ class ShoppingViewServiceTest {
 
         assertThat(parcel.getAddressRevealedAt()).isNotNull();
         verifyNoInteractions(transactionManager);
+    }
+
+    @Test
+    @DisplayName("révélation dans une transaction en écriture : l'horodatage est posé sur l'entité gérée AVANT l'audit")
+    void joinedWriteTransactionSetsTheTimestampBeforeTheAudit() {
+        java.util.concurrent.atomic.AtomicReference<LocalDateTime> seenByAudit =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        doAnswer(call -> {
+            seenByAudit.set(parcel.getAddressRevealedAt());
+            return null;
+        }).when(audit).log(eq("BID"), eq(bid.getId()), eq("SHOPPING_ADDRESS_REVEALED"), any(), anyMap());
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+        try {
+            view(true, false);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+        }
+
+        assertThat(seenByAudit.get()).as("l'audit voit déjà l'horodatage sur l'entité gérée").isNotNull();
     }
 }
