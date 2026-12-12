@@ -88,6 +88,7 @@ class ShoppingSchedulerIT {
     @Autowired BidNegotiationService bidNegotiationService;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired ShoppingScheduler scheduler;
+    @Autowired ShoppingParcelRepository parcelRepository;
     @Autowired JdbcTemplate jdbc;
     @Autowired ApplicationEvents events;
 
@@ -136,6 +137,11 @@ class ShoppingSchedulerIT {
     private record Parcel(UUID bidId, ShoppingBidFixtures.Sender sender) {}
 
     private Parcel shoppingBid(AnnouncementEntity trip, String status) {
+        return shoppingBid(trip, status, true);
+    }
+
+    /** {@code addressRevealed} faux : l'offre n'a jamais été acceptée ni payée, l'adresse n'a jamais été montrée. */
+    private Parcel shoppingBid(AnnouncementEntity trip, String status, boolean addressRevealed) {
         ShoppingBidFixtures.Sender sender = fx.sender();
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
                 proposal("STRIPE", shopping(3), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
@@ -143,9 +149,10 @@ class ShoppingSchedulerIT {
                 UPDATE shopping_parcels
                 SET state = 'CONSENTED', consent_at = now(), reception_label = 'Chez moi',
                     reception_street = '12 rue des Lilas', reception_postal_code = '75019',
-                    reception_city = 'Paris', reception_country = 'FR', reception_recipient_name = 'Fatou Sylla'
+                    reception_city = 'Paris', reception_country = 'FR', reception_recipient_name = 'Fatou Sylla',
+                    address_revealed_at = CASE WHEN ? THEN now() ELSE NULL END
                 WHERE bid_id = ?
-                """, bidId);
+                """, addressRevealed, bidId);
         jdbc.update("UPDATE bids SET status = ?, awaiting_payment_expires_at = NULL WHERE id = ?", status, bidId);
         return new Parcel(bidId, sender);
     }
@@ -395,6 +402,56 @@ class ShoppingSchedulerIT {
                 .filter(e -> parcel.bidId().equals(e.bidId())).count()).isZero();
     }
 
+    /**
+     * Pose {@code deferred_at} à l'instant exact voulu, par Hibernate (UTC) : le JDBC brut suit le fuseau de la JVM et
+     * décalerait d'une heure une frontière que ces tests veulent à la seconde.
+     */
+    private void deferredAt(UUID bidId, LocalDateTime at) {
+        ShoppingParcelEntity parcel = parcelRepository.findByBidId(bidId).orElseThrow();
+        parcel.setState(ShoppingParcelState.DEFERRED);
+        parcel.setDeferredAt(at);
+        parcel.setDeferralCount(1);
+        parcelRepository.saveAndFlush(parcel);
+    }
+
+    @Test
+    @DisplayName("deferralOneSecondYoungerThanTheLimitIsKept : à soixante jours moins une seconde, le colis reste")
+    void deferralOneSecondYoungerThanTheLimitIsKept() {
+        LocalDateTime now = now();
+        Parcel parcel = shoppingBid(fx.planeTrip(10), "ACCEPTED");
+        deferredAt(parcel.bidId(), now.minusDays(60).plusSeconds(1));
+
+        scheduler.cancelExpiredDeferralsAt(now);
+
+        assertThat(bidStatus(parcel.bidId())).isEqualTo("ACCEPTED");
+        assertThat(audits(parcel.bidId(), "SHOPPING_DEFERRAL_EXPIRED")).isZero();
+    }
+
+    @Test
+    @DisplayName("deferralExactlyAtTheLimitIsKept : à l'instant exact des soixante jours, le colis reste (borne stricte)")
+    void deferralExactlyAtTheLimitIsKept() {
+        LocalDateTime now = now();
+        Parcel parcel = shoppingBid(fx.planeTrip(10), "ACCEPTED");
+        deferredAt(parcel.bidId(), now.minusDays(60));
+
+        scheduler.cancelExpiredDeferralsAt(now);
+
+        assertThat(bidStatus(parcel.bidId())).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    @DisplayName("deferralOneSecondOlderThanTheLimitIsCancelled : à soixante jours plus une seconde, le colis est annulé")
+    void deferralOneSecondOlderThanTheLimitIsCancelled() {
+        LocalDateTime now = now();
+        Parcel parcel = shoppingBid(fx.planeTrip(10), "ACCEPTED");
+        deferredAt(parcel.bidId(), now.minusDays(60).minusSeconds(1));
+
+        scheduler.cancelExpiredDeferralsAt(now);
+
+        assertThat(bidStatus(parcel.bidId())).isEqualTo("CANCELLED");
+        assertThat(audits(parcel.bidId(), "SHOPPING_DEFERRAL_EXPIRED")).isEqualTo(1);
+    }
+
     @Test
     @DisplayName("notDeferredOrAlreadyCancelledIsLeftAlone : un colis non reporté ou déjà clos n'est pas annulé")
     void notDeferredOrAlreadyCancelledIsLeftAlone() {
@@ -513,6 +570,48 @@ class ShoppingSchedulerIT {
 
         assertThat(parcelRow(parcel.bidId()).get("stray_arrival_at")).isNull();
         assertThat(strayEvents(parcel.bidId())).isZero();
+    }
+
+    @Test
+    @DisplayName("strayArrivalOnStandardBidIs409 : un colis ordinaire n'a pas de carton orphelin (409, pas 404)")
+    void strayArrivalOnStandardBidIs409() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender sender = fx.sender();
+        UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
+                proposal("STRIPE", null, null), new MockHttpServletRequest()).bidId();
+        jdbc.update("UPDATE bids SET status = 'CANCELLED', awaiting_payment_expires_at = NULL WHERE id = ?", bidId);
+
+        mockMvc.perform(post("/bids/{id}/shopping/stray-arrival", bidId)
+                        .with(as(fx.travelerUid(), "TRAVELER")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("shopping-stray-not-allowed"));
+
+        assertThat(audits(bidId, "SHOPPING_STRAY_ARRIVAL")).isZero();
+        assertThat(strayEvents(bidId)).isZero();
+    }
+
+    @Test
+    @DisplayName("strayArrivalOnNeverAcceptedBidIs409 : annulé en négociation, adresse jamais montrée : aucun carton légitime")
+    void strayArrivalOnNeverAcceptedBidIs409() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "NEGOTIATING", false);
+        jdbc.update("UPDATE bids SET status = 'CANCELLED' WHERE id = ?", parcel.bidId());
+
+        mockMvc.perform(post("/bids/{id}/shopping/stray-arrival", parcel.bidId())
+                        .with(as(fx.travelerUid(), "TRAVELER")).contentType(MediaType.APPLICATION_JSON)
+                        .content(strayBody(parcel.bidId(), "Un carton", "1_a.jpg")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("shopping-stray-not-allowed"));
+
+        Map<String, Object> row = parcelRow(parcel.bidId());
+        assertThat(row.get("stray_arrival_at")).isNull();
+        assertThat(row.get("stray_photo_keys")).isNull();
+        assertThat(row.get("stray_comment")).isNull();
+        assertThat(audits(parcel.bidId(), "SHOPPING_STRAY_ARRIVAL")).isZero();
+        assertThat(strayEvents(parcel.bidId())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_alerts WHERE type = ?", Long.class,
+                "SHOPPING_STRAY_" + parcel.bidId())).as("aucune alerte au support").isZero();
     }
 
     @Test

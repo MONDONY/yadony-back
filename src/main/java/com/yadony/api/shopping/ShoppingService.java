@@ -13,6 +13,7 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
 import com.yadony.api.shopping.dto.ReceptionRequest;
@@ -286,7 +287,7 @@ public class ShoppingService {
      * {@code SHOPPING_STRAY_ARRIVAL}, puis {@link ShoppingStrayArrivalEvent} (push à l'expéditeur avec le délai de
      * retrait, alerte au support). Refus : 404 {@code feature-disabled}, {@code user-not-found}, {@code bid-not-found},
      * {@code shopping-parcel-not-found} ; 403 (pas le voyageur du trajet) ; 409 {@code shopping-stray-not-allowed}
-     * (offre ni annulée ni refusée), {@code shopping-stray-already-declared} ; 422 {@code invalid-photo-url}.
+     * (colis ordinaire, offre ni annulée ni refusée, ou adresse jamais révélée à l'expéditeur), {@code shopping-stray-already-declared} ; 422 {@code invalid-photo-url}.
      */
     @Transactional
     public void declareStrayArrival(UUID bidId, String firebaseUid, StrayArrivalRequest request) {
@@ -301,13 +302,18 @@ public class ShoppingService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
                     "problem.forbidden.autorise-effectuer-action");
         }
+        // Un colis ordinaire n'a pas de fiche : 409 (pas de carton orphelin possible), jamais un 404 trompeur.
+        if (bid.getParcelKind() != ParcelKind.SHOPPING) {
+            throw strayNotAllowed();
+        }
         ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElseThrow(() ->
                 YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "shopping-parcel-not-found",
                         "problem.shopping-parcel-not-found"));
-        // La fiche n'est pas fermée à l'annulation : le statut de l'offre dit si le colis ne partira plus.
-        if (!STRAY_ALLOWED.contains(bid.getStatus())) {
-            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-stray-not-allowed",
-                    "problem.shopping-stray-not-allowed");
+        // La fiche n'est pas fermée à l'annulation : le statut de l'offre dit si le colis ne partira plus. Et seule une
+        // adresse déjà montrée à l'expéditeur (offre acceptée et payée) peut avoir reçu un carton : annulée en
+        // négociation, l'offre n'a jamais eu d'adresse à livrer.
+        if (!STRAY_ALLOWED.contains(bid.getStatus()) || parcel.getAddressRevealedAt() == null) {
+            throw strayNotAllowed();
         }
         if (parcel.getStrayArrivalAt() != null) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-stray-already-declared",
@@ -357,6 +363,11 @@ public class ShoppingService {
             }
         }
         return false;
+    }
+
+    private static YadonyBusinessException strayNotAllowed() {
+        return YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-stray-not-allowed",
+                "problem.shopping-stray-not-allowed");
     }
 
     private static YadonyBusinessException alreadyReceived() {

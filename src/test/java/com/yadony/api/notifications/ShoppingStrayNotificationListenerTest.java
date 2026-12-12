@@ -41,14 +41,26 @@ class ShoppingStrayNotificationListenerTest {
 
         listener.onDeferralExpired(new ShoppingDeferralExpiredEvent(bidId, senderId, travelerId));
 
-        verify(dispatcher).notifyUser(senderId, "Achat annulé et remboursé",
-                "Votre achat n'a pas pu être remis au voyageur dans les délais. Le colis est annulé et vous êtes "
-                        + "remboursé intégralement.",
+        verify(dispatcher).notifyUser(senderId, "Achat annulé",
+                "Votre achat n'a pas pu être remis au voyageur dans les délais. Le colis est annulé et vous allez "
+                        + "être remboursé intégralement.",
                 Map.of("type", "SHOPPING_DEFERRAL_EXPIRED", "bidId", bidId.toString()));
         verify(dispatcher).notifyUser(travelerId, "Parcel cancelled",
-                "A purchase postponed for too long is cancelled and the sender is refunded. If you received the "
+                "A purchase postponed for too long is cancelled and the sender will be refunded. If you received the "
                         + "item, the Yadony team will contact you to hand it back.",
                 Map.of("type", "SHOPPING_DEFERRAL_EXPIRED_TRAVELER", "bidId", bidId.toString()));
+    }
+
+    @Test
+    void expiredDeferral_englishSenderIsToldTheRefundIsOnItsWay() {
+        when(dispatcher.messagesFor(senderId)).thenReturn(TestMessages.en());
+
+        listener.onDeferralExpired(new ShoppingDeferralExpiredEvent(bidId, senderId, null));
+
+        verify(dispatcher).notifyUser(senderId, "Purchase cancelled",
+                "Your purchase could not be handed to the traveler in time. The parcel is cancelled and you will be "
+                        + "refunded in full.",
+                Map.of("type", "SHOPPING_DEFERRAL_EXPIRED", "bidId", bidId.toString()));
     }
 
     @Test
