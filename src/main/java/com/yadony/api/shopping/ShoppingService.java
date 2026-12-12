@@ -36,7 +36,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.RoundingMode;
-import java.net.URI;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
@@ -90,11 +89,9 @@ public class ShoppingService {
      */
     static final int MAX_STORED_PHOTO_KEYS = 8;
 
-    /**
-     * Préfixe des clés de captures : le même que les photos de colis ({@code BidPhotoService}), rangées par
-     * l'expéditeur sous {@code bids/{senderId}/}.
-     */
-    private static final String CAPTURE_PREFIX = "bids/";
+    /** Longueurs des colonnes {@code shopping_orders.tracking_url} et {@code capture_key} (V430). */
+    private static final int LINK_MAX = 500;
+    private static final int CAPTURE_KEY_MAX = 300;
 
     private static final int STREET_MAX = 200;
 
@@ -536,43 +533,17 @@ public class ShoppingService {
                         "problem.shopping-order-not-found"));
     }
 
-    /** Lien de suivi du transporteur : vide = aucun ; sinon une URL HTTPS avec un hôte (jamais {@code http:} ni {@code javascript:}). */
+    /** Lien de suivi du transporteur : vide = aucun ; sinon une URL HTTPS avec un hôte ({@link ShoppingInputs}). */
     private static String validTrackingUrl(String raw) {
-        if (isBlank(raw)) {
-            return null;
-        }
-        String url = raw.strip();
-        boolean valid = false;
-        if (url.toLowerCase(Locale.ROOT).startsWith("https://")) {
-            try {
-                URI uri = new URI(url);
-                valid = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
-            } catch (java.net.URISyntaxException e) {
-                valid = false;
-            }
-        }
-        if (!valid) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-invalid-tracking-url",
-                    "problem.shopping-invalid-tracking-url");
-        }
-        return url;
+        return ShoppingInputs.httpsUrlOrNull(raw, LINK_MAX, "shopping-invalid-tracking-url");
     }
 
     /**
-     * Clé de la capture d'écran : produite par le serveur pour cet expéditeur, donc sous {@code bids/{senderId}/}
-     * (même contrôle que {@code BidPhotoService.attachPhotos}), avant toute écriture : {@code ShoppingViewService}
-     * signe la clé stockée, elle ne doit jamais pointer sur l'objet d'un autre (KYC, suivi, photos d'autrui).
+     * Clé de la capture d'écran : produite par le serveur pour cet expéditeur, donc sous {@code bids/{senderId}/},
+     * avant toute écriture ({@link ShoppingInputs#ownedCaptureKeyOrNull}).
      */
     private static String validCaptureKey(String raw, UUID senderId) {
-        if (isBlank(raw)) {
-            return null;
-        }
-        String key = raw.strip();
-        if (!StorageKeys.isOwnedKey(key, CAPTURE_PREFIX + senderId + "/")) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key",
-                    "problem.invalid-photo-key");
-        }
-        return key;
+        return ShoppingInputs.ownedCaptureKeyOrNull(raw, senderId, CAPTURE_KEY_MAX);
     }
 
     /**

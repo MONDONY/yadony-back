@@ -26,13 +26,14 @@ import java.util.UUID;
 
 /**
  * Fichiers d'un colis achat en ligne : photos de réception ({@code received_photo_keys}), photos du carton arrivé après
- * l'annulation ({@code stray_photo_keys}) et captures de commande ({@code shopping_orders.capture_key}), purgés N jours
+ * l'annulation ({@code stray_photo_keys}), capture du panier ({@code cart_capture_key}) et captures de commande
+ * ({@code shopping_orders.capture_key}), purgés N jours
  * après la fin du colis ({@link BidMediaRetention}) avec les mêmes retenues que les photos de suivi. Une fois un carton
  * signalé, les photos du carton et de la réception attendent en plus la fin du délai de retrait
  * ({@link #strayWindowOver}) ; pendant ce délai, {@link ShoppingStrayMediaRetentionHold} retient aussi les autres médias
  * du colis (photo DEPART du suivi, messagerie). Les clés restent
  * en base, chaque groupe a son marqueur ({@code photos_purged_at}, {@code stray_photos_purged_at},
- * {@code capture_purged_at}) : la source de références ne revendique plus un fichier purgé. Un groupe dont un fichier
+ * {@code cart_capture_purged_at}, {@code capture_purged_at}) : la source de références ne revendique plus un fichier purgé. Un groupe dont un fichier
  * n'a pas pu être supprimé n'est pas marqué et sera repris au passage suivant (objet absent = supprimé). Aucune
  * transaction autour des appels R2 : lectures en autocommit, marquage et audit en transaction courte. L'audit ne porte
  * que le nombre de fichiers : ni clé, ni nom, ni adresse.
@@ -103,6 +104,13 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
             }
             if (parcel.getStrayPhotosPurgedAt() == null && strayWindowOver(parcel, retentionDays, now)) {
                 groups.add(new Group(split(parcel.getStrayPhotoKeys()), () -> parcel.setStrayPhotosPurgedAt(now)));
+            }
+            // Capture du panier : une preuve de la demande, pas de l'objet reçu ; même règle que les captures de commande.
+            // Une seule clé, jamais découpée sur les virgules.
+            if (parcel.getCartCapturePurgedAt() == null && parcel.getCartCaptureKey() != null
+                    && !parcel.getCartCaptureKey().isBlank()) {
+                groups.add(new Group(List.of(parcel.getCartCaptureKey().strip()),
+                        () -> parcel.setCartCapturePurgedAt(now)));
             }
         }
         for (ShoppingOrderEntity order : bidOrders) {

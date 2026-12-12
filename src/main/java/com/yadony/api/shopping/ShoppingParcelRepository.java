@@ -40,12 +40,21 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
     List<String> findStrayPhotoKeyListsIncludingDeleted();
 
     /**
-     * Colis vivants (suppression logique exclue : leurs fichiers restent revendiqués) qui portent encore des photos
-     * non purgées, de réception ou du carton orphelin. Ordre stable.
+     * Captures du panier (V433) non encore purgées sous {@code prefix}, colis supprimés logiquement compris : native
+     * pour contourner le {@code @Where} de l'entité.
+     */
+    @Query(value = "SELECT cart_capture_key FROM shopping_parcels WHERE cart_capture_key LIKE CONCAT(:prefix, '%') "
+            + "AND cart_capture_purged_at IS NULL", nativeQuery = true)
+    List<String> findCartCaptureKeysUnderIncludingDeleted(@Param("prefix") String prefix);
+
+    /**
+     * Colis vivants (suppression logique exclue : leurs fichiers restent revendiqués) qui portent encore des fichiers
+     * non purgés : photos de réception, du carton orphelin, ou capture du panier. Ordre stable.
      */
     @Query("SELECT p.bidId FROM ShoppingParcelEntity p "
             + "WHERE (p.receivedPhotoKeys IS NOT NULL AND p.receivedPhotoKeys <> '' AND p.photosPurgedAt IS NULL) "
             + "OR (p.strayPhotoKeys IS NOT NULL AND p.strayPhotoKeys <> '' AND p.strayPhotosPurgedAt IS NULL) "
+            + "OR (p.cartCaptureKey IS NOT NULL AND p.cartCaptureKey <> '' AND p.cartCapturePurgedAt IS NULL) "
             + "ORDER BY p.bidId")
     List<UUID> findBidIdsWithLivePhotos();
 

@@ -8,7 +8,6 @@ import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.TransportMode;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingView;
-import com.yadony.api.payments.cash.PaymentMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -25,6 +24,10 @@ import java.util.UUID;
 @Component
 public class ShoppingGateAdapter implements ShoppingGate {
 
+    /** Longueurs des colonnes {@code shopping_parcels.cart_url} et {@code cart_capture_key} (V433). */
+    static final int CART_URL_MAX = 500;
+    static final int CART_CAPTURE_KEY_MAX = 300;
+
     private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
     private final ShoppingViewService viewService;
@@ -38,7 +41,7 @@ public class ShoppingGateAdapter implements ShoppingGate {
 
     @Override
     public void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details,
-                                 PaymentMethod method, BigDecimal parcelValue) {
+                                 BigDecimal parcelValue, UUID senderId) {
         properties.requireEnabled();
         if (announcement.getTransportMode() != TransportMode.PLANE) {
             throw unprocessable("shopping-air-only");
@@ -47,9 +50,6 @@ public class ShoppingGateAdapter implements ShoppingGate {
         // magasin n'existe pas encore (conception, non-objectifs). L'achat serait livré chez le voyageur à tort.
         if (announcement.getDepartureStoreId() != null) {
             throw unprocessable("shopping-store-trip-not-supported");
-        }
-        if (method != PaymentMethod.STRIPE) {
-            throw unprocessable("shopping-card-only");
         }
         if (parcelValue == null) {
             throw unprocessable("shopping-value-required");
@@ -62,6 +62,13 @@ public class ShoppingGateAdapter implements ShoppingGate {
         if (departure != null && expected.isAfter(departure.minusDays(properties.minDaysBeforeDeparture()))) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-late",
                     "problem.shopping-delivery-too-late", properties.minDaysBeforeDeparture());
+        }
+        // Le panier part avec la demande : le voyageur voit ce qu'il recevra avant d'accepter, et l'expéditeur n'achète
+        // rien avant cette acceptation. Chaque preuve donnée est contrôlée, même si l'autre suffirait.
+        String cartUrl = cartUrl(details);
+        String cartCaptureKey = cartCaptureKey(details, senderId);
+        if (cartUrl == null && cartCaptureKey == null) {
+            throw unprocessable("shopping-cart-proof-required");
         }
     }
 
@@ -81,6 +88,14 @@ public class ShoppingGateAdapter implements ShoppingGate {
         parcel.setMerchantCode(blankToNull(details.merchantCode()));
         parcel.setMerchantName(details.merchantName().strip());
         parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
+        // Clés déjà contrôlées par validateCreation, dans la même transaction : seulement nettoyées ici.
+        parcel.setCartUrl(blankToNull(details.cartUrl()));
+        String cartCaptureKey = blankToNull(details.cartCaptureKey());
+        if (!java.util.Objects.equals(parcel.getCartCaptureKey(), cartCaptureKey)) {
+            // Nouvelle capture à la reprise : le marqueur de purge de l'ancienne ne la couvre pas.
+            parcel.setCartCaptureKey(cartCaptureKey);
+            parcel.setCartCapturePurgedAt(null);
+        }
         parcels.save(parcel);
     }
 
@@ -119,6 +134,14 @@ public class ShoppingGateAdapter implements ShoppingGate {
     @Override
     public boolean hasProblemReported(UUID bidId) {
         return bidId != null && parcels.findByBidId(bidId).map(ShoppingParcelEntity::isProblemReported).orElse(false);
+    }
+
+    private static String cartUrl(ShoppingDetailsRequest details) {
+        return ShoppingInputs.httpsUrlOrNull(details.cartUrl(), CART_URL_MAX, "shopping-invalid-cart-url");
+    }
+
+    private static String cartCaptureKey(ShoppingDetailsRequest details, UUID senderId) {
+        return ShoppingInputs.ownedCaptureKeyOrNull(details.cartCaptureKey(), senderId, CART_CAPTURE_KEY_MAX);
     }
 
     private static String blankToNull(String value) {

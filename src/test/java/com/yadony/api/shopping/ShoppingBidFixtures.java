@@ -89,9 +89,18 @@ final class ShoppingBidFixtures {
         return trip(TransportMode.PLANE, departInDays);
     }
 
-    /** Bloc achat en ligne, livraison chez le voyageur dans {@code deliveryInDays} jours. */
+    /** Lien du panier joint par défaut : la preuve du panier est obligatoire (lien ou capture). */
+    static final String CART_URL = "https://www.zara.com/fr/fr/shop/cart";
+
+    /** Bloc achat en ligne, livraison chez le voyageur dans {@code deliveryInDays} jours, lien du panier joint. */
     static ShoppingDetailsRequest shopping(int deliveryInDays) {
-        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(deliveryInDays));
+        return shopping(deliveryInDays, CART_URL, null);
+    }
+
+    /** Bloc achat en ligne avec la preuve du panier voulue (lien, clé de capture, l'un, l'autre ou aucun). */
+    static ShoppingDetailsRequest shopping(int deliveryInDays, String cartUrl, String cartCaptureKey) {
+        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(deliveryInDays),
+                cartUrl, cartCaptureKey);
     }
 
     static BidRequest firmOffer(String paymentMethod, ShoppingDetailsRequest shopping, BigDecimal parcelValue) {
@@ -118,13 +127,24 @@ final class ShoppingBidFixtures {
     /** Fiches vivantes de l'offre (les supprimées en douceur ne comptent pas). */
     List<Map<String, Object>> shoppingRows(UUID bidId) {
         return jdbc.queryForList("""
-                SELECT state, merchant_code, merchant_name, expected_delivery_date
+                SELECT state, merchant_code, merchant_name, expected_delivery_date, cart_url, cart_capture_key
                 FROM shopping_parcels WHERE bid_id = ? AND deleted_at IS NULL
                 """, bidId);
     }
 
     long bids(UUID tripId) {
         return jdbc.queryForObject("SELECT count(*) FROM bids WHERE announcement_id = ?", Long.class, tripId);
+    }
+
+    /** Accord de réception du voyageur posé en base (adresse et nom sur le colis), fiche {@code CONSENTED}. */
+    void consent(UUID bidId) {
+        jdbc.update("""
+                UPDATE shopping_parcels
+                SET state = 'CONSENTED', consent_at = now(), reception_label = 'Chez moi',
+                    reception_street = '12 rue des Lilas', reception_postal_code = '75019',
+                    reception_city = 'Paris', reception_country = 'FR', reception_recipient_name = 'Fatou Sylla'
+                WHERE bid_id = ?
+                """, bidId);
     }
 
     long shoppingRowsOnTrip(UUID tripId) {

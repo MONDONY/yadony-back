@@ -27,7 +27,7 @@ class ShoppingDetailsRequestTest {
     private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
 
     private static ShoppingDetailsRequest details(String code, String name, LocalDate date) {
-        return new ShoppingDetailsRequest(code, name, date);
+        return new ShoppingDetailsRequest(code, name, date, "https://www.zara.com/fr/cart", null);
     }
 
     private static Set<String> paths(Set<? extends ConstraintViolation<?>> violations) {
@@ -49,6 +49,19 @@ class ShoppingDetailsRequestTest {
                 .containsExactlyInAnyOrder("merchantName", "expectedDeliveryDate");
         assertThat(paths(validator.validate(details("c".repeat(41), "n".repeat(81), LocalDate.now()))))
                 .containsExactlyInAnyOrder("merchantCode", "merchantName");
+    }
+
+    @Test
+    @DisplayName("preuve du panier : lien jusqu'à 500 caractères, clé de capture jusqu'à 300, les deux facultatifs ici")
+    void cartProofLengths() {
+        LocalDate date = LocalDate.now().plusDays(3);
+        String url = "https://shop.test/" + "a".repeat(500 - "https://shop.test/".length());
+        String key = "bids/" + "k".repeat(300 - "bids/".length());
+
+        assertThat(validator.validate(new ShoppingDetailsRequest(null, "Zara", date, url, key))).isEmpty();
+        assertThat(validator.validate(new ShoppingDetailsRequest(null, "Zara", date, null, null))).isEmpty();
+        assertThat(paths(validator.validate(new ShoppingDetailsRequest(null, "Zara", date, url + "b", key + "k"))))
+                .containsExactlyInAnyOrder("cartUrl", "cartCaptureKey");
     }
 
     @Test

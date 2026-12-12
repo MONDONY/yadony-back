@@ -2,10 +2,10 @@ package com.yadony.api.matching;
 
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingView;
-import com.yadony.api.payments.cash.PaymentMethod;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Le colis achat en ligne (shopping) vu depuis {@code matching/} : port implémenté par {@code shopping/}
@@ -17,25 +17,30 @@ public interface ShoppingGate {
     /**
      * Contrôle une demande de colis achat en ligne, avant toute écriture : drapeau allumé (404
      * {@code feature-disabled} sinon : c'est le seul endroit où le drapeau compte), trajet en avion, sans magasin de
-     * départ ({@code shopping-store-trip-not-supported}), paiement par carte, valeur du colis connue, date de livraison
-     * ni passée ni trop proche du départ (422 sinon).
+     * départ ({@code shopping-store-trip-not-supported}), valeur du colis connue, date de livraison ni passée ni trop
+     * proche du départ, preuve du panier : lien HTTPS ({@code shopping-invalid-cart-url}) ou capture de l'expéditeur
+     * sous {@code bids/{senderId}/} ({@code invalid-photo-key}), au moins l'un des deux
+     * ({@code shopping-cart-proof-required}) (422 sinon). Le moyen de paiement du transport n'est pas contrôlé ici : il
+     * suit les règles de tout colis (carte acceptée par le trajet, devise, Mobile Money en XOF ou XAF).
      *
-     * @param method moyen de paiement résolu de la demande ({@code STRIPE} pour le paiement carte direct)
+     * @param senderId expéditeur de la demande : seule sa capture du panier est acceptée
      */
-    void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details, PaymentMethod method,
-                          BigDecimal parcelValue);
+    void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details, BigDecimal parcelValue,
+                          UUID senderId);
 
     /**
-     * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}.
-     * Idempotent, pour la reprise d'un paiement en attente : une fiche déjà là est mise à jour, jamais doublée.
-     * {@code details} nul = colis ordinaire : une fiche laissée par la demande précédente est retirée.
+     * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}, avec la
+     * preuve du panier. Idempotent, pour la reprise d'un paiement en attente : une fiche déjà là est mise à jour, jamais
+     * doublée. {@code details} nul = colis ordinaire : une fiche laissée par la demande précédente est retirée.
      */
     void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details);
 
     /**
      * Garde de l'accord de réception : un colis achat en ligne ne reçoit ni contre-offre ni acceptation du voyageur
      * tant que celui-ci n'a pas donné l'adresse où recevoir l'achat et coché son accord (422
-     * {@code shopping-reception-consent-required} sinon). Sans effet pour un colis ordinaire.
+     * {@code shopping-reception-consent-required} sinon), quel que soit le moyen de paiement : carte
+     * ({@code PUT /bids/{id}/accept}), espèces ({@code POST /bids/{id}/accept-with-commission}), Mobile Money
+     * ({@code POST /bids/{id}/mobile-money/accept}) et discussion de prix. Sans effet pour un colis ordinaire.
      */
     void requireReceptionConsent(BidEntity bid);
 
@@ -45,8 +50,9 @@ public interface ShoppingGate {
      * dont le colis est {@code ACCEPTED}, {@code HANDED_OVER}, {@code IN_TRANSIT} ou {@code ARRIVED}, à la lecture du
      * colis seulement ({@code singleBid}) : la première fois, la révélation est horodatée et auditée (sans donnée
      * personnelle). Dans une liste, l'expéditeur reçoit tout le reste sans adresse et rien n'est révélé. Jamais le
-     * téléphone du voyageur ({@code GET /bids/{id}/contact}). Un lecteur qui n'est ni l'un ni l'autre reçoit le résumé
-     * seul (marchand, date, accord), sans commande ni adresse.
+     * téléphone du voyageur ({@code GET /bids/{id}/contact}). Le panier (lien et capture signée) est servi aux deux
+     * parties dès la demande. Un lecteur qui n'est ni l'un ni l'autre reçoit le résumé seul (marchand, date, accord),
+     * sans panier, commande ni adresse.
      *
      * @param singleBid lecture d'un colis isolé ({@code GET /bids/{id}}, relecture après une mutation), faux pour une
      *                  liste

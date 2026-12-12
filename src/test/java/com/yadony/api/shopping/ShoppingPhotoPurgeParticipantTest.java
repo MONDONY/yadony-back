@@ -120,6 +120,40 @@ class ShoppingPhotoPurgeParticipantTest {
     }
 
     @Test
+    void cartCapture_isPurgedWithTheParcel_andMarkedOnItsOwn() {
+        when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(8)));
+        ShoppingParcelEntity p = parcel(null, null);
+        String cart = "bids/" + UUID.randomUUID() + "/cart.jpg";
+        p.setCartCaptureKey(" " + cart + " ");
+        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 1, 0));
+
+        verify(storage).deleteFile(cart);
+        assertThat(p.getCartCapturePurgedAt()).isEqualTo(NOW);
+        assertThat(p.getPhotosPurgedAt()).as("aucune photo de réception : marqueur intact").isNull();
+        verify(parcels).save(p);
+    }
+
+    @Test
+    void cartCapture_alreadyPurgedOrAbsent_isNotTouched_andAFailureLeavesItUnmarked() {
+        when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(8)));
+        ShoppingParcelEntity p = parcel(reception1, null);
+        p.setCartCaptureKey("bids/x/old.jpg");
+        p.setCartCapturePurgedAt(NOW.minusDays(2));
+        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 1, 0));
+        verify(storage, never()).deleteFile("bids/x/old.jpg");
+
+        p.setCartCapturePurgedAt(null);
+        p.setPhotosPurgedAt(NOW);
+        lenient().doThrow(new IllegalStateException("R2")).when(storage).deleteFile("bids/x/old.jpg");
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 0, 1));
+        assertThat(p.getCartCapturePurgedAt()).isNull();
+    }
+
+    @Test
     void receptionPurge_leavesTheStrayFilesAlone_andTheOtherWayRound() {
         when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(8)));
         ShoppingParcelEntity p = parcel(reception1, stray);
