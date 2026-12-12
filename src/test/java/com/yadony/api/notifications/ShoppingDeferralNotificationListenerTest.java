@@ -78,4 +78,14 @@ class ShoppingDeferralNotificationListenerTest {
 
         verify(dispatcher, never()).notifyUser(any(UUID.class), anyString(), anyString(), anyMap());
     }
+
+    @Test
+    void travelerFrenchTextIsGenderNeutral() {
+        Messages fr = TestMessages.fr();
+
+        assertThat(fr.get("notification.shopping-deferred.traveler.body"))
+                .isEqualTo("Votre trajet a démarré avant la réception de l'achat d'un expéditeur. Le colis est "
+                        + "reporté : vous n'avez rien à faire, il ne compte plus dans votre trajet.")
+                .doesNotContain("parti");
+    }
 }

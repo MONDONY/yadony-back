@@ -255,6 +255,10 @@ public class ShoppingService {
             parcelTransitions.assertHandoverNotBlocked(bid);
         } else if (parcel.getDeferredAt() == null) {
             // Reçu mais pas remis (trajet parti ou en cours) : l'achat est resté chez le voyageur, c'est un report.
+            // Seul deferred_at est posé ici (la vérité du report, lue par la réception et par les frais) : ni le
+            // trajet d'origine, ni le compteur, ni l'audit, ni l'événement. Le report complet est écrit par
+            // ShoppingDeferralService (départ du trajet ou rattrapage horaire), qui complète alors la fiche en gardant
+            // cette date ; poser l'origine ici le ferait croire déjà fait et le sauterait.
             parcel.setDeferredAt(now);
         }
         parcel.setState(handOver ? ShoppingParcelState.RECEIVED : ShoppingParcelState.RECEIVED_DEFERRED);

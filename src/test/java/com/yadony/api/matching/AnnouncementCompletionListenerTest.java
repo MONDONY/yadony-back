@@ -663,4 +663,32 @@ class AnnouncementCompletionListenerTest {
 
         verify(announcementRepository, never()).findByIdForUpdate(any());
     }
+
+    @Test
+    @DisplayName("rattrapage du report : le contrôle de fin est relancé, audité SHOPPING_CATCH_UP")
+    void shoppingCatchUpCheck_completesTripWithOnlyDeferredBids() {
+        AnnouncementEntity ann = announcement(AnnouncementStatus.IN_PROGRESS);
+        when(announcementRepository.findByIdForUpdate(announcementId)).thenReturn(Optional.of(ann));
+        when(bidRepository.existsByAnnouncementIdAndStatusIn(eq(announcementId), any())).thenReturn(true);
+        when(bidRepository.onlyDeferredShoppingInFlight(eq(announcementId), any())).thenReturn(true);
+
+        listener.onShoppingTripCompletionCheck(
+                new com.yadony.api.shopping.events.ShoppingTripCompletionCheckEvent(announcementId));
+
+        assertThat(ann.getStatus()).isEqualTo(AnnouncementStatus.COMPLETED);
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Map> captor = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).log(eq("ANNOUNCEMENT"), eq(travelerId), eq("ANNOUNCEMENT_COMPLETED"),
+                eq(announcementId), captor.capture());
+        assertThat(captor.getValue()).containsEntry("trigger", "SHOPPING_CATCH_UP");
+    }
+
+    @Test
+    @DisplayName("contrôle de fin demandé sans trajet : ignoré")
+    void shoppingCatchUpCheckWithoutTrip_isIgnored() {
+        listener.onShoppingTripCompletionCheck(
+                new com.yadony.api.shopping.events.ShoppingTripCompletionCheckEvent(null));
+
+        verify(announcementRepository, never()).findByIdForUpdate(any());
+    }
 }

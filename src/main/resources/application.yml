@@ -352,6 +352,8 @@ yadony:
     min-days-before-departure: ${YADONY_SHOPPING_MIN_DAYS:2}
     deferral-max-days: 60
     stray-pickup-days: 30
+    # Rattrapage horaire du report d'un achat au départ du trajet (ShoppingDeferralCatchUpJob) ; « - » = jamais.
+    catch-up-cron: "0 35 * * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès
   # qu'il est envoyé ; exigé seulement si ce réglage est vrai (allumer une fois l'app à jour).
   tracking:

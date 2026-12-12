@@ -27,6 +27,7 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.TripCapacity;
 import com.yadony.api.matching.HandoverDeadlineRules;
 import com.yadony.api.payments.cash.CommissionProperties;
@@ -570,11 +571,19 @@ public class CancellationService {
     }
 
     /**
-     * Absence à la remise signalable (par le voyageur ou l'expéditeur) : colis {@code ACCEPTED} (422
+     * Absence à la remise signalable (par le voyageur ou l'expéditeur) : jamais un colis achat en ligne (409
+     * {@code shopping-noshow-not-applicable}), colis {@code ACCEPTED} (422
      * {@code bid-not-accepted}) et date limite de remise passée (422 {@code noshow-too-early}). Ces deux refus
      * répondaient 500 ({@code IllegalStateException}).
      */
     private static void requireNoShowReportable(BidEntity bid) {
+        // Colis achat en ligne : personne ne remet rien à une heure fixée, le marchand livre l'achat chez le voyageur.
+        // Un achat pas encore arrivé n'est la faute de personne (il est reporté au départ du trajet) : ni l'expéditeur
+        // ni le voyageur ne peut être déclaré absent (frais, réputation). Refusé avant toute écriture.
+        if (bid.getParcelKind() == ParcelKind.SHOPPING) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-noshow-not-applicable",
+                    "problem.shopping-noshow-not-applicable");
+        }
         if (bid.getStatus() != BidStatus.ACCEPTED) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-not-accepted",
                     "problem.noshow-bid-not-accepted");

@@ -5,6 +5,8 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import org.springframework.data.domain.Pageable;
+
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -32,4 +34,47 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
     @Query("UPDATE ShoppingParcelEntity p SET p.addressRevealedAt = :at "
             + "WHERE p.id = :id AND p.addressRevealedAt IS NULL")
     int markAddressRevealed(@Param("id") UUID id, @Param("at") LocalDateTime at);
+
+    /** Colis à reporter (rattrapage) : identifiant du colis et de son trajet parti. */
+    interface DeferralCandidate {
+        UUID getBidId();
+        UUID getAnnouncementId();
+    }
+
+    /**
+     * Colis achat en ligne {@code ACCEPTED} d'un trajet parti ({@code IN_PROGRESS} ou {@code COMPLETED}), pas encore
+     * remis ni clos, qui ne sont pas reportés pour ce trajet : {@code deferred_at} absent, ou trajet d'origine absent ou
+     * autre (réception faite entre l'heure de départ et la bascule du trajet). Ordre stable, borné par {@code page}.
+     */
+    @Query("SELECT b.id AS bidId, b.announcementId AS announcementId "
+            + "FROM ShoppingParcelEntity p, BidEntity b, AnnouncementEntity a "
+            + "WHERE b.id = p.bidId AND a.id = b.announcementId "
+            + "AND b.status = com.yadony.api.matching.BidStatus.ACCEPTED "
+            + "AND b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING "
+            + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.IN_PROGRESS, "
+            + "com.yadony.api.matching.AnnouncementStatus.COMPLETED) "
+            + "AND p.state NOT IN (com.yadony.api.shopping.ShoppingParcelState.RECEIVED, "
+            + "com.yadony.api.shopping.ShoppingParcelState.CLOSED) "
+            + "AND (p.deferredAt IS NULL OR p.originAnnouncementId IS NULL "
+            + "OR p.originAnnouncementId <> b.announcementId) "
+            + "ORDER BY b.id")
+    List<DeferralCandidate> findDeferralCandidates(Pageable page);
+
+    /**
+     * Trajets {@code IN_PROGRESS} qui portent au moins un colis en vol et dont TOUS les colis en vol sont des achats en
+     * ligne acceptés et reportés : leur fin ne dépend plus de rien d'autre côté colis Yadony (les colis hors Yadony
+     * sont jugés par le contrôle de fin lui-même). {@code inFlight} : {@code BidStatus.IN_FLIGHT}.
+     */
+    @Query("SELECT a.id FROM AnnouncementEntity a WHERE a.status = com.yadony.api.matching.AnnouncementStatus.IN_PROGRESS "
+            + "AND EXISTS (SELECT 1 FROM BidEntity b WHERE b.announcementId = a.id "
+            + "AND b.status IN :inFlight) "
+            + "AND NOT EXISTS (SELECT 1 FROM BidEntity b2 WHERE b2.announcementId = a.id "
+            + "AND b2.status IN :inFlight "
+            + "AND NOT (b2.status = com.yadony.api.matching.BidStatus.ACCEPTED "
+            + "AND b2.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING "
+            + "AND EXISTS (SELECT 1 FROM ShoppingParcelEntity sp WHERE sp.bidId = b2.id "
+            + "AND sp.deletedAt IS NULL AND sp.deferredAt IS NOT NULL))) "
+            + "ORDER BY a.id")
+    List<UUID> findTripsHeldOnlyByDeferredParcels(@Param("inFlight") java.util.Collection<com.yadony.api.matching.BidStatus> inFlight,
+                                                  Pageable page);
 }

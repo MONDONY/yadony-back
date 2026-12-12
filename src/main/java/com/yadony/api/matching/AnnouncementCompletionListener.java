@@ -9,6 +9,7 @@ import com.yadony.api.matching.events.TripActivityChangedEvent;
 import com.yadony.api.matching.events.VoyageurNoShowEvent;
 import com.yadony.api.matching.port.ExternalParcelCounts;
 import com.yadony.api.shopping.events.ShoppingParcelDeferredEvent;
+import com.yadony.api.shopping.events.ShoppingTripCompletionCheckEvent;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,6 +72,8 @@ public class AnnouncementCompletionListener {
     static final String TRIGGER_SWEEP = "COMPLETION_SWEEP";
     /** Dernier colis à bord reporté au départ : un achat en ligne non reçu ne retient plus le trajet. */
     static final String TRIGGER_SHOPPING_PARCEL_DEFERRED = "SHOPPING_PARCEL_DEFERRED";
+    /** Rattrapage horaire du report : un trajet en cours dont les seuls colis en vol sont des achats reportés. */
+    static final String TRIGGER_SHOPPING_CATCH_UP = "SHOPPING_CATCH_UP";
 
     private final BidRepository bidRepository;
     private final AnnouncementRepository announcementRepository;
@@ -149,6 +152,19 @@ public class AnnouncementCompletionListener {
             return;
         }
         checkAndCompleteIfDone(event.announcementId(), null, false, TRIGGER_SHOPPING_PARCEL_DEFERRED);
+    }
+
+    /**
+     * Rattrapage du report des achats ({@code ShoppingDeferralCatchUpJob}) : même contrôle de fin pour un trajet en
+     * cours dont les seuls colis en vol sont reportés, quand la fin déclenchée par le report s'est perdue.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onShoppingTripCompletionCheck(ShoppingTripCompletionCheckEvent event) {
+        if (event.announcementId() == null) {
+            return;
+        }
+        checkAndCompleteIfDone(event.announcementId(), null, false, TRIGGER_SHOPPING_CATCH_UP);
     }
 
     /**

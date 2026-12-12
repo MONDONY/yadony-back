@@ -13,6 +13,7 @@ import com.yadony.api.matching.NoShowScheduler;
 import com.yadony.api.matching.events.AnnouncementInProgressEvent;
 import com.yadony.api.matching.events.BidExpiredOnDepartureEvent;
 import com.yadony.api.matching.events.BidRejectedEvent;
+import com.yadony.api.payments.RefundProcessor;
 import com.yadony.api.payments.StripeGateway;
 import com.yadony.api.shopping.events.ShoppingParcelDeferredEvent;
 import com.yadony.api.tracking.declaration.HandoverDeclarationRepository;
@@ -34,6 +35,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
@@ -54,6 +56,10 @@ import static com.yadony.api.shopping.ShoppingBidFixtures.shopping;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -90,6 +96,9 @@ class ShoppingAutomationIT {
     @MockitoBean StripeGateway stripeGateway;
     @MockitoBean FirebaseContactService firebaseContact;
     @MockitoBean StorageService storage;
+    // Remboursement : la chaîne annulation, événement, paiement du colis, processRefund est réellement parcourue
+    // (ligne payments réelle) ; seul l'appel à Stripe, statique, est court-circuité.
+    @MockitoSpyBean RefundProcessor refundProcessor;
 
     private ShoppingBidFixtures fx;
 
@@ -183,6 +192,23 @@ class ShoppingAutomationIT {
     private List<String> audits(UUID bidId, String action) {
         return jdbc.queryForList("SELECT COALESCE(payload::text, '') FROM audit_log WHERE entity_id = ? AND action = ?",
                 String.class, bidId, action);
+    }
+
+    /** Paiement séquestré du colis (ligne réelle) : sans lui, l'annulation n'aurait rien à rembourser. */
+    private UUID escrowPayment(UUID bidId) {
+        UUID paymentId = UUID.randomUUID();
+        jdbc.update("INSERT INTO payments (id, bid_id, stripe_payment_intent_id, amount, currency, commission_amount, "
+                + "status, legacy_destination_charge, disputed, created_at, updated_at) "
+                + "VALUES (?, ?, ?, 44.80, 'EUR', 3.60, 'ESCROW', false, false, NOW(), NOW())",
+                paymentId, bidId, "pi_" + paymentId);
+        doReturn(true).when(refundProcessor).processRefund(eq(paymentId), eq("PAYMENT_REFUNDED_BID_REJECTED"),
+                eq(bidId), org.mockito.ArgumentMatchers.anyMap());
+        return paymentId;
+    }
+
+    private void assertRefundTriggered(UUID paymentId, UUID bidId) {
+        verify(refundProcessor, timeout(10_000)).processRefund(eq(paymentId), eq("PAYMENT_REFUNDED_BID_REJECTED"),
+                eq(bidId), org.mockito.ArgumentMatchers.anyMap());
     }
 
     private long feeRows(UUID bidId) {
@@ -312,7 +338,7 @@ class ShoppingAutomationIT {
     }
 
     @Test
-    @DisplayName("le départ ne touche ni un colis déjà remis, ni un colis reçu après report ; un problème garde son état")
+    @DisplayName("le départ ne touche pas un colis déjà remis, complète le report d'un colis reçu après l'heure de départ ; un problème garde son état")
     void departureLeavesReceivedParcelsAlone() {
         AnnouncementEntity trip = fx.planeTrip(10);
         Parcel handedOver = shoppingBid(trip, "HANDED_OVER");
@@ -320,7 +346,7 @@ class ShoppingAutomationIT {
                 handedOver.bidId());
         Parcel receivedDeferred = shoppingBid(trip, "ACCEPTED");
         jdbc.update("UPDATE shopping_parcels SET state = 'RECEIVED_DEFERRED', received_at = now(), "
-                + "deferred_at = now(), deferral_count = 1 WHERE bid_id = ?", receivedDeferred.bidId());
+                + "deferred_at = now() WHERE bid_id = ?", receivedDeferred.bidId());
         Parcel problem = shoppingBid(trip, "ACCEPTED");
         jdbc.update("UPDATE shopping_parcels SET state = 'PROBLEM', problem_reason = 'DAMAGED' WHERE bid_id = ?",
                 problem.bidId());
@@ -332,12 +358,13 @@ class ShoppingAutomationIT {
         assertThat(parcelRow(handedOver.bidId()).get("deferred_at")).isNull();
         assertThat(parcelRow(receivedDeferred.bidId()).get("state")).isEqualTo("RECEIVED_DEFERRED");
         assertThat(parcelRow(receivedDeferred.bidId()).get("deferral_count")).isEqualTo(1);
+        assertThat(parcelRow(receivedDeferred.bidId()).get("origin_announcement_id")).isEqualTo(trip.getId());
         assertThat(parcelRow(problem.bidId()).get("state")).isEqualTo("PROBLEM");
         assertThat(parcelRow(problem.bidId()).get("deferred_at")).as("le report est acté malgré le problème")
                 .isNotNull();
         assertThat(parcelRow(problem.bidId()).get("deferral_count")).isEqualTo(1);
         assertThat(audits(handedOver.bidId(), "SHOPPING_DEFERRED")).isEmpty();
-        assertThat(audits(receivedDeferred.bidId(), "SHOPPING_DEFERRED")).isEmpty();
+        assertThat(audits(receivedDeferred.bidId(), "SHOPPING_DEFERRED")).hasSize(1);
         assertThat(audits(problem.bidId(), "SHOPPING_DEFERRED")).hasSize(1);
     }
 
@@ -434,11 +461,14 @@ class ShoppingAutomationIT {
         depart(trip);
         setTripStatus(trip, "IN_PROGRESS");
 
+        UUID paymentId = escrowPayment(parcel.bidId());
+
         mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).with(asSender(parcel.sender().uid())))
                 .andExpect(status().isOk());
 
         assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("CANCELLED");
         assertThat(feeRows(parcel.bidId())).as("aucune retenue sur un colis reporté").isZero();
+        assertRefundTriggered(paymentId, parcel.bidId());
         assertThat(events.stream(BidRejectedEvent.class).filter(e -> parcel.bidId().equals(e.getBidId())))
                 .singleElement().satisfies(e -> assertThat(e.getReason())
                         .isEqualTo(BidRejectedEvent.REASON_CANCELLED_BY_SENDER));
@@ -453,11 +483,14 @@ class ShoppingAutomationIT {
         depart(trip);
         setTripStatus(trip, "COMPLETED");
 
+        UUID paymentId = escrowPayment(parcel.bidId());
+
         mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).with(asSender(parcel.sender().uid())))
                 .andExpect(status().isOk());
 
         assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("CANCELLED");
         assertThat(feeRows(parcel.bidId())).isZero();
+        assertRefundTriggered(paymentId, parcel.bidId());
         assertThat(tripStatus(trip)).as("la capacité rendue ne rouvre pas un trajet terminé").isEqualTo("COMPLETED");
         assertThat(events.stream(BidRejectedEvent.class).filter(e -> parcel.bidId().equals(e.getBidId())))
                 .hasSize(1);

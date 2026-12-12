@@ -57,7 +57,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Un colis achat en ligne ne se remet au transport que par la réception du voyageur : le scan DEPART (QR ou numéro) et
  * les déclarations de remise (« j'ai remis », « Reçu ») sont refusés en 409 {@code shopping-handover-by-reception-only}.
- * Le colis ordinaire garde son scan.
+ * Le colis ordinaire garde son scan. Les déclarations d'absence (voyageur ou expéditeur absent à la remise) sont
+ * refusées elles aussi : 409 {@code shopping-noshow-not-applicable}, rien n'est écrit.
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
@@ -273,5 +274,62 @@ class ShoppingHandoverByReceptionOnlyIT {
         respond(d, "CONFIRM").andExpect(status().isOk());
 
         assertThat(bidStatus(parcel.bidId())).isEqualTo("HANDED_OVER");
+    }
+    // ── Déclarations d'absence ───────────────────────────────────────────────
+
+    private static final String NOSHOW_CODE = "shopping-noshow-not-applicable";
+
+    /** Colis accepté dont la date limite de dépôt est passée : le seul cas où une absence est signalable. */
+    private Parcel acceptedBidPastDeadline(boolean shoppingParcel) {
+        Parcel parcel = acceptedBid(shoppingParcel);
+        jdbc.update("UPDATE bids SET handover_deadline = now() at time zone 'utc' - interval '3 hours' WHERE id = ?",
+                parcel.bidId());
+        return parcel;
+    }
+
+    private long cancellationRows(UUID bidId) {
+        return jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE bid_id = ?", Long.class, bidId);
+    }
+
+    @Test
+    @DisplayName("le voyageur ne peut pas déclarer l'expéditeur absent sur un colis achat en ligne : 409, rien d'écrit")
+    void travelerCannotReportSenderNoShowOnShoppingBid() throws Exception {
+        Parcel parcel = acceptedBidPastDeadline(true);
+
+        mockMvc.perform(post("/cancellations/bids/{id}/report-noshow", parcel.bidId())
+                        .with(as(fx.travelerUid(), "TRAVELER")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(NOSHOW_CODE));
+
+        assertThat(cancellationRows(parcel.bidId())).isZero();
+        assertThat(bidStatus(parcel.bidId())).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT no_show_at FROM bids WHERE id = ?", Object.class, parcel.bidId()))
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("l'expéditeur ne peut pas déclarer le voyageur absent sur un colis achat en ligne : 409, rien d'écrit")
+    void senderCannotReportTravelerNoShowOnShoppingBid() throws Exception {
+        Parcel parcel = acceptedBidPastDeadline(true);
+
+        mockMvc.perform(post("/cancellations/bids/{id}/report-traveler-noshow", parcel.bidId())
+                        .with(as(parcel.sender().uid(), "SENDER")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(NOSHOW_CODE));
+
+        assertThat(cancellationRows(parcel.bidId())).isZero();
+        assertThat(bidStatus(parcel.bidId())).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT no_show_at FROM bids WHERE id = ?", Object.class, parcel.bidId()))
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("un colis ordinaire reste signalable : le voyageur déclare l'expéditeur absent")
+    void standardBidNoShowIsStillReportable() throws Exception {
+        Parcel parcel = acceptedBidPastDeadline(false);
+
+        mockMvc.perform(post("/cancellations/bids/{id}/report-noshow", parcel.bidId())
+                        .with(as(fx.travelerUid(), "TRAVELER")))
+                .andExpect(status().isOk());
+
+        assertThat(cancellationRows(parcel.bidId())).isEqualTo(1);
     }
 }
