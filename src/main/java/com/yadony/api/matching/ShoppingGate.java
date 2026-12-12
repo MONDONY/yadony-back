@@ -31,7 +31,9 @@ public interface ShoppingGate {
     /**
      * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}, avec la
      * preuve du panier. Idempotent, pour la reprise d'un paiement en attente : une fiche déjà là est mise à jour, jamais
-     * doublée. {@code details} nul = colis ordinaire : une fiche laissée par la demande précédente est retirée.
+     * doublée. Une capture du panier déjà portée par une autre demande vivante est refusée (422
+     * {@code invalid-photo-key}, la transaction de la création annule tout). {@code details} nul = colis ordinaire : une
+     * fiche laissée par la demande précédente est retirée, sa capture du panier détachée.
      */
     void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details);
 

@@ -153,6 +153,58 @@ class ShoppingPhotoPurgeParticipantTest {
         assertThat(p.getCartCapturePurgedAt()).isNull();
     }
 
+    // ── Offre supprimée en douceur (paiement abandonné, reprise) ────────────
+
+    @Test
+    void softDeletedOffer_cartCaptureIsPurgedNDaysAfterTheDeletion_otherFilesStayClosedByDefault() {
+        when(bids.findById(bidId)).thenReturn(Optional.empty());
+        when(parcels.isBidSoftDeletedBefore(bidId, NOW.minusDays(7))).thenReturn(true);
+        ShoppingParcelEntity p = parcel(reception1, null);
+        String cart = "bids/" + UUID.randomUUID() + "/cart.jpg";
+        p.setCartCaptureKey(cart);
+
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 1, 0));
+
+        verify(storage).deleteFile(cart);
+        verify(storage, never()).deleteFile(reception1);
+        verify(orders, never()).findByBidIdOrderByCreatedAtAsc(bidId);
+        assertThat(p.getCartCapturePurgedAt()).isEqualTo(NOW);
+        assertThat(p.getPhotosPurgedAt()).isNull();
+        verify(audit).log(eq("BID"), eq(bidId), eq("SHOPPING_PHOTOS_PURGED"), isNull(), anyMap());
+    }
+
+    @Test
+    void softDeletedOffer_beforeTheDelayMissingOrHeld_keepsTheCapture() {
+        when(bids.findById(bidId)).thenReturn(Optional.empty());
+
+        // Supprimée depuis moins de N jours, ou absente : la base répond faux.
+        when(parcels.isBidSoftDeletedBefore(bidId, NOW.minusDays(7))).thenReturn(false);
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(PhotoPurgeOutcome.NONE);
+
+        when(parcels.isBidSoftDeletedBefore(bidId, NOW.minusDays(7))).thenReturn(true);
+        when(hold.holds(eq(bidId), any())).thenReturn(true);
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(PhotoPurgeOutcome.NONE);
+
+        verify(storage, never()).deleteFile(any());
+        verify(parcels, never()).findByBidId(bidId);
+    }
+
+    @Test
+    void cartCaptureStillCarriedByAnotherRequest_isMarkedWithoutDeletingTheObject() {
+        when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(8)));
+        ShoppingParcelEntity p = parcel(null, null);
+        String cart = "bids/" + UUID.randomUUID() + "/cart.jpg";
+        p.setCartCaptureKey(cart);
+        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+        when(parcels.existsUnpurgedCartCaptureOnOtherBid(cart, bidId)).thenReturn(true);
+
+        // Rien de supprimé dans R2 (l'autre demande l'affiche encore), rien en échec : la fiche est seulement marquée.
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 0, 0));
+
+        verify(storage, never()).deleteFile(cart);
+        assertThat(p.getCartCapturePurgedAt()).isEqualTo(NOW);
+    }
+
     @Test
     void receptionPurge_leavesTheStrayFilesAlone_andTheOtherWayRound() {
         when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(8)));

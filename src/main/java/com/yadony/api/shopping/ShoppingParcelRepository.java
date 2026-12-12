@@ -48,6 +48,32 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
     List<String> findCartCaptureKeysUnderIncludingDeleted(@Param("prefix") String prefix);
 
     /**
+     * L'offre a-t-elle été supprimée en douceur (paiement abandonné, reprise) au plus tard à {@code cutoff} ? Lue en
+     * natif : {@code BidEntity} porte un {@code @Where} et {@code findById} ne la voit plus. La comparaison se fait en
+     * base, sans relire la date ({@code bids.deleted_at} est {@code TIMESTAMP WITH TIME ZONE}). Faux pour une offre
+     * vivante ou absente.
+     */
+    @Query(value = "SELECT COUNT(*) > 0 FROM bids WHERE id = :bidId AND deleted_at IS NOT NULL "
+            + "AND deleted_at <= :cutoff", nativeQuery = true)
+    boolean isBidSoftDeletedBefore(@Param("bidId") UUID bidId, @Param("cutoff") LocalDateTime cutoff);
+
+    /**
+     * Une autre demande vivante (fiche et offre non supprimées) porte-t-elle déjà cette capture du panier ? Une capture
+     * ne sert qu'à une demande vivante : sa purge, à la fin de l'une, effacerait l'image que l'autre affiche.
+     */
+    @Query("SELECT COUNT(p) > 0 FROM ShoppingParcelEntity p, BidEntity b WHERE b.id = p.bidId "
+            + "AND p.cartCaptureKey = :key AND p.bidId <> :bidId AND b.deletedAt IS NULL")
+    boolean existsLiveCartCaptureOnOtherBid(@Param("key") String key, @Param("bidId") UUID bidId);
+
+    /**
+     * Une autre fiche vivante porte-t-elle encore cette capture du panier, non purgée ? Cas d'une demande refaite avec
+     * la même capture après un paiement abandonné : l'objet R2 reste à elle, la fiche abandonnée est seulement marquée.
+     */
+    @Query("SELECT COUNT(p) > 0 FROM ShoppingParcelEntity p WHERE p.cartCaptureKey = :key AND p.bidId <> :bidId "
+            + "AND p.cartCapturePurgedAt IS NULL")
+    boolean existsUnpurgedCartCaptureOnOtherBid(@Param("key") String key, @Param("bidId") UUID bidId);
+
+    /**
      * Colis vivants (suppression logique exclue : leurs fichiers restent revendiqués) qui portent encore des fichiers
      * non purgés : photos de réception, du carton orphelin, ou capture du panier. Ordre stable.
      */

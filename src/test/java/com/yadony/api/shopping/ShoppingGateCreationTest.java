@@ -113,11 +113,23 @@ class ShoppingGateCreationTest {
     }
 
     @Test
-    @DisplayName("lien du panier non HTTPS, sans hôte, mal formé ou trop long : 422 shopping-invalid-cart-url")
+    @DisplayName("liens réels de marchands : underscore dans l'hôte, crochets ou accolades non encodés, IDN : acceptés")
+    void realMerchantLinksAreAccepted() {
+        for (String url : new String[]{"https://my_shop.example.com/cart",
+                "https://www.shein.com/cart?items[0]=12&items[1]=13", "https://shop.test/p/{sku}|x",
+                "https://bücher.example/warenkorb", "https://shop.test:8443/cart#top", "HtTpS://SHOP.TEST/CART",
+                "https://[2001:db8::1]:443/cart"}) {
+            assertThatCode(() -> validate(details(url, null))).as(url).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("lien du panier non HTTPS, sans hôte, avec un espace ou un contrôle, ou trop long : 422 shopping-invalid-cart-url")
     void invalidCartUrlsAreRefused() {
         for (String url : new String[]{"http://www.zara.com/cart", "javascript:alert(1)", "www.zara.com/cart",
-                "https://", "https://exa mple.com/cart", "ftp://zara.com/cart",
-                "https://shop.test/" + "a".repeat(500)}) {
+                "https://", "https://exa mple.com/cart", "ftp://zara.com/cart", "data:text/html,<b>x</b>",
+                "https:///cart", "https://user@/cart", "https://:443/cart", "https://[/cart", "https://[]/cart", "https://shop.test/a\tb",
+                "https://shop.test/a\u00A0b", "https://shop.test/" + "a".repeat(500)}) {
             assertRefusal(() -> validate(details(url, null)), HttpStatus.UNPROCESSABLE_ENTITY,
                     "shopping-invalid-cart-url");
         }
@@ -171,6 +183,35 @@ class ShoppingGateCreationTest {
         assertThat(saved.getValue().getCartUrl()).isEqualTo(CART_URL);
         assertThat(saved.getValue().getCartCaptureKey()).isEqualTo("bids/" + SENDER + "/cart.jpg");
         assertThat(saved.getValue().getCartCapturePurgedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("capture déjà jointe à une autre demande vivante : 422 invalid-photo-key, rien d'écrit")
+    void captureAlreadyUsedByAnotherLiveRequestIsRefused() {
+        BidEntity bid = savedBid();
+        String key = "bids/" + SENDER + "/cart.jpg";
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+        when(parcels.existsLiveCartCaptureOnOtherBid(key, bid.getId())).thenReturn(true);
+
+        assertRefusal(() -> gate.recordCreation(bid, details(null, key)), HttpStatus.UNPROCESSABLE_ENTITY,
+                "invalid-photo-key");
+        verify(parcels, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("reprise en colis ordinaire : la capture du panier est détachée avant la suppression de la fiche")
+    void resumeAsAStandardParcelDetachesTheCartCapture() {
+        BidEntity bid = savedBid();
+        ShoppingParcelEntity existing = new ShoppingParcelEntity(bid.getId(), "Zara", LocalDate.now().plusDays(3));
+        existing.setCartCaptureKey("bids/" + SENDER + "/cart.jpg");
+        existing.setCartUrl(CART_URL);
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.of(existing));
+
+        gate.recordCreation(bid, null);
+
+        assertThat(existing.getCartCaptureKey()).isNull();
+        assertThat(existing.getDeletedAt()).isNotNull();
+        verify(parcels).save(existing);
     }
 
     @Test

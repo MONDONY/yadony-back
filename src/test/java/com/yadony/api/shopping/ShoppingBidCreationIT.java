@@ -68,6 +68,7 @@ class ShoppingBidCreationIT {
     @Autowired BidCheckoutService bidCheckoutService;
     @Autowired BidNegotiationService bidNegotiationService;
     @Autowired AnnouncementRepository announcementRepository;
+    @Autowired ShoppingPhotoReferenceSource referenceSource;
     @Autowired JdbcTemplate jdbc;
 
     @MockitoBean StripeGateway stripeGateway;
@@ -436,5 +437,51 @@ class ShoppingBidCreationIT {
 
         assertThat(fx.bidRow(first).get("parcel_kind")).isEqualTo("STANDARD");
         assertThat(fx.shoppingRows(first)).isEmpty();
+    }
+
+    // ── Capture du panier : une seule demande vivante, rien d'orphelin ───────
+
+    @Test
+    @DisplayName("reprise d'un achat en ligne en colis ordinaire : la capture est détachée de la fiche supprimée, plus revendiquée")
+    void resumeAsStandardDetachesTheCartCapture() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+        String key = "bids/" + s.id() + "/cart_" + UUID.randomUUID() + ".jpg";
+        UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3, null, key), VALUE),
+                new MockHttpServletRequest()).bidId();
+        assertThat(referenceSource.referencedKeys("bids/")).contains(key);
+
+        UUID standard = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), null, null),
+                new MockHttpServletRequest()).bidId();
+
+        assertThat(standard).isEqualTo(first);
+        assertThat(jdbc.queryForList("SELECT cart_capture_key FROM shopping_parcels WHERE bid_id = ? "
+                + "AND deleted_at IS NOT NULL", String.class, first)).containsExactly((String) null);
+        assertThat(referenceSource.referencedKeys("bids/")).doesNotContain(key);
+    }
+
+    @Test
+    @DisplayName("même capture sur une seconde demande vivante : 422 invalid-photo-key ; après un paiement abandonné : permise")
+    void aCartCaptureServesASingleLiveRequest() throws Exception {
+        ShoppingBidFixtures.Sender s = fx.sender();
+        String key = "bids/" + s.id() + "/cart_" + UUID.randomUUID() + ".jpg";
+        AnnouncementEntity first = fx.planeTrip(10);
+        UUID closed = bidNegotiationService.propose(first.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, null, key), VALUE), new MockHttpServletRequest()).bidId();
+        bidNegotiationService.reject(closed, fx.travelerUid());
+
+        AnnouncementEntity second = fx.planeTrip(11);
+        assertRefused(() -> bidNegotiationService.propose(second.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, null, key), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key");
+        assertThat(fx.bids(second.getId())).isZero();
+        assertThat(fx.shoppingRowsOnTrip(second.getId())).isZero();
+
+        // L'offre précédente supprimée en douceur (paiement abandonné) ne retient plus la capture.
+        jdbc.update("UPDATE bids SET deleted_at = now() WHERE id = ?", closed);
+        UUID retry = bidNegotiationService.propose(second.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, null, key), VALUE), new MockHttpServletRequest()).bidId();
+        assertThat(fx.shoppingRows(retry)).singleElement()
+                .satisfies(row -> assertThat(row.get("cart_capture_key")).isEqualTo(key));
     }
 }

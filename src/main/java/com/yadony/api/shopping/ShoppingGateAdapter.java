@@ -76,12 +76,21 @@ public class ShoppingGateAdapter implements ShoppingGate {
     public void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details) {
         var existing = parcels.findByBidId(savedBid.getId());
         if (details == null) {
-            // Reprise d'un paiement en attente par une demande ordinaire : la fiche de l'ancienne demande tombe.
+            // Reprise d'un paiement en attente par une demande ordinaire : la fiche de l'ancienne demande tombe. Sa
+            // capture du panier en est détachée : plus revendiquée, le rapprochement R2 supprime l'orphelin.
             existing.ifPresent(parcel -> {
+                parcel.setCartCaptureKey(null);
                 parcel.softDelete();
                 parcels.save(parcel);
             });
             return;
+        }
+        String cartCaptureKey = blankToNull(details.cartCaptureKey());
+        if (cartCaptureKey != null && parcels.existsLiveCartCaptureOnOtherBid(cartCaptureKey, savedBid.getId())) {
+            // Une capture sert une seule demande vivante. Refus avant toute écriture de la fiche ; la transaction de la
+            // création annule le reste.
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key",
+                    "problem.invalid-photo-key");
         }
         ShoppingParcelEntity parcel = existing.orElseGet(() ->
                 new ShoppingParcelEntity(savedBid.getId(), details.merchantName(), details.expectedDeliveryDate()));
@@ -90,7 +99,6 @@ public class ShoppingGateAdapter implements ShoppingGate {
         parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
         // Clés déjà contrôlées par validateCreation, dans la même transaction : seulement nettoyées ici.
         parcel.setCartUrl(blankToNull(details.cartUrl()));
-        String cartCaptureKey = blankToNull(details.cartCaptureKey());
         if (!java.util.Objects.equals(parcel.getCartCaptureKey(), cartCaptureKey)) {
             // Nouvelle capture à la reprise : le marqueur de purge de l'ancienne ne la couvre pas.
             parcel.setCartCaptureKey(cartCaptureKey);

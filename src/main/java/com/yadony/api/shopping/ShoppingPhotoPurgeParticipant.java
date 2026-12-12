@@ -37,6 +37,11 @@ import java.util.UUID;
  * n'a pas pu être supprimé n'est pas marqué et sera repris au passage suivant (objet absent = supprimé). Aucune
  * transaction autour des appels R2 : lectures en autocommit, marquage et audit en transaction courte. L'audit ne porte
  * que le nombre de fichiers : ni clé, ni nom, ni adresse.
+ *
+ * <p>Offre supprimée en douceur (paiement abandonné, nettoyage des paiements en attente) : sa seule capture du panier
+ * part N jours après la suppression ({@code bids.deleted_at}, lue en natif). Une capture encore portée par une autre
+ * fiche non purgée (même capture reprise après un paiement abandonné) garde son objet R2 : la fiche est seulement
+ * marquée.
  */
 @Component
 public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
@@ -79,24 +84,36 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
         PhotoPurgeOutcome total = PhotoPurgeOutcome.NONE;
         for (UUID bidId : candidates) {
             if (total.eligible() >= limit) break;
-            if (!isDue(bidId, retentionDays, now)) continue;
-            total = total.plus(purgeBid(bidId, retentionDays, dryRun, now));
+            Due due = due(bidId, retentionDays, now);
+            if (due == Due.NO) continue;
+            total = total.plus(purgeBid(bidId, retentionDays, dryRun, now, due == Due.CART_ONLY));
         }
         return total;
     }
 
-    /** Un groupe de fichiers qui partage un marqueur : ils sont marqués ensemble, ou pas du tout. */
-    private record Group(List<String> keys, Runnable mark) {
+    /** Échéance d'un colis : rien, tous ses fichiers, ou la seule capture du panier (offre supprimée en douceur). */
+    private enum Due { NO, ALL, CART_ONLY }
+
+    /**
+     * Un groupe de fichiers qui partage un marqueur : ils sont marqués ensemble, ou pas du tout. {@code keepObjects} :
+     * l'objet R2 reste (une autre demande l'affiche encore), seule la fiche est marquée.
+     */
+    private record Group(List<String> keys, Runnable mark, boolean keepObjects) {
+        Group(List<String> keys, Runnable mark) {
+            this(keys, mark, false);
+        }
+
         boolean isEmpty() {
             return keys.isEmpty();
         }
     }
 
-    private PhotoPurgeOutcome purgeBid(UUID bidId, int retentionDays, boolean dryRun, LocalDateTime now) {
+    private PhotoPurgeOutcome purgeBid(UUID bidId, int retentionDays, boolean dryRun, LocalDateTime now,
+                                       boolean cartOnly) {
         ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElse(null);
-        List<ShoppingOrderEntity> bidOrders = orders.findByBidIdOrderByCreatedAtAsc(bidId);
+        List<ShoppingOrderEntity> bidOrders = cartOnly ? List.of() : orders.findByBidIdOrderByCreatedAtAsc(bidId);
         List<Group> groups = new ArrayList<>();
-        if (parcel != null) {
+        if (parcel != null && !cartOnly) {
             // Carton signalé : les photos de réception sont les preuves de l'objet (le signalement automatique n'en
             // laisse pas d'autres), elles suivent le délai de retrait comme celles du carton.
             if (parcel.getPhotosPurgedAt() == null && strayWindowOver(parcel, retentionDays, now)) {
@@ -105,12 +122,16 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
             if (parcel.getStrayPhotosPurgedAt() == null && strayWindowOver(parcel, retentionDays, now)) {
                 groups.add(new Group(split(parcel.getStrayPhotoKeys()), () -> parcel.setStrayPhotosPurgedAt(now)));
             }
+        }
+        if (parcel != null) {
             // Capture du panier : une preuve de la demande, pas de l'objet reçu ; même règle que les captures de commande.
             // Une seule clé, jamais découpée sur les virgules.
             if (parcel.getCartCapturePurgedAt() == null && parcel.getCartCaptureKey() != null
                     && !parcel.getCartCaptureKey().isBlank()) {
-                groups.add(new Group(List.of(parcel.getCartCaptureKey().strip()),
-                        () -> parcel.setCartCapturePurgedAt(now)));
+                String cartKey = parcel.getCartCaptureKey().strip();
+                // Même capture reprise par une autre demande (après un paiement abandonné) : l'objet est à elle.
+                boolean shared = parcels.existsUnpurgedCartCaptureOnOtherBid(cartKey, bidId);
+                groups.add(new Group(List.of(cartKey), () -> parcel.setCartCapturePurgedAt(now), shared));
             }
         }
         for (ShoppingOrderEntity order : bidOrders) {
@@ -131,6 +152,9 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
         for (Group group : groups) {
             boolean allGone = true;
             for (String key : group.keys()) {
+                if (group.keepObjects()) {
+                    continue;
+                }
                 if (deleteObject(key)) {
                     deleted++;
                 } else {
@@ -184,13 +208,21 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
         return result;
     }
 
-    private boolean isDue(UUID bidId, int retentionDays, LocalDateTime now) {
+    private Due due(UUID bidId, int retentionDays, LocalDateTime now) {
         Optional<BidEntity> bid = bids.findById(bidId);
-        // Fermé par défaut, comme les photos de suivi : un colis supprimé ou absent garde ses fichiers.
-        if (bid.isEmpty()) return false;
-        Optional<LocalDateTime> end = BidMediaRetention.end(bid.get(), retentionDays);
-        if (end.isEmpty() || now.isBefore(end.get())) return false;
-        return holds.stream().noneMatch(h -> h.holds(bidId, List.of()));
+        Due due;
+        if (bid.isPresent()) {
+            Optional<LocalDateTime> end = BidMediaRetention.end(bid.get(), retentionDays);
+            if (end.isEmpty() || now.isBefore(end.get())) return Due.NO;
+            due = Due.ALL;
+        } else {
+            // Offre supprimée en douceur (paiement abandonné, nettoyage des paiements en attente, reprise) : seule la
+            // capture du panier, jointe dès la demande, peut exister ; elle part N jours après la suppression. Les
+            // autres fichiers restent fermés par défaut, comme les photos de suivi. Offre absente : rien.
+            if (!parcels.isBidSoftDeletedBefore(bidId, now.minusDays(retentionDays))) return Due.NO;
+            due = Due.CART_ONLY;
+        }
+        return holds.stream().noneMatch(h -> h.holds(bidId, List.of())) ? due : Due.NO;
     }
 
     /** Vrai si l'objet n'existe plus dans R2 (supprimé ou déjà absent). */

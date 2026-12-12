@@ -4,9 +4,6 @@ import com.yadony.api.common.StorageKeys;
 import com.yadony.api.common.YadonyBusinessException;
 import org.springframework.http.HttpStatus;
 
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -18,31 +15,57 @@ final class ShoppingInputs {
     /** Préfixe des fichiers téléversés par l'expéditeur ({@code POST /bids/photos}). */
     static final String CAPTURE_PREFIX = "bids/";
 
+    private static final String HTTPS = "https://";
+
     private ShoppingInputs() {
     }
 
     /**
-     * Lien web du marchand : vide = aucun ; sinon une URL HTTPS avec un hôte (jamais {@code http:} ni
-     * {@code javascript:}), d'au plus {@code maxLength} caractères une fois nettoyée. Refus : 422 {@code errorCode}.
+     * Lien web du marchand : vide = aucun ; sinon un lien qui commence par {@code https://} (casse indifférente), avec un
+     * hôte non vide, sans espace ni caractère de contrôle, d'au plus {@code maxLength} caractères une fois nettoyé.
+     * Volontairement plus souple que {@code java.net.URI} : les liens réels des marchands portent des crochets ou
+     * accolades non encodés, des hôtes avec {@code _} ou des noms de domaine accentués. Le serveur n'ouvre jamais ce
+     * lien ; {@code javascript:}, {@code data:} et {@code http:} restent refusés. Refus : 422 {@code errorCode}.
      */
     static String httpsUrlOrNull(String raw, int maxLength, String errorCode) {
         if (isBlank(raw)) {
             return null;
         }
         String url = raw.strip();
-        boolean valid = false;
-        if (url.length() <= maxLength && url.toLowerCase(Locale.ROOT).startsWith("https://")) {
-            try {
-                URI uri = new URI(url);
-                valid = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
-            } catch (URISyntaxException e) {
-                valid = false;
-            }
-        }
-        if (!valid) {
+        if (url.length() > maxLength || !url.regionMatches(true, 0, HTTPS, 0, HTTPS.length())
+                || hasSpaceOrControl(url) || host(url.substring(HTTPS.length())).isEmpty()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
         }
         return url;
+    }
+
+    private static boolean hasSpaceOrControl(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Hôte du lien (après {@code https://}) : sans chemin, requête, fragment, identifiants ni port. */
+    private static String host(String afterScheme) {
+        int end = afterScheme.length();
+        for (char stop : new char[]{'/', '?', '#'}) {
+            int at = afterScheme.indexOf(stop);
+            if (at >= 0 && at < end) {
+                end = at;
+            }
+        }
+        String authority = afterScheme.substring(0, end);
+        String hostAndPort = authority.substring(authority.lastIndexOf('@') + 1);
+        if (hostAndPort.startsWith("[")) {
+            int close = hostAndPort.indexOf(']');
+            return close > 1 ? hostAndPort.substring(0, close + 1) : "";
+        }
+        int colon = hostAndPort.indexOf(':');
+        return colon >= 0 ? hostAndPort.substring(0, colon) : hostAndPort;
     }
 
     /**
