@@ -28,4 +28,11 @@ public interface ShoppingGate {
      * {@code details} nul = colis ordinaire : une fiche laissée par la demande précédente est retirée.
      */
     void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details);
+
+    /**
+     * Garde de l'accord de réception : un colis achat en ligne ne reçoit ni contre-offre ni acceptation du voyageur
+     * tant que celui-ci n'a pas donné l'adresse où recevoir l'achat et coché son accord (422
+     * {@code shopping-reception-consent-required} sinon). Sans effet pour un colis ordinaire.
+     */
+    void requireReceptionConsent(BidEntity bid);
 }

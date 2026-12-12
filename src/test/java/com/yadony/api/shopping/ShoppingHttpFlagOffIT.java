@@ -30,19 +30,21 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Drapeau {@code yadony.shopping.enabled} éteint, par HTTP : la création d'un colis achat en ligne (bloc
- * {@code shopping} de la proposition de prix) répond 404 {@code feature-disabled} en
- * {@code application/problem+json}, sans rien écrire.
+ * {@code shopping} de la proposition de prix) et l'accord de réception du voyageur répondent 404
+ * {@code feature-disabled} en {@code application/problem+json}, sans rien écrire.
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
@@ -112,5 +114,19 @@ class ShoppingHttpFlagOffIT {
 
         assertThat(fx.bids(trip.getId())).isZero();
         assertThat(fx.shoppingRowsOnTrip(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("accord de réception du voyageur : 404 feature-disabled en problem+json")
+    void receptionConsentAnswers404FeatureDisabled() throws Exception {
+        mockMvc.perform(put("/bids/{id}/shopping/reception-consent", UUID.randomUUID())
+                        .with(as(fx.travelerUid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"street\":\"12 rue de Paris\",\"postalCode\":\"75010\",\"city\":\"Paris\","
+                                + "\"country\":\"FR\",\"recipientName\":\"Awa Diallo\",\"consent\":true}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("feature-disabled"))
+                .andExpect(jsonPath("$.type").value(endsWith("/feature-disabled")));
     }
 }

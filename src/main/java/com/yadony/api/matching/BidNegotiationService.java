@@ -309,6 +309,11 @@ public class BidNegotiationService {
 
         BidNegotiationMessageEntity last = lastMessage(bidId);
         assertMyTurn(last, ctx.userId());
+        // Colis achat en ligne : le voyageur ne s'engage (contre-offre ou accord) qu'une fois l'adresse de réception
+        // donnée. Avant toute écriture ; un colis ordinaire n'y passe pas.
+        if (ctx.viewerIsTraveler() && ctx.bid().getParcelKind() == ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(ctx.bid());
+        }
 
         if (ctx.bid().getNegotiationRound() >= config.maxRounds()) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "negotiation-round-limit-reached", "problem.negotiation-round-limit-reached");
@@ -395,6 +400,10 @@ public class BidNegotiationService {
 
         BidNegotiationMessageEntity last = lastMessage(bidId);
         assertMyTurn(last, ctx.userId());
+        // Colis achat en ligne : pas d'accord du voyageur sans adresse de réception (voir counter).
+        if (ctx.viewerIsTraveler() && ctx.bid().getParcelKind() == ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(ctx.bid());
+        }
 
         BigDecimal gross = last != null ? last.getProposedGrossEur() : null;
         if (gross == null) {

@@ -527,7 +527,9 @@ public class BidEntity extends BaseEntity {
      */
     public void applyHandoverFrom(AnnouncementEntity announcement) {
         this.handoverDeadline = announcement.getHandoverDeadline();
-        this.handoverLocation = announcement.getPickupAddressLabel();
+        // Colis achat en ligne : l'expéditeur ne remet rien au voyageur, l'achat arrive chez lui par le marchand.
+        // L'adresse de remise du trajet ne concerne pas ce colis, la limite de dépôt seule est reprise.
+        this.handoverLocation = parcelKind == ParcelKind.SHOPPING ? null : announcement.getPickupAddressLabel();
     }
 
     public boolean isVoyageurConfirmed() { return voyageurConfirmed; }

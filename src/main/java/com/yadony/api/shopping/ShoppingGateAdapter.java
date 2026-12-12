@@ -3,6 +3,7 @@ package com.yadony.api.shopping;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.TransportMode;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
@@ -70,6 +71,19 @@ public class ShoppingGateAdapter implements ShoppingGate {
         parcel.setMerchantName(details.merchantName().strip());
         parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
         parcels.save(parcel);
+    }
+
+    @Override
+    public void requireReceptionConsent(BidEntity bid) {
+        if (bid.getParcelKind() != ParcelKind.SHOPPING) {
+            return;
+        }
+        boolean consented = parcels.findByBidId(bid.getId())
+                .map(parcel -> parcel.getConsentAt() != null)
+                .orElse(false);
+        if (!consented) {
+            throw unprocessable("shopping-reception-consent-required");
+        }
     }
 
     private static String blankToNull(String value) {

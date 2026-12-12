@@ -1079,6 +1079,10 @@ public class BidService {
     }
 
     private BidResponse doAcceptBid(BidEntity bid, AnnouncementEntity announcement, UserEntity traveler) {
+        // Colis achat en ligne : pas d'acceptation sans l'adresse de réception du voyageur.
+        if (bid.getParcelKind() == ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(bid);
+        }
         if (bid.getPaymentMethod() == PaymentMethod.MOBILE_MONEY) {
             // Le parcours mobile money accepte par POST /bids/{id}/mobile-money/accept, qui
             // crée le paiement en attente dans la même transaction (comme accept-with-commission
