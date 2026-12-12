@@ -250,6 +250,8 @@ jobs:
           # Colis hors Yadony (enregistrement par le voyageur ou le magasin, page publique /c/, suivi) : éteint par défaut.
           # Exige le secret DECLARED_PHONE_HASH_KEY : sans lui, la création d'un colis échoue.
           YADONY_EXTERNAL_PARCELS_ENABLED=${{ vars.YADONY_EXTERNAL_PARCELS_ENABLED || 'false' }}
+          # Colis achat en ligne (shopping) : éteint par défaut.
+          YADONY_SHOPPING_ENABLED=${{ vars.YADONY_SHOPPING_ENABLED || 'false' }}
           # Rail mobile money pawaPay : token API du dashboard SANDBOX (staging ne parle
           # jamais à la production pawaPay, PAWAPAY_BASE_URL garde son défaut sandbox).
           # Secret d environnement staging. Le rail reste fermé tant que PAWAPAY_ENABLED
