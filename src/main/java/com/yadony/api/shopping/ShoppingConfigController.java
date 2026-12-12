@@ -9,8 +9,10 @@ import java.util.Map;
 
 /**
  * État public du drapeau shopping, sous {@code /config} (public sans authentification, comme tout
- * {@code /config/**}, {@code SecurityConfig}). Lecture seule : l'app masque ou montre les parcours d'achat
- * selon {@code enabled}.
+ * {@code /config/**}, {@code SecurityConfig}). Lecture seule : l'app masque ou montre le choix « Je l'achète en ligne »
+ * selon {@code enabled}, et lit les réglages qu'elle affiche ou applique à son choix de date : délai minimal entre la
+ * livraison et le départ ({@code minDaysBeforeDeparture}), report maximal ({@code deferralMaxDays}), délai de retrait
+ * d'un carton orphelin ({@code strayPickupDays}).
  */
 @RestController
 @RequestMapping("/config")
@@ -23,7 +25,11 @@ public class ShoppingConfigController {
     }
 
     @GetMapping("/shopping-enabled")
-    public ResponseEntity<Map<String, Boolean>> get() {
-        return ResponseEntity.ok(Map.of("enabled", properties.enabled()));
+    public ResponseEntity<Map<String, Object>> get() {
+        return ResponseEntity.ok(Map.of(
+                "enabled", properties.enabled(),
+                "minDaysBeforeDeparture", properties.minDaysBeforeDeparture(),
+                "deferralMaxDays", properties.deferralMaxDays(),
+                "strayPickupDays", properties.strayPickupDays()));
     }
 }

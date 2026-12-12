@@ -4,17 +4,11 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.yadony.api.auth.DeclaredPhoneLevel;
-import com.yadony.api.auth.DeclaredPhoneResolver;
-import com.yadony.api.auth.FirebaseContactService;
-import com.yadony.api.auth.UserEntity;
-import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.StorageService;
-import com.yadony.api.matching.AnnouncementEntity;
-import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.dto.ShoppingView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -47,29 +41,24 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** Règles de visibilité de la fiche d'un colis achat en ligne : qui lit quoi, à quel statut, et la révélation unique. */
-@DisplayName("Vue d'un colis achat en ligne : qui lit l'adresse, le nom sur le colis et le téléphone")
+/**
+ * Règles de visibilité de la fiche d'un colis achat en ligne : qui lit quoi, à quel statut, au détail ou dans une liste,
+ * la révélation unique, le carton orphelin. Jamais le téléphone du voyageur (sa seule sortie : GET /bids/{id}/contact).
+ */
+@DisplayName("Vue d'un colis achat en ligne : qui lit l'adresse et le nom sur le colis")
 class ShoppingViewServiceTest {
-
-    private static final String PHONE = "+221770001122";
 
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
     private final ShoppingOrderRepository orders = mock(ShoppingOrderRepository.class);
-    private final AnnouncementRepository announcements = mock(AnnouncementRepository.class);
-    private final UserRepository users = mock(UserRepository.class);
-    private final FirebaseContactService firebaseContact = mock(FirebaseContactService.class);
-    private final DeclaredPhoneResolver declaredPhone = mock(DeclaredPhoneResolver.class);
     private final StorageService storage = mock(StorageService.class);
     private final AuditService audit = mock(AuditService.class);
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
-    private final ShoppingViewService service = new ShoppingViewService(parcels, orders, announcements, users,
-            firebaseContact, declaredPhone, storage, audit, transactionManager);
+    private final ShoppingViewService service = new ShoppingViewService(parcels, orders, storage, audit,
+            transactionManager);
 
-    private final UUID travelerId = UUID.randomUUID();
     private final UUID senderId = UUID.randomUUID();
     private BidEntity bid;
     private ShoppingParcelEntity parcel;
-    private UserEntity traveler;
 
     @BeforeEach
     void setUp() {
@@ -78,6 +67,7 @@ class ShoppingViewServiceTest {
         bid.setAnnouncementId(UUID.randomUUID());
         bid.setSenderId(senderId);
         bid.setStatus(BidStatus.ACCEPTED);
+        bid.setParcelKind(ParcelKind.SHOPPING);
 
         parcel = new ShoppingParcelEntity(bid.getId(), "Zara", LocalDate.now().plusDays(3));
         ReflectionTestUtils.setField(parcel, "id", UUID.randomUUID());
@@ -87,20 +77,18 @@ class ShoppingViewServiceTest {
         parcel.setReceptionRecipientName("Fatou Sylla");
         when(parcels.findByBidId(bid.getId())).thenReturn(Optional.of(parcel));
         when(orders.findByBidIdOrderByCreatedAtAsc(bid.getId())).thenReturn(List.of());
-
-        AnnouncementEntity trip = new AnnouncementEntity();
-        trip.setTravelerId(travelerId);
-        when(announcements.findById(bid.getAnnouncementId())).thenReturn(Optional.of(trip));
-        traveler = new UserEntity();
-        traveler.setFirebaseUid("uid-traveler");
-        when(users.findById(travelerId)).thenReturn(Optional.of(traveler));
-        when(firebaseContact.getContact("uid-traveler")).thenReturn(new FirebaseContactService.Contact(PHONE, null));
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(parcels.markAddressRevealed(eq(parcel.getId()), any())).thenReturn(1);
     }
 
+    /** Lecture d'un colis isolé ({@code GET /bids/{id}}). */
     private ShoppingView view(boolean sender, boolean travelerCaller) {
-        return service.viewFor(bid, sender, travelerCaller).orElseThrow();
+        return service.viewFor(bid, sender, travelerCaller, true).orElseThrow();
+    }
+
+    /** Lecture dans une liste ({@code GET /bids/me}, liste d'un trajet). */
+    private ShoppingView listed(boolean sender, boolean travelerCaller) {
+        return service.viewFor(bid, sender, travelerCaller, false).orElseThrow();
     }
 
     @Test
@@ -108,17 +96,16 @@ class ShoppingViewServiceTest {
     void noParcelNoView() {
         when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
 
-        assertThat(service.viewFor(bid, true, false)).isEmpty();
+        assertThat(service.viewFor(bid, true, false, true)).isEmpty();
     }
 
     @Test
-    @DisplayName("expéditeur d'un colis accepté : adresse, nom sur le colis et téléphone, révélation écrite et auditée")
+    @DisplayName("expéditeur d'un colis accepté : adresse et nom sur le colis, révélation écrite et auditée")
     void senderOfAnAcceptedParcelReadsTheAddress() {
         ShoppingView view = view(true, false);
 
         assertThat(view.receptionAddress().street()).isEqualTo("12 rue des Lilas");
         assertThat(view.receptionAddress().recipientName()).isEqualTo("Fatou Sylla");
-        assertThat(view.receptionAddress().phone()).isEqualTo(PHONE);
         verify(parcels).markAddressRevealed(eq(parcel.getId()), any());
         verify(audit).log(eq("BID"), eq(bid.getId()), eq("SHOPPING_ADDRESS_REVEALED"), eq(senderId), anyMap());
     }
@@ -132,7 +119,7 @@ class ShoppingViewServiceTest {
         org.mockito.ArgumentCaptor<Map<String, Object>> payload = org.mockito.ArgumentCaptor.forClass(Map.class);
         verify(audit).log(anyString(), any(), anyString(), any(), payload.capture());
         assertThat(payload.getValue().toString()).doesNotContain("Lilas").doesNotContain("Sylla")
-                .doesNotContain("Paris").doesNotContain(PHONE);
+                .doesNotContain("Paris");
     }
 
     @Test
@@ -167,7 +154,7 @@ class ShoppingViewServiceTest {
             assertThat(view(true, false).receptionAddress()).as(status.name()).isNull();
         }
         verify(parcels, never()).markAddressRevealed(any(), any());
-        verifyNoInteractions(audit, firebaseContact);
+        verifyNoInteractions(audit);
     }
 
     @Test
@@ -182,18 +169,33 @@ class ShoppingViewServiceTest {
     }
 
     @Test
-    @DisplayName("voyageur : toujours son adresse, sans téléphone ni révélation")
+    @DisplayName("voyageur : toujours son adresse, au détail comme dans une liste, sans révélation")
     void travelerAlwaysReadsOwnAddress() {
         for (BidStatus status : List.of(BidStatus.NEGOTIATING, BidStatus.ACCEPTED, BidStatus.COMPLETED,
                 BidStatus.CANCELLED)) {
             bid.setStatus(status);
 
-            ShoppingView.ReceptionAddress address = view(false, true).receptionAddress();
-            assertThat(address.street()).as(status.name()).isEqualTo("12 rue des Lilas");
-            assertThat(address.phone()).isNull();
+            assertThat(view(false, true).receptionAddress().street()).as(status.name()).isEqualTo("12 rue des Lilas");
+            assertThat(listed(false, true).receptionAddress().street()).as(status.name()).isEqualTo("12 rue des Lilas");
         }
         verify(parcels, never()).markAddressRevealed(any(), any());
-        verifyNoInteractions(audit, firebaseContact);
+        verifyNoInteractions(audit);
+    }
+
+    @Test
+    @DisplayName("expéditeur dans une liste : tout sauf l'adresse, et aucune révélation ni audit")
+    void senderListGetsEverythingButTheAddress() {
+        ShoppingOrderEntity order = new ShoppingOrderEntity(bid.getId(), "ZA-1", new BigDecimal("39.90"), "EUR");
+        when(orders.findByBidIdOrderByCreatedAtAsc(bid.getId())).thenReturn(List.of(order));
+
+        ShoppingView view = listed(true, false);
+
+        assertThat(view.receptionAddress()).isNull();
+        assertThat(view.merchantName()).isEqualTo("Zara");
+        assertThat(view.consentGiven()).isTrue();
+        assertThat(view.orders()).extracting(ShoppingView.OrderView::orderNumber).containsExactly("ZA-1");
+        verify(parcels, never()).markAddressRevealed(any(), any());
+        verifyNoInteractions(audit, transactionManager);
     }
 
     @Test
@@ -206,7 +208,9 @@ class ShoppingViewServiceTest {
         assertThat(view.receptionAddress()).isNull();
         assertThat(view.orders()).isEmpty();
         assertThat(view.reception()).isNull();
-        verifyNoInteractions(orders, audit, firebaseContact, storage);
+        assertThat(view.strayArrivalAt()).isNull();
+        assertThat(view.strayDeclarable()).isFalse();
+        verifyNoInteractions(orders, audit, storage);
     }
 
     @Test
@@ -222,40 +226,44 @@ class ShoppingViewServiceTest {
         verifyNoInteractions(audit);
     }
 
+    // ── Carton orphelin ──────────────────────────────────────────────────────
+
     @Test
-    @DisplayName("téléphone masqué par le voyageur : adresse servie, téléphone absent")
-    void hiddenPhoneIsNotServed() {
-        traveler.setHidePhoneNumber(true);
+    @DisplayName("carton : bouton « Je l'ai reçu » au seul voyageur, colis annulé ou refusé, adresse déjà montrée")
+    void strayDeclarableFollowsTheDeclarationRule() {
+        parcel.setAddressRevealedAt(LocalDateTime.now().minusDays(3));
+        for (BidStatus status : List.of(BidStatus.CANCELLED, BidStatus.PARCEL_REFUSED)) {
+            bid.setStatus(status);
 
-        ShoppingView.ReceptionAddress address = view(true, false).receptionAddress();
+            assertThat(view(false, true).strayDeclarable()).as(status.name()).isTrue();
+            assertThat(view(true, false).strayDeclarable()).as("jamais pour l'expéditeur").isFalse();
+            assertThat(view(false, false).strayDeclarable()).isFalse();
+        }
+        for (BidStatus status : List.of(BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.COMPLETED,
+                BidStatus.REJECTED, BidStatus.EXPIRED)) {
+            bid.setStatus(status);
 
-        assertThat(address.street()).isEqualTo("12 rue des Lilas");
-        assertThat(address.phone()).isNull();
-        verifyNoInteractions(firebaseContact);
+            assertThat(view(false, true).strayDeclarable()).as(status.name()).isFalse();
+        }
     }
 
     @Test
-    @DisplayName("sans numéro vérifié, le numéro déclaré du voyageur est servi")
-    void declaredPhoneIsTheFallback() {
-        var contact = new FirebaseContactService.Contact(null, null, "+221770009900");
-        when(firebaseContact.getContact("uid-traveler")).thenReturn(contact);
-        when(declaredPhone.resolve(traveler, contact))
-                .thenReturn(new DeclaredPhoneResolver.Resolved("+221770009900", DeclaredPhoneLevel.DECLARED));
+    @DisplayName("carton : jamais déclarable sans adresse montrée, une fois signalé, ni sur un colis ordinaire")
+    void strayNotDeclarableWithoutRevealOrOnceFlagged() {
+        bid.setStatus(BidStatus.CANCELLED);
+        assertThat(view(false, true).strayDeclarable()).as("adresse jamais montrée").isFalse();
 
-        assertThat(view(true, false).receptionAddress().phone()).isEqualTo("+221770009900");
-    }
+        parcel.setAddressRevealedAt(LocalDateTime.now().minusDays(3));
+        LocalDateTime flagged = LocalDateTime.now().minusHours(1);
+        parcel.setStrayArrivalAt(flagged);
+        assertThat(view(false, true).strayDeclarable()).as("déjà signalé").isFalse();
+        assertThat(view(false, true).strayArrivalAt()).isEqualTo(flagged);
+        assertThat(view(true, false).strayArrivalAt()).as("l'expéditeur voit la date").isEqualTo(flagged);
+        assertThat(view(false, false).strayArrivalAt()).as("un tiers ne la voit pas").isNull();
 
-    @Test
-    @DisplayName("contact Firebase introuvable, trajet ou voyageur disparu : adresse servie, téléphone absent")
-    void missingContactGivesNoPhone() {
-        when(firebaseContact.getContact("uid-traveler")).thenReturn(null);
-        assertThat(view(true, false).receptionAddress().phone()).isNull();
-
-        when(users.findById(travelerId)).thenReturn(Optional.empty());
-        assertThat(view(true, false).receptionAddress().phone()).isNull();
-
-        when(announcements.findById(bid.getAnnouncementId())).thenReturn(Optional.empty());
-        assertThat(view(true, false).receptionAddress().phone()).isNull();
+        parcel.setStrayArrivalAt(null);
+        bid.setParcelKind(ParcelKind.STANDARD);
+        assertThat(view(false, true).strayDeclarable()).isFalse();
     }
 
     @Test
@@ -320,7 +328,7 @@ class ShoppingViewServiceTest {
             assertThat(view.merchantName()).isEqualTo("Zara");
             assertThat(appender.list).filteredOn(e -> e.getLevel() == Level.WARN).singleElement().satisfies(event -> {
                 assertThat(event.getFormattedMessage()).contains(bid.getId().toString())
-                        .doesNotContain("Lilas").doesNotContain("Sylla").doesNotContain(PHONE);
+                        .doesNotContain("Lilas").doesNotContain("Sylla");
                 assertThat(event.getThrowableProxy()).as("pas de trace : le message d'erreur peut citer une donnée")
                         .isNull();
             });

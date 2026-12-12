@@ -1,13 +1,7 @@
 package com.yadony.api.shopping;
 
-import com.yadony.api.auth.DeclaredPhoneResolver;
-import com.yadony.api.auth.FirebaseContactService;
-import com.yadony.api.auth.UserEntity;
-import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.StorageService;
-import com.yadony.api.matching.AnnouncementEntity;
-import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.dto.ShoppingView;
@@ -34,9 +28,14 @@ import java.util.UUID;
  * Ce que chaque partie lit de la fiche d'un colis achat en ligne ({@code ShoppingGate#viewFor}).
  *
  * <p>Règle de confidentialité, seul endroit du back où l'adresse sort : le voyageur du trajet lit toujours la sienne ;
- * l'expéditeur la lit (avec le nom sur le colis et le téléphone du voyageur) seulement quand le colis est
- * {@code ACCEPTED}, {@code HANDED_OVER}, {@code IN_TRANSIT} ou {@code ARRIVED}, donc transport payé et accepté ;
- * personne d'autre ne la lit. Aucune adresse n'est écrite dans un journal ni dans l'audit.
+ * l'expéditeur la lit (avec le nom sur le colis) seulement quand le colis est {@code ACCEPTED}, {@code HANDED_OVER},
+ * {@code IN_TRANSIT} ou {@code ARRIVED}, donc transport payé et accepté, et seulement à la lecture du colis : une liste
+ * ne la porte jamais et ne la révèle pas. Personne d'autre ne la lit. Aucune adresse n'est écrite dans un journal ni
+ * dans l'audit. Le téléphone du voyageur n'est jamais servi ici : sa seule sortie est {@code GET /bids/{id}/contact}
+ * (auditée, réglage « masquer mon numéro » respecté).
+ *
+ * <p>Carton orphelin : la date du signalement est servie aux deux parties, le bouton « Je l'ai reçu »
+ * ({@code strayDeclarable}) au seul voyageur du trajet, selon la règle de la déclaration ({@link ShoppingStrayRules}).
  *
  * <p>La première révélation à l'expéditeur pose {@code address_revealed_at} et écrit l'audit
  * {@code SHOPPING_ADDRESS_REVEALED} avant que l'adresse ne soit rendue. La lecture d'un colis tourne en transaction en
@@ -66,46 +65,42 @@ public class ShoppingViewService {
 
     private final ShoppingParcelRepository parcels;
     private final ShoppingOrderRepository orders;
-    private final AnnouncementRepository announcements;
-    private final UserRepository users;
-    private final FirebaseContactService firebaseContact;
-    private final DeclaredPhoneResolver declaredPhoneResolver;
     private final StorageService storage;
     private final AuditService auditService;
     private final TransactionTemplate newTransaction;
 
     public ShoppingViewService(ShoppingParcelRepository parcels, ShoppingOrderRepository orders,
-                               AnnouncementRepository announcements, UserRepository users,
-                               FirebaseContactService firebaseContact, DeclaredPhoneResolver declaredPhoneResolver,
                                StorageService storage, AuditService auditService,
                                PlatformTransactionManager transactionManager) {
         this.parcels = parcels;
         this.orders = orders;
-        this.announcements = announcements;
-        this.users = users;
-        this.firebaseContact = firebaseContact;
-        this.declaredPhoneResolver = declaredPhoneResolver;
         this.storage = storage;
         this.auditService = auditService;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    public Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler) {
-        return parcels.findByBidId(bid.getId()).map(parcel -> toView(bid, parcel, callerIsSender, callerIsTraveler));
+    /**
+     * @param singleBid lecture d'un colis isolé : seule à servir l'adresse à l'expéditeur (et à la révéler) ; une liste
+     *                  porte tout le reste
+     */
+    public Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler,
+                                          boolean singleBid) {
+        return parcels.findByBidId(bid.getId())
+                .map(parcel -> toView(bid, parcel, callerIsSender, callerIsTraveler, singleBid));
     }
 
     private ShoppingView toView(BidEntity bid, ShoppingParcelEntity parcel, boolean callerIsSender,
-                                boolean callerIsTraveler) {
+                                boolean callerIsTraveler, boolean singleBid) {
         boolean party = callerIsSender || callerIsTraveler;
         ShoppingView.ReceptionAddress address = null;
         if (hasAddress(parcel)) {
             if (callerIsTraveler) {
-                address = address(parcel, null);
-            } else if (callerIsSender && ADDRESS_VISIBLE_TO_SENDER.contains(bid.getStatus())
+                address = address(parcel);
+            } else if (callerIsSender && singleBid && ADDRESS_VISIBLE_TO_SENDER.contains(bid.getStatus())
                     && markRevealed(bid, parcel)) {
                 // L'écriture et l'audit passent avant le rendu : sans trace, pas d'adresse.
-                address = address(parcel, travelerPhone(bid));
+                address = address(parcel);
             }
         }
         return new ShoppingView(
@@ -117,17 +112,19 @@ public class ShoppingViewService {
                 address,
                 party ? orderViews(bid.getId()) : List.of(),
                 party ? receptionView(parcel) : null,
-                parcel.getDeferredAt());
+                parcel.getDeferredAt(),
+                party ? parcel.getStrayArrivalAt() : null,
+                callerIsTraveler && ShoppingStrayRules.declarable(bid, parcel));
     }
 
     private static boolean hasAddress(ShoppingParcelEntity parcel) {
         return parcel.getConsentAt() != null && parcel.getReceptionStreet() != null;
     }
 
-    private static ShoppingView.ReceptionAddress address(ShoppingParcelEntity parcel, String phone) {
+    private static ShoppingView.ReceptionAddress address(ShoppingParcelEntity parcel) {
         return new ShoppingView.ReceptionAddress(parcel.getReceptionLabel(), parcel.getReceptionStreet(),
                 parcel.getReceptionExtra(), parcel.getReceptionPostalCode(), parcel.getReceptionCity(),
-                parcel.getReceptionCountry(), parcel.getReceptionRecipientName(), phone);
+                parcel.getReceptionCountry(), parcel.getReceptionRecipientName());
     }
 
     // ── Première révélation ──────────────────────────────────────────────────
@@ -171,30 +168,6 @@ public class ShoppingViewService {
         }
     }
 
-    // ── Téléphone du voyageur ────────────────────────────────────────────────
-
-    /**
-     * Même source que {@code GET /bids/{id}/contact} : le numéro vérifié par SMS dans Firebase, sinon le numéro
-     * déclaré. Null si le voyageur a masqué son numéro dans ses réglages (la messagerie reste ouverte), ou sans numéro.
-     */
-    private String travelerPhone(BidEntity bid) {
-        UserEntity traveler = announcements.findById(bid.getAnnouncementId())
-                .map(AnnouncementEntity::getTravelerId)
-                .flatMap(users::findById)
-                .orElse(null);
-        if (traveler == null || traveler.isHidePhoneNumber()) {
-            return null;
-        }
-        FirebaseContactService.Contact contact = firebaseContact.getContact(traveler.getFirebaseUid());
-        if (contact == null) {
-            return null;
-        }
-        if (contact.phoneNumber() != null && !contact.phoneNumber().isBlank()) {
-            return contact.phoneNumber();
-        }
-        return declaredPhoneResolver.resolve(traveler, contact).number();
-    }
-
     // ── Commandes et réception ───────────────────────────────────────────────
 
     private List<ShoppingView.OrderView> orderViews(UUID bidId) {
@@ -216,7 +189,10 @@ public class ShoppingViewService {
                 parcel.getProblemComment());
     }
 
-    /** Photos de réception en URL signées d'une heure ; vide une fois les photos purgées. */
+    /**
+     * Photos de réception en URL signées d'une heure, toutes celles envoyées (problème signalé compris), dans l'ordre ;
+     * vide une fois les photos purgées.
+     */
     private List<String> photoUrls(ShoppingParcelEntity parcel) {
         String keys = parcel.getReceivedPhotoKeys();
         if (keys == null || keys.isBlank() || parcel.getPhotosPurgedAt() != null) {

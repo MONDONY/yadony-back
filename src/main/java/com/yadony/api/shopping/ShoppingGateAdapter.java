@@ -93,11 +93,12 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     @Override
-    public Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler) {
+    public Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler,
+                                          boolean singleBid) {
         if (bid.getParcelKind() != ParcelKind.SHOPPING) {
             return Optional.empty();
         }
-        return viewService.viewFor(bid, callerIsSender, callerIsTraveler);
+        return viewService.viewFor(bid, callerIsSender, callerIsTraveler, singleBid);
     }
 
     @Override

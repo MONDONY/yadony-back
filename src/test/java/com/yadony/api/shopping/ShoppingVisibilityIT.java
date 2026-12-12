@@ -57,9 +57,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Ce que voit chaque partie d'un colis achat en ligne : l'adresse de réception chez le voyageur, le nom écrit sur le
- * colis et le téléphone du voyageur ne parviennent à l'expéditeur qu'une fois le transport payé et le colis accepté
- * ({@code ACCEPTED} à {@code ARRIVED}), jamais avant ni après. Sur PostgreSQL embarqué (toutes les migrations Flyway,
+ * Ce que voit chaque partie d'un colis achat en ligne : l'adresse de réception chez le voyageur et le nom écrit sur le
+ * colis ne parviennent à l'expéditeur qu'une fois le transport payé et le colis accepté ({@code ACCEPTED} à
+ * {@code ARRIVED}), jamais avant ni après, et seulement à la lecture du colis (jamais dans une liste). Le téléphone du
+ * voyageur n'y figure jamais : il ne sort que par {@code GET /bids/{id}/contact}. Sur PostgreSQL embarqué (toutes les migrations Flyway,
  * {@code ddl-auto=validate}), la lecture {@code GET /bids/{id}} tournant en transaction en lecture seule : la première
  * révélation doit tout de même être écrite et auditée, une seule fois.
  */
@@ -224,7 +225,9 @@ class ShoppingVisibilityIT {
                 assertThat(address.path("city").asText()).isEqualTo("Paris");
                 assertThat(address.path("country").asText()).isEqualTo("FR");
                 assertThat(address.path("recipientName").asText()).isEqualTo(PARCEL_NAME);
-                assertThat(address.path("phone").asText()).isEqualTo(TRAVELER_PHONE);
+                // Le téléphone ne sort que par GET /bids/{id}/contact (audité, réglage « masquer mon numéro »).
+                assertThat(address.has("phone")).as("pas de téléphone dans l'adresse").isFalse();
+                assertThat(body).doesNotContain(TRAVELER_PHONE);
                 // Le lieu de remise du trajet reste masqué : la remise se fait chez le voyageur.
                 assertThat(body).doesNotContain(TRIP_PICKUP_LABEL);
             }
@@ -414,6 +417,86 @@ class ShoppingVisibilityIT {
     }
 
     @Test
+    @DisplayName("aucune réponse ne porte le téléphone du voyageur, à aucun statut, pour aucune partie")
+    void noTravelerPhoneInAnyBody() throws Exception {
+        for (String status : List.of("NEGOTIATING", "PAYMENT_ESCROWED", "ACCEPTED", "HANDED_OVER", "IN_TRANSIT",
+                "ARRIVED", "COMPLETED", "CANCELLED")) {
+            UUID bidId = shoppingBid(status);
+
+            for (String uid : List.of(sender.uid(), fx.travelerUid())) {
+                String body = read(uid, bidId);
+                // Le numéro du destinataire saisi par l'expéditeur reste servi comme avant : seul celui du voyageur
+                // est banni.
+                assertThat(body).as("statut " + status).doesNotContain(TRAVELER_PHONE);
+                assertThat(objectMapper.readTree(body).path("shopping").path("receptionAddress").has("phone"))
+                        .isFalse();
+            }
+            String mine = mockMvc.perform(get("/bids/me").with(as(sender.uid())))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertThat(mine).doesNotContain(TRAVELER_PHONE);
+        }
+    }
+
+    @Test
+    @DisplayName("listes de l'expéditeur : jamais d'adresse ni de révélation ; l'ouverture du colis révèle et audite une fois")
+    void listsNeverRevealTheAddress() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+
+        String mine = mockMvc.perform(get("/bids/me").with(as(sender.uid())))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(mine).contains(bidId.toString()).contains("Zara");
+        assertNoPersonalData(mine);
+        assertThat(revealedAt(bidId)).as("une liste ne révèle rien").isNull();
+        assertThat(revealAudits(bidId)).isEmpty();
+
+        String detail = read(sender.uid(), bidId);
+
+        assertThat(objectMapper.readTree(detail).path("shopping").path("receptionAddress").path("street").asText())
+                .isEqualTo(STREET);
+        assertThat(revealedAt(bidId)).isNotNull();
+        assertThat(revealAudits(bidId)).hasSize(1);
+
+        // Relire la liste après la révélation ne sert toujours pas l'adresse, et n'audite rien de plus.
+        String again = mockMvc.perform(get("/bids/me").with(as(sender.uid())))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertNoPersonalData(again);
+        assertThat(revealAudits(bidId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("carton orphelin : date et bouton « Je l'ai reçu » servis par le serveur, au seul voyageur du trajet")
+    void strayFieldsFollowTheDeclarationRule() throws Exception {
+        UUID cancelled = shoppingBid("CANCELLED");
+        jdbc.update("UPDATE shopping_parcels SET address_revealed_at = now() WHERE bid_id = ?", cancelled);
+
+        JsonNode forTraveler = objectMapper.readTree(read(fx.travelerUid(), cancelled)).path("shopping");
+        JsonNode forSender = objectMapper.readTree(read(sender.uid(), cancelled)).path("shopping");
+        assertThat(forTraveler.path("strayDeclarable").asBoolean()).as("voyageur, colis annulé, adresse montrée")
+                .isTrue();
+        assertThat(forTraveler.has("strayDeclarable")).isTrue();
+        assertThat(forTraveler.has("strayArrivalAt")).isFalse();
+        assertThat(forSender.path("strayDeclarable").asBoolean()).as("jamais pour l'expéditeur").isFalse();
+        assertThat(forSender.has("strayDeclarable")).isTrue();
+
+        jdbc.update("UPDATE shopping_parcels SET stray_arrival_at = now() WHERE bid_id = ?", cancelled);
+        forTraveler = objectMapper.readTree(read(fx.travelerUid(), cancelled)).path("shopping");
+        forSender = objectMapper.readTree(read(sender.uid(), cancelled)).path("shopping");
+        assertThat(forTraveler.path("strayDeclarable").asBoolean()).as("déjà déclaré").isFalse();
+        assertThat(forTraveler.path("strayArrivalAt").isMissingNode()).isFalse();
+        assertThat(forSender.path("strayArrivalAt").isMissingNode()).as("l'expéditeur voit la date").isFalse();
+
+        UUID accepted = shoppingBid("ACCEPTED");
+        jdbc.update("UPDATE shopping_parcels SET address_revealed_at = now() WHERE bid_id = ?", accepted);
+        assertThat(objectMapper.readTree(read(fx.travelerUid(), accepted)).path("shopping")
+                .path("strayDeclarable").asBoolean()).as("colis encore en cours").isFalse();
+
+        UUID neverShown = shoppingBid("CANCELLED");
+        assertThat(objectMapper.readTree(read(fx.travelerUid(), neverShown)).path("shopping")
+                .path("strayDeclarable").asBoolean()).as("adresse jamais montrée").isFalse();
+    }
+
+    @Test
     @DisplayName("les listes « mes colis » ne servent pas l'adresse avant le paiement ni le lieu de remise")
     void listsFollowTheSameRules() throws Exception {
         UUID bidId = shoppingBid("PAYMENT_ESCROWED");
@@ -445,6 +528,10 @@ class ShoppingVisibilityIT {
                     .andReturn().getResponse().getContentAsString();
 
             assertNoPersonalData(body);
+            // « Boutique, valeur, date » dans la discussion de prix : la valeur telle que l'offre la stocke.
+            JsonNode json = objectMapper.readTree(body);
+            assertThat(json.path("shoppingParcelValue").decimalValue()).isEqualByComparingTo("40");
+            assertThat(json.path("shoppingParcelValueCurrency").asText()).isEqualTo("EUR");
         }
     }
 
@@ -458,6 +545,8 @@ class ShoppingVisibilityIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.parcelKind").value("STANDARD"))
                 .andExpect(jsonPath("$.shoppingMerchantName").doesNotExist())
+                .andExpect(jsonPath("$.shoppingParcelValue").doesNotExist())
+                .andExpect(jsonPath("$.shoppingParcelValueCurrency").doesNotExist())
                 .andExpect(jsonPath("$.shoppingConsentGiven").value(false));
     }
 }

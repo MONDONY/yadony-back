@@ -1995,10 +1995,12 @@ public class BidService {
                         : null;
 
         // Colis achat en ligne : la fiche (dont l'adresse de réception, selon l'appelant et le statut) vient du port.
-        // Seuls ces colis le sollicitent : un colis ordinaire ne coûte aucune lecture de plus.
+        // Seuls ces colis le sollicitent : un colis ordinaire ne coûte aucune lecture de plus. L'adresse n'est servie
+        // à l'expéditeur, et sa première révélation écrite et auditée, qu'à la lecture d'un colis isolé (prefetch nul),
+        // jamais dans une liste.
         boolean shoppingParcel = bid.getParcelKind() == ParcelKind.SHOPPING;
         com.yadony.api.matching.dto.ShoppingView shoppingView = shoppingParcel && shoppingGate != null
-                ? shoppingGate.viewFor(bid, callerIsSender, callerIsTraveler).orElse(null)
+                ? shoppingGate.viewFor(bid, callerIsSender, callerIsTraveler, prefetch == null).orElse(null)
                 : null;
 
         return new BidResponse(

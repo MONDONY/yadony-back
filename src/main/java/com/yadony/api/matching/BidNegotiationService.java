@@ -1034,7 +1034,7 @@ public class BidNegotiationService {
         // partie pour le port : seul le résumé revient).
         com.yadony.api.matching.dto.ShoppingView shopping =
                 bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
-                        ? shoppingGate.viewFor(bid, false, false).orElse(null)
+                        ? shoppingGate.viewFor(bid, false, false, false).orElse(null)
                         : null;
 
         return new BidNegotiationResponse(
@@ -1074,7 +1074,10 @@ public class BidNegotiationService {
                 bid.getParcelKind() != null ? bid.getParcelKind().name() : ParcelKind.STANDARD.name(),
                 shopping != null ? shopping.merchantName() : null,
                 shopping != null ? shopping.expectedDeliveryDate() : null,
-                shopping != null && shopping.consentGiven());
+                shopping != null && shopping.consentGiven(),
+                // « Boutique, valeur, date » : la valeur de l'achat telle que l'offre la stocke (montant et devise).
+                shopping != null ? bid.getParcelValueAmount() : null,
+                shopping != null ? bid.getParcelValueCurrency() : null);
     }
 
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */

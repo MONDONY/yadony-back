@@ -78,7 +78,11 @@ public record BidNegotiationResponse(
         String parcelKind,
         String shoppingMerchantName,
         LocalDate shoppingExpectedDeliveryDate,
-        boolean shoppingConsentGiven
+        boolean shoppingConsentGiven,
+        // Valeur de l'achat (montant et devise, tels que l'offre les stocke) : le voyageur voit « boutique, valeur,
+        // date » dans la discussion de prix. Nulles pour un colis ordinaire. Champs de fin de contrat.
+        BigDecimal shoppingParcelValue,
+        String shoppingParcelValueCurrency
 ) {
     /** Ancienne arité, sans {@code commissionRate}, {@code counterpartyGpPro} ni grille. */
     public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
@@ -95,7 +99,7 @@ public record BidNegotiationResponse(
                 proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
-                commissionDueBy, null, false, null, null, null, "STANDARD", null, null, false);
+                commissionDueBy, null, false, null, null, null, "STANDARD", null, null, false, null, null);
     }
 
     /** Arité d'avant {@code counterpartyGpPro}. */
@@ -114,7 +118,7 @@ public record BidNegotiationResponse(
                 proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
-                commissionDueBy, commissionRate, false, null, null, null, "STANDARD", null, null, false);
+                commissionDueBy, commissionRate, false, null, null, null, "STANDARD", null, null, false, null, null);
     }
 
     /** Arité d'avant la grille de commission ({@code commissionGridId} et réductions figées). */
@@ -133,6 +137,6 @@ public record BidNegotiationResponse(
                 proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
-                commissionDueBy, commissionRate, counterpartyGpPro, null, null, null, "STANDARD", null, null, false);
+                commissionDueBy, commissionRate, counterpartyGpPro, null, null, null, "STANDARD", null, null, false, null, null);
     }
 }

@@ -40,12 +40,17 @@ public interface ShoppingGate {
 
     /**
      * Fiche du colis achat en ligne telle que la lit l'appelant ; vide pour un colis ordinaire ou une fiche absente.
-     * L'adresse de réception, le nom sur le colis et le téléphone du voyageur n'y figurent que pour le voyageur du
-     * trajet, ou pour l'expéditeur dont le colis est {@code ACCEPTED}, {@code HANDED_OVER}, {@code IN_TRANSIT} ou
-     * {@code ARRIVED} : la première fois, la révélation est horodatée et auditée (sans donnée personnelle). Un
-     * lecteur qui n'est ni l'un ni l'autre reçoit le résumé seul (marchand, date, accord), sans commande ni adresse.
+     * L'adresse de réception et le nom sur le colis n'y figurent que pour le voyageur du trajet, ou pour l'expéditeur
+     * dont le colis est {@code ACCEPTED}, {@code HANDED_OVER}, {@code IN_TRANSIT} ou {@code ARRIVED}, à la lecture du
+     * colis seulement ({@code singleBid}) : la première fois, la révélation est horodatée et auditée (sans donnée
+     * personnelle). Dans une liste, l'expéditeur reçoit tout le reste sans adresse et rien n'est révélé. Jamais le
+     * téléphone du voyageur ({@code GET /bids/{id}/contact}). Un lecteur qui n'est ni l'un ni l'autre reçoit le résumé
+     * seul (marchand, date, accord), sans commande ni adresse.
+     *
+     * @param singleBid lecture d'un colis isolé ({@code GET /bids/{id}}, relecture après une mutation), faux pour une
+     *                  liste
      */
-    Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler);
+    Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler, boolean singleBid);
 
     /**
      * Le colis achat en ligne est-il reporté ? Vrai si et seulement si sa fiche porte une date de report

@@ -106,7 +106,7 @@ class ShoppingReceptionConsentGateTest {
     @Test
     @DisplayName("fiche : un colis ordinaire n'a jamais de vue et n'interroge rien")
     void standardParcelHasNoView() {
-        assertThat(gate.viewFor(bid(ParcelKind.STANDARD), true, false)).isEmpty();
+        assertThat(gate.viewFor(bid(ParcelKind.STANDARD), true, false, true)).isEmpty();
 
         verifyNoInteractions(viewService);
     }
@@ -116,9 +116,9 @@ class ShoppingReceptionConsentGateTest {
     void shoppingParcelDelegatesToTheViewService() {
         BidEntity bid = bid(ParcelKind.SHOPPING);
         var view = new com.yadony.api.matching.dto.ShoppingView("CONSENTED", null, "Zara", LocalDate.now(), true,
-                null, java.util.List.of(), null, null);
-        when(viewService.viewFor(bid, true, false)).thenReturn(Optional.of(view));
+                null, java.util.List.of(), null, null, null, false);
+        when(viewService.viewFor(bid, true, false, false)).thenReturn(Optional.of(view));
 
-        assertThat(gate.viewFor(bid, true, false)).contains(view);
+        assertThat(gate.viewFor(bid, true, false, false)).contains(view);
     }
 }

@@ -8,17 +8,23 @@ import java.util.UUID;
 
 /**
  * Fiche d'un colis achat en ligne telle que la lit un participant ({@code BidResponse#shopping}). Ce que voit chaque
- * partie est décidé côté serveur : l'adresse de réception, le nom écrit sur le colis et le téléphone du voyageur ne
- * parviennent à l'expéditeur qu'une fois le colis accepté ({@code ACCEPTED} à {@code ARRIVED}).
+ * partie est décidé côté serveur : l'adresse de réception et le nom écrit sur le colis ne parviennent à l'expéditeur
+ * qu'une fois le colis accepté ({@code ACCEPTED} à {@code ARRIVED}), et seulement à la lecture du colis (jamais dans une
+ * liste). Le téléphone du voyageur n'y figure jamais : il ne sort que par {@code GET /bids/{id}/contact} (audité, réglage
+ * « masquer mon numéro » respecté).
  *
- * @param state            étape de la fiche ({@code shopping_parcels.state})
+ * @param state            étape de la fiche ({@code shopping_parcels.state}) ; {@code CLOSED} une fois le colis terminé
  * @param merchantCode     code du marchand dans le catalogue, null en saisie libre
  * @param consentGiven     le voyageur a donné son adresse de réception et son accord
- * @param receptionAddress adresse de réception chez le voyageur ; null pour l'expéditeur avant l'accord ou après la
- *                         fin du colis, et pour tout lecteur qui n'est pas partie au colis
+ * @param receptionAddress adresse de réception chez le voyageur ; null pour l'expéditeur avant l'accord, après la fin du
+ *                         colis ou dans une liste, et pour tout lecteur qui n'est pas partie au colis
  * @param orders           commandes passées chez le marchand ; vide pour un lecteur qui n'est pas partie au colis
  * @param reception        réception du colis par le voyageur, null tant qu'il n'a rien déclaré
  * @param deferredAt       moment où le colis a été reporté, null sinon
+ * @param strayArrivalAt   moment où le carton resté ou arrivé chez le voyageur a été signalé (colis annulé ou refusé),
+ *                         null sinon, et toujours null pour un lecteur qui n'est pas partie au colis
+ * @param strayDeclarable  le voyageur du trajet peut déclarer « Je l'ai reçu » sur ce carton (même règle que
+ *                         {@code POST /bids/{id}/shopping/stray-arrival}) ; toujours faux pour tout autre lecteur
  */
 public record ShoppingView(
         String state,
@@ -29,15 +35,14 @@ public record ShoppingView(
         ReceptionAddress receptionAddress,
         List<OrderView> orders,
         ReceptionView reception,
-        LocalDateTime deferredAt
+        LocalDateTime deferredAt,
+        LocalDateTime strayArrivalAt,
+        boolean strayDeclarable
 ) {
 
-    /**
-     * Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis ; {@code phone} est le
-     * téléphone du voyageur, servi à l'expéditeur seul (null s'il l'a masqué dans ses réglages).
-     */
+    /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */
     public record ReceptionAddress(String label, String street, String extra, String postalCode, String city,
-                                   String country, String recipientName, String phone) {
+                                   String country, String recipientName) {
     }
 
     /** Commande chez le marchand ; {@code captureUrl} est l'URL signée (1 h) de la capture de confirmation. */
@@ -45,7 +50,10 @@ public record ShoppingView(
                             LocalDate expectedDeliveryDate, String trackingUrl, String captureUrl) {
     }
 
-    /** Réception déclarée par le voyageur ; {@code photoUrls} sont des URL signées (1 h), comme les photos de suivi. */
+    /**
+     * Réception déclarée par le voyageur ; {@code photoUrls} sont des URL signées (1 h), comme les photos de suivi :
+     * toutes les photos envoyées, celles d'un problème signalé comprises.
+     */
     public record ReceptionView(LocalDateTime receivedAt, BigDecimal weightKg, List<String> photoUrls,
                                 Boolean conform, String problemReason, String problemComment) {
     }

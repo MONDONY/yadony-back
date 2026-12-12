@@ -13,7 +13,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** {@code GET /config/shopping-enabled} : public (sans authentification), éteint par défaut. */
+/**
+ * {@code GET /config/shopping-enabled} : public (sans authentification), éteint par défaut, avec les réglages que l'app
+ * affiche (délai minimal avant le départ, report maximal, délai de retrait d'un carton).
+ */
 @SpringBootTest
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
@@ -26,7 +29,17 @@ class ShoppingConfigControllerTest {
         mockMvc.perform(get("/config/shopping-enabled"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false))
-                .andExpect(jsonPath("$.length()").value(1));
+                .andExpect(jsonPath("$.length()").value(4));
+    }
+
+    /** L'app lit les réglages pour ses textes et son choix de date : jamais de valeur en dur côté client. */
+    @Test
+    void settingsAreServedWithTheFlag() throws Exception {
+        mockMvc.perform(get("/config/shopping-enabled"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.minDaysBeforeDeparture").value(2))
+                .andExpect(jsonPath("$.deferralMaxDays").value(60))
+                .andExpect(jsonPath("$.strayPickupDays").value(30));
     }
 
     @Nested
@@ -40,7 +53,8 @@ class ShoppingConfigControllerTest {
         void enabledFlagIsServed_whenPropertyIsTrue() throws Exception {
             enabledMockMvc.perform(get("/config/shopping-enabled"))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.enabled").value(true));
+                    .andExpect(jsonPath("$.enabled").value(true))
+                    .andExpect(jsonPath("$.strayPickupDays").value(30));
         }
     }
 }
