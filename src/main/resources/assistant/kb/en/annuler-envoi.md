@@ -14,3 +14,4 @@ Once the parcel is on its way, or the departure has passed for a parcel already 
 Boat parcel paid at drop-off: once the carrier has been paid when the parcel was dropped off, cancelling is refused and nothing is refunded automatically; contact support to open a dispute.
 If the traveler reschedules their trip, you can also cancel at no cost.
 If the Yadony team cancels your parcel (for example because the traveler cannot be reached), the parcel page shows "Cancelled by the Yadony team" and your payment is refunded. Tap "Contact support" on that page to follow up with the team.
+"Online purchase" parcel: if it is postponed because it was not received before departure, cancelling is free (see the "Online-purchase parcel" article).

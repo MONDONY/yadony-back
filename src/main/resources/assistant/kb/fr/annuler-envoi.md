@@ -14,3 +14,4 @@ Une fois le colis en route, ou le départ passé pour un colis déjà remis, l'a
 Colis bateau payé au dépôt : une fois le transporteur payé au dépôt du colis, l'annulation est refusée et rien n'est remboursé automatiquement ; contactez le support pour ouvrir un litige.
 Si le voyageur reporte son trajet, vous pouvez aussi annuler sans frais.
 Si l'équipe Yadony annule votre colis (par exemple parce que le voyageur est injoignable), la fiche du colis indique « Annulé par l'équipe Yadony » et votre paiement est remboursé. Touchez « Contacter le support » sur cette fiche pour suivre le dossier avec l'équipe.
+Colis « achat en ligne » : s'il est reporté faute d'avoir été reçu avant le départ, l'annulation est gratuite (fiche « Colis achat en ligne »).
