@@ -151,4 +151,18 @@ class ShoppingHttpFlagOffIT {
                     .andExpect(jsonPath("$.type").value(endsWith("/feature-disabled")));
         }
     }
+
+    @Test
+    @DisplayName("réception du voyageur : 404 feature-disabled en problem+json")
+    void receptionAnswers404FeatureDisabled() throws Exception {
+        UUID bidId = UUID.randomUUID();
+        String body = "{\"photoKeys\":[\"tracking/" + bidId + "/1.jpg\"],\"weightKg\":2.5,\"conform\":true}";
+
+        mockMvc.perform(post("/bids/{id}/shopping/reception", bidId).with(as(fx.travelerUid()))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("feature-disabled"))
+                .andExpect(jsonPath("$.type").value(endsWith("/feature-disabled")));
+    }
 }

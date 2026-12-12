@@ -4,6 +4,7 @@ import com.yadony.api.matching.BidService;
 import com.yadony.api.matching.dto.BidResponse;
 import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
+import com.yadony.api.shopping.dto.ReceptionRequest;
 import com.yadony.api.shopping.dto.ShoppingOrderRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -20,11 +21,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * Points d'accès d'un colis achat en ligne : l'accord de réception du voyageur, les commandes de l'expéditeur.
+ * Points d'accès d'un colis achat en ligne : l'accord de réception du voyageur, sa réception de l'achat, les commandes
+ * de l'expéditeur.
  * Drapeau {@code yadony.shopping.enabled} éteint : 404 {@code feature-disabled}. Le contrôle des droits sur le colis
  * (voyageur du trajet, expéditeur de l'offre) est dans le service.
  *
- * <p>Les routes de commande répondent le colis à jour ({@link BidResponse}, comme {@code GET /bids/{id}}), lu après
+ * <p>Les routes de commande et de réception répondent le colis à jour ({@link BidResponse}, comme {@code GET /bids/{id}}), lu après
  * la mutation par {@link BidService#getBidAfterOwnMutation} : {@code shopping/} dépend de {@code matching/}, jamais
  * l'inverse (le port {@code ShoppingGate} reste le seul pont dans l'autre sens).
  */
@@ -49,6 +51,20 @@ public class ShoppingController {
                                                      @Valid @RequestBody ReceptionConsentRequest request) {
         properties.requireEnabled();
         return service.recordConsent(bidId, firebaseUid, request);
+    }
+
+    /**
+     * Le voyageur a reçu l'achat chez lui : photos, poids réel, conformité. Conforme, la réception remplace le scan
+     * DEPART (colis remis, code de retrait) ; non conforme, un problème est signalé et le colis reste accepté.
+     */
+    @PostMapping("/bids/{bidId}/shopping/reception")
+    @PreAuthorize("hasRole('TRAVELER')")
+    public ResponseEntity<BidResponse> confirmReception(@AuthenticationPrincipal String firebaseUid,
+                                                        @PathVariable UUID bidId,
+                                                        @Valid @RequestBody ReceptionRequest request) {
+        properties.requireEnabled();
+        service.confirmReception(bidId, firebaseUid, request);
+        return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
 
     /** L'expéditeur enregistre une commande passée chez le marchand (colis accepté, pas encore reçu). */

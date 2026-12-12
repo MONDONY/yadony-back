@@ -139,6 +139,9 @@ public class NotificationPrefsService {
             Map.entry("EXTERNAL_PARCEL_RECIPIENT_UPDATE", "pushRecipientParcels"),
             // Colis achat en ligne : première commande de l'expéditeur, vue par le voyageur qui attend l'achat chez lui.
             Map.entry("SHOPPING_FIRST_ORDER",         "pushMyTrips"),
+            // Réception de l'achat par le voyageur (reçu, ou problème signalé), vue par l'expéditeur qui suit son colis.
+            Map.entry("SHOPPING_RECEIVED",            "pushActivityBids"),
+            Map.entry("SHOPPING_PROBLEM",             "pushActivityBids"),
             // Retard annoncé par le voyageur (bateau surtout) : l'expéditeur suit son colis en route.
             Map.entry("TRIP_DELAYED",                 "pushActivityBids"),
             Map.entry("PACKAGE_REQUEST_REMOVED",      "pushActivityBids"),

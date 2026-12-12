@@ -95,6 +95,7 @@ public final class NotificationDeeplink {
                  "TRIP_RESCHEDULED", "TRIP_RESCHEDULE_KEPT", "TRIP_RESCHEDULE_WITHDRAWN", "TRIP_DELAYED",
                  "RECIPIENT_CONFIRMED", "RECIPIENT_DECLINED", "RECIPIENT_CHANGED",
                  "RECIPIENT_WITHDRAWN", "RECIPIENT_REPLACEMENT_REQUESTED", "SHOPPING_FIRST_ORDER",
+                 "SHOPPING_RECEIVED", "SHOPPING_PROBLEM",
                  "DELIVERY_RETRY_APPOINTMENT", "PARCEL_UNCLAIMED", "BID_CANCELLED_BY_ADMIN",
                  NotificationTypes.HANDOVER_CONFIRMATION_PENDING ->
                     bidId.map(id -> "bids/" + id);

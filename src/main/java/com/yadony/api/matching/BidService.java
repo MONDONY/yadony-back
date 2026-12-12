@@ -1471,7 +1471,10 @@ public class BidService {
         // Colis refusé après un supplément refusé ou expiré, ou pendant qu'il attend la réponse de
         // l'expéditeur : l'écart de prix est réglé par le refus, l'expéditeur n'est pas sanctionné
         // (décisions du propriétaire du 19/10/2026). La demande ouverte est fermée par la fin du colis.
-        if (sender != null && !supplementSummary.excusesParcelRefusal(bid.getId())) {
+        // Colis achat en ligne : l'expéditeur n'a pas choisi ce que le marchand envoie (article manquant, différent,
+        // abîmé, interdit), le refus ne compte jamais contre lui.
+        if (sender != null && bid.getParcelKind() != ParcelKind.SHOPPING
+                && !supplementSummary.excusesParcelRefusal(bid.getId())) {
             sender.setRefusedCount(sender.getRefusedCount() + 1);
             userRepository.save(sender);
         }

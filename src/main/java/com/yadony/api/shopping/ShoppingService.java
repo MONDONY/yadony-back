@@ -6,23 +6,36 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.StorageKeys;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.cancellation.CancellationGuard;
+import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
+import com.yadony.api.shopping.dto.ReceptionRequest;
 import com.yadony.api.shopping.dto.ShoppingOrderRequest;
 import com.yadony.api.shopping.events.ShoppingFirstOrderRecordedEvent;
+import com.yadony.api.shopping.events.ShoppingParcelReceivedEvent;
+import com.yadony.api.shopping.events.ShoppingProblemReportedEvent;
+import com.yadony.api.tracking.ParcelTransitions;
+import com.yadony.api.tracking.ScanMethod;
+import com.yadony.api.tracking.TrackingEventRepository;
+import com.yadony.api.tracking.TrackingEventType;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.RoundingMode;
 import java.net.URI;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -31,8 +44,9 @@ import java.util.UUID;
 /**
  * Écritures sur un colis achat en ligne. Du voyageur : l'accord de réception (adresse chez lui où le marchand livre
  * l'achat, nom écrit sur le colis, case cochée), sans lequel il ne peut ni contre-proposer ni accepter
- * ({@code ShoppingGate.requireReceptionConsent}). De l'expéditeur : les commandes passées chez le marchand, une fois
- * le colis accepté et tant que le voyageur ne l'a pas reçu.
+ * ({@code ShoppingGate.requireReceptionConsent}), puis la réception de l'achat (photos, poids réel, conformité), qui
+ * remplace le scan DEPART. De l'expéditeur : les commandes passées chez le marchand, une fois le colis accepté et tant
+ * que le voyageur ne l'a pas reçu.
  */
 @Service
 public class ShoppingService {
@@ -47,6 +61,13 @@ public class ShoppingService {
     /** États de la fiche où le voyageur a reçu le colis (ou clos le dossier) : les commandes ne bougent plus. */
     private static final Set<ShoppingParcelState> PARCEL_RECEIVED = EnumSet.of(ShoppingParcelState.RECEIVED,
             ShoppingParcelState.PROBLEM, ShoppingParcelState.RECEIVED_DEFERRED, ShoppingParcelState.CLOSED);
+
+    /** États de la fiche où le voyageur peut (re)faire sa réception : accord donné, problème à lever, colis reporté. */
+    private static final Set<ShoppingParcelState> RECEPTION_OPEN = EnumSet.of(ShoppingParcelState.CONSENTED,
+            ShoppingParcelState.PROBLEM, ShoppingParcelState.DEFERRED);
+
+    /** Motifs d'un problème signalé à la réception. */
+    static final Set<String> PROBLEM_REASONS = Set.of("FORBIDDEN_CONTENT", "MISSING_OR_DIFFERENT", "DAMAGED", "OTHER");
 
     static final int MAX_ORDERS = 10;
 
@@ -69,12 +90,15 @@ public class ShoppingService {
     private final PickupAddressRepository pickupAddresses;
     private final AuditService auditService;
     private final ApplicationEventPublisher events;
+    private final ParcelTransitions parcelTransitions;
+    private final TrackingEventRepository trackingEvents;
 
     public ShoppingService(ShoppingProperties properties, ShoppingParcelRepository parcels,
                            ShoppingOrderRepository orders, BidRepository bids,
                            AnnouncementRepository announcements, UserRepository users,
                            PickupAddressRepository pickupAddresses, AuditService auditService,
-                           ApplicationEventPublisher events) {
+                           ApplicationEventPublisher events, ParcelTransitions parcelTransitions,
+                           TrackingEventRepository trackingEvents) {
         this.properties = properties;
         this.parcels = parcels;
         this.orders = orders;
@@ -84,6 +108,8 @@ public class ShoppingService {
         this.pickupAddresses = pickupAddresses;
         this.auditService = auditService;
         this.events = events;
+        this.parcelTransitions = parcelTransitions;
+        this.trackingEvents = trackingEvents;
     }
 
     /**
@@ -135,6 +161,157 @@ public class ShoppingService {
                 "bidStatus", bid.getStatus().name(),
                 "source", fromAddressBook ? "ADDRESS_BOOK" : "MANUAL"));
         return new ReceptionConsentResponse(bidId, parcel.getState().name(), now);
+    }
+
+    // ── Réception par le voyageur ────────────────────────────────────────────
+
+    /**
+     * Le voyageur a reçu l'achat chez lui : photos, poids réel, conformité. Sous le verrou du colis.
+     *
+     * <ul>
+     *   <li><b>Conforme, trajet pas parti, colis pas reporté</b> : fiche {@code RECEIVED}, puis la même remise qu'un scan
+     *       DEPART ({@link ParcelTransitions#markHandedOver} : étape DEPART {@code SHOPPING_RECEPTION}, colis
+     *       {@code HANDED_OVER}, code de retrait, événements), sous les mêmes gardes ({@code assertHandoverNotBlocked}).</li>
+     *   <li><b>Conforme, colis reporté ou trajet parti</b> : fiche {@code RECEIVED_DEFERRED}, aucune remise.</li>
+     *   <li><b>Non conforme</b> : fiche {@code PROBLEM}, motif et commentaire enregistrés, colis toujours
+     *       {@code ACCEPTED}. Un nouvel appel conforme reste possible et efface le problème.</li>
+     * </ul>
+     *
+     * Refus : 404 {@code feature-disabled}, {@code user-not-found}, {@code bid-not-found},
+     * {@code shopping-parcel-not-found} (colis ordinaire) ; 403 (pas le voyageur du trajet) ; 409
+     * {@code shopping-already-received} (déjà reçu conforme, étape DEPART déjà présente),
+     * {@code shopping-reception-not-allowed} (colis pas accepté, ou dossier clos) ; 422 {@code invalid-photo-url} (clé
+     * hors {@code tracking/{bidId}/}), {@code shopping-problem-reason-required}. Les clés de photos sont contrôlées
+     * avant toute écriture : {@code ShoppingViewService} signe les clés stockées.
+     */
+    @Transactional
+    public void confirmReception(UUID bidId, String firebaseUid, ReceptionRequest request) {
+        properties.requireEnabled();
+        UUID userId = users.findIdByFirebaseUid(firebaseUid).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
+        // Verrou du colis : sérialise deux envois simultanés (la seconde relit l'état commité de la première).
+        BidEntity bid = bids.findByIdForUpdate(bidId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found"));
+        AnnouncementEntity trip = announcements.findById(bid.getAnnouncementId()).orElse(null);
+        if (trip == null || !userId.equals(trip.getTravelerId())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                    "problem.forbidden.autorise-effectuer-action");
+        }
+        ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "shopping-parcel-not-found",
+                        "problem.shopping-parcel-not-found"));
+        if (parcel.getState() == ShoppingParcelState.RECEIVED
+                || parcel.getState() == ShoppingParcelState.RECEIVED_DEFERRED) {
+            throw alreadyReceived();
+        }
+        if (bid.getStatus() != BidStatus.ACCEPTED || !RECEPTION_OPEN.contains(parcel.getState())) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-reception-not-allowed",
+                    "problem.shopping-reception-not-allowed");
+        }
+
+        List<String> photoKeys = validReceptionPhotoKeys(bid, request.photoKeys());
+        boolean conform = Boolean.TRUE.equals(request.conform());
+        String problemReason = conform ? null : validProblemReason(request.problemReason());
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        parcel.setReceivedAt(now);
+        parcel.setReceivedWeightKg(request.weightKg().setScale(2, RoundingMode.HALF_UP));
+        parcel.setReceivedPhotoKeys(String.join(",", photoKeys));
+        parcel.setReceivedConform(conform);
+
+        if (!conform) {
+            parcel.setState(ShoppingParcelState.PROBLEM);
+            parcel.setProblemReason(problemReason);
+            parcel.setProblemComment(blankToNull(request.problemComment()));
+            parcels.save(parcel);
+            // Ni commentaire libre, ni adresse, ni nom dans l'audit : il est immuable.
+            auditService.log("BID", bidId, "SHOPPING_PROBLEM_REPORTED", userId, Map.of(
+                    "announcementId", bid.getAnnouncementId().toString(),
+                    "reason", problemReason,
+                    "photoKeys", photoKeys));
+            events.publishEvent(new ShoppingProblemReportedEvent(bidId, bid.getSenderId(), userId, problemReason));
+            return;
+        }
+
+        // Réception conforme : un éventuel problème précédent est levé (l'audit garde sa trace).
+        parcel.setProblemReason(null);
+        parcel.setProblemComment(null);
+        // Colis reporté, ou trajet parti : l'achat est reçu, mais plus de remise au transport.
+        boolean handOver = parcel.getState() != ShoppingParcelState.DEFERRED && !CancellationGuard.hasDeparted(trip);
+        if (handOver) {
+            // Mêmes gardes que le scan DEPART, avant toute écriture : supplément, modification ou déclaration en attente.
+            parcelTransitions.assertHandoverNotBlocked(bid);
+        }
+        parcel.setState(handOver ? ShoppingParcelState.RECEIVED : ShoppingParcelState.RECEIVED_DEFERRED);
+        parcels.save(parcel);
+        if (handOver) {
+            handOver(bid, trip, userId, photoKeys.get(0));
+        }
+        auditService.log("BID", bidId, "SHOPPING_RECEIVED", userId, Map.of(
+                "announcementId", bid.getAnnouncementId().toString(),
+                "handedOver", String.valueOf(handOver),
+                "weightKg", parcel.getReceivedWeightKg().toPlainString(),
+                "photoKeys", photoKeys));
+        events.publishEvent(new ShoppingParcelReceivedEvent(bidId, bid.getSenderId(), userId,
+                parcel.getReceivedWeightKg(), bid.getWeightKg()));
+    }
+
+    /**
+     * Remise au transport : celle du scan DEPART, preuve = la réception. L'index unique d'une seule étape DEPART par
+     * colis est le dernier rempart : une violation (autre chemin passé entre-temps) devient un 409, jamais un 500.
+     */
+    private void handOver(BidEntity bid, AnnouncementEntity trip, UUID travelerId, String firstPhotoKey) {
+        if (trackingEvents.existsByBidIdAndEventType(bid.getId(), TrackingEventType.DEPART)) {
+            throw alreadyReceived();
+        }
+        try {
+            parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(bid, trip, travelerId,
+                    ScanMethod.SHOPPING_RECEPTION, firstPhotoKey, null, null, null, null, "SHOPPING_RECEPTION"));
+        } catch (DataIntegrityViolationException e) {
+            throw alreadyReceived();
+        }
+    }
+
+    private static YadonyBusinessException alreadyReceived() {
+        return YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-already-received",
+                "problem.shopping-already-received");
+    }
+
+    /**
+     * Une à quatre clés du colis ({@code tracking/{bidId}/...}), sans doublon : règle des photos de suivi
+     * ({@link ParcelTransitions#validatedPhotoKey}), plus un chemin sûr sous le préfixe exact du colis et pas de
+     * virgule (les clés sont stockées séparées par des virgules).
+     */
+    private static List<String> validReceptionPhotoKeys(BidEntity bid, List<String> raw) {
+        String prefix = "tracking/" + bid.getId() + "/";
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        for (String candidate : raw) {
+            String key = candidate == null ? null : candidate.strip();
+            if (isBlank(key)) {
+                throw invalidPhotoKey();
+            }
+            ParcelTransitions.validatedPhotoKey(bid, key);
+            if (key.indexOf(',') >= 0 || !StorageKeys.isOwnedKey(key, prefix)) {
+                throw invalidPhotoKey();
+            }
+            keys.add(key);
+        }
+        return List.copyOf(keys);
+    }
+
+    private static YadonyBusinessException invalidPhotoKey() {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-url",
+                "problem.invalid-photo-url.l-url-de-la-photo-doit-etre-une");
+    }
+
+    private static String validProblemReason(String reason) {
+        String value = isBlank(reason) ? null : reason.strip().toUpperCase(Locale.ROOT);
+        if (value == null || !PROBLEM_REASONS.contains(value)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "shopping-problem-reason-required", "problem.shopping-problem-reason-required",
+                    Map.of("violations", Map.of("problemReason", "required")));
+        }
+        return value;
     }
 
     // ── Commandes de l'expéditeur ────────────────────────────────────────────
