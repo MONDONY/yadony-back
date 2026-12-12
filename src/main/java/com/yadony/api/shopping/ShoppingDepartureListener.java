@@ -46,9 +46,10 @@ public class ShoppingDepartureListener {
                 deferral.deferIfNeeded(bidId, event.getAnnouncementId());
             } catch (RuntimeException e) {
                 // Jamais d'exception vers le départ déjà validé : les autres colis sont reportés, celui-ci le sera
-                // par le rattrapage horaire.
-                log.error("Shopping: report du colis {} au départ du trajet {} impossible : {}", bidId,
-                        event.getAnnouncementId(), e.toString());
+                // par le rattrapage horaire. Identifiants et type d'erreur seuls : le message d'une violation de
+                // contrainte cite la ligne entière (adresse, nom).
+                log.error("Shopping: report du colis {} au départ du trajet {} impossible ({})", bidId,
+                        event.getAnnouncementId(), e.getClass().getSimpleName());
             }
         }
     }

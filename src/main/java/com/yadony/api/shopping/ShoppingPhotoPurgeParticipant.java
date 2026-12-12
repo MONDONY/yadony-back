@@ -27,7 +27,8 @@ import java.util.UUID;
 /**
  * Fichiers d'un colis achat en ligne : photos de réception ({@code received_photo_keys}), photos du carton arrivé après
  * l'annulation ({@code stray_photo_keys}) et captures de commande ({@code shopping_orders.capture_key}), purgés N jours
- * après la fin du colis ({@link BidMediaRetention}) avec les mêmes retenues que les photos de suivi. Les clés restent
+ * après la fin du colis ({@link BidMediaRetention}) avec les mêmes retenues que les photos de suivi. Les photos du carton
+ * attendent en plus la fin du délai de retrait ({@link #strayWindowOver}). Les clés restent
  * en base, chaque groupe a son marqueur ({@code photos_purged_at}, {@code stray_photos_purged_at},
  * {@code capture_purged_at}) : la source de références ne revendique plus un fichier purgé. Un groupe dont un fichier
  * n'a pas pu être supprimé n'est pas marqué et sera repris au passage suivant (objet absent = supprimé). Aucune
@@ -46,11 +47,13 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
     private final AuditService audit;
     private final List<MessagingMediaRetentionHold> holds;
     private final TransactionTemplate tx;
+    private final ShoppingProperties properties;
 
     public ShoppingPhotoPurgeParticipant(ShoppingParcelRepository parcels, ShoppingOrderRepository orders,
                                          BidRepository bids, StorageService storage, AuditService audit,
                                          List<MessagingMediaRetentionHold> holds,
-                                         PlatformTransactionManager transactionManager) {
+                                         PlatformTransactionManager transactionManager,
+                                         ShoppingProperties properties) {
         this.parcels = parcels;
         this.orders = orders;
         this.bids = bids;
@@ -58,6 +61,7 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
         this.audit = audit;
         this.holds = holds;
         this.tx = new TransactionTemplate(transactionManager);
+        this.properties = properties;
     }
 
     @Override
@@ -73,7 +77,7 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
         for (UUID bidId : candidates) {
             if (total.eligible() >= limit) break;
             if (!isDue(bidId, retentionDays, now)) continue;
-            total = total.plus(purgeBid(bidId, dryRun, now));
+            total = total.plus(purgeBid(bidId, retentionDays, dryRun, now));
         }
         return total;
     }
@@ -85,7 +89,7 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
         }
     }
 
-    private PhotoPurgeOutcome purgeBid(UUID bidId, boolean dryRun, LocalDateTime now) {
+    private PhotoPurgeOutcome purgeBid(UUID bidId, int retentionDays, boolean dryRun, LocalDateTime now) {
         ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElse(null);
         List<ShoppingOrderEntity> bidOrders = orders.findByBidIdOrderByCreatedAtAsc(bidId);
         List<Group> groups = new ArrayList<>();
@@ -93,7 +97,7 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
             if (parcel.getPhotosPurgedAt() == null) {
                 groups.add(new Group(split(parcel.getReceivedPhotoKeys()), () -> parcel.setPhotosPurgedAt(now)));
             }
-            if (parcel.getStrayPhotosPurgedAt() == null) {
+            if (parcel.getStrayPhotosPurgedAt() == null && strayWindowOver(parcel, retentionDays, now)) {
                 groups.add(new Group(split(parcel.getStrayPhotoKeys()), () -> parcel.setStrayPhotosPurgedAt(now)));
             }
         }
@@ -140,6 +144,20 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
             });
         }
         return new PhotoPurgeOutcome(eligible, deleted, failed);
+    }
+
+    /**
+     * Photos du carton orphelin : leur déclaration ne touche pas l'offre, dont la fin peut être bien plus ancienne. Elles
+     * restent pendant tout le délai de retrait laissé à l'expéditeur, et au moins la rétention :
+     * {@code stray_arrival_at} + max(rétention, {@code strayPickupDays}) jours. Sans date de déclaration, la règle de
+     * l'offre seule s'applique.
+     */
+    private boolean strayWindowOver(ShoppingParcelEntity parcel, int retentionDays, LocalDateTime now) {
+        LocalDateTime declaredAt = parcel.getStrayArrivalAt();
+        if (declaredAt == null) {
+            return true;
+        }
+        return !now.isBefore(declaredAt.plusDays(Math.max(retentionDays, properties.strayPickupDays())));
     }
 
     private static List<String> split(String keys) {

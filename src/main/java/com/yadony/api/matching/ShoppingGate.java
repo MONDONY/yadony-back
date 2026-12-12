@@ -16,7 +16,8 @@ public interface ShoppingGate {
 
     /**
      * Contrôle une demande de colis achat en ligne, avant toute écriture : drapeau allumé (404
-     * {@code feature-disabled} sinon), trajet en avion, paiement par carte, valeur du colis connue, date de livraison
+     * {@code feature-disabled} sinon : c'est le seul endroit où le drapeau compte), trajet en avion, sans magasin de
+     * départ ({@code shopping-store-trip-not-supported}), paiement par carte, valeur du colis connue, date de livraison
      * ni passée ni trop proche du départ (422 sinon).
      *
      * @param method moyen de paiement résolu de la demande ({@code STRIPE} pour le paiement carte direct)

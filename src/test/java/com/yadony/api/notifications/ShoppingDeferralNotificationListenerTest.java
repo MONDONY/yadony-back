@@ -41,8 +41,9 @@ class ShoppingDeferralNotificationListenerTest {
                         + "pouvez l'annuler sans frais. Ouvrez le colis pour voir vos options.",
                 Map.of("type", "SHOPPING_DEFERRED", "bidId", bidId.toString()));
         verify(dispatcher).notifyUser(travelerId, "Purchase postponed",
-                "You left before receiving a sender's purchase. The parcel is postponed: there is nothing to do, "
-                        + "and it no longer counts in your trip.",
+                "Your trip started before a sender's purchase was received. The parcel is postponed and no longer "
+                        + "counts in your trip. If the purchase still arrives, confirm its reception in the app, from "
+                        + "the parcel.",
                 Map.of("type", "SHOPPING_DEFERRED_TRAVELER", "bidId", bidId.toString()));
     }
 
@@ -79,13 +80,22 @@ class ShoppingDeferralNotificationListenerTest {
         verify(dispatcher, never()).notifyUser(any(UUID.class), anyString(), anyString(), anyMap());
     }
 
+    /**
+     * Le voyageur n'a pas « rien à faire » : si l'achat arrive quand même, il en confirme la réception dans l'app (sinon
+     * l'expéditeur ne sait rien et le colis reste en attente). Texte neutre en genre, sans tiret cadratin.
+     */
     @Test
-    void travelerFrenchTextIsGenderNeutral() {
+    void travelerTextSaysToConfirmALateReception_genderNeutral() {
         Messages fr = TestMessages.fr();
+        Messages en = TestMessages.en();
 
         assertThat(fr.get("notification.shopping-deferred.traveler.body"))
                 .isEqualTo("Votre trajet a démarré avant la réception de l'achat d'un expéditeur. Le colis est "
-                        + "reporté : vous n'avez rien à faire, il ne compte plus dans votre trajet.")
-                .doesNotContain("parti");
+                        + "reporté et ne compte plus dans votre trajet. Si l'achat arrive quand même, confirmez sa "
+                        + "réception dans l'application, depuis le colis.")
+                .doesNotContain("rien à faire").doesNotContain("parti").doesNotContain("—");
+        assertThat(en.get("notification.shopping-deferred.traveler.body"))
+                .contains("If the purchase still arrives, confirm its reception in the app")
+                .doesNotContain("nothing to do").doesNotContain("—");
     }
 }

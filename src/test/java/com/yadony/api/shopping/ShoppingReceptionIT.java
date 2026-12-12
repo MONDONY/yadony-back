@@ -659,6 +659,45 @@ class ShoppingReceptionIT {
         assertThat(problemEvents(bidId)).hasSize(2);
     }
 
+    private Map<String, Object> withPhotos(Map<String, Object> body, UUID bidId, String... names) {
+        body.put("photoKeys", java.util.Arrays.stream(names).map(name -> photo(bidId, name)).toList());
+        return body;
+    }
+
+    @Test
+    @DisplayName("les photos d'un problème signalé restent après la réception conforme : ajoutées, sans doublon, dans l'ordre")
+    void problemPhotosAreKeptAfterAConformReception() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        receive(bidId, withPhotos(problem(bidId, "DAMAGED"), bidId, "p1", "p2")).andExpect(status().isOk());
+
+        receive(bidId, withPhotos(conform(bidId, "2.5"), bidId, "c1", "p2")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.shopping.reception.photoUrls.length()").value(3))
+                .andExpect(jsonPath("$.shopping.reception.photoUrls[0]")
+                        .value("https://r2.test/signed/" + photo(bidId, "p1")));
+
+        assertThat(parcelRow(bidId).get("received_photo_keys"))
+                .isEqualTo(photo(bidId, "p1") + "," + photo(bidId, "p2") + "," + photo(bidId, "c1"));
+        // La remise garde pour preuve la première photo de la réception conforme.
+        assertThat(jdbc.queryForObject("SELECT photo_url FROM tracking_events WHERE bid_id = ? AND event_type = 'DEPART'",
+                String.class, bidId)).isEqualTo(photo(bidId, "c1"));
+    }
+
+    @Test
+    @DisplayName("au plus huit photos gardées : les plus récentes, la réception conforme toujours complète")
+    void storedPhotoListIsCappedAtEightKeepingTheLatest() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        receive(bidId, withPhotos(problem(bidId, "DAMAGED"), bidId, "a1", "a2", "a3", "a4"))
+                .andExpect(status().isOk());
+        receive(bidId, withPhotos(problem(bidId, "OTHER"), bidId, "b1", "b2", "b3", "b4"))
+                .andExpect(status().isOk());
+
+        receive(bidId, withPhotos(conform(bidId, "2.5"), bidId, "c1", "c2")).andExpect(status().isOk());
+
+        assertThat(String.valueOf(parcelRow(bidId).get("received_photo_keys")).split(",")).containsExactly(
+                photo(bidId, "a3"), photo(bidId, "a4"), photo(bidId, "b1"), photo(bidId, "b2"), photo(bidId, "b3"),
+                photo(bidId, "b4"), photo(bidId, "c1"), photo(bidId, "c2"));
+    }
+
     // ── Refus du colis ───────────────────────────────────────────────────────
 
     private int refusedCount(UUID userId) {

@@ -43,6 +43,11 @@ public class ShoppingGateAdapter implements ShoppingGate {
         if (announcement.getTransportMode() != TransportMode.PLANE) {
             throw unprocessable("shopping-air-only");
         }
+        // Trajet de société avec un magasin de départ : la remise y est prévue au magasin, et la réception d'un achat en
+        // magasin n'existe pas encore (conception, non-objectifs). L'achat serait livré chez le voyageur à tort.
+        if (announcement.getDepartureStoreId() != null) {
+            throw unprocessable("shopping-store-trip-not-supported");
+        }
         if (method != PaymentMethod.STRIPE) {
             throw unprocessable("shopping-card-only");
         }

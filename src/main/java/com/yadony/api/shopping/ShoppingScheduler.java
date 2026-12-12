@@ -21,8 +21,8 @@ import java.util.UUID;
  * </ul>
  * Comme {@link ShoppingDeferralCatchUpJob}, elles tournent sans condition sur le drapeau {@code yadony.shopping.enabled} :
  * l'exclusion tient au type du colis, un achat déjà accepté reste protégé drapeau éteint. Une transaction neuve par
- * colis : une erreur, journalisée avec l'identifiant seul dans le message (la trace de l'exception suit), ne bloque pas les
- * autres. Crons
+ * colis : une erreur, journalisée avec l'identifiant du colis et le type d'erreur seuls (ni message ni trace : une
+ * violation de contrainte de PostgreSQL cite la ligne entière, rue et nom compris), ne bloque pas les autres. Crons
  * {@code yadony.shopping.reminder-cron} et {@code yadony.shopping.expiry-cron} (« - » = jamais, profils de test).
  */
 @Component
@@ -67,7 +67,7 @@ public class ShoppingScheduler {
                     sent++;
                 }
             } catch (RuntimeException e) {
-                log.error("Shopping: rappel du colis {} impossible", bidId, e);
+                log.error("Shopping: rappel du colis {} impossible ({})", bidId, e.getClass().getSimpleName());
             }
         }
         if (sent > 0) {
@@ -84,7 +84,8 @@ public class ShoppingScheduler {
                     cancelled++;
                 }
             } catch (RuntimeException e) {
-                log.error("Shopping: annulation du report échu du colis {} impossible", bidId, e);
+                log.error("Shopping: annulation du report échu du colis {} impossible ({})", bidId,
+                        e.getClass().getSimpleName());
             }
         }
         if (cancelled > 0) {

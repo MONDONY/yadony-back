@@ -63,7 +63,8 @@ class ShoppingPhotoPurgeParticipantTest {
 
     @BeforeEach
     void setUp() {
-        participant = new ShoppingPhotoPurgeParticipant(parcels, orders, bids, storage, audit, List.of(hold), txm);
+        participant = new ShoppingPhotoPurgeParticipant(parcels, orders, bids, storage, audit, List.of(hold), txm,
+                new ShoppingProperties(true, 2, 60, 30));
         lenient().when(parcels.findBidIdsWithLivePhotos()).thenReturn(List.of(bidId));
         lenient().when(orders.findBidIdsWithLiveCaptures()).thenReturn(List.of());
     }
@@ -276,5 +277,50 @@ class ShoppingPhotoPurgeParticipantTest {
         participant.purgeDue(7, false, 500, NOW);
 
         assertThat(txm.begun()).as("marquage et audit : une transaction courte").isEqualTo(1);
+    }
+
+    // ── Carton orphelin : le délai de retrait passe avant la purge ───────────
+
+    @Test
+    void strayPhotos_declaredYesterdayOnABidCancelledLongAgo_areKeptUntilThePickupWindowEnds() {
+        when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(30)));
+        ShoppingParcelEntity p = parcel(null, stray);
+        p.setStrayArrivalAt(NOW.minusDays(1));
+        lenient().when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(PhotoPurgeOutcome.NONE);
+
+        verify(storage, never()).deleteFile(any());
+        assertThat(p.getStrayPhotosPurgedAt()).as("ni supprimé ni marqué").isNull();
+        verify(parcels, never()).save(any());
+    }
+
+    @Test
+    void strayPhotos_declaredThirtyOneDaysAgo_arePurged() {
+        when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(30)));
+        ShoppingParcelEntity p = parcel(null, stray);
+        p.setStrayArrivalAt(NOW.minusDays(31));
+        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 1, 0));
+
+        verify(storage).deleteFile(stray);
+        assertThat(p.getStrayPhotosPurgedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void strayWindow_isTheLongerOfRetentionAndPickupDays_andTheReceptionGroupFollowsTheBidRule() {
+        when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(50)));
+        ShoppingParcelEntity p = parcel(reception1, stray);
+        p.setStrayArrivalAt(NOW.minusDays(35));
+        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+
+        // Rétention de 40 jours, plus longue que le délai de retrait (30) : le carton déclaré il y a 35 jours reste.
+        assertThat(participant.purgeDue(40, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 1, 0));
+
+        verify(storage).deleteFile(reception1);
+        verify(storage, never()).deleteFile(stray);
+        assertThat(p.getPhotosPurgedAt()).isEqualTo(NOW);
+        assertThat(p.getStrayPhotosPurgedAt()).isNull();
     }
 }

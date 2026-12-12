@@ -23,8 +23,8 @@ import java.util.UUID;
  *   <li>les trajets {@code IN_PROGRESS} dont les seuls colis en vol sont des achats reportés sont proposés au contrôle
  *       de fin ({@code ShoppingTripCompletionCheckEvent}, écouté par {@code matching/}).</li>
  * </ol>
- * Une transaction neuve par colis ou par trajet : une erreur, journalisée avec l'identifiant seul, ne bloque pas les
- * autres. Tourne sans condition sur le drapeau {@code yadony.shopping.enabled} : l'exclusion tient au type du colis, un
+ * Une transaction neuve par colis ou par trajet : une erreur, journalisée avec l'identifiant et le type d'erreur seuls
+ * (jamais son message, qui peut citer une adresse), ne bloque pas les autres. Tourne sans condition sur le drapeau {@code yadony.shopping.enabled} : l'exclusion tient au type du colis, un
  * achat déjà accepté reste protégé drapeau éteint. Cron {@code yadony.shopping.catch-up-cron} (« - » = jamais, tests).
  */
 @Component
@@ -58,8 +58,9 @@ public class ShoppingDeferralCatchUpJob {
                     deferred++;
                 }
             } catch (RuntimeException e) {
-                log.error("Shopping: rattrapage du report du colis {} impossible : {}", candidate.getBidId(),
-                        e.toString());
+                // Identifiant et type d'erreur seuls : le message d'une violation de contrainte cite la ligne entière.
+                log.error("Shopping: rattrapage du report du colis {} impossible ({})", candidate.getBidId(),
+                        e.getClass().getSimpleName());
             }
         }
         List<UUID> trips = parcels.findTripsHeldOnlyByDeferredParcels(List.copyOf(BidStatus.IN_FLIGHT),
@@ -68,7 +69,8 @@ public class ShoppingDeferralCatchUpJob {
             try {
                 deferral.requestCompletionCheck(tripId);
             } catch (RuntimeException e) {
-                log.error("Shopping: contrôle de fin du trajet {} impossible : {}", tripId, e.toString());
+                log.error("Shopping: contrôle de fin du trajet {} impossible ({})", tripId,
+                        e.getClass().getSimpleName());
             }
         }
         if (deferred > 0) {

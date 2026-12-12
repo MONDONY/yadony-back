@@ -85,6 +85,12 @@ public class ShoppingService {
     static final int MAX_ORDERS = 10;
 
     /**
+     * Photos de réception gardées au plus (toutes réceptions confondues : problèmes signalés puis réception conforme) :
+     * deux envois complets de quatre. Au-delà, les plus anciennes tombent ; la dernière réception reste entière.
+     */
+    static final int MAX_STORED_PHOTO_KEYS = 8;
+
+    /**
      * Préfixe des clés de captures : le même que les photos de colis ({@code BidPhotoService}), rangées par
      * l'expéditeur sous {@code bids/{senderId}/}.
      */
@@ -225,7 +231,9 @@ public class ShoppingService {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         parcel.setReceivedAt(now);
         parcel.setReceivedWeightKg(request.weightKg().setScale(2, RoundingMode.HALF_UP));
-        parcel.setReceivedPhotoKeys(String.join(",", photoKeys));
+        // Ajoutées, jamais remplacées : les photos d'un problème signalé restent la preuve de ce qui est arrivé, et le
+        // rapprochement R2 supprimerait un fichier plus référencé.
+        parcel.setReceivedPhotoKeys(String.join(",", mergedPhotoKeys(parcel.getReceivedPhotoKeys(), photoKeys)));
         parcel.setReceivedConform(conform);
 
         if (!conform) {
@@ -390,6 +398,24 @@ public class ShoppingService {
             keys.add(key);
         }
         return List.copyOf(keys);
+    }
+
+    /**
+     * Clés déjà stockées puis celles de cet envoi, sans doublon (première position gardée), dans l'ordre d'arrivée, au
+     * plus {@link #MAX_STORED_PHOTO_KEYS} : les plus récentes.
+     */
+    static List<String> mergedPhotoKeys(String stored, List<String> added) {
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        if (stored != null) {
+            for (String key : stored.split(",")) {
+                if (!key.isBlank()) {
+                    keys.add(key.strip());
+                }
+            }
+        }
+        keys.addAll(added);
+        List<String> all = List.copyOf(keys);
+        return all.size() <= MAX_STORED_PHOTO_KEYS ? all : all.subList(all.size() - MAX_STORED_PHOTO_KEYS, all.size());
     }
 
     private static YadonyBusinessException invalidPhotoKey() {

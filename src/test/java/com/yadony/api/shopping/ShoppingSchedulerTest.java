@@ -3,7 +3,6 @@ package com.yadony.api.shopping;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -78,33 +77,39 @@ class ShoppingSchedulerTest {
         verify(expiry).expireIfDue(second, now);
     }
 
+    /**
+     * Une violation de contrainte de PostgreSQL cite la ligne entière (« Failing row contains (…) », rue et nom compris) :
+     * ni le message ni la trace ne sont journalisés, seulement l'identifiant du colis et le type d'erreur.
+     */
     @Test
-    void aFailedExpiryIsLoggedWithItsStackTrace_theMessageCarriesOnlyTheBidId() {
+    void aFailedExpiryIsLoggedWithTheBidIdAndTheErrorTypeOnly() {
         when(expiry.cutoff(now)).thenReturn(now);
         when(parcels.findExpiredDeferralBidIds(eq(now), any(Pageable.class))).thenReturn(List.of(first));
-        when(expiry.expireIfDue(first, now)).thenThrow(new IllegalStateException("détail sensible"));
+        when(expiry.expireIfDue(first, now)).thenThrow(new IllegalStateException(SENSITIVE));
 
         scheduler.cancelExpiredDeferralsAt(now);
 
-        assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.ERROR).singleElement().satisfies(event -> {
-            assertThat(event.getFormattedMessage()).contains(first.toString()).doesNotContain("détail sensible");
-            IThrowableProxy thrown = event.getThrowableProxy();
-            assertThat(thrown).as("la trace de l'exception est journalisée").isNotNull();
-            assertThat(thrown.getClassName()).isEqualTo(IllegalStateException.class.getName());
-        });
+        assertLoggedWithoutPersonalData(first);
     }
 
     @Test
-    void aFailedReminderIsLoggedWithItsStackTrace_theMessageCarriesOnlyTheBidId() {
+    void aFailedReminderIsLoggedWithTheBidIdAndTheErrorTypeOnly() {
         when(parcels.findReminderCandidates(any(LocalDate.class), any(LocalDate.class), any(Pageable.class)))
                 .thenReturn(List.of(first));
-        when(reminders.remindIfDue(first, now)).thenThrow(new IllegalStateException("détail sensible"));
+        when(reminders.remindIfDue(first, now)).thenThrow(new IllegalStateException(SENSITIVE));
 
         scheduler.sendRemindersAt(now);
 
+        assertLoggedWithoutPersonalData(first);
+    }
+
+    static final String SENSITIVE = "Failing row contains (12 rue des Lilas, Fatou Sylla)";
+
+    private void assertLoggedWithoutPersonalData(UUID bidId) {
         assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.ERROR).singleElement().satisfies(event -> {
-            assertThat(event.getFormattedMessage()).contains(first.toString()).doesNotContain("détail sensible");
-            assertThat(event.getThrowableProxy()).isNotNull();
+            assertThat(event.getFormattedMessage()).contains(bidId.toString()).contains("IllegalStateException")
+                    .doesNotContain("Lilas").doesNotContain("Sylla");
+            assertThat(event.getThrowableProxy()).as("aucune trace : son message cite la ligne").isNull();
         });
     }
 
