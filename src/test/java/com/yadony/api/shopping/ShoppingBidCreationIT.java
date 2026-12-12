@@ -32,6 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -138,7 +139,7 @@ class ShoppingBidCreationIT {
             assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT");
             assertThat(row.get("merchant_name")).isEqualTo("Zara");
             assertThat(row.get("merchant_code")).isEqualTo("zara");
-            assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now().plusDays(3).toString());
+            assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
         });
     }
 
@@ -318,14 +319,14 @@ class ShoppingBidCreationIT {
         UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), VALUE),
                 new MockHttpServletRequest()).bidId();
         UUID resumed = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(),
-                new com.yadony.api.matching.dto.ShoppingDetailsRequest(null, "Nike", LocalDate.now().plusDays(4)),
+                new com.yadony.api.matching.dto.ShoppingDetailsRequest(null, "Nike", LocalDate.now(ZoneOffset.UTC).plusDays(4)),
                 VALUE), new MockHttpServletRequest()).bidId();
 
         assertThat(resumed).isEqualTo(first);
         assertThat(fx.shoppingRows(resumed)).singleElement().satisfies(row -> {
             assertThat(row.get("merchant_name")).isEqualTo("Nike");
             assertThat(row.get("merchant_code")).isNull();
-            assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now().plusDays(4).toString());
+            assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(4).toString());
         });
     }
 
@@ -351,7 +352,7 @@ class ShoppingBidCreationIT {
         assertThat(fx.bidRow(again).get("parcel_kind")).isEqualTo("SHOPPING");
         assertThat(fx.shoppingRows(again)).singleElement()
                 .satisfies(row -> assertThat(row.get("expected_delivery_date"))
-                        .hasToString(LocalDate.now().plusDays(2).toString()));
+                        .hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(2).toString()));
     }
 
     @Test

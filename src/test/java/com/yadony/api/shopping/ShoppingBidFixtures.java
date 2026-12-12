@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,11 @@ final class ShoppingBidFixtures {
         jdbc.update("INSERT INTO user_roles (user_id, role) VALUES (?, 'TRAVELER')", travelerId);
     }
 
+    /** Identifiant Firebase du voyageur (authentification des appels HTTP). */
+    String travelerUid() {
+        return "uid-shopping-traveler-" + travelerId;
+    }
+
     Sender sender() {
         UUID id = UUID.randomUUID();
         String uid = "uid-shopping-sender-" + id;
@@ -58,8 +64,8 @@ final class ShoppingBidFixtures {
         a.setTravelerId(travelerId);
         a.setDepartureCity("Paris");
         a.setArrivalCity("Dakar");
-        a.setDepartureDate(LocalDate.now().plusDays(departInDays));
-        a.setArrivalDate(LocalDate.now().plusDays(departInDays + 1L));
+        a.setDepartureDate(LocalDate.now(ZoneOffset.UTC).plusDays(departInDays));
+        a.setArrivalDate(LocalDate.now(ZoneOffset.UTC).plusDays(departInDays + 1L));
         a.setTransportMode(mode);
         a.setPickupAddressLabel("Aéroport CDG");
         a.setPickupLat(new BigDecimal("49.009000"));
@@ -85,7 +91,7 @@ final class ShoppingBidFixtures {
 
     /** Bloc achat en ligne, livraison chez le voyageur dans {@code deliveryInDays} jours. */
     static ShoppingDetailsRequest shopping(int deliveryInDays) {
-        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now().plusDays(deliveryInDays));
+        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(deliveryInDays));
     }
 
     static BidRequest firmOffer(String paymentMethod, ShoppingDetailsRequest shopping, BigDecimal parcelValue) {
