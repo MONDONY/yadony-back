@@ -72,9 +72,6 @@ public class ShoppingService {
     private static final Set<ShoppingParcelState> RECEPTION_OPEN = EnumSet.of(ShoppingParcelState.CONSENTED,
             ShoppingParcelState.PROBLEM, ShoppingParcelState.DEFERRED);
 
-    /** Statuts de l'offre où un carton arrivé chez le voyageur est « orphelin » : le colis ne partira plus. */
-    private static final Set<BidStatus> STRAY_ALLOWED = EnumSet.of(BidStatus.CANCELLED, BidStatus.PARCEL_REFUSED);
-
     /** Motifs d'un problème signalé à la réception. */
     static final Set<String> PROBLEM_REASONS = Set.of("FORBIDDEN_CONTENT", "MISSING_OR_DIFFERENT", "DAMAGED", "OTHER");
 
@@ -213,7 +210,8 @@ public class ShoppingService {
         ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElseThrow(() ->
                 YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "shopping-parcel-not-found",
                         "problem.shopping-parcel-not-found"));
-        if (parcel.getState() == ShoppingParcelState.RECEIVED
+        // Reçu conforme, fiche close comprise (colis annulé après la réception) : « déjà reçu », jamais une seconde fois.
+        if (parcel.isReceivedConform() || parcel.getState() == ShoppingParcelState.RECEIVED
                 || parcel.getState() == ShoppingParcelState.RECEIVED_DEFERRED) {
             throw alreadyReceived();
         }
@@ -309,10 +307,10 @@ public class ShoppingService {
         ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElseThrow(() ->
                 YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "shopping-parcel-not-found",
                         "problem.shopping-parcel-not-found"));
-        // La fiche n'est pas fermée à l'annulation : le statut de l'offre dit si le colis ne partira plus. Et seule une
-        // adresse déjà montrée à l'expéditeur (offre acceptée et payée) peut avoir reçu un carton : annulée en
-        // négociation, l'offre n'a jamais eu d'adresse à livrer.
-        if (!STRAY_ALLOWED.contains(bid.getStatus()) || parcel.getAddressRevealedAt() == null) {
+        // Le statut de l'offre dit si le colis ne partira plus (jamais l'état de la fiche, close à la fin du colis). Et
+        // seule une adresse déjà montrée à l'expéditeur (offre acceptée et payée) peut avoir reçu un carton : annulée en
+        // négociation, l'offre n'a jamais eu d'adresse à livrer. Règle partagée avec la vue (ShoppingStrayRules).
+        if (!ShoppingStrayRules.declarationAllowed(bid, parcel)) {
             throw strayNotAllowed();
         }
         if (parcel.getStrayArrivalAt() != null) {

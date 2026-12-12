@@ -17,6 +17,9 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
     /** Le colis d'achat en ligne de l'offre (au plus un vivant). */
     Optional<ShoppingParcelEntity> findByBidId(UUID bidId);
 
+    /** L'offre a-t-elle une fiche vivante (achat en ligne) ? Lecture seule, sans charger l'entité. */
+    boolean existsByBidId(UUID bidId);
+
     /**
      * Listes de clés de photos de réception (séparées par des virgules) non encore purgées, colis supprimés
      * logiquement compris : native pour contourner le {@code @Where} de l'entité. Le tri par préfixe se fait côté appelant.

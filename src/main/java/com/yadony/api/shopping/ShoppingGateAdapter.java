@@ -105,6 +105,11 @@ public class ShoppingGateAdapter implements ShoppingGate {
         return bidId != null && parcels.findByBidId(bidId).map(parcel -> parcel.getDeferredAt() != null).orElse(false);
     }
 
+    @Override
+    public boolean isReceivedConform(UUID bidId) {
+        return bidId != null && parcels.findByBidId(bidId).map(ShoppingParcelEntity::isReceivedConform).orElse(false);
+    }
+
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.strip();
     }

@@ -19,7 +19,7 @@ import java.util.UUID;
  * <ul>
  *   <li>report échu, annulé et remboursé par le système : push à l'expéditeur (remboursé) et au voyageur (rien à
  *       faire, sauf rendre l'objet s'il l'a reçu), chacun dans sa langue ;</li>
- *   <li>carton arrivé chez le voyageur après l'annulation : push à l'expéditeur, qui a
+ *   <li>achat chez le voyageur alors que le colis ne partira plus (annulé, refusé, échu) : push à l'expéditeur, qui a
  *       {@code yadony.shopping.stray-pickup-days} jours pour le récupérer. Le texte ne porte aucune adresse : l'échange
  *       passe par la messagerie.</li>
  * </ul>

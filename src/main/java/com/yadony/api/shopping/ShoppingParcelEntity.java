@@ -126,6 +126,16 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     public UUID getBidId() { return bidId; }
 
+    /**
+     * Le voyageur a-t-il confirmé une réception conforme ({@code received_at} posé et {@code received_conform} vrai) ?
+     * Vrai quel que soit l'état de la fiche (reçu, reçu après report, close) ; faux tant que rien n'est reçu ou après
+     * un problème signalé. Seule définition de « reçu conforme » : la réception, l'annulation par l'expéditeur
+     * ({@code ShoppingGate#isReceivedConform}) et la vue la lisent toutes ici.
+     */
+    public boolean isReceivedConform() {
+        return receivedAt != null && Boolean.TRUE.equals(receivedConform);
+    }
+
     public ShoppingParcelState getState() { return state; }
     public void setState(ShoppingParcelState state) { this.state = state; }
 

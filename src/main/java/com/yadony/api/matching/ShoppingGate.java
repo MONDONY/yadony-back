@@ -54,4 +54,12 @@ public interface ShoppingGate {
      * accepté, ne retient plus son trajet et s'annule sans frais.
      */
     boolean isDeferred(java.util.UUID bidId);
+
+    /**
+     * Le voyageur a-t-il confirmé une réception conforme de l'achat ({@code received_at} posé et
+     * {@code received_conform} vrai), quel que soit l'état de la fiche ? Faux pour un colis ordinaire, une fiche absente,
+     * un achat pas encore reçu ou reçu avec un problème. Après une réception conforme, l'expéditeur n'annule plus depuis
+     * l'app (409 {@code shopping-cancel-after-reception}) : il passe par « Signaler un problème ».
+     */
+    boolean isReceivedConform(java.util.UUID bidId);
 }

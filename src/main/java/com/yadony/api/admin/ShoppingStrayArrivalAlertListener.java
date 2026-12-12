@@ -12,7 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Carton arrivé chez le voyageur alors que le colis achat en ligne est annulé, refusé ou échu ({@link
+ * Achat en ligne resté ou arrivé chez le voyageur alors que le colis est annulé, refusé ou échu ({@link
  * ShoppingStrayArrivalEvent}) : alerte administrateur {@code SHOPPING_STRAY_<colis>} (WARN, Telegram compris), une
  * ouverte par colis, après le commit. L'objet est à rendre à l'expéditeur : l'équipe suit le retrait dans le délai
  * {@code yadony.shopping.stray-pickup-days}. Aucun argent ne bouge, aucune donnée personnelle dans l'alerte (identifiants
@@ -40,9 +40,9 @@ public class ShoppingStrayArrivalAlertListener {
             context.put("senderId", String.valueOf(event.senderId()));
             context.put("travelerId", String.valueOf(event.travelerId()));
             alerts.raiseOnce(ALERT_PREFIX + event.bidId(), "WARN",
-                    "Colis achat en ligne " + event.bidId() + " : un carton est arrivé chez le voyageur alors que le "
-                            + "colis est annulé ou échu. L'objet est à rendre à l'expéditeur dans le délai de retrait : "
-                            + "à suivre avec les deux.",
+                    "Colis achat en ligne " + event.bidId() + " : l'achat est chez le voyageur alors que le colis "
+                            + "ne partira plus (annulé, refusé ou échu). L'objet est à rendre à l'expéditeur dans le "
+                            + "délai de retrait : à suivre avec les deux.",
                     context);
         } catch (RuntimeException e) {
             log.error("Alerte {}{} non levée", ALERT_PREFIX, event.bidId(), e);

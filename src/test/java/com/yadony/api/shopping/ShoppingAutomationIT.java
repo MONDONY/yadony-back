@@ -15,7 +15,10 @@ import com.yadony.api.matching.events.BidExpiredOnDepartureEvent;
 import com.yadony.api.matching.events.BidRejectedEvent;
 import com.yadony.api.payments.RefundProcessor;
 import com.yadony.api.payments.StripeGateway;
+import com.yadony.api.cancellation.events.TripCancelledEvent;
 import com.yadony.api.shopping.events.ShoppingParcelDeferredEvent;
+import com.yadony.api.shopping.events.ShoppingStrayArrivalEvent;
+import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import com.yadony.api.tracking.declaration.HandoverDeclarationRepository;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
@@ -26,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -40,6 +45,7 @@ import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -62,7 +68,10 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -92,6 +101,8 @@ class ShoppingAutomationIT {
     @Autowired HandoverDeclarationRepository declarations;
     @Autowired JdbcTemplate jdbc;
     @Autowired ApplicationEvents events;
+    @Autowired TransactionTemplate transactionTemplate;
+    @Autowired ApplicationEventPublisher eventPublisher;
 
     @MockitoBean StripeGateway stripeGateway;
     @MockitoBean FirebaseContactService firebaseContact;
@@ -453,11 +464,13 @@ class ShoppingAutomationIT {
     // ── Annulation d'un colis reporté ────────────────────────────────────────
 
     @Test
-    @DisplayName("cancellingDeferredShoppingBidIsFreeAndRefunds : trajet parti, annulation sans frais, remboursement lancé")
+    @DisplayName("cancellingDeferredShoppingBidIsFreeAndRefunds : trajet parti, annulation sans frais ni fiabilité, remboursement lancé")
     void cancellingDeferredShoppingBidIsFreeAndRefunds() throws Exception {
         AnnouncementEntity trip = fx.planeTrip(10);
         Parcel parcel = shoppingBid(trip, "ACCEPTED");
+        Parcel byTraveler = shoppingBid(trip, "ACCEPTED");
         markDeferred(parcel.bidId());
+        markDeferred(byTraveler.bidId());
         depart(trip);
         setTripStatus(trip, "IN_PROGRESS");
 
@@ -472,6 +485,18 @@ class ShoppingAutomationIT {
         assertThat(events.stream(BidRejectedEvent.class).filter(e -> parcel.bidId().equals(e.getBidId())))
                 .singleElement().satisfies(e -> assertThat(e.getReason())
                         .isEqualTo(BidRejectedEvent.REASON_CANCELLED_BY_SENDER));
+        // Un achat reporté n'est la faute de personne : l'annuler ne compte pas dans la fiabilité de l'expéditeur.
+        assertThat(senderCancellations(parcel.sender().id())).as("fiabilité de l'expéditeur").isZero();
+        assertThat(auditCount(parcel.sender().id(), "SENDER_CANCELLATION_COUNTED")).isZero();
+
+        // Ni dans celle du voyageur, qui se retire d'un colis reporté.
+        mockMvc.perform(put("/bids/{id}/cancel", byTraveler.bidId()).with(asTraveler(fx.travelerUid())))
+                .andExpect(status().isOk());
+
+        assertThat(bidRow(byTraveler.bidId()).get("status")).isEqualTo("CANCELLED");
+        assertThat(travelerCancellations()).as("fiabilité du voyageur").isZero();
+        assertThat(auditCount(byTraveler.bidId(), "BID_CANCELLED_BY_TRAVELER_COUNTED")).isZero();
+        assertThat(auditCount(fx.travelerId, "HIGH_CANCELLATION_ALERT")).isZero();
     }
 
     @Test
@@ -510,5 +535,227 @@ class ShoppingAutomationIT {
 
         assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("CANCELLED");
         assertThat(feeRows(parcel.bidId())).as("la retenue habituelle s'applique").isEqualTo(1);
+        assertThat(senderCancellations(parcel.sender().id())).as("un colis accepté pas reporté compte toujours")
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("le voyageur qui se retire d'un achat accepté pas reporté compte toujours dans sa fiabilité")
+    void travelerCancellingNonDeferredShoppingBidStillCounts() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "ACCEPTED");
+
+        mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).with(asTraveler(fx.travelerUid())))
+                .andExpect(status().isOk());
+
+        assertThat(travelerCancellations()).isEqualTo(1);
+        assertThat(auditCount(parcel.bidId(), "BID_CANCELLED_BY_TRAVELER_COUNTED")).isEqualTo(1);
+    }
+
+    // ── Après la réception : l'expéditeur n'annule plus, le carton est signalé ──
+
+    /** Réception conforme enregistrée : mise de côté ({@code RECEIVED_DEFERRED}) ou remise ({@code RECEIVED}). */
+    private void receivedConform(UUID bidId, String state) {
+        jdbc.update("""
+                UPDATE shopping_parcels
+                SET state = ?, received_at = now(), received_conform = true, received_weight_kg = 2.50,
+                    received_photo_keys = ?, address_revealed_at = now(),
+                    deferred_at = CASE WHEN ? THEN now() ELSE deferred_at END
+                WHERE bid_id = ?
+                """, state, "tracking/" + bidId + "/1_DEPART.jpg", "RECEIVED_DEFERRED".equals(state), bidId);
+    }
+
+    private Map<String, Object> strayRow(UUID bidId) {
+        return jdbc.queryForMap("SELECT state, stray_arrival_at, received_at, deferred_at, received_photo_keys "
+                + "FROM shopping_parcels WHERE bid_id = ?", bidId);
+    }
+
+    private long strayEvents(UUID bidId) {
+        return events.stream(ShoppingStrayArrivalEvent.class).filter(e -> bidId.equals(e.bidId())).count();
+    }
+
+    private void awaitOneStrayAlert(UUID bidId) {
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_alerts WHERE type = ? AND resolved = false",
+                        Long.class, "SHOPPING_STRAY_" + bidId)).isEqualTo(1));
+    }
+
+    /** Le carton est signalé une seule fois : la déclaration du voyageur répond alors « déjà déclaré ». */
+    private void assertStrayFlaggedOnce(UUID bidId) throws Exception {
+        Map<String, Object> row = strayRow(bidId);
+        assertThat(row.get("stray_arrival_at")).as("carton signalé").isNotNull();
+        assertThat(row.get("state")).as("fiche close avec le colis").isEqualTo("CLOSED");
+        assertThat(row.get("received_at")).as("la réception reste dans la fiche").isNotNull();
+        assertThat(row.get("received_photo_keys")).isNotNull();
+        assertThat(strayEvents(bidId)).isEqualTo(1);
+        awaitOneStrayAlert(bidId);
+
+        mockMvc.perform(post("/bids/{id}/shopping/stray-arrival", bidId).with(asTraveler(fx.travelerUid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("shopping-stray-already-declared"));
+        assertThat(strayEvents(bidId)).as("une seule alerte").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("le voyageur annule un achat reçu et mis de côté : carton signalé une fois, support alerté, fiche close")
+    void travelerCancellingReceivedDeferredParcelFlagsTheStrayCarton() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "ACCEPTED");
+        receivedConform(parcel.bidId(), "RECEIVED_DEFERRED");
+        depart(trip);
+        setTripStatus(trip, "IN_PROGRESS");
+        escrowPayment(parcel.bidId());
+
+        mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).with(asTraveler(fx.travelerUid())))
+                .andExpect(status().isOk());
+
+        assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("CANCELLED");
+        assertStrayFlaggedOnce(parcel.bidId());
+        assertThat(strayRow(parcel.bidId()).get("deferred_at")).as("le report reste dans la fiche").isNotNull();
+    }
+
+    @Test
+    @DisplayName("colis refusé après une réception conforme mise de côté : carton signalé une fois, support alerté")
+    void refusingAfterConformSetAsideReceptionFlagsTheStrayCarton() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "ACCEPTED");
+        receivedConform(parcel.bidId(), "RECEIVED_DEFERRED");
+
+        mockMvc.perform(post("/bids/{id}/refuse-parcel", parcel.bidId()).with(asTraveler(fx.travelerUid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Contenu interdit\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("PARCEL_REFUSED");
+        assertStrayFlaggedOnce(parcel.bidId());
+    }
+
+    @Test
+    @DisplayName("annulation du trajet (par colis) d'un achat déjà remis : carton signalé une fois, fiche close")
+    void tripCancellationOfAReceivedParcelFlagsTheStrayCarton() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "HANDED_OVER");
+        receivedConform(parcel.bidId(), "RECEIVED");
+
+        transactionTemplate.executeWithoutResult(tx -> {
+            jdbc.update("UPDATE bids SET status = 'CANCELLED' WHERE id = ?", parcel.bidId());
+            eventPublisher.publishEvent(new TripCancelledEvent(trip.getId(), fx.travelerId,
+                    List.of(parcel.sender().id()), "Vol annulé", List.of(parcel.bidId())));
+        });
+
+        assertStrayFlaggedOnce(parcel.bidId());
+    }
+
+    @Test
+    @DisplayName("un achat jamais reçu, annulé : rien à signaler, la fiche est close")
+    void cancellingANeverReceivedParcelOnlyClosesTheFile() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "ACCEPTED");
+        markDeferred(parcel.bidId());
+
+        mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).with(asSender(parcel.sender().uid())))
+                .andExpect(status().isOk());
+
+        Map<String, Object> row = strayRow(parcel.bidId());
+        assertThat(row.get("state")).isEqualTo("CLOSED");
+        assertThat(row.get("stray_arrival_at")).isNull();
+        assertThat(row.get("deferred_at")).as("le report reste dans la fiche").isNotNull();
+        assertThat(strayEvents(parcel.bidId())).isZero();
+    }
+
+    @Test
+    @DisplayName("livraison confirmée d'un achat : fiche close, réception gardée, aucun carton signalé")
+    void deliveredShoppingParcelClosesTheFile() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "ARRIVED");
+        receivedConform(parcel.bidId(), "RECEIVED");
+
+        transactionTemplate.executeWithoutResult(tx -> {
+            jdbc.update("UPDATE bids SET status = 'COMPLETED' WHERE id = ?", parcel.bidId());
+            eventPublisher.publishEvent(new DeliveryConfirmedEvent(parcel.bidId(), parcel.sender().id(),
+                    fx.travelerId));
+        });
+
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(strayRow(parcel.bidId()).get("state")).isEqualTo("CLOSED"));
+        Map<String, Object> row = strayRow(parcel.bidId());
+        assertThat(row.get("received_at")).isNotNull();
+        assertThat(row.get("received_photo_keys")).isNotNull();
+        assertThat(row.get("stray_arrival_at")).as("un colis livré n'est pas un carton orphelin").isNull();
+        assertThat(strayEvents(parcel.bidId())).isZero();
+    }
+
+    @Test
+    @DisplayName("l'expéditeur ne peut plus annuler après une réception conforme : 409, rien d'écrit")
+    void senderCannotCancelAfterConformReception() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel setAside = shoppingBid(trip, "ACCEPTED");
+        receivedConform(setAside.bidId(), "RECEIVED_DEFERRED");
+        Parcel handedOver = shoppingBid(trip, "HANDED_OVER");
+        receivedConform(handedOver.bidId(), "RECEIVED");
+
+        mockMvc.perform(put("/bids/{id}/cancel", setAside.bidId()).with(asSender(setAside.sender().uid())))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("shopping-cancel-after-reception"));
+        mockMvc.perform(put("/bids/{id}/cancel", handedOver.bidId()).with(asSender(handedOver.sender().uid())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("shopping-cancel-after-reception"));
+        mockMvc.perform(post("/bids/{id}/cancel-after-handover", handedOver.bidId())
+                        .with(asSender(handedOver.sender().uid())))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("shopping-cancel-after-reception"));
+
+        assertThat(bidRow(setAside.bidId()).get("status")).isEqualTo("ACCEPTED");
+        assertThat(bidRow(handedOver.bidId()).get("status")).isEqualTo("HANDED_OVER");
+        for (Parcel p : List.of(setAside, handedOver)) {
+            assertThat(auditCount(p.bidId(), "BID_CANCELLED")).isZero();
+            assertThat(auditCount(p.bidId(), "BID_CANCELLED_AFTER_HANDOVER")).isZero();
+            assertThat(feeRows(p.bidId())).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE bid_id = ?", Long.class,
+                    p.bidId())).isZero();
+            assertThat(events.stream(BidRejectedEvent.class).filter(e -> p.bidId().equals(e.getBidId()))).isEmpty();
+            assertThat(strayRow(p.bidId()).get("stray_arrival_at")).isNull();
+        }
+        assertThat(senderCancellations(setAside.sender().id())).isZero();
+    }
+
+    @Test
+    @DisplayName("après un problème signalé (réception non conforme), l'expéditeur peut encore annuler")
+    void senderCanStillCancelAfterAProblemReport() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "ACCEPTED");
+        jdbc.update("UPDATE shopping_parcels SET state = 'PROBLEM', received_at = now(), received_conform = false, "
+                + "problem_reason = 'DAMAGED', address_revealed_at = now() WHERE bid_id = ?", parcel.bidId());
+
+        mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).with(asSender(parcel.sender().uid())))
+                .andExpect(status().isOk());
+
+        assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("CANCELLED");
+        assertThat(strayRow(parcel.bidId()).get("stray_arrival_at"))
+                .as("l'objet reçu avec un problème est chez le voyageur : il est signalé").isNotNull();
+    }
+
+    // ── Fiabilité ────────────────────────────────────────────────────────────
+
+    private int senderCancellations(UUID senderId) {
+        return jdbc.queryForObject("SELECT sender_cancellation_count FROM users WHERE id = ?", Integer.class,
+                senderId);
+    }
+
+    private int travelerCancellations() {
+        return jdbc.queryForObject("SELECT cancellation_count FROM users WHERE id = ?", Integer.class,
+                fx.travelerId);
+    }
+
+    private long auditCount(UUID entityId, String action) {
+        return jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE entity_id = ? AND action = ?", Long.class,
+                entityId, action);
+    }
+
+    private static RequestPostProcessor asTraveler(String uid) {
+        return authentication(new UsernamePasswordAuthenticationToken(uid, null,
+                List.of(new SimpleGrantedAuthority("ROLE_TRAVELER"))));
     }
 }

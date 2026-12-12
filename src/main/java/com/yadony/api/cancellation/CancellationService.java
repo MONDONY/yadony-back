@@ -106,6 +106,17 @@ public class CancellationService {
         this.externalParcels = externalParcels;
     }
 
+    /**
+     * Colis achat en ligne ({@code shopping/}, port défini dans {@code matching/}). Branché par Spring ; absent (tests de
+     * tranche, hors Spring) : aucun contrôle, le comportement d'avant.
+     */
+    private com.yadony.api.matching.ShoppingGate shoppingGate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setShoppingGate(com.yadony.api.matching.ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     public CancellationService(CancellationRepository cancellationRepository,
                                 RematchSuggestionRepository rematchSuggestionRepository,
                                 BidRepository bidRepository,
@@ -800,6 +811,9 @@ public class CancellationService {
                     "problem.invalid-status.after-handover");
         }
 
+        // Achat en ligne remis par sa réception conforme : l'expéditeur n'annule plus (409), il passe par « Signaler un
+        // problème » ; le voyageur garde l'annulation après remise. Avant toute écriture.
+        CancellationGuard.assertSenderMayCancelShopping(bid, isSender && !isTraveler, shoppingGate);
         CancellationGuard.assertCancellable(bid, announcement);
         // Colis payé au dépôt dont le transporteur a déjà reçu l'argent : aucun remboursement automatique (409
         // deposit-paid-no-refund), le support ouvre un litige.

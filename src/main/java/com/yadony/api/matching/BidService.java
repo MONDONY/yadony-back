@@ -1271,6 +1271,9 @@ public class BidService {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "invalid-status", "problem.invalid-status.impossible-annuler-termine");
         }
 
+        // Achat en ligne reçu conforme : l'expéditeur n'annule plus (409), avant toute écriture.
+        com.yadony.api.cancellation.CancellationGuard.assertSenderMayCancelShopping(bid, isSender && !isTraveler,
+                shoppingGate);
         // Verrou D3 : pas d'annulation en transit ni après le départ réel (colis remis).
         com.yadony.api.cancellation.CancellationGuard.assertCancellable(bid, announcement);
         // Colis payé au dépôt dont le transporteur a déjà reçu l'argent : aucun remboursement automatique (409

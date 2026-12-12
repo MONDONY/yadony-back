@@ -5,6 +5,7 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.cancellation.events.TravelerHighCancellationEvent;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.events.BidCancelledByParticipantEvent;
 import com.yadony.api.payments.cash.PaymentMethod;
 import org.junit.jupiter.api.DisplayName;
@@ -26,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -135,5 +137,32 @@ class BidCancellationReputationListenerTest {
 
         verify(userRepository, never()).save(any());
         verify(auditService, never()).log(anyString(), any(), anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("achat en ligne reporté annulé par le voyageur ou l'expéditeur → rien n'est compté")
+    void deferredShoppingParcel_countsNothingForEitherSide() {
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.isDeferred(BID_ID)).thenReturn(true);
+        listener.setShoppingGate(gate);
+
+        listener.onBidCancelled(event(true, BidStatus.ACCEPTED, PaymentMethod.STRIPE));
+        listener.onBidCancelled(event(false, BidStatus.ACCEPTED, PaymentMethod.STRIPE));
+
+        verifyNoInteractions(userRepository, auditService, eventPublisher);
+    }
+
+    @Test
+    @DisplayName("achat en ligne accepté pas reporté → compté comme un colis ordinaire")
+    void shoppingParcelNotDeferred_isCounted() {
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.isDeferred(BID_ID)).thenReturn(false);
+        listener.setShoppingGate(gate);
+        UserEntity traveler = actor();
+        when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(traveler));
+
+        listener.onBidCancelled(event(true, BidStatus.ACCEPTED, PaymentMethod.STRIPE));
+
+        assertThat(traveler.getCancellationCount()).isEqualTo(1);
     }
 }

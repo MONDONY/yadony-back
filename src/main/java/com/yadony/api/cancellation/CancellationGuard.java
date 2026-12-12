@@ -4,7 +4,9 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.PayoutTrigger;
+import com.yadony.api.matching.ShoppingGate;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Set;
@@ -56,6 +58,26 @@ public final class CancellationGuard {
     public static YadonyBusinessException depositPaidNoRefund() {
         return YadonyBusinessException.localized(HttpStatus.CONFLICT, "deposit-paid-no-refund",
                 "problem.deposit-paid-no-refund");
+    }
+
+    /** Code du refus d'annuler un achat en ligne déjà reçu conforme par le voyageur. */
+    public static final String SHOPPING_CANCEL_AFTER_RECEPTION = "shopping-cancel-after-reception";
+
+    /**
+     * Achat en ligne reçu conforme par le voyageur (conception, § 7) : l'expéditeur n'annule plus depuis l'app, ni avant
+     * ni après la remise (409 {@code shopping-cancel-after-reception}), il passe par « Signaler un problème ». Sans quoi
+     * l'annulation serait gratuite sur un colis mis de côté, ou ouvrirait la procédure de retour en 3 jours d'un colis
+     * remis, impossible pour un expéditeur qui vit à l'étranger. Le voyageur et le système gardent leurs chemins. Sans
+     * effet pour un colis ordinaire ou sans port. À appeler avant toute écriture.
+     *
+     * @param bySender l'appelant est l'expéditeur (et pas le voyageur du trajet)
+     */
+    public static void assertSenderMayCancelShopping(BidEntity bid, boolean bySender, ShoppingGate shoppingGate) {
+        if (bySender && bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
+                && shoppingGate.isReceivedConform(bid.getId())) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, SHOPPING_CANCEL_AFTER_RECEPTION,
+                    "problem." + SHOPPING_CANCEL_AFTER_RECEPTION);
+        }
     }
 
     public static void assertCancellable(BidEntity bid, AnnouncementEntity announcement) {
