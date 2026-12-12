@@ -25,10 +25,23 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
             + "AND photos_purged_at IS NULL", nativeQuery = true)
     List<String> findReceivedPhotoKeyListsIncludingDeleted();
 
-    /** Listes de clés de photos du carton arrivé après l'annulation, même règle que les photos de réception. */
+    /**
+     * Listes de clés de photos du carton arrivé après l'annulation, même règle que les photos de réception mais avec
+     * leur propre marqueur ({@code stray_photos_purged_at}) : la purge des unes ne libère jamais les autres.
+     */
     @Query(value = "SELECT stray_photo_keys FROM shopping_parcels WHERE stray_photo_keys IS NOT NULL "
-            + "AND photos_purged_at IS NULL", nativeQuery = true)
+            + "AND stray_photos_purged_at IS NULL", nativeQuery = true)
     List<String> findStrayPhotoKeyListsIncludingDeleted();
+
+    /**
+     * Colis vivants (suppression logique exclue : leurs fichiers restent revendiqués) qui portent encore des photos
+     * non purgées, de réception ou du carton orphelin. Ordre stable.
+     */
+    @Query("SELECT p.bidId FROM ShoppingParcelEntity p "
+            + "WHERE (p.receivedPhotoKeys IS NOT NULL AND p.receivedPhotoKeys <> '' AND p.photosPurgedAt IS NULL) "
+            + "OR (p.strayPhotoKeys IS NOT NULL AND p.strayPhotoKeys <> '' AND p.strayPhotosPurgedAt IS NULL) "
+            + "ORDER BY p.bidId")
+    List<UUID> findBidIdsWithLivePhotos();
 
     /**
      * Pose {@code address_revealed_at} si la fiche n'a pas encore été révélée à l'expéditeur : 1 pour le seul appel qui

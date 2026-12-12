@@ -72,12 +72,32 @@ class ShoppingPhotoReferenceSourceTest {
         UUID other = UUID.randomUUID();
         ShoppingParcelEntity purged = parcel(other);
         purged.setStrayPhotoKeys("tracking/" + other + "/7_g.jpg");
-        purged.setPhotosPurgedAt(LocalDateTime.now());
+        purged.setStrayPhotosPurgedAt(LocalDateTime.now());
         parcels.saveAndFlush(purged);
 
         assertThat(source.referencedKeys("tracking/")).contains(
                 "tracking/" + bid + "/5_e.jpg", "tracking/" + bid + "/6_f.jpg")
                 .doesNotContain("tracking/" + other + "/7_g.jpg");
+    }
+
+    @Test
+    void receptionPurge_doesNotReleaseTheStrayPhotos_andTheOtherWayRound() {
+        UUID bid = UUID.randomUUID();
+        ShoppingParcelEntity receptionPurged = parcel(bid);
+        receptionPurged.setReceivedPhotoKeys("tracking/" + bid + "/1_a.jpg");
+        receptionPurged.setStrayPhotoKeys("tracking/" + bid + "/2_b.jpg");
+        receptionPurged.setPhotosPurgedAt(LocalDateTime.now());
+        parcels.saveAndFlush(receptionPurged);
+        UUID other = UUID.randomUUID();
+        ShoppingParcelEntity strayPurged = parcel(other);
+        strayPurged.setReceivedPhotoKeys("tracking/" + other + "/3_c.jpg");
+        strayPurged.setStrayPhotoKeys("tracking/" + other + "/4_d.jpg");
+        strayPurged.setStrayPhotosPurgedAt(LocalDateTime.now());
+        parcels.saveAndFlush(strayPurged);
+
+        assertThat(source.referencedKeys("tracking/")).contains("tracking/" + bid + "/2_b.jpg",
+                "tracking/" + other + "/3_c.jpg")
+                .doesNotContain("tracking/" + bid + "/1_a.jpg", "tracking/" + other + "/4_d.jpg");
     }
 
     private static ShoppingParcelEntity parcel(UUID bidId) {

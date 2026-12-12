@@ -904,6 +904,42 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
+    void achatEnLigne_existeEnFrEtEn_memeIdEtRoute_sansTauxNiMontant_etLesFichesVoisinesLaMentionnent() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, List<String>> faits = Map.of(
+                "fr", List.of("carte bancaire", "Vous ne voyez cette adresse qu'après avoir payé le transport",
+                        "2 jours avant le départ", "reporté", "sans frais", "60 jours", "jamais « absent »"),
+                "en", List.of("bank card", "You only see that address after paying for the transport",
+                        "2 days before departure", "postponed", "free of charge", "60 days", "never be reported"));
+        Map<String, String> labels = Map.of("fr", "Mes colis", "en", "My parcels");
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).singleElement().satisfies(route -> {
+                assertThat(route.path()).isEqualTo("/envois");
+                assertThat(route.label()).isEqualTo(labels.get(locale));
+            });
+            assertThat(fiche.body()).as(locale).contains(faits.get(locale))
+                    .doesNotContain("%", "€", "EUR");
+            assertThat(fiche.body().length()).as(locale).isLessThanOrEqualTo(2000);
+        }
+        // Les fiches dont une phrase devenait fausse pour ce colis renvoient vers la nouvelle.
+        for (String id : List.of("remise-colis", "annuler-envoi")) {
+            assertThat(body("fr", id)).as("fr/" + id).contains("« achat en ligne »").contains("fiche « Colis achat en ligne »");
+            assertThat(body("en", id)).as("en/" + id).contains("\"Online purchase\"").contains("\"Online-purchase parcel\"");
+        }
+    }
+
+    @Test
+    void laQuestionSurUnAchatLivreChezLeVoyageurTrouveLaFicheAchatEnLigne() {
+        KnowledgeBase kb = productionKb();
+        assertThat(kb.search("fr", "Comment faire livrer ma commande Shein chez un voyageur ?", null, 4))
+                .extracting(h -> h.article().id()).contains("achat-en-ligne");
+        assertThat(kb.search("en", "How do I have my Zara order delivered to a traveler?", null, 4))
+                .extracting(h -> h.article().id()).contains("achat-en-ligne");
+    }
+
+    @Test
     void fiches_noEmDash() {
         assertThat(allBodies()).isNotEmpty().noneMatch(b -> b.contains("\u2014"));
     }

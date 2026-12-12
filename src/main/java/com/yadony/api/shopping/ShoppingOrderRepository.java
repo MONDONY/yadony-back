@@ -23,4 +23,9 @@ public interface ShoppingOrderRepository extends JpaRepository<ShoppingOrderEnti
     @Query(value = "SELECT capture_key FROM shopping_orders WHERE capture_key LIKE CONCAT(:prefix, '%') "
             + "AND capture_purged_at IS NULL", nativeQuery = true)
     List<String> findCaptureKeysUnderIncludingDeleted(@Param("prefix") String prefix);
+
+    /** Offres dont une commande vivante garde une capture non purgée (ordre stable). */
+    @Query("SELECT DISTINCT o.bidId FROM ShoppingOrderEntity o "
+            + "WHERE o.captureKey IS NOT NULL AND o.captureKey <> '' AND o.capturePurgedAt IS NULL ORDER BY o.bidId")
+    List<UUID> findBidIdsWithLiveCaptures();
 }

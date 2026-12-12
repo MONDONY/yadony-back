@@ -112,6 +112,9 @@ public class ShoppingParcelEntity extends BaseEntity {
     @Column(name = "photos_purged_at")
     private LocalDateTime photosPurgedAt;
 
+    @Column(name = "stray_photos_purged_at")
+    private LocalDateTime strayPhotosPurgedAt;
+
     protected ShoppingParcelEntity() {
     }
 
@@ -206,4 +209,7 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     public LocalDateTime getPhotosPurgedAt() { return photosPurgedAt; }
     public void setPhotosPurgedAt(LocalDateTime photosPurgedAt) { this.photosPurgedAt = photosPurgedAt; }
+
+    public LocalDateTime getStrayPhotosPurgedAt() { return strayPhotosPurgedAt; }
+    public void setStrayPhotosPurgedAt(LocalDateTime strayPhotosPurgedAt) { this.strayPhotosPurgedAt = strayPhotosPurgedAt; }
 }
