@@ -17,9 +17,11 @@ import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
 import com.yadony.api.shopping.dto.ReceptionRequest;
 import com.yadony.api.shopping.dto.ShoppingOrderRequest;
+import com.yadony.api.shopping.dto.StrayArrivalRequest;
 import com.yadony.api.shopping.events.ShoppingFirstOrderRecordedEvent;
 import com.yadony.api.shopping.events.ShoppingParcelReceivedEvent;
 import com.yadony.api.shopping.events.ShoppingProblemReportedEvent;
+import com.yadony.api.shopping.events.ShoppingStrayArrivalEvent;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
 import com.yadony.api.tracking.TrackingEventRepository;
@@ -68,6 +70,9 @@ public class ShoppingService {
     /** États de la fiche où le voyageur peut (re)faire sa réception : accord donné, problème à lever, colis reporté. */
     private static final Set<ShoppingParcelState> RECEPTION_OPEN = EnumSet.of(ShoppingParcelState.CONSENTED,
             ShoppingParcelState.PROBLEM, ShoppingParcelState.DEFERRED);
+
+    /** Statuts de l'offre où un carton arrivé chez le voyageur est « orphelin » : le colis ne partira plus. */
+    private static final Set<BidStatus> STRAY_ALLOWED = EnumSet.of(BidStatus.CANCELLED, BidStatus.PARCEL_REFUSED);
 
     /** Motifs d'un problème signalé à la réception. */
     static final Set<String> PROBLEM_REASONS = Set.of("FORBIDDEN_CONTENT", "MISSING_OR_DIFFERENT", "DAMAGED", "OTHER");
@@ -216,7 +221,7 @@ public class ShoppingService {
                     "problem.shopping-reception-not-allowed");
         }
 
-        List<String> photoKeys = validReceptionPhotoKeys(bid, request.photoKeys());
+        List<String> photoKeys = validPhotoKeys(bid, request.photoKeys());
         boolean conform = Boolean.TRUE.equals(request.conform());
         String problemReason = conform ? null : validProblemReason(request.problemReason());
 
@@ -276,6 +281,53 @@ public class ShoppingService {
     }
 
     /**
+     * Le voyageur déclare qu'un carton est arrivé chez lui alors que le colis est annulé ou refusé : photos
+     * facultatives (zéro à quatre, sous {@code tracking/{bidId}/}) et commentaire. Pose {@code stray_arrival_at}, audit
+     * {@code SHOPPING_STRAY_ARRIVAL}, puis {@link ShoppingStrayArrivalEvent} (push à l'expéditeur avec le délai de
+     * retrait, alerte au support). Refus : 404 {@code feature-disabled}, {@code user-not-found}, {@code bid-not-found},
+     * {@code shopping-parcel-not-found} ; 403 (pas le voyageur du trajet) ; 409 {@code shopping-stray-not-allowed}
+     * (offre ni annulée ni refusée), {@code shopping-stray-already-declared} ; 422 {@code invalid-photo-url}.
+     */
+    @Transactional
+    public void declareStrayArrival(UUID bidId, String firebaseUid, StrayArrivalRequest request) {
+        properties.requireEnabled();
+        UUID userId = users.findIdByFirebaseUid(firebaseUid).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
+        // Verrou du colis : deux déclarations simultanées se sérialisent, la seconde lit l'état commité de la première.
+        BidEntity bid = bids.findByIdForUpdate(bidId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found"));
+        AnnouncementEntity trip = announcements.findById(bid.getAnnouncementId()).orElse(null);
+        if (trip == null || !userId.equals(trip.getTravelerId())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden",
+                    "problem.forbidden.autorise-effectuer-action");
+        }
+        ShoppingParcelEntity parcel = parcels.findByBidId(bidId).orElseThrow(() ->
+                YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "shopping-parcel-not-found",
+                        "problem.shopping-parcel-not-found"));
+        // La fiche n'est pas fermée à l'annulation : le statut de l'offre dit si le colis ne partira plus.
+        if (!STRAY_ALLOWED.contains(bid.getStatus())) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-stray-not-allowed",
+                    "problem.shopping-stray-not-allowed");
+        }
+        if (parcel.getStrayArrivalAt() != null) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-stray-already-declared",
+                    "problem.shopping-stray-already-declared");
+        }
+        List<String> photoKeys = validPhotoKeys(bid, request.photoKeys() == null ? List.of() : request.photoKeys());
+
+        parcel.setStrayArrivalAt(LocalDateTime.now(ZoneOffset.UTC));
+        parcel.setStrayPhotoKeys(photoKeys.isEmpty() ? null : String.join(",", photoKeys));
+        parcel.setStrayComment(blankToNull(request.comment()));
+        parcels.save(parcel);
+        // Ni commentaire libre, ni adresse, ni nom dans l'audit : il est immuable.
+        auditService.log("BID", bidId, "SHOPPING_STRAY_ARRIVAL", userId, Map.of(
+                "announcementId", bid.getAnnouncementId().toString(),
+                "bidStatus", bid.getStatus().name(),
+                "photoCount", photoKeys.size()));
+        events.publishEvent(new ShoppingStrayArrivalEvent(bidId, bid.getSenderId(), userId));
+    }
+
+    /**
      * Remise au transport : celle du scan DEPART, preuve = la réception. L'index unique d'une seule étape DEPART par
      * colis est le dernier rempart : sa violation (autre chemin passé entre-temps) devient un 409. Toute autre violation
      * d'intégrité est journalisée (identifiant du colis seul) et relancée telle quelle.
@@ -317,7 +369,7 @@ public class ShoppingService {
      * ({@link ParcelTransitions#validatedPhotoKey}), plus un chemin sûr sous le préfixe exact du colis et pas de
      * virgule (les clés sont stockées séparées par des virgules).
      */
-    private static List<String> validReceptionPhotoKeys(BidEntity bid, List<String> raw) {
+    private static List<String> validPhotoKeys(BidEntity bid, List<String> raw) {
         String prefix = "tracking/" + bid.getId() + "/";
         LinkedHashSet<String> keys = new LinkedHashSet<>();
         for (String candidate : raw) {

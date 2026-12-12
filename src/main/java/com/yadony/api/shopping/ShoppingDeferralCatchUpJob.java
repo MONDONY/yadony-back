@@ -71,9 +71,12 @@ public class ShoppingDeferralCatchUpJob {
                 log.error("Shopping: contrôle de fin du trajet {} impossible : {}", tripId, e.toString());
             }
         }
-        if (deferred > 0 || !trips.isEmpty()) {
-            log.info("Shopping: rattrapage du {} : {} colis reporté(s), {} trajet(s) à terminer", now, deferred,
-                    trips.size());
+        if (deferred > 0) {
+            log.info("Shopping: rattrapage du {} : {} colis reporté(s)", now, deferred);
+        }
+        // Passe 2 : un trajet qui revient chaque heure tant que son contrôle de fin n'aboutit pas ne mérite pas l'INFO.
+        if (!trips.isEmpty()) {
+            log.debug("Shopping: rattrapage du {} : {} trajet(s) à terminer", now, trips.size());
         }
     }
 }

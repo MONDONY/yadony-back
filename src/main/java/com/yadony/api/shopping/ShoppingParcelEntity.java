@@ -103,6 +103,12 @@ public class ShoppingParcelEntity extends BaseEntity {
     @Column(name = "stray_arrival_at")
     private LocalDateTime strayArrivalAt;
 
+    @Column(name = "stray_photo_keys", columnDefinition = "TEXT")
+    private String strayPhotoKeys;
+
+    @Column(name = "stray_comment", length = 500)
+    private String strayComment;
+
     @Column(name = "photos_purged_at")
     private LocalDateTime photosPurgedAt;
 
@@ -191,6 +197,12 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     public LocalDateTime getStrayArrivalAt() { return strayArrivalAt; }
     public void setStrayArrivalAt(LocalDateTime strayArrivalAt) { this.strayArrivalAt = strayArrivalAt; }
+
+    public String getStrayPhotoKeys() { return strayPhotoKeys; }
+    public void setStrayPhotoKeys(String strayPhotoKeys) { this.strayPhotoKeys = strayPhotoKeys; }
+
+    public String getStrayComment() { return strayComment; }
+    public void setStrayComment(String strayComment) { this.strayComment = strayComment; }
 
     public LocalDateTime getPhotosPurgedAt() { return photosPurgedAt; }
     public void setPhotosPurgedAt(LocalDateTime photosPurgedAt) { this.photosPurgedAt = photosPurgedAt; }

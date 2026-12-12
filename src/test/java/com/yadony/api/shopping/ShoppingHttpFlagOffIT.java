@@ -153,6 +153,17 @@ class ShoppingHttpFlagOffIT {
     }
 
     @Test
+    @DisplayName("carton arrivé après l'annulation : 404 feature-disabled en problem+json")
+    void strayArrivalAnswers404FeatureDisabled() throws Exception {
+        mockMvc.perform(post("/bids/{id}/shopping/stray-arrival", UUID.randomUUID()).with(as(fx.travelerUid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("feature-disabled"))
+                .andExpect(jsonPath("$.type").value(endsWith("/feature-disabled")));
+    }
+
+    @Test
     @DisplayName("réception du voyageur : 404 feature-disabled en problem+json")
     void receptionAnswers404FeatureDisabled() throws Exception {
         UUID bidId = UUID.randomUUID();

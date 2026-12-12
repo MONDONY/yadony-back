@@ -83,8 +83,8 @@ public class TripPositionService {
         return hasCarriedParcel.getAsBoolean();
     }
 
-    /** Instant de départ prévu (partagé avec le rappel de départ). */
-    static OffsetDateTime departureInstant(AnnouncementEntity a) {
+    /** Instant de départ prévu (partagé avec le rappel de départ et les rappels des colis achat en ligne). */
+    public static OffsetDateTime departureInstant(AnnouncementEntity a) {
         if (a.getDepartureAt() != null) {
             return a.getDepartureAt();
         }

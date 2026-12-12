@@ -6,6 +6,7 @@ import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
 import com.yadony.api.shopping.dto.ReceptionRequest;
 import com.yadony.api.shopping.dto.ShoppingOrderRequest;
+import com.yadony.api.shopping.dto.StrayArrivalRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -21,8 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * Points d'accès d'un colis achat en ligne : l'accord de réception du voyageur, sa réception de l'achat, les commandes
- * de l'expéditeur.
+ * Points d'accès d'un colis achat en ligne : l'accord de réception du voyageur, sa réception de l'achat, sa déclaration
+ * d'un carton arrivé après l'annulation, les commandes de l'expéditeur.
  * Drapeau {@code yadony.shopping.enabled} éteint : 404 {@code feature-disabled}. Le contrôle des droits sur le colis
  * (voyageur du trajet, expéditeur de l'offre) est dans le service.
  *
@@ -64,6 +65,20 @@ public class ShoppingController {
                                                         @Valid @RequestBody ReceptionRequest request) {
         properties.requireEnabled();
         service.confirmReception(bidId, firebaseUid, request);
+        return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
+    }
+
+    /**
+     * Le voyageur déclare qu'un carton est arrivé chez lui alors que le colis est annulé ou refusé : photos (0 à 4) et
+     * commentaire facultatifs. L'expéditeur est prévenu, le support alerté.
+     */
+    @PostMapping("/bids/{bidId}/shopping/stray-arrival")
+    @PreAuthorize("hasRole('TRAVELER')")
+    public ResponseEntity<BidResponse> declareStrayArrival(@AuthenticationPrincipal String firebaseUid,
+                                                           @PathVariable UUID bidId,
+                                                           @Valid @RequestBody StrayArrivalRequest request) {
+        properties.requireEnabled();
+        service.declareStrayArrival(bidId, firebaseUid, request);
         return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
 

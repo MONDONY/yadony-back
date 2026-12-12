@@ -1392,6 +1392,45 @@ public class BidService {
                 bid.getAnnouncementId(), false, statusBeforeCancel));
     }
 
+    /**
+     * Annulation par le système d'un colis accepté, sans acteur, avec remboursement intégral : un achat en ligne
+     * reporté depuis plus de {@code deferralMaxDays} jours ({@code shopping/}). Même effet que {@link #cancelBid} sur
+     * un colis {@code ACCEPTED} : statut {@code CANCELLED}, audit {@code BID_CANCELLED} (acteur nul), puis
+     * {@link BidRejectedEvent} (sans rematch), qui déclenche le remboursement par {@code payments.RefundProcessor}, la
+     * libération d'un code promo et le reste. Différences voulues : aucune retenue ({@code SenderCancellationFeeRecorder}
+     * n'écoute que {@link BidCancelledByParticipantEvent}, non publié ici) et aucun compteur de fiabilité (l'annulation
+     * n'est celle de personne). La capacité n'est rendue que si le trajet est encore à venir : un trajet parti ne doit
+     * pas réapparaître en recherche (même règle que l'annulation par l'équipe).
+     *
+     * <p>Idempotent : sans effet si le colis n'existe plus ou n'est plus {@code ACCEPTED} (déjà annulé, livré...).
+     */
+    @Transactional
+    @CacheEvict(value = {"announcements-search", "traveler-bids-me", "bids-me"}, allEntries = true)
+    public void cancelBySystem(UUID bidId, String reason) {
+        // Verrou du colis : sérialisé avec la confirmation de livraison, l'annulation de l'expéditeur et celle de l'équipe.
+        bidRepository.lockForUpdate(bidId);
+        BidEntity bid = bidRepository.findById(bidId).orElse(null);
+        if (bid == null || bid.getStatus() != BidStatus.ACCEPTED) {
+            return;
+        }
+        AnnouncementEntity announcement =
+                announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
+        if (announcement != null
+                && !com.yadony.api.cancellation.CancellationGuard.hasDeparted(announcement)
+                && (announcement.getStatus() == AnnouncementStatus.ACTIVE
+                    || announcement.getStatus() == AnnouncementStatus.FULL)) {
+            restoreCapacityIfNeeded(bid, announcement);
+        }
+
+        bid.setStatus(BidStatus.CANCELLED);
+        bidRepository.save(bid);
+
+        auditService.log("BID", bidId, "BID_CANCELLED", null, Map.of("actor", "SYSTEM", "reason", reason));
+
+        eventPublisher.publishEvent(new BidRejectedEvent(
+                bid.getId(), bid.getSenderId(), reason, bid.getAnnouncementId(), false, BidStatus.ACCEPTED));
+    }
+
     @Transactional
     public void hideBidForSender(UUID bidId, String firebaseUid) {
         BidEntity bid = findBid(bidId);

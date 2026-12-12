@@ -504,6 +504,9 @@ public class NotificationDispatcher {
         // Annulation par l'administration : les deux parties sont prévenues par
         // onAdminBidCancelled, avec un libellé qui n'accuse pas le voyageur d'un refus.
         if (BidRejectedEvent.REASON_CANCELLED_BY_ADMIN.equals(event.getReason())) return;
+        // Achat en ligne reporté trop longtemps, annulé par le système : l'expéditeur (remboursé) et le voyageur sont
+        // prévenus par ShoppingStrayNotificationListener, avec un libellé qui n'accuse personne d'un refus.
+        if (BidRejectedEvent.REASON_SHOPPING_DEFERRAL_EXPIRED.equals(event.getReason())) return;
         // Lot B (revue round 3) : le motif technique ANNOUNCEMENT_DELETED (posé par
         // AnnouncementService#removeByAdmin, rematchEligible=false car décision de
         // modération) n'est PAS un refus du voyageur — le libellé générique « Demande

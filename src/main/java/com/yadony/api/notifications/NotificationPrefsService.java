@@ -145,6 +145,13 @@ public class NotificationPrefsService {
             // Report d'un achat au départ du trajet : l'expéditeur suit son colis, le voyageur son trajet.
             Map.entry("SHOPPING_DEFERRED",            "pushActivityBids"),
             Map.entry("SHOPPING_DEFERRED_TRAVELER",   "pushMyTrips"),
+            // Rappels J-2 et J-1 avant le départ, à l'expéditeur et au voyageur : un rappel, réglable avec les autres.
+            Map.entry("SHOPPING_REMINDER",            "pushRemindersTips"),
+            // Report échu (annulé et remboursé) : l'expéditeur suit son colis, le voyageur son trajet.
+            Map.entry("SHOPPING_DEFERRAL_EXPIRED",    "pushActivityBids"),
+            Map.entry("SHOPPING_DEFERRAL_EXPIRED_TRAVELER", "pushMyTrips"),
+            // Carton arrivé chez le voyageur après l'annulation : l'expéditeur doit le récupérer dans le délai.
+            Map.entry("SHOPPING_STRAY_ARRIVAL",       "pushActivityBids"),
             // Retard annoncé par le voyageur (bateau surtout) : l'expéditeur suit son colis en route.
             Map.entry("TRIP_DELAYED",                 "pushActivityBids"),
             Map.entry("PACKAGE_REQUEST_REMOVED",      "pushActivityBids"),

@@ -354,6 +354,10 @@ yadony:
     stray-pickup-days: 30
     # Rattrapage horaire du report d'un achat au départ du trajet (ShoppingDeferralCatchUpJob) ; « - » = jamais.
     catch-up-cron: "0 35 * * * *"
+    # Rappels J-2 / J-1 avant le départ (ShoppingScheduler), toutes les heures ; « - » = jamais.
+    reminder-cron: "0 5 * * * *"
+    # Annulation avec remboursement des achats reportés depuis plus de deferral-max-days jours, chaque jour ; « - » = jamais.
+    expiry-cron: "0 15 3 * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès
   # qu'il est envoyé ; exigé seulement si ce réglage est vrai (allumer une fois l'app à jour).
   tracking:

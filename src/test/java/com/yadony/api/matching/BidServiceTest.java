@@ -2612,6 +2612,87 @@ class BidServiceTest {
         }
     }
 
+    // ─── cancelBySystem ────────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("cancelBySystem()")
+    class CancelBySystemTests {
+
+        private static final String REASON = BidRejectedEvent.REASON_SHOPPING_DEFERRAL_EXPIRED;
+
+        @Test
+        @DisplayName("bid ACCEPTED : CANCELLED, audit sans acteur, BidRejectedEvent sans rematch, aucun événement de fiabilité")
+        void cancelsAcceptedBidWithoutActorAndPublishesRefundEvent() {
+            AnnouncementEntity announcement = buildAnnouncement();
+            BidEntity bid = buildBid();
+            bid.setStatus(BidStatus.ACCEPTED);
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+
+            bidService.cancelBySystem(BID_ID, REASON);
+
+            assertThat(bid.getStatus()).isEqualTo(BidStatus.CANCELLED);
+            verify(bidRepository).lockForUpdate(BID_ID);
+            verify(auditService).log("BID", BID_ID, "BID_CANCELLED", null,
+                    java.util.Map.of("actor", "SYSTEM", "reason", REASON));
+            ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
+            verify(eventPublisher).publishEvent(events.capture());
+            assertThat(events.getAllValues()).singleElement().isInstanceOfSatisfying(BidRejectedEvent.class, event -> {
+                assertThat(event.getReason()).isEqualTo(REASON);
+                assertThat(event.getSenderId()).isEqualTo(SENDER_ID);
+                assertThat(event.isRematchEligible()).isFalse();
+                assertThat(event.getPreviousStatus()).isEqualTo(BidStatus.ACCEPTED);
+            });
+        }
+
+        @Test
+        @DisplayName("trajet encore à venir : les kilos sont rendus ; trajet parti : rien n'est rendu")
+        void capacityIsReturnedOnlyWhileTheTripIsStillAhead() {
+            AnnouncementEntity ahead = buildAnnouncement();
+            BidEntity bid = buildBid();
+            bid.setStatus(BidStatus.ACCEPTED);
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(ahead));
+
+            bidService.cancelBySystem(BID_ID, REASON);
+
+            assertThat(ahead.getAvailableKg()).isEqualByComparingTo(BigDecimal.valueOf(25));
+            verify(announcementRepository).save(ahead);
+
+            AnnouncementEntity departed = buildAnnouncement();
+            departed.setDepartureDate(LocalDate.now().minusDays(5));
+            departed.setStatus(AnnouncementStatus.IN_PROGRESS);
+            BidEntity second = buildBid();
+            second.setStatus(BidStatus.ACCEPTED);
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(second));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(departed));
+
+            bidService.cancelBySystem(BID_ID, REASON);
+
+            assertThat(second.getStatus()).isEqualTo(BidStatus.CANCELLED);
+            assertThat(departed.getAvailableKg()).isEqualByComparingTo(BigDecimal.valueOf(20));
+            verify(announcementRepository, times(1)).save(any());
+        }
+
+        @Test
+        @DisplayName("idempotent : colis inconnu ou plus ACCEPTED, rien n'est écrit ni publié")
+        void isANoOpWhenTheBidIsGoneOrNotAcceptedAnymore() {
+            BidEntity cancelled = buildBid();
+            cancelled.setStatus(BidStatus.CANCELLED);
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(cancelled));
+
+            bidService.cancelBySystem(BID_ID, REASON);
+
+            UUID unknown = UUID.randomUUID();
+            when(bidRepository.findById(unknown)).thenReturn(Optional.empty());
+            bidService.cancelBySystem(unknown, REASON);
+
+            verify(bidRepository, never()).save(any());
+            verify(auditService, never()).log(any(), any(), any(), any(), any());
+            verify(eventPublisher, never()).publishEvent(any(Object.class));
+        }
+    }
+
     // ─── cancelBid ─────────────────────────────────────────────────────────────
 
     @Nested

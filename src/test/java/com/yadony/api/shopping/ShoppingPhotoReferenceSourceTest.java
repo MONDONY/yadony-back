@@ -63,6 +63,23 @@ class ShoppingPhotoReferenceSourceTest {
         assertThat(source.referencedKeys("bids/")).doesNotContain("bids/" + bid + "/old.jpg");
     }
 
+    @Test
+    void strayArrivalPhotos_areClaimedToo_untilPurged() {
+        UUID bid = UUID.randomUUID();
+        ShoppingParcelEntity stray = parcel(bid);
+        stray.setStrayPhotoKeys("tracking/" + bid + "/5_e.jpg,tracking/" + bid + "/6_f.jpg");
+        parcels.saveAndFlush(stray);
+        UUID other = UUID.randomUUID();
+        ShoppingParcelEntity purged = parcel(other);
+        purged.setStrayPhotoKeys("tracking/" + other + "/7_g.jpg");
+        purged.setPhotosPurgedAt(LocalDateTime.now());
+        parcels.saveAndFlush(purged);
+
+        assertThat(source.referencedKeys("tracking/")).contains(
+                "tracking/" + bid + "/5_e.jpg", "tracking/" + bid + "/6_f.jpg")
+                .doesNotContain("tracking/" + other + "/7_g.jpg");
+    }
+
     private static ShoppingParcelEntity parcel(UUID bidId) {
         return new ShoppingParcelEntity(bidId, "Amazon", LocalDate.now().plusDays(5));
     }

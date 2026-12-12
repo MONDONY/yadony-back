@@ -82,6 +82,8 @@ yadony:
   # Rattrapage horaire du report des achats en ligne : jamais pendant un test (il reporterait des colis en cours de test).
   shopping:
     catch-up-cron: "-"
+    reminder-cron: "-"
+    expiry-cron: "-"
   # Colis hors Yadony allumés : leurs tests d'intégration tournent dans le contexte partagé, sans tâche planifiée.
   external-parcels:
     enabled: true

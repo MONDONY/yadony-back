@@ -25,6 +25,11 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
             + "AND photos_purged_at IS NULL", nativeQuery = true)
     List<String> findReceivedPhotoKeyListsIncludingDeleted();
 
+    /** Listes de clés de photos du carton arrivé après l'annulation, même règle que les photos de réception. */
+    @Query(value = "SELECT stray_photo_keys FROM shopping_parcels WHERE stray_photo_keys IS NOT NULL "
+            + "AND photos_purged_at IS NULL", nativeQuery = true)
+    List<String> findStrayPhotoKeyListsIncludingDeleted();
+
     /**
      * Pose {@code address_revealed_at} si la fiche n'a pas encore été révélée à l'expéditeur : 1 pour le seul appel qui
      * l'a posé, 0 pour tous les autres, y compris deux lectures simultanées (la base arbitre). Mise à jour en bloc :
@@ -77,4 +82,52 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
             + "ORDER BY a.id")
     List<UUID> findTripsHeldOnlyByDeferredParcels(@Param("inFlight") java.util.Collection<com.yadony.api.matching.BidStatus> inFlight,
                                                   Pageable page);
+
+    /**
+     * Colis achat en ligne {@code ACCEPTED}, ni reçu ni reporté, sur un trajet encore à venir ({@code ACTIVE} ou
+     * {@code FULL}), dont le rappel J-1 n'est pas parti (le J-1 part toujours après le J-2, ou le remplace) et dont la
+     * date de départ tient dans {@code [from, to]} : présélection par jour, l'heure exacte est jugée par le service.
+     * Le colis n'est jamais fermé à l'annulation : le statut de l'offre est filtré ici. Ordre stable, borné par
+     * {@code page}.
+     */
+    @Query("SELECT b.id FROM ShoppingParcelEntity p, BidEntity b, AnnouncementEntity a "
+            + "WHERE b.id = p.bidId AND a.id = b.announcementId "
+            + "AND b.status = com.yadony.api.matching.BidStatus.ACCEPTED "
+            + "AND b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING "
+            + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.ACTIVE, "
+            + "com.yadony.api.matching.AnnouncementStatus.FULL) "
+            + "AND p.receivedAt IS NULL AND p.deferredAt IS NULL AND p.reminderD1SentAt IS NULL "
+            + "AND a.departureDate BETWEEN :from AND :to "
+            + "ORDER BY b.id")
+    List<UUID> findReminderCandidates(@Param("from") java.time.LocalDate from, @Param("to") java.time.LocalDate to,
+                                      Pageable page);
+
+    /** Réserve le rappel J-2 : 1 pour le seul appel qui l'a posé, 0 si un autre l'a déjà fait. */
+    @Modifying
+    @Query("UPDATE ShoppingParcelEntity p SET p.reminderD2SentAt = :at "
+            + "WHERE p.id = :id AND p.reminderD2SentAt IS NULL")
+    int claimReminderD2(@Param("id") UUID id, @Param("at") LocalDateTime at);
+
+    /**
+     * Réserve le rappel J-1 (1 ou 0, comme {@link #claimReminderD2}) et marque aussi le J-2 comme envoyé : un colis vu
+     * pour la première fois dans les dernières 24 h ne reçoit jamais un J-2 en retard.
+     */
+    @Modifying
+    @Query("UPDATE ShoppingParcelEntity p SET p.reminderD1SentAt = :at, "
+            + "p.reminderD2SentAt = COALESCE(p.reminderD2SentAt, :at) "
+            + "WHERE p.id = :id AND p.reminderD1SentAt IS NULL")
+    int claimReminderD1(@Param("id") UUID id, @Param("at") LocalDateTime at);
+
+    /**
+     * Offres achat en ligne {@code ACCEPTED} dont le colis est reporté ({@code deferred_at}, la vérité du report, quel
+     * que soit l'état) avant {@code cutoff}. Le colis n'est pas fermé à l'annulation : le statut de l'offre est filtré
+     * ici, ce qui rend la tâche idempotente. Ordre stable, borné par {@code page}.
+     */
+    @Query("SELECT b.id FROM ShoppingParcelEntity p, BidEntity b "
+            + "WHERE b.id = p.bidId "
+            + "AND b.status = com.yadony.api.matching.BidStatus.ACCEPTED "
+            + "AND b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING "
+            + "AND p.deferredAt IS NOT NULL AND p.deferredAt < :cutoff "
+            + "ORDER BY b.id")
+    List<UUID> findExpiredDeferralBidIds(@Param("cutoff") LocalDateTime cutoff, Pageable page);
 }
