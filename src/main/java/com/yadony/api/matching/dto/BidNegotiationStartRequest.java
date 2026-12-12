@@ -75,6 +75,13 @@ public record BidNegotiationStartRequest(
         @Size(max = 64) String recipientUsername,
 
         /**
+         * Bloc facultatif : sa présence fait de ce colis un colis achat en ligne (shopping), contrôlé par
+         * {@code ShoppingGate#validateCreation} derrière le drapeau {@code yadony.shopping.enabled}. Placé AVANT la
+         * valeur du colis et la case douane, qui doivent rester en DERNIER.
+         */
+        @Valid ShoppingDetailsRequest shopping,
+
+        /**
          * Valeur estimée du colis, dans la devise du trajet ; facultative (ancienne app : absente = acceptée).
          * Au-delà de 500 € (équivalent euros), {@code customsRiskAcknowledged} est exigé
          * ({@code CustomsValuePolicy}). Deux décimales au plus : la colonne NUMERIC(14,2) arrondirait 500,004 à
@@ -87,6 +94,22 @@ public record BidNegotiationStartRequest(
         /** Case « risque de saisie douanière » cochée ; sans effet à 500 € et moins. */
         Boolean customsRiskAcknowledged
 ) {
+    /** Constructeur de compatibilité (sans bloc achat en ligne) : la forme d'avant le shopping. */
+    public BidNegotiationStartRequest(BigDecimal weightKg, String description, String contentCategory,
+                                      String recipientName, String recipientPhone, Boolean disclaimerSigned,
+                                      String paymentMethod, String phoneNumber, String countryCode,
+                                      List<String> photoKeys, BigDecimal proposedTotalEur,
+                                      List<BidCustomItemRequest> customItems,
+                                      List<BidGridItemRequest> gridItems, String itemSize,
+                                      Integer lengthCm, Integer widthCm, Integer heightCm,
+                                      String recipientUsername, BigDecimal parcelValue,
+                                      Boolean customsRiskAcknowledged) {
+        this(weightKg, description, contentCategory, recipientName, recipientPhone, disclaimerSigned,
+                paymentMethod, phoneNumber, countryCode, photoKeys, proposedTotalEur, customItems,
+                gridItems, itemSize, lengthCm, widthCm, heightCm, recipientUsername, null, parcelValue,
+                customsRiskAcknowledged);
+    }
+
     /** Constructeur de compatibilité (sans valeur du colis) : la forme d'avant la signature douane. */
     public BidNegotiationStartRequest(BigDecimal weightKg, String description, String contentCategory,
                                       String recipientName, String recipientPhone, Boolean disclaimerSigned,

@@ -134,6 +134,14 @@ public class BidNegotiationService {
         this.minPriceGuard = minPriceGuard;
     }
 
+    /** Colis achat en ligne (port implémenté par shopping/) : règles de création et fiche du colis. */
+    private ShoppingGate shoppingGate;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setShoppingGate(ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     // ── Ouverture du fil ─────────────────────────────────────────────────────
 
     @Transactional
@@ -193,6 +201,11 @@ public class BidNegotiationService {
         PaymentMethod paymentMethod =
                 bidService.resolvePaymentMethodFor(announcement, request.paymentMethod());
 
+        // Colis achat en ligne : avion, carte, valeur et délai contrôlés (404 si le drapeau est éteint), avant tout fil.
+        if (request.shopping() != null) {
+            shoppingGate.validateCreation(announcement, request.shopping(), paymentMethod, request.parcelValue());
+        }
+
         // Taux figé ICI et nulle part ailleurs — accept() relira ce snapshot.
         BigDecimal rate = commissionRateResolver.resolve(announcement.getTravelerId(), sender.getId());
         // Grille et réductions personnelles figées avec le taux : les rails de paiement les
@@ -230,6 +243,9 @@ public class BidNegotiationService {
         if (paymentMethod != null) {
             bid.setPaymentMethod(paymentMethod);
         }
+        if (request.shopping() != null) {
+            bid.setParcelKind(ParcelKind.SHOPPING);
+        }
         if (paymentMethod == PaymentMethod.MOBILE_MONEY) {
             bidService.applyMobileMoneyPayer(bid, request.phoneNumber(), request.countryCode());
         }
@@ -244,6 +260,9 @@ public class BidNegotiationService {
         bid.setNegotiationRound(1);
 
         BidEntity saved = bidRepository.save(bid);
+        if (request.shopping() != null) {
+            shoppingGate.recordCreation(saved, request.shopping());
+        }
         recipientDesignation.audit(saved, sender.getId());
 
         persistGridItems(saved, announcement, gridItems);

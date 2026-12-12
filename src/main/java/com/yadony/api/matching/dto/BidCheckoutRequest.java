@@ -44,6 +44,10 @@ public record BidCheckoutRequest(
         @Min(1) @Max(400) Integer heightCm,
         // Identifiant d'un compte Yadony destinataire : exclusif avec recipientName / recipientPhone (service).
         @Size(max = 64) String recipientUsername,
+        // Bloc facultatif : sa présence fait de ce colis un colis achat en ligne (shopping), contrôlé par
+        // ShoppingGate#validateCreation derrière le drapeau yadony.shopping.enabled (carte implicite ici). Placé AVANT
+        // la valeur du colis et la case douane, qui doivent rester en DERNIER.
+        @Valid ShoppingDetailsRequest shopping,
         // Valeur estimée du colis, dans la devise du trajet ; facultative (ancienne app : absente = acceptée).
         // Au-delà de 500 € (équivalent euros), customsRiskAcknowledged est exigé (CustomsValuePolicy), avant tout
         // paiement. Deux décimales au plus : la colonne NUMERIC(14,2) arrondirait 500,004 à 500,00 après un
@@ -54,6 +58,18 @@ public record BidCheckoutRequest(
         // Case « risque de saisie douanière » cochée ; sans effet à 500 € et moins.
         Boolean customsRiskAcknowledged
 ) {
+    /** Constructeur sans bloc achat en ligne (forme d'avant le shopping). */
+    public BidCheckoutRequest(UUID announcementId, BigDecimal weightKg,
+                              String description, String contentCategory, String recipientName,
+                              String recipientPhone, Boolean disclaimerSigned, List<String> photoKeys,
+                              List<BidGridItemRequest> gridItems, Boolean savePaymentMethod, String itemSize,
+                              Integer lengthCm, Integer widthCm, Integer heightCm, String recipientUsername,
+                              BigDecimal parcelValue, Boolean customsRiskAcknowledged) {
+        this(announcementId, weightKg, description, contentCategory, recipientName, recipientPhone,
+                disclaimerSigned, photoKeys, gridItems, savePaymentMethod, itemSize, lengthCm, widthCm, heightCm,
+                recipientUsername, null, parcelValue, customsRiskAcknowledged);
+    }
+
     /** Constructeur sans valeur du colis (forme d'avant la signature douane). */
     public BidCheckoutRequest(UUID announcementId, BigDecimal weightKg,
                               String description, String contentCategory, String recipientName,

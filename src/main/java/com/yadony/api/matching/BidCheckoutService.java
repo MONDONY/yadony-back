@@ -51,6 +51,14 @@ public class BidCheckoutService {
     /** Valeur estimée du colis : au-delà de 500 €, signature du risque de saisie douanière exigée. */
     private final CustomsValuePolicy customsValuePolicy;
 
+    /** Colis achat en ligne (port implémenté par shopping/) : règles de création et fiche du colis. */
+    private ShoppingGate shoppingGate;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setShoppingGate(ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     public BidCheckoutService(BidRepository bidRepository,
                               AnnouncementRepository announcementRepository,
                               UserRepository userRepository,
@@ -155,6 +163,13 @@ public class BidCheckoutService {
                 customsValuePolicy.assess(req.parcelValue(), announcement.getCurrency());
         customsValuePolicy.requireAcknowledgement(parcelValue, req.customsRiskAcknowledged());
 
+        // Colis achat en ligne : avion, valeur et délai contrôlés (404 si le drapeau est éteint), AVANT tout colis
+        // et tout appel Stripe, reprise d'un paiement en attente comprise. La carte est implicite sur ce parcours.
+        if (req.shopping() != null) {
+            shoppingGate.validateCreation(announcement, req.shopping(),
+                    com.yadony.api.payments.cash.PaymentMethod.STRIPE, req.parcelValue());
+        }
+
         // Idempotency: if an AWAITING_PAYMENT bid exists (e.g. payment sheet crashed),
         // resume it instead of creating a new one. Relu ICI, sous le verrou de l'annonce : deux
         // checkouts simultanés sans colis préalable ne créent jamais de doublon.
@@ -175,6 +190,13 @@ public class BidCheckoutService {
             // Le colis repris porte la déclaration de CETTE demande (entité gérée : écrite au commit).
             BidParcelValue.apply(existing, parcelValue, req.customsRiskAcknowledged(),
                     LocalDateTime.now(ZoneOffset.UTC));
+            // Idem pour la nature du colis : la reprise suit la demande, ordinaire ou achat en ligne, dans les deux
+            // sens (la fiche de l'ancienne demande est mise à jour ou retirée, jamais doublée).
+            boolean wasShopping = existing.getParcelKind() == ParcelKind.SHOPPING;
+            existing.setParcelKind(req.shopping() != null ? ParcelKind.SHOPPING : ParcelKind.STANDARD);
+            if (req.shopping() != null || wasShopping) {
+                shoppingGate.recordCreation(existing, req.shopping());
+            }
 
             CreatePaymentRequest resumeReq = new CreatePaymentRequest();
             resumeReq.setBidId(existing.getId());
@@ -255,12 +277,18 @@ public class BidCheckoutService {
         bid.setDisclaimerSignedAt(now);
         bid.setDisclaimerSignedIp(ip);
         BidParcelValue.apply(bid, parcelValue, req.customsRiskAcknowledged(), now);
+        if (req.shopping() != null) {
+            bid.setParcelKind(ParcelKind.SHOPPING);
+        }
         bid.setStatus(BidStatus.AWAITING_PAYMENT);
         bid.setAwaitingPaymentExpiresAt(now.plusMinutes(AWAITING_PAYMENT_GRACE_MINUTES));
         // Grille figée à la création (un bid repris plus haut garde celle qu'il porte déjà).
         commissionGridService.current().ifPresent(g -> bid.setCommissionGridId(g.id()));
 
         BidEntity saved = bidRepository.save(bid);
+        if (req.shopping() != null) {
+            shoppingGate.recordCreation(saved, req.shopping());
+        }
         recipientDesignation.audit(saved, sender.getId());
 
         // Traitement grid items et calcul gridNet

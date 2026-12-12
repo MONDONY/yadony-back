@@ -1,0 +1,82 @@
+package com.yadony.api.shopping;
+
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.BidEntity;
+import com.yadony.api.matching.ShoppingGate;
+import com.yadony.api.matching.TransportMode;
+import com.yadony.api.matching.dto.ShoppingDetailsRequest;
+import com.yadony.api.payments.cash.PaymentMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+
+/**
+ * Règles de création d'un colis achat en ligne ({@link ShoppingGate}) et écriture de sa fiche. Appelé dans la
+ * transaction de la création du colis : un refus annule tout, la fiche naît avec l'offre ou pas du tout.
+ */
+@Component
+public class ShoppingGateAdapter implements ShoppingGate {
+
+    private final ShoppingProperties properties;
+    private final ShoppingParcelRepository parcels;
+
+    ShoppingGateAdapter(ShoppingProperties properties, ShoppingParcelRepository parcels) {
+        this.properties = properties;
+        this.parcels = parcels;
+    }
+
+    @Override
+    public void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details,
+                                 PaymentMethod method, BigDecimal parcelValue) {
+        properties.requireEnabled();
+        if (announcement.getTransportMode() != TransportMode.PLANE) {
+            throw unprocessable("shopping-air-only");
+        }
+        if (method != PaymentMethod.STRIPE) {
+            throw unprocessable("shopping-card-only");
+        }
+        if (parcelValue == null) {
+            throw unprocessable("shopping-value-required");
+        }
+        LocalDate expected = details.expectedDeliveryDate();
+        if (expected.isBefore(LocalDate.now(ZoneOffset.UTC))) {
+            throw unprocessable("shopping-delivery-in-past");
+        }
+        LocalDate departure = announcement.getDepartureDate();
+        if (departure != null && expected.isAfter(departure.minusDays(properties.minDaysBeforeDeparture()))) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-late",
+                    "problem.shopping-delivery-too-late", properties.minDaysBeforeDeparture());
+        }
+    }
+
+    @Override
+    public void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details) {
+        var existing = parcels.findByBidId(savedBid.getId());
+        if (details == null) {
+            // Reprise d'un paiement en attente par une demande ordinaire : la fiche de l'ancienne demande tombe.
+            existing.ifPresent(parcel -> {
+                parcel.softDelete();
+                parcels.save(parcel);
+            });
+            return;
+        }
+        ShoppingParcelEntity parcel = existing.orElseGet(() ->
+                new ShoppingParcelEntity(savedBid.getId(), details.merchantName(), details.expectedDeliveryDate()));
+        parcel.setMerchantCode(blankToNull(details.merchantCode()));
+        parcel.setMerchantName(details.merchantName().strip());
+        parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
+        parcels.save(parcel);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
+    }
+
+    private static YadonyBusinessException unprocessable(String code) {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, code, "problem." + code);
+    }
+}

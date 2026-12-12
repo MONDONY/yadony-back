@@ -147,6 +147,14 @@ public class BidService {
         this.supplementSummary = supplementSummary;
     }
 
+    /** Colis achat en ligne (port implémenté par shopping/) : règles de création et fiche du colis. */
+    private ShoppingGate shoppingGate;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setShoppingGate(ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     /** Magasins des trajets de société (company/) : fiche colis, rubrique Lieux. */
     private final TripStorePort tripStorePort;
 
@@ -422,6 +430,11 @@ public class BidService {
 
         PaymentMethod pm = resolvePaymentMethodFor(announcement, request.paymentMethod());
 
+        // Colis achat en ligne : avion, carte, valeur et délai contrôlés (404 si le drapeau est éteint), AVANT toute écriture.
+        if (request.shopping() != null) {
+            shoppingGate.validateCreation(announcement, request.shopping(), pm, request.parcelValue());
+        }
+
         String clientIp = resolveClientIp(httpRequest);
 
         BidEntity bid = new BidEntity();
@@ -443,6 +456,9 @@ public class BidService {
         BidParcelValue.apply(bid, parcelValue, request.customsRiskAcknowledged(),
                 bid.getDisclaimerSignedAt());
         bid.setPaymentMethod(pm);
+        if (request.shopping() != null) {
+            bid.setParcelKind(ParcelKind.SHOPPING);
+        }
         if (pm == PaymentMethod.MOBILE_MONEY) {
             applyMobileMoneyPayer(bid, request.phoneNumber(), request.countryCode());
         }
@@ -458,6 +474,9 @@ public class BidService {
         }
 
         BidEntity saved = bidRepository.save(bid);
+        if (request.shopping() != null) {
+            shoppingGate.recordCreation(saved, request.shopping());
+        }
         recipientDesignation.audit(saved, sender.getId());
 
         auditService.log("BID", saved.getId(), "BID_CREATED", sender.getId(),

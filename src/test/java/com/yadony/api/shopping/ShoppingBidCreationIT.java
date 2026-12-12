@@ -1,0 +1,371 @@
+package com.yadony.api.shopping;
+
+import com.stripe.model.PaymentIntent;
+import com.stripe.param.PaymentIntentCreateParams;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.BidCheckoutService;
+import com.yadony.api.matching.BidNegotiationService;
+import com.yadony.api.matching.BidService;
+import com.yadony.api.matching.TransportMode;
+import com.yadony.api.matching.dto.BidCheckoutResponse;
+import com.yadony.api.matching.dto.BidNegotiationResponse;
+import com.yadony.api.matching.dto.BidResponse;
+import com.yadony.api.payments.StripeGateway;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static com.yadony.api.shopping.ShoppingBidFixtures.checkout;
+import static com.yadony.api.shopping.ShoppingBidFixtures.firmOffer;
+import static com.yadony.api.shopping.ShoppingBidFixtures.proposal;
+import static com.yadony.api.shopping.ShoppingBidFixtures.shopping;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+/**
+ * Création d'un colis achat en ligne par les trois chemins (offre ferme, proposition de prix, paiement carte), drapeau
+ * allumé, sur PostgreSQL embarqué avec toutes les migrations Flyway et {@code ddl-auto=validate} : le colis naît
+ * {@code SHOPPING} avec sa fiche {@code AWAITING_CONSENT}, les règles (avion, carte, valeur, délai) refusent avant
+ * toute écriture, la reprise d'un paiement en attente suit la nouvelle demande. Drapeau éteint : voir
+ * {@link ShoppingBidCreationFlagOffIT}.
+ */
+@SpringBootTest
+@ActiveProfiles("e2e")
+@TestPropertySource(properties = "yadony.shopping.enabled=true")
+@DisplayName("Création d'un colis achat en ligne, trois chemins (Postgres)")
+class ShoppingBidCreationIT {
+
+    private static EmbeddedPostgres postgres;
+
+    @Autowired BidService bidService;
+    @Autowired BidCheckoutService bidCheckoutService;
+    @Autowired BidNegotiationService bidNegotiationService;
+    @Autowired AnnouncementRepository announcementRepository;
+    @Autowired JdbcTemplate jdbc;
+
+    @MockitoBean StripeGateway stripeGateway;
+
+    private ShoppingBidFixtures fx;
+
+    @BeforeAll
+    static void startPostgres() throws Exception {
+        postgres = EmbeddedPostgres.builder().start();
+    }
+
+    @AfterAll
+    static void stopPostgres() throws Exception {
+        if (postgres != null) postgres.close();
+    }
+
+    @DynamicPropertySource
+    static void configurePostgres(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> postgres.getJdbcUrl("postgres", "postgres"));
+        registry.add("spring.datasource.username", () -> "postgres");
+        registry.add("spring.datasource.password", () -> "postgres");
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.flyway.enabled", () -> true);
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        fx = new ShoppingBidFixtures(jdbc, announcementRepository);
+        // Stripe simulé : une intention créée reste relisible, encore à payer, au même montant (reprise du paiement).
+        Map<String, PaymentIntent> created = new ConcurrentHashMap<>();
+        when(stripeGateway.createPaymentIntent(any())).thenAnswer(inv -> {
+            PaymentIntentCreateParams params = inv.getArgument(0);
+            PaymentIntent pi = new PaymentIntent();
+            pi.setId("pi_shopping_" + UUID.randomUUID());
+            pi.setClientSecret("secret_shopping");
+            pi.setStatus("requires_payment_method");
+            pi.setAmount(params.getAmount());
+            pi.setCurrency(params.getCurrency());
+            created.put(pi.getId(), pi);
+            return pi;
+        });
+        when(stripeGateway.retrievePaymentIntent(any()))
+                .thenAnswer(inv -> created.get(inv.getArgument(0, String.class)));
+    }
+
+    private static final BigDecimal VALUE = new BigDecimal("40");
+
+    private static void assertRefused(Runnable creation, HttpStatus status, String code) {
+        assertThatThrownBy(creation::run).isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+            assertThat(ex.getStatus()).isEqualTo(status);
+            assertThat(ex.getErrorCode()).isEqualTo(code);
+        });
+    }
+
+    // ── Les trois chemins créent un colis shopping ───────────────────────────
+
+    @Test
+    @DisplayName("négociation avec bloc shopping, carte, sans photo : fil NEGOTIATING, SHOPPING, fiche AWAITING_CONSENT")
+    void negotiationWithShoppingBlockCreatesShoppingBid() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        BidNegotiationResponse thread = bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(3), VALUE), new MockHttpServletRequest());
+
+        Map<String, Object> bid = fx.bidRow(thread.bidId());
+        assertThat(bid.get("status")).isEqualTo("NEGOTIATING");
+        assertThat(bid.get("parcel_kind")).isEqualTo("SHOPPING");
+        assertThat(fx.shoppingRows(thread.bidId())).singleElement().satisfies(row -> {
+            assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT");
+            assertThat(row.get("merchant_name")).isEqualTo("Zara");
+            assertThat(row.get("merchant_code")).isEqualTo("zara");
+            assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now().plusDays(3).toString());
+        });
+    }
+
+    @Test
+    @DisplayName("offre ferme avec bloc shopping et carte : colis SHOPPING et fiche AWAITING_CONSENT")
+    void firmOfferWithShoppingBlockCreatesShoppingBid() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        BidResponse created = bidService.createBid(trip.getId(), s.uid(),
+                firmOffer("STRIPE", shopping(3), VALUE), new MockHttpServletRequest());
+
+        assertThat(fx.bidRow(created.id()).get("parcel_kind")).isEqualTo("SHOPPING");
+        assertThat(fx.shoppingRows(created.id())).singleElement()
+                .satisfies(row -> assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT"));
+    }
+
+    @Test
+    @DisplayName("paiement carte avec bloc shopping : colis AWAITING_PAYMENT SHOPPING et fiche AWAITING_CONSENT")
+    void checkoutWithShoppingBlockCreatesShoppingBid() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        BidCheckoutResponse created = bidCheckoutService.checkout(s.uid(),
+                checkout(trip.getId(), shopping(3), VALUE), new MockHttpServletRequest());
+
+        Map<String, Object> bid = fx.bidRow(created.bidId());
+        assertThat(bid.get("status")).isEqualTo("AWAITING_PAYMENT");
+        assertThat(bid.get("parcel_kind")).isEqualTo("SHOPPING");
+        assertThat(fx.shoppingRows(created.bidId())).singleElement().satisfies(row -> {
+            assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT");
+            assertThat(row.get("merchant_name")).isEqualTo("Zara");
+        });
+    }
+
+    @Test
+    @DisplayName("sans bloc shopping : colis STANDARD et aucune fiche, sur les trois chemins")
+    void withoutShoppingBlockTheParcelStaysStandard() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        UUID firm = bidService.createBid(trip.getId(), fx.sender().uid(), firmOffer("STRIPE", null, null),
+                new MockHttpServletRequest()).id();
+        UUID thread = bidNegotiationService.propose(trip.getId(), fx.sender().uid(),
+                proposal("STRIPE", null, null), new MockHttpServletRequest()).bidId();
+        UUID paid = bidCheckoutService.checkout(fx.sender().uid(), checkout(trip.getId(), null, null),
+                new MockHttpServletRequest()).bidId();
+
+        for (UUID bidId : new UUID[]{firm, thread, paid}) {
+            assertThat(fx.bidRow(bidId).get("parcel_kind")).isEqualTo("STANDARD");
+            assertThat(fx.shoppingRows(bidId)).isEmpty();
+        }
+    }
+
+    // ── Refus avant toute écriture ───────────────────────────────────────────
+
+    @Test
+    @DisplayName("espèces : 422 shopping-card-only (offre ferme et proposition), aucun colis ni fiche")
+    void cashIsRejected() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        assertRefused(() -> bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("CASH", shopping(3), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-card-only");
+        assertRefused(() -> bidService.createBid(trip.getId(), s.uid(),
+                firmOffer("CASH", shopping(3), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-card-only");
+
+        assertThat(fx.bids(trip.getId())).isZero();
+        assertThat(fx.shoppingRowsOnTrip(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("trajet à J+7 : livraison J+6 refusée (shopping-delivery-too-late), J+5 acceptée")
+    void deliveryTooCloseToDepartureIsRejected() {
+        AnnouncementEntity trip = fx.planeTrip(7);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        assertRefused(() -> bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(6), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-late");
+        assertRefused(() -> bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(6), VALUE),
+                new MockHttpServletRequest()), HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-late");
+        assertThat(fx.bids(trip.getId())).isZero();
+
+        BidNegotiationResponse accepted = bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(5), VALUE), new MockHttpServletRequest());
+        assertThat(fx.bidRow(accepted.bidId()).get("parcel_kind")).isEqualTo("SHOPPING");
+    }
+
+    @Test
+    @DisplayName("date de livraison passée : 422 shopping-delivery-in-past")
+    void deliveryInThePastIsRejected() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        assertRefused(() -> bidNegotiationService.propose(trip.getId(), fx.sender().uid(),
+                proposal("STRIPE", shopping(-1), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-in-past");
+        assertThat(fx.bids(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("sans valeur du colis : 422 shopping-value-required (trois chemins), aucun colis")
+    void missingParcelValueIsRejected() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        assertRefused(() -> bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(3), null), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-value-required");
+        assertRefused(() -> bidService.createBid(trip.getId(), s.uid(),
+                firmOffer("STRIPE", shopping(3), null), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-value-required");
+        assertRefused(() -> bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), null),
+                new MockHttpServletRequest()), HttpStatus.UNPROCESSABLE_ENTITY, "shopping-value-required");
+
+        assertThat(fx.bids(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("trajet en voiture : 422 shopping-air-only (trois chemins), aucun colis")
+    void nonAirTripIsRejected() {
+        AnnouncementEntity trip = fx.trip(TransportMode.CAR, 10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        assertRefused(() -> bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(3), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-air-only");
+        assertRefused(() -> bidService.createBid(trip.getId(), s.uid(),
+                firmOffer("STRIPE", shopping(3), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-air-only");
+        assertRefused(() -> bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), VALUE),
+                new MockHttpServletRequest()), HttpStatus.UNPROCESSABLE_ENTITY, "shopping-air-only");
+
+        assertThat(fx.bids(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("un refus de règle n'écrit rien : aucune fiche, même sur le paiement carte")
+    void aRefusalLeavesNoShoppingRow() {
+        AnnouncementEntity trip = fx.planeTrip(7);
+
+        assertRefused(() -> bidCheckoutService.checkout(fx.sender().uid(),
+                checkout(trip.getId(), shopping(6), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-late");
+
+        assertThat(fx.shoppingRowsOnTrip(trip.getId())).isZero();
+    }
+
+    // ── Reprise d'un paiement en attente (checkout) ──────────────────────────
+
+    @Test
+    @DisplayName("reprise : ordinaire puis shopping, même colis passé SHOPPING avec sa fiche")
+    void resumeStandardThenShoppingTurnsTheBidIntoShopping() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), null, null),
+                new MockHttpServletRequest()).bidId();
+        assertThat(fx.bidRow(first).get("parcel_kind")).isEqualTo("STANDARD");
+
+        UUID resumed = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), VALUE),
+                new MockHttpServletRequest()).bidId();
+
+        assertThat(resumed).isEqualTo(first);
+        assertThat(fx.bidRow(resumed).get("parcel_kind")).isEqualTo("SHOPPING");
+        assertThat(fx.shoppingRows(resumed)).singleElement()
+                .satisfies(row -> assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT"));
+    }
+
+    @Test
+    @DisplayName("reprise : shopping puis shopping modifié, une seule fiche mise à jour")
+    void resumeShoppingThenShoppingUpdatesTheSingleRow() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), VALUE),
+                new MockHttpServletRequest()).bidId();
+        UUID resumed = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(),
+                new com.yadony.api.matching.dto.ShoppingDetailsRequest(null, "Nike", LocalDate.now().plusDays(4)),
+                VALUE), new MockHttpServletRequest()).bidId();
+
+        assertThat(resumed).isEqualTo(first);
+        assertThat(fx.shoppingRows(resumed)).singleElement().satisfies(row -> {
+            assertThat(row.get("merchant_name")).isEqualTo("Nike");
+            assertThat(row.get("merchant_code")).isNull();
+            assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now().plusDays(4).toString());
+        });
+    }
+
+    @Test
+    @DisplayName("reprise : shopping puis ordinaire puis shopping, le colis redevient STANDARD sans fiche, puis SHOPPING")
+    void resumeShoppingThenStandardThenShoppingFollowsEachRequest() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), VALUE),
+                new MockHttpServletRequest()).bidId();
+        UUID standard = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), null, null),
+                new MockHttpServletRequest()).bidId();
+
+        assertThat(standard).isEqualTo(first);
+        assertThat(fx.bidRow(standard).get("parcel_kind")).isEqualTo("STANDARD");
+        assertThat(fx.shoppingRows(standard)).isEmpty();
+
+        UUID again = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(2), VALUE),
+                new MockHttpServletRequest()).bidId();
+
+        assertThat(again).isEqualTo(first);
+        assertThat(fx.bidRow(again).get("parcel_kind")).isEqualTo("SHOPPING");
+        assertThat(fx.shoppingRows(again)).singleElement()
+                .satisfies(row -> assertThat(row.get("expected_delivery_date"))
+                        .hasToString(LocalDate.now().plusDays(2).toString()));
+    }
+
+    @Test
+    @DisplayName("reprise refusée par une règle (valeur absente) : le colis en attente reste intact")
+    void resumeRefusedByARuleLeavesTheBidUntouched() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+        UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), null, null),
+                new MockHttpServletRequest()).bidId();
+
+        assertRefused(() -> bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), null),
+                new MockHttpServletRequest()), HttpStatus.UNPROCESSABLE_ENTITY, "shopping-value-required");
+
+        assertThat(fx.bidRow(first).get("parcel_kind")).isEqualTo("STANDARD");
+        assertThat(fx.shoppingRows(first)).isEmpty();
+    }
+}
