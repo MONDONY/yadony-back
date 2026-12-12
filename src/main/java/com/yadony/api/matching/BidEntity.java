@@ -356,6 +356,12 @@ public class BidEntity extends BaseEntity {
     @Column(name = "pricing_mode", nullable = false, length = 10)
     private BidPricingMode pricingMode = BidPricingMode.KG;
 
+    /** Nature du colis (V430) : ordinaire, ou achat en ligne livré chez le voyageur. Tous les colis existants : STANDARD. */
+    @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.ColumnDefault("'STANDARD'")
+    @Column(name = "parcel_kind", nullable = false, length = 16)
+    private ParcelKind parcelKind = ParcelKind.STANDARD;
+
     /** Report du trajet auquel l'expéditeur n'a pas encore répondu (V278). Nul : rien à décider. */
     @Column(name = "pending_reschedule_id")
     private UUID pendingRescheduleId;
@@ -646,6 +652,9 @@ public class BidEntity extends BaseEntity {
 
     public BidPricingMode getPricingMode() { return pricingMode; }
     public void setPricingMode(BidPricingMode pricingMode) { this.pricingMode = pricingMode; }
+
+    public ParcelKind getParcelKind() { return parcelKind; }
+    public void setParcelKind(ParcelKind parcelKind) { this.parcelKind = parcelKind; }
 
     public String getMobileMoneyPhone() { return mobileMoneyPhone; }
     public void setMobileMoneyPhone(String mobileMoneyPhone) { this.mobileMoneyPhone = mobileMoneyPhone; }

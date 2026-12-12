@@ -1181,11 +1181,12 @@ public class TrackingService {
     }
 
     /**
-     * Seul le serveur enregistre une étape {@link ScanMethod#DECLARATION} (déclaration confirmée, décision admin) :
-     * envoyée par une app, elle ferait passer un scan pour une déclaration.
+     * Seul le serveur enregistre une étape {@link ScanMethod#DECLARATION} (déclaration confirmée, décision admin) ou
+     * {@link ScanMethod#SHOPPING_RECEPTION} (réception d'un achat en ligne) : envoyée par une app, elle ferait passer
+     * un scan pour l'une d'elles.
      */
     private static void rejectDeclarationMethod(ScanMethod scanMethod) {
-        if (scanMethod == ScanMethod.DECLARATION) {
+        if (scanMethod == ScanMethod.DECLARATION || scanMethod == ScanMethod.SHOPPING_RECEPTION) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-scan-method",
                     "problem.invalid-scan-method");
         }

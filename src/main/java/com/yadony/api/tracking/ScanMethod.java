@@ -10,5 +10,7 @@ public enum ScanMethod {
     /** Saisie manuelle du numéro de suivi. */
     MANUAL,
     /** Remise ou livraison déclarée par les deux parties, sans scan (déclaration confirmée). */
-    DECLARATION
+    DECLARATION,
+    /** Réception d'un achat en ligne chez le voyageur (colis d'achat en ligne), posée par le serveur seul. */
+    SHOPPING_RECEPTION
 }
