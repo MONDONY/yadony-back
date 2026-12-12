@@ -552,6 +552,22 @@ class ShoppingAutomationIT {
         assertThat(auditCount(parcel.bidId(), "BID_CANCELLED_BY_TRAVELER_COUNTED")).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("achat reporté par un départ que le voyageur a avancé (heure prévue à venir) : se retirer compte encore")
+    void travelerCancellingADeferralCausedByAnEarlyStartStillCounts() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        Parcel parcel = shoppingBid(trip, "ACCEPTED");
+        // Un autre colis scanné en transit fait passer le trajet en cours avant l'heure : le report suit.
+        setTripStatus(trip, "IN_PROGRESS");
+        markDeferred(parcel.bidId());
+
+        mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).with(asTraveler(fx.travelerUid())))
+                .andExpect(status().isOk());
+
+        assertThat(travelerCancellations()).isEqualTo(1);
+        assertThat(auditCount(parcel.bidId(), "BID_CANCELLED_BY_TRAVELER_COUNTED")).isEqualTo(1);
+    }
+
     // ── Après la réception : l'expéditeur n'annule plus, le carton est signalé ──
 
     /** Réception conforme enregistrée : mise de côté ({@code RECEIVED_DEFERRED}) ou remise ({@code RECEIVED}). */

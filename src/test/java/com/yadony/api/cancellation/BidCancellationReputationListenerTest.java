@@ -4,6 +4,8 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.cancellation.events.TravelerHighCancellationEvent;
 import com.yadony.api.common.AuditService;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.events.BidCancelledByParticipantEvent;
@@ -27,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -41,6 +44,7 @@ class BidCancellationReputationListenerTest {
     @Mock private UserRepository userRepository;
     @Mock private AuditService auditService;
     @Mock private ApplicationEventPublisher eventPublisher;
+    @Mock private AnnouncementRepository announcementRepository;
 
     @InjectMocks private BidCancellationReputationListener listener;
 
@@ -139,14 +143,55 @@ class BidCancellationReputationListenerTest {
         verify(auditService, never()).log(anyString(), any(), anyString(), any(), any());
     }
 
+    /** Trajet du colis, parti (heure de départ prévue passée) ou pas encore. */
+    private void tripDeparted(boolean departed) {
+        AnnouncementEntity trip = new AnnouncementEntity();
+        trip.setDepartureAt(java.time.OffsetDateTime.now().plusDays(departed ? -2 : 3));
+        lenient().when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(trip));
+    }
+
     @Test
-    @DisplayName("achat en ligne reporté annulé par le voyageur ou l'expéditeur → rien n'est compté")
+    @DisplayName("achat en ligne reporté, heure de départ passée, annulé par le voyageur ou l'expéditeur → rien n'est compté")
     void deferredShoppingParcel_countsNothingForEitherSide() {
         ShoppingGate gate = mock(ShoppingGate.class);
         when(gate.isDeferred(BID_ID)).thenReturn(true);
         listener.setShoppingGate(gate);
+        tripDeparted(true);
 
         listener.onBidCancelled(event(true, BidStatus.ACCEPTED, PaymentMethod.STRIPE));
+        listener.onBidCancelled(event(false, BidStatus.ACCEPTED, PaymentMethod.STRIPE));
+
+        verifyNoInteractions(userRepository, auditService, eventPublisher);
+    }
+
+    /**
+     * Le voyageur peut avancer lui-même le départ de son trajet (un autre colis scanné en transit, arrivée marquée) : le
+     * trajet passe en cours et l'achat pas reçu est reporté avant l'heure prévue. Se retirer alors compte comme
+     * d'habitude : sinon ce serait un moyen de se désister sans effet sur sa fiabilité.
+     */
+    @Test
+    @DisplayName("achat reporté par un départ que le voyageur a avancé, avant l'heure prévue → le voyageur est compté")
+    void deferredShoppingParcel_travelerBeforeTheScheduledDeparture_isCounted() {
+        ShoppingGate gate = mock(ShoppingGate.class);
+        lenient().when(gate.isDeferred(BID_ID)).thenReturn(true);
+        listener.setShoppingGate(gate);
+        tripDeparted(false);
+        UserEntity traveler = actor();
+        when(userRepository.findById(ACTOR_ID)).thenReturn(Optional.of(traveler));
+
+        listener.onBidCancelled(event(true, BidStatus.ACCEPTED, PaymentMethod.STRIPE));
+
+        assertThat(traveler.getCancellationCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("achat reporté avant l'heure prévue, annulé par l'expéditeur → rien (il ne peut pas provoquer le report)")
+    void deferredShoppingParcel_senderBeforeTheScheduledDeparture_isNotCounted() {
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.isDeferred(BID_ID)).thenReturn(true);
+        listener.setShoppingGate(gate);
+        tripDeparted(false);
+
         listener.onBidCancelled(event(false, BidStatus.ACCEPTED, PaymentMethod.STRIPE));
 
         verifyNoInteractions(userRepository, auditService, eventPublisher);

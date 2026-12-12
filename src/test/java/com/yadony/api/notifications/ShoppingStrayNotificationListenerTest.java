@@ -69,9 +69,12 @@ class ShoppingStrayNotificationListenerTest {
 
         listener.onStrayArrival(new ShoppingStrayArrivalEvent(bidId, senderId, travelerId));
 
-        verify(dispatcher).notifyUser(senderId, "Votre achat est arrivé chez le voyageur",
-                "Le voyageur a reçu votre achat malgré l'annulation du colis. Vous avez 30 jours pour le récupérer : "
-                        + "l'équipe Yadony vous aide à organiser la remise. Passé ce délai, elle décidera de la suite.",
+        // Un seul texte pour tous les cas (déclaré par le voyageur, ou achat reçu avant l'annulation, le refus ou
+        // l'échéance) : l'achat est chez le voyageur et le colis ne partira pas.
+        verify(dispatcher).notifyUser(senderId, "Votre achat est chez le voyageur",
+                "Le voyageur a reçu votre achat, mais le colis ne partira pas avec lui. Vous avez 30 jours pour le "
+                        + "faire récupérer : l'équipe Yadony vous aide à organiser la remise. Passé ce délai, elle "
+                        + "décidera de la suite.",
                 Map.of("type", "SHOPPING_STRAY_ARRIVAL", "bidId", bidId.toString()));
         verify(dispatcher, never()).notifyUser(org.mockito.ArgumentMatchers.eq(travelerId), anyString(), anyString(),
                 anyMap());
