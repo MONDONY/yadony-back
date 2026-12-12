@@ -44,13 +44,16 @@ import static com.yadony.api.shopping.ShoppingBidFixtures.shopping;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
  * Création d'un colis achat en ligne par les trois chemins (offre ferme, proposition de prix, paiement carte), drapeau
  * allumé, sur PostgreSQL embarqué avec toutes les migrations Flyway et {@code ddl-auto=validate} : le colis naît
- * {@code SHOPPING} avec sa fiche {@code AWAITING_CONSENT}, les règles (avion, carte, valeur, délai) refusent avant
- * toute écriture, la reprise d'un paiement en attente suit la nouvelle demande. Drapeau éteint : voir
+ * {@code SHOPPING} avec sa fiche {@code AWAITING_CONSENT}, quel que soit le moyen de paiement du transport ; les règles
+ * (avion, valeur, délai, preuve du panier) refusent avant toute écriture, la reprise d'un paiement en attente suit la
+ * nouvelle demande. Drapeau éteint : voir
  * {@link ShoppingBidCreationFlagOffIT}.
  */
 @SpringBootTest
@@ -65,6 +68,7 @@ class ShoppingBidCreationIT {
     @Autowired BidCheckoutService bidCheckoutService;
     @Autowired BidNegotiationService bidNegotiationService;
     @Autowired AnnouncementRepository announcementRepository;
+    @Autowired ShoppingPhotoReferenceSource referenceSource;
     @Autowired JdbcTemplate jdbc;
 
     @MockitoBean StripeGateway stripeGateway;
@@ -196,20 +200,83 @@ class ShoppingBidCreationIT {
     // ── Refus avant toute écriture ───────────────────────────────────────────
 
     @Test
-    @DisplayName("espèces : 422 shopping-card-only (offre ferme et proposition), aucun colis ni fiche")
-    void cashIsRejected() {
+    @DisplayName("espèces : la proposition et l'offre ferme créent un colis SHOPPING, le transport se paie comme d'habitude")
+    void cashCreatesAShoppingParcel() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        UUID thread = bidNegotiationService.propose(trip.getId(), fx.sender().uid(),
+                proposal("CASH", shopping(3), VALUE), new MockHttpServletRequest()).bidId();
+        UUID firm = bidService.createBid(trip.getId(), fx.sender().uid(),
+                firmOffer("CASH", shopping(3), VALUE), new MockHttpServletRequest()).id();
+
+        assertThat(fx.bidRow(thread).get("status")).isEqualTo("NEGOTIATING");
+        assertThat(fx.bidRow(firm).get("status")).isEqualTo("PENDING");
+        for (UUID bidId : new UUID[]{thread, firm}) {
+            assertThat(fx.bidRow(bidId).get("parcel_kind")).isEqualTo("SHOPPING");
+            assertThat(jdbc.queryForObject("SELECT payment_method FROM bids WHERE id = ?", String.class, bidId))
+                    .isEqualTo("CASH");
+            assertThat(fx.shoppingRows(bidId)).singleElement().satisfies(row -> {
+                assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT");
+                assertThat(row.get("cart_url")).isEqualTo(ShoppingBidFixtures.CART_URL);
+            });
+        }
+    }
+
+    // ── Preuve du panier ─────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("sans lien ni capture du panier : 422 shopping-cart-proof-required sur les trois chemins, rien d'écrit ni payé")
+    void cartProofIsRequiredOnTheThreePaths() throws Exception {
         AnnouncementEntity trip = fx.planeTrip(10);
         ShoppingBidFixtures.Sender s = fx.sender();
+        var noProof = shopping(3, null, " ");
 
         assertRefused(() -> bidNegotiationService.propose(trip.getId(), s.uid(),
-                proposal("CASH", shopping(3), VALUE), new MockHttpServletRequest()),
-                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-card-only");
+                proposal("STRIPE", noProof, VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-cart-proof-required");
         assertRefused(() -> bidService.createBid(trip.getId(), s.uid(),
-                firmOffer("CASH", shopping(3), VALUE), new MockHttpServletRequest()),
-                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-card-only");
+                firmOffer("CASH", noProof, VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-cart-proof-required");
+        assertRefused(() -> bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), noProof, VALUE),
+                new MockHttpServletRequest()), HttpStatus.UNPROCESSABLE_ENTITY, "shopping-cart-proof-required");
 
         assertThat(fx.bids(trip.getId())).isZero();
         assertThat(fx.shoppingRowsOnTrip(trip.getId())).isZero();
+        verify(stripeGateway, never()).createPaymentIntent(any());
+    }
+
+    @Test
+    @DisplayName("lien du panier non HTTPS : 422 shopping-invalid-cart-url ; capture d'un autre : 422 invalid-photo-key")
+    void invalidCartProofIsRefused() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+        ShoppingBidFixtures.Sender other = fx.sender();
+
+        assertRefused(() -> bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, "http://www.zara.com/cart", null), VALUE),
+                new MockHttpServletRequest()), HttpStatus.UNPROCESSABLE_ENTITY, "shopping-invalid-cart-url");
+        assertRefused(() -> bidCheckoutService.checkout(s.uid(), checkout(trip.getId(),
+                shopping(3, null, "bids/" + other.id() + "/cart.jpg"), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key");
+
+        assertThat(fx.bids(trip.getId())).isZero();
+        verify(stripeGateway, never()).createPaymentIntent(any());
+    }
+
+    @Test
+    @DisplayName("capture du panier de l'expéditeur seule : enregistrée sur la fiche, sans lien")
+    void ownCartCaptureIsStored() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+        String key = "bids/" + s.id() + "/1700000000_cart.jpg";
+
+        UUID bidId = bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, null, key), VALUE), new MockHttpServletRequest()).bidId();
+
+        assertThat(fx.shoppingRows(bidId)).singleElement().satisfies(row -> {
+            assertThat(row.get("cart_capture_key")).isEqualTo(key);
+            assertThat(row.get("cart_url")).isNull();
+        });
     }
 
     @Test
@@ -319,13 +386,15 @@ class ShoppingBidCreationIT {
         UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3), VALUE),
                 new MockHttpServletRequest()).bidId();
         UUID resumed = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(),
-                new com.yadony.api.matching.dto.ShoppingDetailsRequest(null, "Nike", LocalDate.now(ZoneOffset.UTC).plusDays(4)),
+                new com.yadony.api.matching.dto.ShoppingDetailsRequest(null, "Nike",
+                        LocalDate.now(ZoneOffset.UTC).plusDays(4), "https://www.nike.com/fr/cart", null),
                 VALUE), new MockHttpServletRequest()).bidId();
 
         assertThat(resumed).isEqualTo(first);
         assertThat(fx.shoppingRows(resumed)).singleElement().satisfies(row -> {
             assertThat(row.get("merchant_name")).isEqualTo("Nike");
             assertThat(row.get("merchant_code")).isNull();
+            assertThat(row.get("cart_url")).isEqualTo("https://www.nike.com/fr/cart");
             assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(4).toString());
         });
     }
@@ -368,5 +437,51 @@ class ShoppingBidCreationIT {
 
         assertThat(fx.bidRow(first).get("parcel_kind")).isEqualTo("STANDARD");
         assertThat(fx.shoppingRows(first)).isEmpty();
+    }
+
+    // ── Capture du panier : une seule demande vivante, rien d'orphelin ───────
+
+    @Test
+    @DisplayName("reprise d'un achat en ligne en colis ordinaire : la capture est détachée de la fiche supprimée, plus revendiquée")
+    void resumeAsStandardDetachesTheCartCapture() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender s = fx.sender();
+        String key = "bids/" + s.id() + "/cart_" + UUID.randomUUID() + ".jpg";
+        UUID first = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), shopping(3, null, key), VALUE),
+                new MockHttpServletRequest()).bidId();
+        assertThat(referenceSource.referencedKeys("bids/")).contains(key);
+
+        UUID standard = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(), null, null),
+                new MockHttpServletRequest()).bidId();
+
+        assertThat(standard).isEqualTo(first);
+        assertThat(jdbc.queryForList("SELECT cart_capture_key FROM shopping_parcels WHERE bid_id = ? "
+                + "AND deleted_at IS NOT NULL", String.class, first)).containsExactly((String) null);
+        assertThat(referenceSource.referencedKeys("bids/")).doesNotContain(key);
+    }
+
+    @Test
+    @DisplayName("même capture sur une seconde demande vivante : 422 invalid-photo-key ; après un paiement abandonné : permise")
+    void aCartCaptureServesASingleLiveRequest() throws Exception {
+        ShoppingBidFixtures.Sender s = fx.sender();
+        String key = "bids/" + s.id() + "/cart_" + UUID.randomUUID() + ".jpg";
+        AnnouncementEntity first = fx.planeTrip(10);
+        UUID closed = bidNegotiationService.propose(first.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, null, key), VALUE), new MockHttpServletRequest()).bidId();
+        bidNegotiationService.reject(closed, fx.travelerUid());
+
+        AnnouncementEntity second = fx.planeTrip(11);
+        assertRefused(() -> bidNegotiationService.propose(second.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, null, key), VALUE), new MockHttpServletRequest()),
+                HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key");
+        assertThat(fx.bids(second.getId())).isZero();
+        assertThat(fx.shoppingRowsOnTrip(second.getId())).isZero();
+
+        // L'offre précédente supprimée en douceur (paiement abandonné) ne retient plus la capture.
+        jdbc.update("UPDATE bids SET deleted_at = now() WHERE id = ?", closed);
+        UUID retry = bidNegotiationService.propose(second.getId(), s.uid(),
+                proposal("STRIPE", shopping(3, null, key), VALUE), new MockHttpServletRequest()).bidId();
+        assertThat(fx.shoppingRows(retry)).singleElement()
+                .satisfies(row -> assertThat(row.get("cart_capture_key")).isEqualTo(key));
     }
 }

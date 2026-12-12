@@ -14,9 +14,10 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * Colis d'achat en ligne : une ligne par offre {@code SHOPPING} (V430). Porte le marchand, l'adresse de réception chez
- * le voyageur (révélée à l'expéditeur après paiement, {@code addressRevealedAt}), la réception (poids, photos,
- * conformité), le report et les rappels. Les clés de photos sont séparées par des virgules.
+ * Colis d'achat en ligne : une ligne par offre {@code SHOPPING} (V430). Porte le marchand, la preuve du panier (lien ou
+ * capture, V433), l'adresse de réception chez le voyageur (révélée à l'expéditeur une fois le colis accepté,
+ * {@code addressRevealedAt}), la réception (poids, photos, conformité), le report et les rappels. Les clés de photos
+ * sont séparées par des virgules.
  */
 @Entity
 @Table(name = "shopping_parcels")
@@ -114,6 +115,17 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     @Column(name = "stray_photos_purged_at")
     private LocalDateTime strayPhotosPurgedAt;
+
+    /** Lien du panier chez le marchand (HTTPS), joint à la demande pour le voyageur. */
+    @Column(name = "cart_url", length = 500)
+    private String cartUrl;
+
+    /** Clé R2 de la capture du panier, sous {@code bids/{senderId}/}. */
+    @Column(name = "cart_capture_key", length = 300)
+    private String cartCaptureKey;
+
+    @Column(name = "cart_capture_purged_at")
+    private LocalDateTime cartCapturePurgedAt;
 
     protected ShoppingParcelEntity() {
     }
@@ -230,4 +242,13 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     public LocalDateTime getStrayPhotosPurgedAt() { return strayPhotosPurgedAt; }
     public void setStrayPhotosPurgedAt(LocalDateTime strayPhotosPurgedAt) { this.strayPhotosPurgedAt = strayPhotosPurgedAt; }
+
+    public String getCartUrl() { return cartUrl; }
+    public void setCartUrl(String cartUrl) { this.cartUrl = cartUrl; }
+
+    public String getCartCaptureKey() { return cartCaptureKey; }
+    public void setCartCaptureKey(String cartCaptureKey) { this.cartCaptureKey = cartCaptureKey; }
+
+    public LocalDateTime getCartCapturePurgedAt() { return cartCapturePurgedAt; }
+    public void setCartCapturePurgedAt(LocalDateTime cartCapturePurgedAt) { this.cartCapturePurgedAt = cartCapturePurgedAt; }
 }

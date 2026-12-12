@@ -82,7 +82,12 @@ public record BidNegotiationResponse(
         // Valeur de l'achat (montant et devise, tels que l'offre les stocke) : le voyageur voit « boutique, valeur,
         // date » dans la discussion de prix. Nulles pour un colis ordinaire. Champs de fin de contrat.
         BigDecimal shoppingParcelValue,
-        String shoppingParcelValueCurrency
+        String shoppingParcelValueCurrency,
+        // Panier joint à la demande, servi aux deux parties du fil : lien chez le marchand et capture en URL signée
+        // (1 h). Absents (null) pour un colis ordinaire ou sans cette preuve. Jamais de téléphone ni d'adresse ici.
+        // Champs de fin de contrat.
+        String shoppingCartUrl,
+        String shoppingCartCaptureUrl
 ) {
     /** Ancienne arité, sans {@code commissionRate}, {@code counterpartyGpPro} ni grille. */
     public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
@@ -99,7 +104,8 @@ public record BidNegotiationResponse(
                 proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
-                commissionDueBy, null, false, null, null, null, "STANDARD", null, null, false, null, null);
+                commissionDueBy, null, false, null, null, null, "STANDARD", null, null, false, null, null, null,
+                null);
     }
 
     /** Arité d'avant {@code counterpartyGpPro}. */
@@ -118,7 +124,8 @@ public record BidNegotiationResponse(
                 proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
-                commissionDueBy, commissionRate, false, null, null, null, "STANDARD", null, null, false, null, null);
+                commissionDueBy, commissionRate, false, null, null, null, "STANDARD", null, null, false, null, null, null,
+                null);
     }
 
     /** Arité d'avant la grille de commission ({@code commissionGridId} et réductions figées). */
@@ -137,6 +144,7 @@ public record BidNegotiationResponse(
                 proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
-                commissionDueBy, commissionRate, counterpartyGpPro, null, null, null, "STANDARD", null, null, false, null, null);
+                commissionDueBy, commissionRate, counterpartyGpPro, null, null, null, "STANDARD", null, null, false, null, null, null,
+                null);
     }
 }

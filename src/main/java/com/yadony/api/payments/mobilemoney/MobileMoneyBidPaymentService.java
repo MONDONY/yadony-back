@@ -140,6 +140,17 @@ public class MobileMoneyBidPaymentService {
     @Autowired
     private MobileMoneyAcceptedOperatorsService acceptedOperators;
 
+    /**
+     * Colis achat en ligne (port {@code matching.ShoppingGate}, implémenté par {@code shopping/}) : pas d'acceptation
+     * Mobile Money sans l'accord de réception du voyageur. Mutateur : absent des tests qui construisent le service.
+     */
+    private com.yadony.api.matching.ShoppingGate shoppingGate;
+
+    @Autowired(required = false)
+    void setShoppingGate(com.yadony.api.matching.ShoppingGate shoppingGate) {
+        this.shoppingGate = shoppingGate;
+    }
+
     public MobileMoneyBidPaymentService(BidRepository bidRepository, AnnouncementRepository announcementRepository,
                                         UserRepository userRepository, PaymentRepository paymentRepository,
                                         PawapayOperationService operations, PawapaySubmissionService submission,
@@ -203,6 +214,12 @@ public class MobileMoneyBidPaymentService {
         }
         if (bid.getStatus() != BidStatus.PENDING) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "invalid-status", "problem.invalid-status.colis-est-plus-attente");
+        }
+        // Colis achat en ligne : pas d'acceptation sans l'adresse de réception du voyageur (422
+        // shopping-reception-consent-required), avant toute réservation et tout paiement. Une discussion de prix y
+        // arrive avec l'accord déjà donné (exigé pour la contre-offre et l'accord du voyageur).
+        if (bid.getParcelKind() == com.yadony.api.matching.ParcelKind.SHOPPING) {
+            shoppingGate.requireReceptionConsent(bid);
         }
         UserEntity traveler = userRepository.findById(travelerId).orElseThrow(() -> notFound("user-not-found", "problem.not-found.traveler"));
         if (!traveler.hasActiveMobileMoney()) {

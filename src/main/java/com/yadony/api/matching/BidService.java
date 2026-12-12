@@ -430,9 +430,10 @@ public class BidService {
 
         PaymentMethod pm = resolvePaymentMethodFor(announcement, request.paymentMethod());
 
-        // Colis achat en ligne : avion, carte, valeur et délai contrôlés (404 si le drapeau est éteint), AVANT toute écriture.
+        // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint), AVANT
+        // toute écriture. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus).
         if (request.shopping() != null) {
-            shoppingGate.validateCreation(announcement, request.shopping(), pm, request.parcelValue());
+            shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId());
         }
 
         String clientIp = resolveClientIp(httpRequest);

@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -44,7 +45,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Création d'un colis achat en ligne par HTTP : le bloc {@code shopping} (date en ISO) de
  * {@code POST /announcements/{id}/bids/negotiation} crée un colis {@code SHOPPING}, drapeau éteint la même requête
- * répond 404 {@code feature-disabled}, un paiement en espèces 422 {@code shopping-card-only}. Les règles de fond sont
+ * répond 404 {@code feature-disabled}, un paiement en espèces crée aussi un colis {@code SHOPPING}, la preuve du panier
+ * (lien HTTPS ou capture) est obligatoire et servie dans la discussion. Les règles de fond sont
  * dans {@link ShoppingBidCreationIT}, ici seul le contrat HTTP est vérifié.
  */
 @SpringBootTest
@@ -98,12 +100,20 @@ class ShoppingBidCreationHttpIT {
 
     /** Proposition de prix JSON, bloc shopping écrit à la main : la date arrive en texte ISO, comme de l'app. */
     private String proposalJson(String paymentMethod) throws Exception {
+        return proposalJson(paymentMethod, ShoppingBidFixtures.CART_URL);
+    }
+
+    /** Idem avec le lien du panier voulu ({@code null} : pas de lien ni de capture). */
+    private String proposalJson(String paymentMethod, String cartUrl) throws Exception {
         ObjectNode body = objectMapper.valueToTree(
                 ShoppingBidFixtures.proposal(paymentMethod, null, new BigDecimal("40")));
         ObjectNode shopping = body.putObject("shopping");
         shopping.put("merchantCode", "zara");
         shopping.put("merchantName", "Zara");
         shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+        if (cartUrl != null) {
+            shopping.put("cartUrl", cartUrl);
+        }
         return objectMapper.writeValueAsString(body);
     }
 
@@ -133,17 +143,68 @@ class ShoppingBidCreationHttpIT {
     }
 
     @Test
-    @DisplayName("paiement en espèces : 422 shopping-card-only en problem+json, rien d'écrit")
-    void cashAnswers422CardOnly() throws Exception {
+    @DisplayName("paiement en espèces : 201, colis SHOPPING payé comme d'habitude")
+    void cashCreatesAShoppingBid() throws Exception {
         AnnouncementEntity trip = fx.planeTrip(10);
 
-        propose(fx.sender().uid(), trip.getId(), proposalJson("CASH"))
+        String response = propose(fx.sender().uid(), trip.getId(), proposalJson("CASH"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.paymentMethod").value("CASH"))
+                .andExpect(jsonPath("$.parcelKind").value("SHOPPING"))
+                .andReturn().getResponse().getContentAsString();
+
+        UUID bidId = UUID.fromString(objectMapper.readTree(response).get("bidId").asText());
+        assertThat(fx.shoppingRows(bidId)).singleElement()
+                .satisfies(row -> assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT"));
+    }
+
+    @Test
+    @DisplayName("la discussion montre le panier : shoppingCartUrl servi, shoppingCartCaptureUrl absent sans capture")
+    void negotiationResponseCarriesTheCartLink() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        propose(fx.sender().uid(), trip.getId(), proposalJson("STRIPE"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shoppingCartUrl").value(ShoppingBidFixtures.CART_URL))
+                .andExpect(jsonPath("$.shoppingCartCaptureUrl").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("sans preuve du panier : 422 shopping-cart-proof-required en problem+json (FR et EN), rien d'écrit")
+    void missingCartProofAnswers422() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        mockMvc.perform(post("/announcements/{id}/bids/negotiation", trip.getId()).with(as(fx.sender().uid()))
+                        .header("Accept-Language", "fr")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposalJson("STRIPE", null)))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("shopping-card-only"))
-                .andExpect(jsonPath("$.type").value(endsWith("/shopping-card-only")));
+                .andExpect(jsonPath("$.code").value("shopping-cart-proof-required"))
+                .andExpect(jsonPath("$.type").value(endsWith("/shopping-cart-proof-required")))
+                .andExpect(jsonPath("$.detail").value(containsString("panier")));
+        mockMvc.perform(post("/announcements/{id}/bids/negotiation", trip.getId()).with(as(fx.sender().uid()))
+                        .header("Accept-Language", "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposalJson("STRIPE", null)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value(containsString("cart")));
 
         assertThat(fx.bids(trip.getId())).isZero();
-        assertThat(fx.shoppingRowsOnTrip(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("lien du panier en http : 422 shopping-invalid-cart-url en problem+json, rien d'écrit")
+    void httpCartUrlAnswers422() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        mockMvc.perform(post("/announcements/{id}/bids/negotiation", trip.getId()).with(as(fx.sender().uid()))
+                        .header("Accept-Language", "fr")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(proposalJson("STRIPE", "http://www.zara.com/fr/cart")))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("shopping-invalid-cart-url"))
+                .andExpect(jsonPath("$.detail").value(containsString("https://")));
+
+        assertThat(fx.bids(trip.getId())).isZero();
     }
 }

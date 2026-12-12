@@ -11,8 +11,9 @@ import java.util.Set;
 /**
  * Fichiers des colis d'achat en ligne pour le rapprochement R2 ↔ base : photos de réception
  * ({@code shopping_parcels.received_photo_keys}) et du carton arrivé après l'annulation ({@code stray_photo_keys}), sous
- * {@code tracking/}, et captures de commande ({@code shopping_orders.capture_key}, sous {@code bids/}). Lignes supprimées logiquement comprises ; les fichiers déjà
- * purgés ne sont plus revendiqués.
+ * {@code tracking/}, captures de commande ({@code shopping_orders.capture_key}) et capture du panier
+ * ({@code shopping_parcels.cart_capture_key}), sous {@code bids/}. Lignes supprimées logiquement comprises ; les fichiers
+ * déjà purgés ne sont plus revendiqués.
  */
 @Component
 public class ShoppingPhotoReferenceSource implements MediaKeyReferenceSource {
@@ -36,6 +37,7 @@ public class ShoppingPhotoReferenceSource implements MediaKeyReferenceSource {
     @Override
     public Set<String> referencedKeys(String prefix) {
         List<String> raw = new ArrayList<>(orders.findCaptureKeysUnderIncludingDeleted(prefix));
+        raw.addAll(parcels.findCartCaptureKeysUnderIncludingDeleted(prefix));
         for (String list : parcels.findReceivedPhotoKeyListsIncludingDeleted()) {
             for (String key : list.split(",")) {
                 raw.add(key.trim());

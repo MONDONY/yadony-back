@@ -187,4 +187,30 @@ class ShoppingPhotoRetentionIT {
         verify(storage, never()).deleteFile(files.reception1());
         assertThat(markers(files.bidId()).values()).allSatisfy(value -> assertThat(value).isNull());
     }
+
+    @Test
+    @DisplayName("abandonedPaymentCartCaptureIsPurged : offre supprimée en douceur, capture du panier purgée N jours après la suppression")
+    void abandonedPaymentCartCaptureIsPurged() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender sender = fx.sender();
+        String cart = "bids/" + sender.id() + "/cart_" + UUID.randomUUID() + ".jpg";
+        UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
+                proposal("STRIPE", shopping(3, null, cart), new BigDecimal("40")), new MockHttpServletRequest())
+                .bidId();
+        // Paiement jamais fait : AwaitingPaymentCleanupScheduler supprime l'offre en douceur, la fiche reste.
+        jdbc.update("UPDATE bids SET status = 'AWAITING_PAYMENT', deleted_at = now() - make_interval(days => 2) "
+                + "WHERE id = ?", bidId);
+
+        participant.purgeDue(7, false, 500, now());
+        verify(storage, never()).deleteFile(cart);
+        assertThat(source.referencedKeys("bids/")).contains(cart);
+
+        jdbc.update("UPDATE bids SET deleted_at = now() - make_interval(days => 8) WHERE id = ?", bidId);
+        participant.purgeDue(7, false, 500, now());
+
+        verify(storage).deleteFile(cart);
+        assertThat(jdbc.queryForObject("SELECT cart_capture_purged_at FROM shopping_parcels WHERE bid_id = ?",
+                java.sql.Timestamp.class, bidId)).isNotNull();
+        assertThat(source.referencedKeys("bids/")).doesNotContain(cart);
+    }
 }

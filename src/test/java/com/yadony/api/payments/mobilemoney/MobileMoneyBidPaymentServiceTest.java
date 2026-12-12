@@ -246,6 +246,59 @@ class MobileMoneyBidPaymentServiceTest {
     }
 
     @Test
+    void acceptBid_shoppingParcelWithoutReceptionConsent_is422_beforeAnyPaymentOrCapacity() {
+        stubLocks();
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        com.yadony.api.matching.ShoppingGate gate = org.mockito.Mockito.mock(com.yadony.api.matching.ShoppingGate.class);
+        org.mockito.Mockito.doThrow(YadonyBusinessException.localized(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+                "shopping-reception-consent-required", "problem.shopping-reception-consent-required"))
+                .when(gate).requireReceptionConsent(bid);
+        service.setShoppingGate(gate);
+
+        assertThatThrownBy(() -> service.acceptBid(bid.getId(), traveler.getId()))
+                .isInstanceOf(YadonyBusinessException.class)
+                .extracting(e -> ((YadonyBusinessException) e).getErrorCode())
+                .isEqualTo("shopping-reception-consent-required");
+
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.PENDING);
+        assertThat(announcement.getAvailableKg()).isEqualByComparingTo("20");
+        verify(paymentRepository, never()).save(any());
+        verify(events, never()).publishEvent(any());
+    }
+
+    @Test
+    void acceptBid_standardParcel_neverAsksTheShoppingGate() {
+        stubLocks();
+        when(userRepository.findById(traveler.getId())).thenReturn(Optional.of(traveler));
+        when(pricing.price(bid, announcement)).thenReturn(quote(new PriceBreakdown(new BigDecimal("15000"), new BigDecimal("1800"), new BigDecimal("16800"))));
+        when(paymentRepository.save(any())).thenAnswer(inv -> { PaymentEntity p = inv.getArgument(0); ReflectionTestUtils.setField(p, "id", UUID.randomUUID()); return p; });
+        com.yadony.api.matching.ShoppingGate gate = org.mockito.Mockito.mock(com.yadony.api.matching.ShoppingGate.class);
+        service.setShoppingGate(gate);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.STANDARD);
+
+        service.acceptBid(bid.getId(), traveler.getId());
+
+        verifyNoInteractions(gate);
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
+    }
+
+    @Test
+    void acceptBid_shoppingParcelWithConsent_isAccepted() {
+        stubLocks();
+        when(userRepository.findById(traveler.getId())).thenReturn(Optional.of(traveler));
+        when(pricing.price(bid, announcement)).thenReturn(quote(new PriceBreakdown(new BigDecimal("15000"), new BigDecimal("1800"), new BigDecimal("16800"))));
+        when(paymentRepository.save(any())).thenAnswer(inv -> { PaymentEntity p = inv.getArgument(0); ReflectionTestUtils.setField(p, "id", UUID.randomUUID()); return p; });
+        com.yadony.api.matching.ShoppingGate gate = org.mockito.Mockito.mock(com.yadony.api.matching.ShoppingGate.class);
+        service.setShoppingGate(gate);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+
+        service.acceptBid(bid.getId(), traveler.getId());
+
+        verify(gate).requireReceptionConsent(bid);
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
+    }
+
+    @Test
     void acceptBid_isIdempotent_whenAlreadyAwaitingWithPayment() {
         bid.setStatus(BidStatus.AWAITING_PAYMENT);
         stubLocks();

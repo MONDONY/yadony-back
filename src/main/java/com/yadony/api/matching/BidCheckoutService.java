@@ -163,11 +163,11 @@ public class BidCheckoutService {
                 customsValuePolicy.assess(req.parcelValue(), announcement.getCurrency());
         customsValuePolicy.requireAcknowledgement(parcelValue, req.customsRiskAcknowledged());
 
-        // Colis achat en ligne : avion, valeur et délai contrôlés (404 si le drapeau est éteint), AVANT tout colis
-        // et tout appel Stripe, reprise d'un paiement en attente comprise. La carte est implicite sur ce parcours.
+        // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint),
+        // AVANT tout colis et tout appel Stripe, reprise d'un paiement en attente comprise. L'adresse du voyageur ne
+        // sera servie à l'expéditeur qu'une fois le colis accepté.
         if (req.shopping() != null) {
-            shoppingGate.validateCreation(announcement, req.shopping(),
-                    com.yadony.api.payments.cash.PaymentMethod.STRIPE, req.parcelValue());
+            shoppingGate.validateCreation(announcement, req.shopping(), req.parcelValue(), sender.getId());
         }
 
         // Idempotency: if an AWAITING_PAYMENT bid exists (e.g. payment sheet crashed),

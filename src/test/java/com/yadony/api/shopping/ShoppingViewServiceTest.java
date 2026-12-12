@@ -296,6 +296,50 @@ class ShoppingViewServiceTest {
         assertThat(view(false, true).reception().photoUrls()).isEmpty();
     }
 
+    // ── Panier montré au voyageur ────────────────────────────────────────────
+
+    @Test
+    @DisplayName("panier : lien et capture signée (1 h) pour le voyageur et l'expéditeur, à tout statut, détail ou liste")
+    void cartIsServedToBothPartiesWithASignedCapture() {
+        parcel.setCartUrl("https://www.zara.com/fr/cart");
+        parcel.setCartCaptureKey("bids/" + senderId + "/cart.jpg");
+        when(storage.generatePresignedUrl(anyString(), any(Duration.class)))
+                .thenAnswer(call -> "signed:" + call.getArgument(0));
+
+        for (BidStatus status : List.of(BidStatus.NEGOTIATING, BidStatus.PENDING, BidStatus.ACCEPTED,
+                BidStatus.REJECTED, BidStatus.NEGOTIATION_CLOSED)) {
+            bid.setStatus(status);
+            for (ShoppingView view : List.of(view(false, true), view(true, false), listed(false, true),
+                    listed(true, false))) {
+                assertThat(view.cartUrl()).as(status.name()).isEqualTo("https://www.zara.com/fr/cart");
+                assertThat(view.cartCaptureUrl()).as(status.name()).isEqualTo("signed:bids/" + senderId + "/cart.jpg");
+            }
+        }
+        verify(storage, org.mockito.Mockito.atLeastOnce())
+                .generatePresignedUrl("bids/" + senderId + "/cart.jpg", Duration.ofHours(1));
+    }
+
+    @Test
+    @DisplayName("panier : jamais pour un tiers ; capture purgée ou absente : pas d'URL ; lien seul : servi tel quel")
+    void cartIsNeverServedToAThirdParty() {
+        parcel.setCartUrl("https://www.zara.com/fr/cart");
+        parcel.setCartCaptureKey("bids/" + senderId + "/cart.jpg");
+
+        ShoppingView stranger = view(false, false);
+        assertThat(stranger.cartUrl()).isNull();
+        assertThat(stranger.cartCaptureUrl()).isNull();
+        verifyNoInteractions(storage);
+
+        parcel.setCartCapturePurgedAt(LocalDateTime.now());
+        assertThat(view(false, true).cartCaptureUrl()).isNull();
+        assertThat(view(false, true).cartUrl()).isEqualTo("https://www.zara.com/fr/cart");
+
+        parcel.setCartCaptureKey(null);
+        parcel.setCartCapturePurgedAt(null);
+        assertThat(view(true, false).cartCaptureUrl()).isNull();
+        verifyNoInteractions(storage);
+    }
+
     @Test
     @DisplayName("réception : absente tant que rien n'est déclaré, présente dès qu'un problème est signalé")
     void receptionAppearsWhenSomethingIsDeclared() {

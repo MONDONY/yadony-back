@@ -201,9 +201,10 @@ public class BidNegotiationService {
         PaymentMethod paymentMethod =
                 bidService.resolvePaymentMethodFor(announcement, request.paymentMethod());
 
-        // Colis achat en ligne : avion, carte, valeur et délai contrôlés (404 si le drapeau est éteint), avant tout fil.
+        // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint),
+        // avant tout fil. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus).
         if (request.shopping() != null) {
-            shoppingGate.validateCreation(announcement, request.shopping(), paymentMethod, request.parcelValue());
+            shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId());
         }
 
         // Taux figé ICI et nulle part ailleurs — accept() relira ce snapshot.
@@ -1030,11 +1031,12 @@ public class BidNegotiationService {
         UUID counterpartyId = viewerIsTraveler ? bid.getSenderId() : announcement.getTravelerId();
         Optional<UserEntity> counterparty = userRepository.findById(counterpartyId);
 
-        // Colis achat en ligne : résumé de la fiche (marchand, date, accord), jamais l'adresse (lecteur sans rôle de
-        // partie pour le port : seul le résumé revient).
+        // Colis achat en ligne : résumé de la fiche (marchand, date, accord) et panier, lus avec le rôle de partie de
+        // l'appelant, en lecture de liste (aucune révélation). L'adresse de la vue n'est jamais recopiée dans le fil.
+        boolean viewerIsSender = bid.getSenderId().equals(viewerId);
         com.yadony.api.matching.dto.ShoppingView shopping =
                 bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
-                        ? shoppingGate.viewFor(bid, false, false, false).orElse(null)
+                        ? shoppingGate.viewFor(bid, viewerIsSender, viewerIsTraveler, false).orElse(null)
                         : null;
 
         return new BidNegotiationResponse(
@@ -1077,7 +1079,9 @@ public class BidNegotiationService {
                 shopping != null && shopping.consentGiven(),
                 // « Boutique, valeur, date » : la valeur de l'achat telle que l'offre la stocke (montant et devise).
                 shopping != null ? bid.getParcelValueAmount() : null,
-                shopping != null ? bid.getParcelValueCurrency() : null);
+                shopping != null ? bid.getParcelValueCurrency() : null,
+                shopping != null ? shopping.cartUrl() : null,
+                shopping != null ? shopping.cartCaptureUrl() : null);
     }
 
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */

@@ -37,6 +37,9 @@ import java.util.UUID;
  * <p>Carton orphelin : la date du signalement est servie aux deux parties, le bouton « Je l'ai reçu »
  * ({@code strayDeclarable}) au seul voyageur du trajet, selon la règle de la déclaration ({@link ShoppingStrayRules}).
  *
+ * <p>Panier : le lien et la capture (URL signée d'une heure) sont servis aux deux parties dès la demande, à tout statut,
+ * pour que le voyageur voie ce qu'il recevra avant d'accepter. Jamais à un tiers.
+ *
  * <p>La première révélation à l'expéditeur pose {@code address_revealed_at} et écrit l'audit
  * {@code SHOPPING_ADDRESS_REVEALED} avant que l'adresse ne soit rendue. La lecture d'un colis tourne en transaction en
  * lecture seule, où rien ne s'écrit : l'écriture part alors dans sa propre transaction ({@code REQUIRES_NEW}), sans
@@ -114,7 +117,18 @@ public class ShoppingViewService {
                 party ? receptionView(parcel) : null,
                 parcel.getDeferredAt(),
                 party ? parcel.getStrayArrivalAt() : null,
-                callerIsTraveler && ShoppingStrayRules.declarable(bid, parcel));
+                callerIsTraveler && ShoppingStrayRules.declarable(bid, parcel),
+                party ? parcel.getCartUrl() : null,
+                party ? cartCaptureUrl(parcel) : null);
+    }
+
+    /** Capture du panier en URL signée d'une heure ; rien sans capture ou une fois purgée. */
+    private String cartCaptureUrl(ShoppingParcelEntity parcel) {
+        String key = parcel.getCartCaptureKey();
+        if (key == null || key.isBlank() || parcel.getCartCapturePurgedAt() != null) {
+            return null;
+        }
+        return storage.generatePresignedUrl(key.strip(), SIGNED_URL_TTL);
     }
 
     private static boolean hasAddress(ShoppingParcelEntity parcel) {

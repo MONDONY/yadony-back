@@ -25,6 +25,10 @@ import java.util.UUID;
  *                         null sinon, et toujours null pour un lecteur qui n'est pas partie au colis
  * @param strayDeclarable  le voyageur du trajet peut déclarer « Je l'ai reçu » sur ce carton (même règle que
  *                         {@code POST /bids/{id}/shopping/stray-arrival}) ; toujours faux pour tout autre lecteur
+ * @param cartUrl          lien du panier chez le marchand, joint à la demande ; servi au voyageur et à l'expéditeur dès
+ *                         la demande, null pour tout autre lecteur ou sans lien
+ * @param cartCaptureUrl   URL signée (1 h) de la capture du panier ; mêmes lecteurs, null sans capture ou une fois
+ *                         purgée
  */
 public record ShoppingView(
         String state,
@@ -37,7 +41,9 @@ public record ShoppingView(
         ReceptionView reception,
         LocalDateTime deferredAt,
         LocalDateTime strayArrivalAt,
-        boolean strayDeclarable
+        boolean strayDeclarable,
+        String cartUrl,
+        String cartCaptureUrl
 ) {
 
     /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */

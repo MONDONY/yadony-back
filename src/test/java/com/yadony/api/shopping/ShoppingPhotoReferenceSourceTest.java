@@ -100,6 +100,46 @@ class ShoppingPhotoReferenceSourceTest {
                 .doesNotContain("tracking/" + bid + "/1_a.jpg", "tracking/" + other + "/4_d.jpg");
     }
 
+    @Test
+    void cartCaptures_areClaimedUnderBids_deletedRowsIncluded_untilPurged() {
+        UUID sender = UUID.randomUUID();
+        ShoppingParcelEntity live = parcel(UUID.randomUUID());
+        live.setCartCaptureKey("bids/" + sender + "/cart.jpg");
+        live.setCartUrl("https://www.zara.com/fr/cart");
+        parcels.saveAndFlush(live);
+        ShoppingParcelEntity deleted = parcel(UUID.randomUUID());
+        deleted.setCartCaptureKey("bids/" + sender + "/deleted.jpg");
+        deleted.softDelete();
+        parcels.saveAndFlush(deleted);
+        ShoppingParcelEntity purged = parcel(UUID.randomUUID());
+        purged.setCartCaptureKey("bids/" + sender + "/purged.jpg");
+        purged.setCartCapturePurgedAt(LocalDateTime.now());
+        parcels.saveAndFlush(purged);
+
+        assertThat(source.referencedKeys("bids/")).contains("bids/" + sender + "/cart.jpg",
+                "bids/" + sender + "/deleted.jpg").doesNotContain("bids/" + sender + "/purged.jpg");
+        assertThat(source.referencedKeys("tracking/")).doesNotContain("bids/" + sender + "/cart.jpg");
+    }
+
+    @Test
+    void liveCartCapture_makesTheParcelAPurgeCandidate_untilPurgedOrDeleted() {
+        UUID withCapture = UUID.randomUUID();
+        ShoppingParcelEntity live = parcel(withCapture);
+        live.setCartCaptureKey("bids/" + UUID.randomUUID() + "/cart.jpg");
+        parcels.saveAndFlush(live);
+        UUID linkOnly = UUID.randomUUID();
+        ShoppingParcelEntity link = parcel(linkOnly);
+        link.setCartUrl("https://www.zara.com/fr/cart");
+        parcels.saveAndFlush(link);
+        UUID purgedBid = UUID.randomUUID();
+        ShoppingParcelEntity purged = parcel(purgedBid);
+        purged.setCartCaptureKey("bids/" + UUID.randomUUID() + "/old.jpg");
+        purged.setCartCapturePurgedAt(LocalDateTime.now());
+        parcels.saveAndFlush(purged);
+
+        assertThat(parcels.findBidIdsWithLivePhotos()).contains(withCapture).doesNotContain(linkOnly, purgedBid);
+    }
+
     private static ShoppingParcelEntity parcel(UUID bidId) {
         return new ShoppingParcelEntity(bidId, "Amazon", LocalDate.now().plusDays(5));
     }
