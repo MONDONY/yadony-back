@@ -907,10 +907,14 @@ class KnowledgeBaseFichesTest {
     void achatEnLigne_existeEnFrEtEn_memeIdEtRoute_sansTauxNiMontant_etLesFichesVoisinesLaMentionnent() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
-                "fr", List.of("carte bancaire", "Vous ne voyez cette adresse qu'après avoir payé le transport",
-                        "2 jours avant le départ", "reporté", "sans frais", "60 jours", "jamais « absent »"),
-                "en", List.of("bank card", "You only see that address after paying for the transport",
-                        "2 days before departure", "postponed", "free of charge", "60 days", "never be reported"));
+                "fr", List.of("le lien du panier ou une capture", "Le voyageur le voit avant de répondre",
+                        "N'achetez rien tant qu'il n'a pas accepté", "carte, espèces ou Mobile Money",
+                        "Dès qu'il a accepté", "son adresse s'affiche", "2 jours avant le départ", "reporté",
+                        "sans frais", "60 jours", "jamais « absent »"),
+                "en", List.of("the cart link or a screenshot", "The traveler sees it before answering",
+                        "Do not buy anything until they have accepted", "card, cash or Mobile Money",
+                        "As soon as they have accepted", "their address appears", "2 days before departure",
+                        "postponed", "free of charge", "60 days", "never be reported"));
         Map<String, String> labels = Map.of("fr", "Mes colis", "en", "My parcels");
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
@@ -920,7 +924,7 @@ class KnowledgeBaseFichesTest {
                 assertThat(route.label()).isEqualTo(labels.get(locale));
             });
             assertThat(fiche.body()).as(locale).contains(faits.get(locale))
-                    .doesNotContain("%", "€", "EUR");
+                    .doesNotContain("%", "€", "EUR", "carte bancaire seulement", "bank card only");
             assertThat(fiche.body().length()).as(locale).isLessThanOrEqualTo(2000);
         }
         // Les fiches dont une phrase devenait fausse pour ce colis renvoient vers la nouvelle.
