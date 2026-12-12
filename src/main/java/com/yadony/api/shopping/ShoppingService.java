@@ -9,6 +9,7 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.cancellation.CancellationGuard;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
@@ -23,6 +24,8 @@ import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
 import com.yadony.api.tracking.TrackingEventRepository;
 import com.yadony.api.tracking.TrackingEventType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -68,6 +71,10 @@ public class ShoppingService {
 
     /** Motifs d'un problème signalé à la réception. */
     static final Set<String> PROBLEM_REASONS = Set.of("FORBIDDEN_CONTENT", "MISSING_OR_DIFFERENT", "DAMAGED", "OTHER");
+
+    private static final String DUPLICATE_DEPART_CONSTRAINT = "uq_tracking_one_depart_per_bid";
+
+    private static final Logger log = LoggerFactory.getLogger(ShoppingService.class);
 
     static final int MAX_ORDERS = 10;
 
@@ -236,11 +243,19 @@ public class ShoppingService {
         // Réception conforme : un éventuel problème précédent est levé (l'audit garde sa trace).
         parcel.setProblemReason(null);
         parcel.setProblemComment(null);
-        // Colis reporté, ou trajet parti : l'achat est reçu, mais plus de remise au transport.
-        boolean handOver = parcel.getState() != ShoppingParcelState.DEFERRED && !CancellationGuard.hasDeparted(trip);
+        // Remise au transport seulement si le trajet est encore à venir (ACTIVE ou FULL, pas IN_PROGRESS : un autre
+        // colis scanné en TRANSIT le fait passer en cours avant l'heure prévue), pas parti (hasDeparted ne lit que
+        // l'heure ou la date) et si le colis n'a jamais été reporté. deferredAt est la vérité du report, quel que soit l'état : un problème signalé entre-temps écrase l'état DEFERRED, pas ce repère.
+        boolean deferred = parcel.getDeferredAt() != null || parcel.getState() == ShoppingParcelState.DEFERRED;
+        boolean tripOpen = trip.getStatus() == AnnouncementStatus.ACTIVE || trip.getStatus() == AnnouncementStatus.FULL;
+        boolean handOver = !deferred && tripOpen && !CancellationGuard.hasDeparted(trip);
         if (handOver) {
-            // Mêmes gardes que le scan DEPART, avant toute écriture : supplément, modification ou déclaration en attente.
+            // Mêmes gardes que le scan DEPART, avant toute écriture : supplément, modification ou déclaration en
+            // attente, dont une absence de l'expéditeur contestée ou confirmée (409 handover-sender-noshow-pending).
             parcelTransitions.assertHandoverNotBlocked(bid);
+        } else if (parcel.getDeferredAt() == null) {
+            // Reçu mais pas remis (trajet parti ou en cours) : l'achat est resté chez le voyageur, c'est un report.
+            parcel.setDeferredAt(now);
         }
         parcel.setState(handOver ? ShoppingParcelState.RECEIVED : ShoppingParcelState.RECEIVED_DEFERRED);
         parcels.save(parcel);
@@ -258,7 +273,8 @@ public class ShoppingService {
 
     /**
      * Remise au transport : celle du scan DEPART, preuve = la réception. L'index unique d'une seule étape DEPART par
-     * colis est le dernier rempart : une violation (autre chemin passé entre-temps) devient un 409, jamais un 500.
+     * colis est le dernier rempart : sa violation (autre chemin passé entre-temps) devient un 409. Toute autre violation
+     * d'intégrité est journalisée (identifiant du colis seul) et relancée telle quelle.
      */
     private void handOver(BidEntity bid, AnnouncementEntity trip, UUID travelerId, String firstPhotoKey) {
         if (trackingEvents.existsByBidIdAndEventType(bid.getId(), TrackingEventType.DEPART)) {
@@ -268,8 +284,23 @@ public class ShoppingService {
             parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(bid, trip, travelerId,
                     ScanMethod.SHOPPING_RECEPTION, firstPhotoKey, null, null, null, null, "SHOPPING_RECEPTION"));
         } catch (DataIntegrityViolationException e) {
+            if (!isDuplicateDepart(e)) {
+                // Autre contrainte (longueur, clé étrangère...) : un vrai défaut, pas un « déjà reçu ».
+                log.error("Shopping: violation d'intégrité à la remise du colis {}", bid.getId());
+                throw e;
+            }
             throw alreadyReceived();
         }
+    }
+
+    /** Seule l'unicité de l'étape DEPART (V48) dit « déjà reçu » : même reconnaissance que {@code TrackingController}. */
+    static boolean isDuplicateDepart(Throwable e) {
+        for (Throwable current = e; current != null; current = current.getCause()) {
+            if (current.getMessage() != null && current.getMessage().contains(DUPLICATE_DEPART_CONSTRAINT)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static YadonyBusinessException alreadyReceived() {

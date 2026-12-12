@@ -6,7 +6,12 @@ import com.yadony.api.auth.FirebaseContactService;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.cancellation.CancellationEntity;
+import com.yadony.api.cancellation.CancellationReason;
+import com.yadony.api.cancellation.CancellationRepository;
+import com.yadony.api.cancellation.CancellationStatus;
 import com.yadony.api.matching.BidNegotiationService;
+import com.yadony.api.matching.events.ParcelRefusedEvent;
 import com.yadony.api.payments.StripeGateway;
 import com.yadony.api.shopping.events.ShoppingParcelReceivedEvent;
 import com.yadony.api.shopping.events.ShoppingProblemReportedEvent;
@@ -39,6 +44,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -81,6 +88,7 @@ class ShoppingReceptionIT {
     @Autowired BidNegotiationService bidNegotiationService;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired CancellationRepository cancellations;
     @Autowired ApplicationEvents events;
 
     @MockitoBean StripeGateway stripeGateway;
@@ -193,7 +201,7 @@ class ShoppingReceptionIT {
     private Map<String, Object> parcelRow(UUID bidId) {
         return jdbc.queryForMap("""
                 SELECT state, received_at, received_weight_kg, received_photo_keys, received_conform,
-                       problem_reason, problem_comment
+                       problem_reason, problem_comment, deferred_at
                 FROM shopping_parcels WHERE bid_id = ?
                 """, bidId);
     }
@@ -421,6 +429,7 @@ class ShoppingReceptionIT {
             assertThat(bidRow(bidId).get("confirmation_code")).isNull();
             assertThat(departSteps(bidId)).isZero();
             assertThat(parcelRow(bidId).get("state")).isEqualTo("RECEIVED_DEFERRED");
+            assertThat(parcelRow(bidId).get("deferred_at")).as("le report est acté").isNotNull();
             assertThat(parcelRow(bidId).get("received_conform")).isEqualTo(true);
             assertThat(receivedEvents(bidId)).hasSize(1);
             assertThat(audits(bidId, "SHOPPING_RECEIVED")).hasSize(1);
@@ -430,6 +439,142 @@ class ShoppingReceptionIT {
                     .andExpect(jsonPath("$.code").value("shopping-already-received"));
             assertThat(receivedEvents(bidId)).hasSize(1);
         }
+    }
+
+    // ── Trajet en cours, report acté, absence de l'expéditeur, intégrité ─────
+
+    /** Réception conforme mise de côté : achat resté chez le voyageur, report acté, aucune remise ni code. */
+    private void assertReceivedButNotHandedOver(UUID bidId) {
+        assertThat(bidRow(bidId).get("status")).isEqualTo("ACCEPTED");
+        assertThat(bidRow(bidId).get("confirmation_code")).isNull();
+        assertThat(departSteps(bidId)).isZero();
+        assertThat(parcelRow(bidId).get("state")).isEqualTo("RECEIVED_DEFERRED");
+        assertThat(parcelRow(bidId).get("deferred_at")).isNotNull();
+        assertThat(receivedEvents(bidId)).hasSize(1);
+        assertThat(events.stream(ParcelDepartedEvent.class).filter(e -> bidId.equals(e.bidId()))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("trajet IN_PROGRESS avant son heure de départ (autre colis scanné en TRANSIT) : reçu sans remise")
+    void inProgressTripBeforeDepartureRecordsReceptionWithoutHandover() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        jdbc.update("UPDATE announcements SET status = 'IN_PROGRESS' WHERE id = ?", trip.getId());
+
+        receive(bidId, conform(bidId, "2.5")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.shopping.state").value("RECEIVED_DEFERRED"));
+
+        assertReceivedButNotHandedOver(bidId);
+    }
+
+    @Test
+    @DisplayName("trajet sans heure, le jour du départ, IN_PROGRESS : hasDeparted est faux mais le colis n'est pas remis")
+    void inProgressTripWithoutTimeOnDepartureDayRecordsReceptionWithoutHandover() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        jdbc.update("UPDATE announcements SET status = 'IN_PROGRESS', departure_date = ?, departure_time = NULL, "
+                + "departure_at = NULL WHERE id = ?", LocalDate.now(), trip.getId());
+
+        receive(bidId, conform(bidId, "2.5")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.shopping.state").value("RECEIVED_DEFERRED"));
+
+        assertReceivedButNotHandedOver(bidId);
+    }
+
+    @Test
+    @DisplayName("colis reporté, puis problème signalé : le report est conservé, la réception conforme suivante ne remet pas")
+    void deferralSurvivesAProblemReport() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        jdbc.update("UPDATE shopping_parcels SET state = 'DEFERRED', deferred_at = now() WHERE bid_id = ?", bidId);
+
+        receive(bidId, problem(bidId, "DAMAGED")).andExpect(status().isOk());
+        assertThat(parcelRow(bidId).get("state")).isEqualTo("PROBLEM");
+        assertThat(parcelRow(bidId).get("deferred_at")).as("le report n'est pas perdu par le problème").isNotNull();
+
+        receive(bidId, conform(bidId, "2.5")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.shopping.state").value("RECEIVED_DEFERRED"));
+
+        assertReceivedButNotHandedOver(bidId);
+        assertThat(parcelRow(bidId).get("problem_reason")).isNull();
+    }
+
+    @Test
+    @DisplayName("trajet ACTIVE ou FULL pas parti, jamais reporté : remise normale (non-régression)")
+    void activeOrFullTripNotDepartedHandsOver() throws Exception {
+        for (String tripStatus : List.of("ACTIVE", "FULL")) {
+            UUID bidId = shoppingBid("ACCEPTED");
+            jdbc.update("UPDATE announcements SET status = ? WHERE id = ?", tripStatus, trip.getId());
+
+            receive(bidId, conform(bidId, "2.5")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("HANDED_OVER"));
+
+            assertThat(departSteps(bidId)).as(tripStatus).isEqualTo(1);
+            assertThat(parcelRow(bidId).get("state")).isEqualTo("RECEIVED");
+            assertThat(parcelRow(bidId).get("deferred_at")).isNull();
+        }
+    }
+
+    private CancellationEntity senderNoShow(UUID bidId, CancellationStatus noShowStatus) {
+        CancellationEntity c = new CancellationEntity();
+        c.setBidId(bidId);
+        c.setCancelledBy(fx.travelerId);
+        c.setReason(CancellationReason.SENDER_NO_SHOW.name());
+        c.setNoShowStatus(noShowStatus);
+        c.setContestationDeadline(OffsetDateTime.now().plusHours(24));
+        return cancellations.saveAndFlush(c);
+    }
+
+    /**
+     * Décision : la réception remplace le scan DEPART et passe par les mêmes gardes. Une absence de l'expéditeur
+     * contestée ou confirmée bloque donc la réception conforme (409), comme un scan ; une absence encore en attente
+     * est levée par la remise.
+     */
+    @Test
+    @DisplayName("absence de l'expéditeur contestée ou confirmée : la réception conforme est refusée en 409, comme un scan DEPART")
+    void contestedOrConfirmedSenderAbsenceBlocksReception() throws Exception {
+        for (CancellationStatus blocking : List.of(CancellationStatus.CONTESTED, CancellationStatus.CONFIRMED)) {
+            UUID bidId = shoppingBid("ACCEPTED");
+            senderNoShow(bidId, blocking);
+
+            receive(bidId, conform(bidId, "2.5")).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("handover-sender-noshow-pending"));
+
+            assertThat(departSteps(bidId)).as(blocking.name()).isZero();
+            assertThat(bidRow(bidId).get("status")).isEqualTo("ACCEPTED");
+            assertThat(parcelRow(bidId).get("state")).isEqualTo("CONSENTED");
+            assertThat(parcelRow(bidId).get("received_at")).isNull();
+            assertThat(receivedEvents(bidId)).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("absence de l'expéditeur en attente : la remise passe et lève la déclaration")
+    void pendingSenderAbsenceIsWithdrawnByReception() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        CancellationEntity c = senderNoShow(bidId, CancellationStatus.PENDING_CONFIRMATION);
+
+        receive(bidId, conform(bidId, "2.5")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("HANDED_OVER"));
+
+        assertThat(cancellations.findById(c.getId()).orElseThrow().getNoShowStatus())
+                .isEqualTo(CancellationStatus.RESOLVED);
+    }
+
+    @Test
+    @DisplayName("clé de 600 caractères sous le bon préfixe : 422 (pas 409), rien d'écrit")
+    void tooLongPhotoKeyIs422() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        String prefix = "tracking/" + bidId + "/";
+        Map<String, Object> body = conform(bidId, "2.5");
+        body.put("photoKeys", List.of(prefix + "a".repeat(600 - prefix.length())));
+
+        receive(bidId, body).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.violations").exists());
+
+        assertThat(departSteps(bidId)).isZero();
+        assertThat(parcelRow(bidId).get("state")).isEqualTo("CONSENTED");
+        assertThat(parcelRow(bidId).get("received_at")).isNull();
+        assertThat(receivedEvents(bidId)).isEmpty();
     }
 
     // ── Problème ─────────────────────────────────────────────────────────────
@@ -536,6 +681,13 @@ class ShoppingReceptionIT {
         assertThat(bidRow(bidId).get("status")).isEqualTo("PARCEL_REFUSED");
         assertThat(refusedCount(sender.id())).isEqualTo(before);
         assertThat(audits(bidId, "PARCEL_REFUSED")).hasSize(1);
+        // Le reste du refus ne change pas : l'événement part (remboursement, notification).
+        assertThat(events.stream(ParcelRefusedEvent.class).filter(e -> bidId.equals(e.getBidId())))
+                .singleElement().satisfies(event -> {
+                    assertThat(event.getSenderId()).isEqualTo(sender.id());
+                    assertThat(event.getTravelerId()).isEqualTo(fx.travelerId);
+                    assertThat(event.getReason()).isEqualTo("Contenu interdit");
+                });
     }
 
     @Test
