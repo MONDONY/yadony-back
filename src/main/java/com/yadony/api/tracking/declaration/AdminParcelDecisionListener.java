@@ -10,8 +10,6 @@ import com.yadony.api.matching.DepartureRules;
 import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.ScanMethod;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -26,7 +24,7 @@ import java.time.Instant;
  *   <li>{@code HANDED_OVER} : colis {@code ACCEPTED} seulement, mêmes gardes et mêmes effets qu'un scan DEPART
  *       ({@link ParcelTransitions#markHandedOver}, audit {@code source=ADMIN}) ; déclarations de remise
  *       {@code CONFIRMED}. Jamais pour un achat en ligne, remis par la réception du voyageur seulement : la décision
- *       est ignorée (WARN avec l'identifiant du colis).</li>
+ *       est refusée ({@code parcel-decision-incompatible}).</li>
  *   <li>{@code DELIVERED} : colis en route seulement (un colis encore {@code ACCEPTED} doit d'abord être décidé
  *       remis), trajet parti ; mêmes effets que le code de retrait ({@link ParcelTransitions#markDelivered}, donc
  *       versement du voyageur) ; déclarations de livraison {@code CONFIRMED}.</li>
@@ -38,8 +36,6 @@ import java.time.Instant;
  */
 @Component
 public class AdminParcelDecisionListener {
-
-    private static final Logger log = LoggerFactory.getLogger(AdminParcelDecisionListener.class);
 
     static final String INCOMPATIBLE = "parcel-decision-incompatible";
     static final String AUDIT_SOURCE = "ADMIN";
@@ -74,11 +70,10 @@ public class AdminParcelDecisionListener {
 
     private void handedOver(BidEntity bid, AdminParcelDecisionEvent event) {
         // Un achat en ligne ne passe HANDED_OVER que par la réception du voyageur (photos, poids, conformité) : la
-        // décision « remis » de l'admin ne le remet pas. Ignorée sans refuser le reste de la décision, WARN pour l'équipe.
+        // décision « remis » de l'admin est refusée, ce qui annule toute la décision (litige non résolu, ni audit ni
+        // événement) et revient à l'admin.
         if (bid.getParcelKind() == ParcelKind.SHOPPING) {
-            log.warn("Décision admin « remis » ignorée sur le colis achat en ligne {} : la remise passe par la "
-                    + "réception du voyageur", bid.getId());
-            return;
+            throw incompatible();
         }
         requireStatus(AdminParcelDecisionEvent.isCompatible(AdminParcelDecisionEvent.HANDED_OVER, bid.getStatus()));
         parcelTransitions.assertHandoverNotBlocked(bid);

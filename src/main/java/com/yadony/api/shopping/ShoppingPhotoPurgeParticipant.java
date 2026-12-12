@@ -27,8 +27,10 @@ import java.util.UUID;
 /**
  * Fichiers d'un colis achat en ligne : photos de réception ({@code received_photo_keys}), photos du carton arrivé après
  * l'annulation ({@code stray_photo_keys}) et captures de commande ({@code shopping_orders.capture_key}), purgés N jours
- * après la fin du colis ({@link BidMediaRetention}) avec les mêmes retenues que les photos de suivi. Les photos du carton
- * attendent en plus la fin du délai de retrait ({@link #strayWindowOver}). Les clés restent
+ * après la fin du colis ({@link BidMediaRetention}) avec les mêmes retenues que les photos de suivi. Une fois un carton
+ * signalé, les photos du carton et de la réception attendent en plus la fin du délai de retrait
+ * ({@link #strayWindowOver}) ; pendant ce délai, {@link ShoppingStrayMediaRetentionHold} retient aussi les autres médias
+ * du colis (photo DEPART du suivi, messagerie). Les clés restent
  * en base, chaque groupe a son marqueur ({@code photos_purged_at}, {@code stray_photos_purged_at},
  * {@code capture_purged_at}) : la source de références ne revendique plus un fichier purgé. Un groupe dont un fichier
  * n'a pas pu être supprimé n'est pas marqué et sera repris au passage suivant (objet absent = supprimé). Aucune
@@ -94,7 +96,9 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
         List<ShoppingOrderEntity> bidOrders = orders.findByBidIdOrderByCreatedAtAsc(bidId);
         List<Group> groups = new ArrayList<>();
         if (parcel != null) {
-            if (parcel.getPhotosPurgedAt() == null) {
+            // Carton signalé : les photos de réception sont les preuves de l'objet (le signalement automatique n'en
+            // laisse pas d'autres), elles suivent le délai de retrait comme celles du carton.
+            if (parcel.getPhotosPurgedAt() == null && strayWindowOver(parcel, retentionDays, now)) {
                 groups.add(new Group(split(parcel.getReceivedPhotoKeys()), () -> parcel.setPhotosPurgedAt(now)));
             }
             if (parcel.getStrayPhotosPurgedAt() == null && strayWindowOver(parcel, retentionDays, now)) {
@@ -147,10 +151,10 @@ public class ShoppingPhotoPurgeParticipant implements PhotoPurgeParticipant {
     }
 
     /**
-     * Photos du carton orphelin : leur déclaration ne touche pas l'offre, dont la fin peut être bien plus ancienne. Elles
-     * restent pendant tout le délai de retrait laissé à l'expéditeur, et au moins la rétention :
-     * {@code stray_arrival_at} + max(rétention, {@code strayPickupDays}) jours. Sans date de déclaration, la règle de
-     * l'offre seule s'applique.
+     * Carton signalé : son signalement ne touche pas l'offre, dont la fin peut être bien plus ancienne. Les photos du
+     * carton et de la réception restent pendant tout le délai de retrait laissé à l'expéditeur, et au moins la
+     * rétention : {@code stray_arrival_at} + max(rétention, {@code strayPickupDays}) jours. Sans carton signalé, la règle
+     * de l'offre seule s'applique.
      */
     private boolean strayWindowOver(ShoppingParcelEntity parcel, int retentionDays, LocalDateTime now) {
         LocalDateTime declaredAt = parcel.getStrayArrivalAt();

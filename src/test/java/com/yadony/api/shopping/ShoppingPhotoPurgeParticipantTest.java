@@ -309,18 +309,40 @@ class ShoppingPhotoPurgeParticipantTest {
     }
 
     @Test
-    void strayWindow_isTheLongerOfRetentionAndPickupDays_andTheReceptionGroupFollowsTheBidRule() {
+    void strayWindow_isTheLongerOfRetentionAndPickupDays_andTheReceptionGroupWaitsToo() {
         when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(50)));
         ShoppingParcelEntity p = parcel(reception1, stray);
         p.setStrayArrivalAt(NOW.minusDays(35));
-        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+        lenient().when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
 
-        // Rétention de 40 jours, plus longue que le délai de retrait (30) : le carton déclaré il y a 35 jours reste.
-        assertThat(participant.purgeDue(40, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(1, 1, 0));
+        // Rétention de 40 jours, plus longue que le délai de retrait (30) : déclaré il y a 35 jours, tout reste.
+        assertThat(participant.purgeDue(40, false, 500, NOW)).isEqualTo(PhotoPurgeOutcome.NONE);
+        verify(storage, never()).deleteFile(any());
 
+        p.setStrayArrivalAt(NOW.minusDays(41));
+        assertThat(participant.purgeDue(40, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(2, 2, 0));
         verify(storage).deleteFile(reception1);
-        verify(storage, never()).deleteFile(stray);
+        verify(storage).deleteFile(stray);
+    }
+
+    /**
+     * Carton signalé automatiquement (achat reçu puis colis annulé ou refusé) : le voyageur ne peut plus déclarer, il n'y
+     * a pas de photo de carton. Les photos de réception sont alors les seules preuves de l'objet : elles attendent la fin
+     * du délai de retrait, pas la fin de l'offre plus la rétention.
+     */
+    @Test
+    void receptionPhotos_ofAnAutoFlaggedCarton_areKeptUntilThePickupWindowEnds() {
+        when(bids.findById(bidId)).thenReturn(Optional.of(cancelledDaysAgo(8)));
+        ShoppingParcelEntity p = parcel(reception1 + "," + reception2, null);
+        p.setStrayArrivalAt(NOW.minusDays(8));
+        lenient().when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
+
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(PhotoPurgeOutcome.NONE);
+        verify(storage, never()).deleteFile(any());
+        assertThat(p.getPhotosPurgedAt()).isNull();
+
+        p.setStrayArrivalAt(NOW.minusDays(31));
+        assertThat(participant.purgeDue(7, false, 500, NOW)).isEqualTo(new PhotoPurgeOutcome(2, 2, 0));
         assertThat(p.getPhotosPurgedAt()).isEqualTo(NOW);
-        assertThat(p.getStrayPhotosPurgedAt()).isNull();
     }
 }

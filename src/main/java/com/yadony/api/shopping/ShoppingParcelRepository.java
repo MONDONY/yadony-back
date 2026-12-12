@@ -20,6 +20,9 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
     /** L'offre a-t-elle une fiche vivante (achat en ligne) ? Lecture seule, sans charger l'entité. */
     boolean existsByBidId(UUID bidId);
 
+    /** Un carton orphelin a-t-il été signalé sur cette offre après {@code after} (délai de retrait en cours) ? */
+    boolean existsByBidIdAndStrayArrivalAtAfter(UUID bidId, LocalDateTime after);
+
     /**
      * Listes de clés de photos de réception (séparées par des virgules) non encore purgées, colis supprimés
      * logiquement compris : native pour contourner le {@code @Where} de l'entité. Le tri par préfixe se fait côté appelant.

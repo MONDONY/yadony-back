@@ -1492,6 +1492,14 @@ public class BidService {
                 && com.yadony.api.cancellation.CancellationGuard.hasDeparted(announcement)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "parcel-refusal-locked", "problem.parcel-refusal-locked");
         }
+        // Achat en ligne : le refus suit un problème signalé à la réception (conception, § 7 bis). Sans lui, refuser serait
+        // un retrait gratuit hors de la fiabilité du voyageur, qui se retire par l'annulation (avant réception) ou par
+        // l'annulation après remise (reçu conforme), toutes deux comptées. 409, avant toute écriture.
+        if (bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
+                && !shoppingGate.hasProblemReported(bidId)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-refusal-requires-problem",
+                    "problem.shopping-refusal-requires-problem");
+        }
         // Colis payé au dépôt dont le transporteur a déjà reçu l'argent : refuser le colis rembourserait l'expéditeur
         // après ce versement. 409 deposit-paid-no-refund, le support ouvre un litige.
         com.yadony.api.cancellation.CancellationGuard.assertNoRefundAfterDepositPayout(bid, depositPayouts);

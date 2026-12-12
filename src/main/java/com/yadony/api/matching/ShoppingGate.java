@@ -68,4 +68,12 @@ public interface ShoppingGate {
      * l'app (409 {@code shopping-cancel-after-reception}) : il passe par « Signaler un problème ».
      */
     boolean isReceivedConform(java.util.UUID bidId);
+
+    /**
+     * Le voyageur a-t-il signalé un problème à la réception de l'achat (dernière réception non conforme :
+     * {@code received_at} posé et {@code received_conform} faux) ? Seule condition du refus d'un achat en ligne
+     * ({@code POST /bids/{id}/refuse-parcel}) : sans elle, le voyageur se retire par l'annulation, comptée dans sa
+     * fiabilité. Faux pour un colis ordinaire ou une fiche absente.
+     */
+    boolean hasProblemReported(java.util.UUID bidId);
 }

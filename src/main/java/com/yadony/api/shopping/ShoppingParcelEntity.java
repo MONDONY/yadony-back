@@ -136,6 +136,14 @@ public class ShoppingParcelEntity extends BaseEntity {
         return receivedAt != null && Boolean.TRUE.equals(receivedConform);
     }
 
+    /**
+     * La dernière réception déclarée est-elle non conforme (problème signalé : {@code received_at} posé et
+     * {@code received_conform} faux) ? Seule condition du refus d'un achat en ligne par le voyageur.
+     */
+    public boolean isProblemReported() {
+        return receivedAt != null && Boolean.FALSE.equals(receivedConform);
+    }
+
     public ShoppingParcelState getState() { return state; }
     public void setState(ShoppingParcelState state) { this.state = state; }
 

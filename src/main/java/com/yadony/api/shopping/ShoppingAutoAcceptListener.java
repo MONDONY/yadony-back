@@ -52,9 +52,10 @@ public class ShoppingAutoAcceptListener {
         try {
             newTransaction.executeWithoutResult(tx -> acceptIfEligible(event));
         } catch (Exception e) {
-            // Jamais d'exception vers le paiement déjà validé : le voyageur acceptera à la main.
-            log.warn("Shopping: acceptation automatique du colis {} impossible, à accepter par le voyageur: {}",
-                    event.getBidId(), e.getMessage());
+            // Jamais d'exception vers le paiement déjà validé : le voyageur acceptera à la main. Type d'erreur seul :
+            // cette transaction écrit l'offre, le message d'une violation de contrainte en citerait la ligne.
+            log.warn("Shopping: acceptation automatique du colis {} impossible, à accepter par le voyageur ({})",
+                    event.getBidId(), e.getClass().getSimpleName());
         }
     }
 

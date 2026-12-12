@@ -90,28 +90,18 @@ class AdminParcelDecisionListenerTest {
 
     /**
      * Un achat en ligne ne passe {@code HANDED_OVER} que par la réception du voyageur (photos, poids, conformité) : la
-     * décision de l'admin « remis » est ignorée, avec un WARN portant l'identifiant du colis, et rien ne change.
+     * décision « remis » est refusée en 422 {@code parcel-decision-incompatible}, ce qui annule toute la décision de
+     * l'admin (litige non résolu, ni audit ni événement), et rien ne change sur le colis.
      */
     @Test
-    void handedOver_shoppingParcel_isSkippedWithAWarning_noHandoverWithoutReception() {
+    void handedOver_shoppingParcel_isIncompatible_nothingChanged() {
         withBid(BidStatus.ACCEPTED);
         bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
-        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
-                org.slf4j.LoggerFactory.getLogger(AdminParcelDecisionListener.class);
-        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
-                new ch.qos.logback.core.read.ListAppender<>();
-        logs.start();
-        logger.addAppender(logs);
-        try {
-            listener.onDecision(event(AdminParcelDecisionEvent.HANDED_OVER));
-        } finally {
-            logger.detachAppender(logs);
-        }
+
+        assertIncompatible(AdminParcelDecisionEvent.HANDED_OVER);
 
         verifyNoInteractions(parcelTransitions, declarations);
         assertThat(bid.getStatus()).isEqualTo(BidStatus.ACCEPTED);
-        assertThat(logs.list).filteredOn(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN).singleElement()
-                .satisfies(e -> assertThat(e.getFormattedMessage()).contains(bid.getId().toString()));
     }
 
     @Test

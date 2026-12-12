@@ -713,6 +713,8 @@ class ShoppingReceptionIT {
     @DisplayName("refusingShoppingParcelDoesNotCountAgainstSender : colis refusé, refused_count de l'expéditeur inchangé")
     void refusingShoppingParcelDoesNotCountAgainstSender() throws Exception {
         UUID bidId = shoppingBid("ACCEPTED");
+        // Le refus d'un achat en ligne suit un problème signalé à la réception.
+        receive(bidId, problem(bidId, "FORBIDDEN_CONTENT")).andExpect(status().isOk());
         int before = refusedCount(sender.id());
 
         refuse(bidId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PARCEL_REFUSED"));
