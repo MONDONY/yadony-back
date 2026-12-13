@@ -69,17 +69,68 @@ class RateLimitInterceptor implements HandlerInterceptor {
             if (subject == null) {
                 continue;
             }
-            OptionalLong retryAfter = limiter.tryAcquire(
-                    rule.name() + ':' + subject, properties.limitOf(rule), properties.windowOf(rule));
+            String limiterKey = RateLimitInterceptor.limiterKey(rule, subject);
+            SlidingWindowRateLimiter.Result result = limiter.reserve(
+                    limiterKey, properties.limitOf(rule), properties.windowOf(rule));
+            OptionalLong retryAfter = result.retryAfter();
+            if (retryAfter.isEmpty() && rule.countsOnSuccessOnly()) {
+                reserve(request, result.reservation());
+            }
             if (retryAfter.isPresent()) {
+                releaseReserved(request);
                 meterRegistry.counter("yadony.rate_limit.rejected", "rule", rule.propertyName()).increment();
                 // Ni uid ni IP dans le log (Loki) : la règle et le chemin suffisent à repérer un abus.
                 log.warn("Rate limit {} atteint sur {} {}", rule.propertyName(), method, path.value());
-                throw new RateLimitExceededException(retryAfter.getAsLong(),
-                        messagesResolver.forRequest().get("problem.too-many-requests.detail"));
+                throw new RateLimitExceededException(rule.errorCode(), retryAfter.getAsLong(),
+                        messagesResolver.forRequest().get("problem." + rule.errorCode() + ".detail"));
             }
         }
         return true;
+    }
+
+    /** Attribut de requête : créneaux réservés par des règles « succès seulement ». */
+    static final String RESERVED_ATTR = RateLimitInterceptor.class.getName() + ".reserved";
+    /** Attribut posé par {@link RegistrationQuotaListener} quand la requête a créé un compte. */
+    static final String CREATED_ATTR = RateLimitInterceptor.class.getName() + ".created";
+
+    @SuppressWarnings("unchecked")
+    private static void reserve(HttpServletRequest request, SlidingWindowRateLimiter.Reservation reservation) {
+        List<SlidingWindowRateLimiter.Reservation> reserved =
+                (List<SlidingWindowRateLimiter.Reservation>) request.getAttribute(RESERVED_ATTR);
+        if (reserved == null) {
+            reserved = new java.util.ArrayList<>();
+            request.setAttribute(RESERVED_ATTR, reserved);
+        }
+        reserved.add(reservation);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void releaseReserved(HttpServletRequest request) {
+        List<SlidingWindowRateLimiter.Reservation> keys =
+                (List<SlidingWindowRateLimiter.Reservation>) request.getAttribute(RESERVED_ATTR);
+        if (keys != null) {
+            keys.forEach(limiter::release);
+            request.removeAttribute(RESERVED_ATTR);
+        }
+    }
+
+    /**
+     * Fin de requête : un créneau « succès seulement » n'est gardé que si le compte a été
+     * créé (statut 201 et {@link #CREATED_ATTR}) ; échec, exception ou rejeu : il est rendu.
+     */
+    @Override
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
+                                Object handler, Exception ex) {
+        boolean created = ex == null && response.getStatus() == 201
+                && request.getAttribute(CREATED_ATTR) != null;
+        if (!created) {
+            releaseReserved(request);
+        }
+        request.removeAttribute(RESERVED_ATTR);
+    }
+
+    static String limiterKey(RateLimitRule rule, String subject) {
+        return rule.name() + ':' + subject;
     }
 
     private boolean applies(RateLimitRule rule, String method, PathContainer path) {
