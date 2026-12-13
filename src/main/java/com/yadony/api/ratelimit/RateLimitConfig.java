@@ -2,6 +2,7 @@ package com.yadony.api.ratelimit;
 
 import com.yadony.api.common.i18n.MessagesResolver;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -34,6 +35,7 @@ class RateLimitConfig implements WebMvcConfigurer {
             "/error"};
 
     private final RateLimitInterceptor interceptor;
+    private final RegistrationQuotaListener registrationQuota;
 
     RateLimitConfig(RateLimitProperties properties, MeterRegistry meterRegistry,
                     MessagesResolver messagesResolver) {
@@ -41,9 +43,15 @@ class RateLimitConfig implements WebMvcConfigurer {
                 .map(properties::windowOf)
                 .max(Duration::compareTo)
                 .orElse(Duration.ofHours(1));
-        this.interceptor = new RateLimitInterceptor(properties,
-                new SlidingWindowRateLimiter(Clock.systemUTC(), longest),
-                meterRegistry, messagesResolver);
+        SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(Clock.systemUTC(), longest);
+        this.interceptor = new RateLimitInterceptor(properties, limiter, meterRegistry, messagesResolver);
+        this.registrationQuota = new RegistrationQuotaListener(properties, limiter);
+    }
+
+    /** Compte les créations de compte réussies (règle {@code REGISTER_IP}). */
+    @Bean
+    RegistrationQuotaListener registrationQuotaListener() {
+        return registrationQuota;
     }
 
     @Override

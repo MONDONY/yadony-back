@@ -36,25 +36,55 @@ class SlidingWindowRateLimiter {
      * secondes avant qu'une requête puisse repasser ; une requête refusée n'est pas comptée.
      */
     OptionalLong tryAcquire(String key, int limit, Duration window) {
+        return acquire(key, limit, window, true);
+    }
+
+    /**
+     * Comme {@link #tryAcquire} mais sans compter : dit seulement si une requête passerait
+     * maintenant. Sert aux règles qui ne comptent que les succès ({@link #record}).
+     */
+    OptionalLong check(String key, int limit, Duration window) {
+        return acquire(key, limit, window, false);
+    }
+
+    /** Compte un événement pour {@code key} sans le refuser (le succès est déjà acquis). */
+    void record(String key, Duration window) {
         long windowMs = window.toMillis();
         long now = clock.millis();
         Window w = windows.get(key, k -> new Window());
         synchronized (w) {
-            long start = now - Math.floorMod(now, windowMs);
-            if (start != w.start) {
-                // Fenêtre suivante : l'ancienne devient la précédente ; au-delà, plus rien.
-                w.previous = start - w.start == windowMs ? w.current : 0;
-                w.current = 0;
-                w.start = start;
-            }
+            roll(w, now, windowMs);
+            w.current++;
+        }
+    }
+
+    private OptionalLong acquire(String key, int limit, Duration window, boolean consume) {
+        long windowMs = window.toMillis();
+        long now = clock.millis();
+        Window w = windows.get(key, k -> new Window());
+        synchronized (w) {
+            long start = roll(w, now, windowMs);
             double weight = 1.0 - (double) (now - start) / windowMs;
             double estimate = w.previous * weight + w.current;
             if (estimate + 1 > limit) {
                 return OptionalLong.of(retryAfterSeconds(w, limit, now, start, windowMs));
             }
-            w.current++;
+            if (consume) {
+                w.current++;
+            }
             return OptionalLong.empty();
         }
+    }
+
+    private static long roll(Window w, long now, long windowMs) {
+        long start = now - Math.floorMod(now, windowMs);
+        if (start != w.start) {
+            // Fenêtre suivante : l'ancienne devient la précédente ; au-delà, plus rien.
+            w.previous = start - w.start == windowMs ? w.current : 0;
+            w.current = 0;
+            w.start = start;
+        }
+        return start;
     }
 
     /**

@@ -105,4 +105,17 @@ class SlidingWindowRateLimiterTest {
         assertThat(limiter.tryAcquire("k", 2, MINUTE)).isEmpty();
         assertThat(limiter.tryAcquire("k", 2, MINUTE)).isEmpty();
     }
+
+    @Test
+    @DisplayName("check ne consomme pas ; record compte sans refuser")
+    void checkDoesNotConsumeAndRecordCounts() {
+        SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(Clock.systemUTC(), Duration.ofHours(1));
+        for (int i = 0; i < 5; i++) {
+            assertThat(limiter.check("k", 2, Duration.ofHours(1))).isEmpty();
+        }
+        limiter.record("k", Duration.ofHours(1));
+        assertThat(limiter.check("k", 2, Duration.ofHours(1))).isEmpty();
+        limiter.record("k", Duration.ofHours(1));
+        assertThat(limiter.check("k", 2, Duration.ofHours(1))).isPresent();
+    }
 }

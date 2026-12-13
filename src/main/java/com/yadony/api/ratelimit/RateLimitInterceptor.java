@@ -69,8 +69,10 @@ class RateLimitInterceptor implements HandlerInterceptor {
             if (subject == null) {
                 continue;
             }
-            OptionalLong retryAfter = limiter.tryAcquire(
-                    rule.name() + ':' + subject, properties.limitOf(rule), properties.windowOf(rule));
+            String limiterKey = RateLimitInterceptor.limiterKey(rule, subject);
+            OptionalLong retryAfter = rule.countsOnSuccessOnly()
+                    ? limiter.check(limiterKey, properties.limitOf(rule), properties.windowOf(rule))
+                    : limiter.tryAcquire(limiterKey, properties.limitOf(rule), properties.windowOf(rule));
             if (retryAfter.isPresent()) {
                 meterRegistry.counter("yadony.rate_limit.rejected", "rule", rule.propertyName()).increment();
                 // Ni uid ni IP dans le log (Loki) : la règle et le chemin suffisent à repérer un abus.
@@ -80,6 +82,10 @@ class RateLimitInterceptor implements HandlerInterceptor {
             }
         }
         return true;
+    }
+
+    static String limiterKey(RateLimitRule rule, String subject) {
+        return rule.name() + ':' + subject;
     }
 
     private boolean applies(RateLimitRule rule, String method, PathContainer path) {

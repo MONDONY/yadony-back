@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import java.time.Instant;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -37,6 +38,8 @@ class RateLimitIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
     @MockBean private EmailOtpService emailOtpService;
+    @MockBean private com.yadony.api.auth.AuthService authService;
+    @Autowired private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     private static MockHttpServletRequestBuilder sendOtp(String ip) {
         return post("/auth/email-otp/send")
@@ -65,33 +68,45 @@ class RateLimitIntegrationTest {
         mockMvc.perform(sendOtp("198.51.100.4")).andExpect(status().isOk());
     }
 
-    private static MockHttpServletRequestBuilder register(String ip, String forwardedFor) {
+    private static MockHttpServletRequestBuilder register(String ip, String forwardedFor, boolean signedIn) {
         MockHttpServletRequestBuilder b = post("/auth/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}")
                 .with(r -> { r.setRemoteAddr(ip); return r; });
+        if (signedIn) {
+            b = b.with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                    .authentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                            "uid-" + java.util.UUID.randomUUID(), null,
+                            org.springframework.security.core.authority.AuthorityUtils.NO_AUTHORITIES)));
+        }
         return forwardedFor == null ? b : b.header("X-Forwarded-For", forwardedFor);
     }
 
     @Test
-    @DisplayName("4e inscription depuis la même IP → 429 too-many-registrations ; X-Forwarded-For client sans effet ; autre IP passe")
+    @DisplayName("inscription : requêtes anonymes sans effet sur le quota ; 4e création réussie → 429 too-many-registrations ; autre IP passe")
     void registerLimitedPerIp() throws Exception {
-        // Le corps vide échoue en 400 (validation) ou 401 (pas de jeton) : seul compte ici le
-        // fait qu'on n'atteigne pas le 429. L'intercepteur compte chaque tentative.
-        for (int i = 0; i < 3; i++) {
-            int status = mockMvc.perform(register("203.0.113.9", "10.0.0." + i))
-                    .andReturn().getResponse().getStatus();
-            org.assertj.core.api.Assertions.assertThat(status).isNotEqualTo(429);
+        when(authService.register(anyString(), any(), any())).thenAnswer(inv -> {
+            eventPublisher.publishEvent(new com.yadony.api.auth.events.UserRegisteredEvent(
+                    java.util.UUID.randomUUID(), inv.getArgument(0)));
+            return org.mockito.Mockito.mock(com.yadony.api.auth.dto.UserResponse.class);
+        });
+
+        // 5 requêtes anonymes (401) de la même IP : le quota de 3 n'est pas touché.
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(register("203.0.113.9", "10.0.0." + i, false)).andExpect(status().isUnauthorized());
         }
-        mockMvc.perform(register("203.0.113.9", "10.9.9.9"))
+        // 3 créations réussies, X-Forwarded-For du client changeant à chaque fois.
+        for (int i = 0; i < 3; i++) {
+            mockMvc.perform(register("203.0.113.9", "10.1.0." + i, true)).andExpect(status().isCreated());
+        }
+        mockMvc.perform(register("203.0.113.9", "10.9.9.9", true))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
                 .andExpect(jsonPath("$.code").value("too-many-registrations"))
                 .andExpect(jsonPath("$.retryAfterSeconds").isNumber())
                 .andExpect(jsonPath("$.detail").isNotEmpty());
 
-        int other = mockMvc.perform(register("198.51.100.20", null)).andReturn().getResponse().getStatus();
-        org.assertj.core.api.Assertions.assertThat(other).isNotEqualTo(429);
+        mockMvc.perform(register("198.51.100.20", null, true)).andExpect(status().isCreated());
     }
 
     @Test
