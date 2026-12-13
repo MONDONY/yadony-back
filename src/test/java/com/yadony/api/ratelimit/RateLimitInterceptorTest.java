@@ -389,4 +389,47 @@ class RateLimitInterceptorTest {
         assertThat(properties.windowOf(RateLimitRule.PAYMENT_HOUR)).isEqualTo(Duration.ofMinutes(30));
         assertThat(RateLimitRule.OTP_SEND_IP.propertyName()).isEqualTo("otp-send-ip");
     }
+
+    @Test
+    @DisplayName("inscription : 6 par heure et par IP par défaut, le 7e refusé avec le code too-many-registrations")
+    void registerPerIpDefaults() {
+        assertThat(properties.limitOf(RateLimitRule.REGISTER_IP)).isEqualTo(6);
+        assertThat(properties.windowOf(RateLimitRule.REGISTER_IP)).isEqualTo(Duration.ofHours(1));
+        for (int i = 0; i < 6; i++) {
+            assertThat(pass(request("POST", "/auth/register", "203.0.113.7"))).isTrue();
+        }
+        assertThatThrownBy(() -> pass(request("POST", "/auth/register", "203.0.113.7")))
+                .isInstanceOfSatisfying(RateLimitExceededException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("too-many-registrations");
+                    assertThat(e.getRetryAfterSeconds()).isPositive();
+                    assertThat(e.getMessage()).isNotBlank();
+                });
+        assertThat(meters.counter("yadony.rate_limit.rejected", "rule", "register-ip").count()).isEqualTo(1);
+        // Une autre IP passe, et une autre route d'auth (lecture) n'est pas comptée.
+        assertThat(pass(request("POST", "/auth/register", "198.51.100.4"))).isTrue();
+        assertThat(pass(request("GET", "/auth/me", "203.0.113.7"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("valeurs par défaut OTP : envoi 12 par heure, vérification 30 par heure ; code générique")
+    void otpDefaults() {
+        assertThat(properties.limitOf(RateLimitRule.OTP_SEND_IP)).isEqualTo(12);
+        assertThat(properties.windowOf(RateLimitRule.OTP_SEND_IP)).isEqualTo(Duration.ofHours(1));
+        assertThat(properties.limitOf(RateLimitRule.OTP_VERIFY_IP)).isEqualTo(30);
+        assertThat(properties.windowOf(RateLimitRule.OTP_VERIFY_IP)).isEqualTo(Duration.ofHours(1));
+        assertThat(RateLimitRule.OTP_SEND_IP.errorCode()).isEqualTo("too-many-requests");
+        assertThat(RateLimitRule.REGISTER_IP.propertyName()).isEqualTo("register-ip");
+    }
+
+    @Test
+    @DisplayName("l'en-tête X-Forwarded-For envoyé par le client ne change pas l'IP comptée")
+    void forwardedForHeaderIgnored() {
+        limit(properties, RateLimitRule.REGISTER_IP, 1);
+        MockHttpServletRequest first = request("POST", "/auth/register", "203.0.113.7");
+        first.addHeader("X-Forwarded-For", "10.0.0.1");
+        assertThat(pass(first)).isTrue();
+        MockHttpServletRequest second = request("POST", "/auth/register", "203.0.113.7");
+        second.addHeader("X-Forwarded-For", "10.0.0.2");
+        assertThatThrownBy(() -> pass(second)).isInstanceOf(RateLimitExceededException.class);
+    }
 }

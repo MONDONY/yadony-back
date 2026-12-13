@@ -11,7 +11,8 @@ import java.util.Set;
  * centaines d'abonnés partagent une seule adresse publique : sa limite reste donc
  * large (anti-flood). Ici, la clé est le <b>compte</b> (uid Firebase) pour tout ce qui
  * est authentifié : un abus est freiné sans pénaliser les voisins du même opérateur.
- * Seuls les points d'entrée OTP, appelés avant toute connexion, comptent par IP.
+ * Seuls les points d'entrée appelés avant toute connexion (inscription, envoi et
+ * vérification de code OTP) comptent par IP.
  *
  * <p>Les chemins sont relatifs au context-path {@code /api/v1}. Les valeurs par défaut
  * se surchargent par {@code yadony.rate-limit.rules.<nom>.limit|window}.
@@ -64,13 +65,34 @@ public enum RateLimitRule {
     TOPUP_CODE_REDEEM_IP(Key.IP, Set.of("POST"), List.of("/wallet/topup-codes/redeem"), 60, Duration.ofHours(1)),
 
     /**
+     * Créations de compte ({@code POST /auth/register}) depuis une même IP. Un test
+     * d'intrusion du 13/12/2026 a ouvert 9 comptes en une heure depuis une seule adresse :
+     * rien ne bornait l'inscription par IP. 6 par heure.
+     *
+     * <p>CGNAT : en Afrique de l'Ouest, des centaines d'abonnés d'un même opérateur
+     * partagent une IP publique. 6 inscriptions par heure et par IP restent très
+     * au-dessus d'un usage normal (un nouvel abonné s'inscrit une fois), mais un jour de
+     * forte acquisition (campagne, parrainage) un opérateur entier peut les atteindre. Le
+     * refus porte le code {@code too-many-registrations} et {@code Retry-After}.
+     * Ajuster sans déployer de code : {@code YADONY_RATE_LIMIT_REGISTER_PER_IP} (limite) et
+     * {@code YADONY_RATE_LIMIT_REGISTER_WINDOW} (fenêtre, ex. {@code 1h}), ou
+     * {@code yadony.rate-limit.rules.register-ip.limit|window}.
+     */
+    REGISTER_IP(Key.IP, Set.of("POST"), List.of("/auth/register"), 6, Duration.ofHours(1),
+            "too-many-registrations"),
+
+    /**
      * Envois de code OTP depuis une même IP, toutes adresses et tous numéros confondus.
      * La limite par adresse existe déjà dans les services OTP ; celle-ci freine
      * l'arrosage de milliers de destinataires (SMS pumping, saturation de la boîte
-     * d'envoi). Large à cause du CGNAT : 30 connexions par 10 min et par IP.
+     * d'envoi) : chaque envoi coûte un e-mail ou un SMS. 12 par heure et par IP.
+     *
+     * <p>CGNAT : une connexion légitime demande un code, parfois deux (code mal reçu) ;
+     * 12 par heure laissent passer plusieurs abonnés d'un même opérateur. Ajuster :
+     * {@code YADONY_RATE_LIMIT_OTP_SEND_PER_IP} / {@code YADONY_RATE_LIMIT_OTP_SEND_WINDOW}.
      */
     OTP_SEND_IP(Key.IP, Set.of("POST"),
-            List.of("/auth/email-otp/send", "/auth/sms-otp/send"), 30, Duration.ofMinutes(10)),
+            List.of("/auth/email-otp/send", "/auth/sms-otp/send"), 12, Duration.ofHours(1)),
 
     /**
      * Codes SMS demandés par un même compte (invité compris) sur 24 h. Un compte connecté
@@ -92,13 +114,15 @@ public enum RateLimitRule {
     /**
      * Vérifications de code depuis une même IP. Le budget par adresse (5 essais) borne
      * la force brute sur UN compte ; celle-ci borne l'essai d'un même code sur des
-     * milliers d'adresses.
+     * milliers d'adresses. 30 par heure et par IP (CGNAT : plusieurs abonnés, quelques
+     * essais chacun). Ajuster : {@code YADONY_RATE_LIMIT_OTP_VERIFY_PER_IP} /
+     * {@code YADONY_RATE_LIMIT_OTP_VERIFY_WINDOW}.
      */
     OTP_VERIFY_IP(Key.IP, Set.of("POST"),
             List.of("/auth/email-otp/verify", "/auth/sms-otp/verify",
                     "/auth/email-otp/attach", "/auth/sms-otp/attach",
                     "/auth/sms-otp/declare"),
-            60, Duration.ofMinutes(10)),
+            30, Duration.ofHours(1)),
 
     /**
      * Page publique de suivi d'un colis hors Yadony ({@code /c/{token}}), sans compte : freine le sondage de jetons
@@ -140,9 +164,16 @@ public enum RateLimitRule {
     private final List<String> patterns;
     private final int defaultLimit;
     private final Duration defaultWindow;
+    private final String errorCode;
 
     RateLimitRule(Key key, Set<String> methods, List<String> patterns,
                   int defaultLimit, Duration defaultWindow) {
+        this(key, methods, patterns, defaultLimit, defaultWindow, RateLimitExceededException.CODE);
+    }
+
+    RateLimitRule(Key key, Set<String> methods, List<String> patterns,
+                  int defaultLimit, Duration defaultWindow, String errorCode) {
+        this.errorCode = errorCode;
         this.key = key;
         this.methods = methods;
         this.patterns = patterns;
@@ -160,6 +191,9 @@ public enum RateLimitRule {
     int defaultLimit() { return defaultLimit; }
 
     Duration defaultWindow() { return defaultWindow; }
+
+    /** Code métier du 429 (RFC 7807) ; {@code too-many-requests} sauf règle dédiée. */
+    String errorCode() { return errorCode; }
 
     /** Nom de propriété : {@code PAYMENT_MINUTE} → {@code payment-minute}. */
     String propertyName() {

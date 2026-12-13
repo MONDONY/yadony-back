@@ -17,7 +17,12 @@ public class RateLimitExceededException extends YadonyBusinessException {
     private final long retryAfterSeconds;
 
     public RateLimitExceededException(long retryAfterSeconds, String detail) {
-        super(HttpStatus.TOO_MANY_REQUESTS, CODE, "Too Many Requests", detail,
+        this(CODE, retryAfterSeconds, detail);
+    }
+
+    /** Refus avec un code métier propre (ex. {@code too-many-registrations}) pour un message dédié dans l'app. */
+    public RateLimitExceededException(String code, long retryAfterSeconds, String detail) {
+        super(HttpStatus.TOO_MANY_REQUESTS, code, "Too Many Requests", detail,
                 Map.of("retryAfterSeconds", retryAfterSeconds));
         this.retryAfterSeconds = retryAfterSeconds;
     }

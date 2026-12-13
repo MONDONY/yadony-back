@@ -75,8 +75,8 @@ class RateLimitInterceptor implements HandlerInterceptor {
                 meterRegistry.counter("yadony.rate_limit.rejected", "rule", rule.propertyName()).increment();
                 // Ni uid ni IP dans le log (Loki) : la règle et le chemin suffisent à repérer un abus.
                 log.warn("Rate limit {} atteint sur {} {}", rule.propertyName(), method, path.value());
-                throw new RateLimitExceededException(retryAfter.getAsLong(),
-                        messagesResolver.forRequest().get("problem.too-many-requests.detail"));
+                throw new RateLimitExceededException(rule.errorCode(), retryAfter.getAsLong(),
+                        messagesResolver.forRequest().get("problem." + rule.errorCode() + ".detail"));
             }
         }
         return true;

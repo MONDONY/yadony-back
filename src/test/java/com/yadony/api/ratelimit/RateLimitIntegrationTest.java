@@ -28,7 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest(properties = {
         "yadony.rate-limit.enabled=true",
-        "yadony.rate-limit.rules.otp-send-ip.limit=2"})
+        "yadony.rate-limit.rules.otp-send-ip.limit=2",
+        "yadony.rate-limit.rules.register-ip.limit=3"})
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DisplayName("Rate limit — intégration MockMvc")
@@ -62,6 +63,35 @@ class RateLimitIntegrationTest {
 
         // Une autre IP (autre abonné, autre opérateur) n'est pas touchée.
         mockMvc.perform(sendOtp("198.51.100.4")).andExpect(status().isOk());
+    }
+
+    private static MockHttpServletRequestBuilder register(String ip, String forwardedFor) {
+        MockHttpServletRequestBuilder b = post("/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}")
+                .with(r -> { r.setRemoteAddr(ip); return r; });
+        return forwardedFor == null ? b : b.header("X-Forwarded-For", forwardedFor);
+    }
+
+    @Test
+    @DisplayName("4e inscription depuis la même IP → 429 too-many-registrations ; X-Forwarded-For client sans effet ; autre IP passe")
+    void registerLimitedPerIp() throws Exception {
+        // Le corps vide échoue en 400 (validation) ou 401 (pas de jeton) : seul compte ici le
+        // fait qu'on n'atteigne pas le 429. L'intercepteur compte chaque tentative.
+        for (int i = 0; i < 3; i++) {
+            int status = mockMvc.perform(register("203.0.113.9", "10.0.0." + i))
+                    .andReturn().getResponse().getStatus();
+            org.assertj.core.api.Assertions.assertThat(status).isNotEqualTo(429);
+        }
+        mockMvc.perform(register("203.0.113.9", "10.9.9.9"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                .andExpect(jsonPath("$.code").value("too-many-registrations"))
+                .andExpect(jsonPath("$.retryAfterSeconds").isNumber())
+                .andExpect(jsonPath("$.detail").isNotEmpty());
+
+        int other = mockMvc.perform(register("198.51.100.20", null)).andReturn().getResponse().getStatus();
+        org.assertj.core.api.Assertions.assertThat(other).isNotEqualTo(429);
     }
 
     @Test
