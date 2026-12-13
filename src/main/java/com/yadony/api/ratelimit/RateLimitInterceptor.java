@@ -70,10 +70,11 @@ class RateLimitInterceptor implements HandlerInterceptor {
                 continue;
             }
             String limiterKey = RateLimitInterceptor.limiterKey(rule, subject);
-            OptionalLong retryAfter = limiter.tryAcquire(
+            SlidingWindowRateLimiter.Result result = limiter.reserve(
                     limiterKey, properties.limitOf(rule), properties.windowOf(rule));
+            OptionalLong retryAfter = result.retryAfter();
             if (retryAfter.isEmpty() && rule.countsOnSuccessOnly()) {
-                reserve(request, limiterKey);
+                reserve(request, result.reservation());
             }
             if (retryAfter.isPresent()) {
                 releaseReserved(request);
@@ -93,18 +94,20 @@ class RateLimitInterceptor implements HandlerInterceptor {
     static final String CREATED_ATTR = RateLimitInterceptor.class.getName() + ".created";
 
     @SuppressWarnings("unchecked")
-    private static void reserve(HttpServletRequest request, String key) {
-        List<String> keys = (List<String>) request.getAttribute(RESERVED_ATTR);
-        if (keys == null) {
-            keys = new java.util.ArrayList<>();
-            request.setAttribute(RESERVED_ATTR, keys);
+    private static void reserve(HttpServletRequest request, SlidingWindowRateLimiter.Reservation reservation) {
+        List<SlidingWindowRateLimiter.Reservation> reserved =
+                (List<SlidingWindowRateLimiter.Reservation>) request.getAttribute(RESERVED_ATTR);
+        if (reserved == null) {
+            reserved = new java.util.ArrayList<>();
+            request.setAttribute(RESERVED_ATTR, reserved);
         }
-        keys.add(key);
+        reserved.add(reservation);
     }
 
     @SuppressWarnings("unchecked")
     private void releaseReserved(HttpServletRequest request) {
-        List<String> keys = (List<String>) request.getAttribute(RESERVED_ATTR);
+        List<SlidingWindowRateLimiter.Reservation> keys =
+                (List<SlidingWindowRateLimiter.Reservation>) request.getAttribute(RESERVED_ATTR);
         if (keys != null) {
             keys.forEach(limiter::release);
             request.removeAttribute(RESERVED_ATTR);

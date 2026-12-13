@@ -36,27 +36,47 @@ class SlidingWindowRateLimiter {
      * secondes avant qu'une requête puisse repasser ; une requête refusée n'est pas comptée.
      */
     OptionalLong tryAcquire(String key, int limit, Duration window) {
+        return acquire(key, limit, window).retryAfter();
+    }
+
+    /** Créneau réservé : sa clé, la fenêtre où il a été pris (début) et la durée de fenêtre. */
+    record Reservation(String key, long windowStart, Duration window) {}
+
+    /**
+     * Comme {@link #tryAcquire} mais mémorise la fenêtre de la réservation, pour pouvoir la
+     * rendre au bon endroit avec {@link #release}. {@code retryAfter} est vide si elle passe.
+     */
+    Result reserve(String key, int limit, Duration window) {
         return acquire(key, limit, window);
     }
 
+    record Result(OptionalLong retryAfter, Reservation reservation) {}
+
     /**
-     * Rend un créneau pris par {@link #tryAcquire} (requête finalement non comptée : échec,
-     * rejeu). Retire une unité de la fenêtre en cours ; sans effet si elle est déjà à zéro
-     * (la fenêtre a tourné entre-temps : le créneau a alors expiré avec elle).
+     * Rend un créneau pris par {@link #reserve}. Si la fenêtre a tourné depuis, la
+     * réservation est retirée de la fenêtre où elle a été prise : la fenêtre en cours si
+     * c'est toujours elle, la précédente si elle vient de tourner, sinon elle a expiré et
+     * rien ne change. Jamais sous zéro.
      */
-    void release(String key) {
-        Window w = windows.getIfPresent(key);
+    void release(Reservation r) {
+        Window w = windows.getIfPresent(r.key());
         if (w == null) {
             return;
         }
+        long windowMs = r.window().toMillis();
         synchronized (w) {
-            if (w.current > 0) {
-                w.current--;
+            roll(w, clock.millis(), windowMs);
+            if (w.start == r.windowStart()) {
+                if (w.current > 0) {
+                    w.current--;
+                }
+            } else if (w.start - windowMs == r.windowStart() && w.previous > 0) {
+                w.previous--;
             }
         }
     }
 
-    private OptionalLong acquire(String key, int limit, Duration window) {
+    private Result acquire(String key, int limit, Duration window) {
         long windowMs = window.toMillis();
         long now = clock.millis();
         Window w = windows.get(key, k -> new Window());
@@ -65,10 +85,10 @@ class SlidingWindowRateLimiter {
             double weight = 1.0 - (double) (now - start) / windowMs;
             double estimate = w.previous * weight + w.current;
             if (estimate + 1 > limit) {
-                return OptionalLong.of(retryAfterSeconds(w, limit, now, start, windowMs));
+                return new Result(OptionalLong.of(retryAfterSeconds(w, limit, now, start, windowMs)), null);
             }
             w.current++;
-            return OptionalLong.empty();
+            return new Result(OptionalLong.empty(), new Reservation(key, start, window));
         }
     }
 

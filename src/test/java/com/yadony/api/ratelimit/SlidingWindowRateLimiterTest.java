@@ -107,15 +107,45 @@ class SlidingWindowRateLimiterTest {
     }
 
     @Test
-    @DisplayName("release rend un créneau pris, sans descendre sous zéro")
-    void releaseGivesBackSlot() {
-        SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(Clock.systemUTC(), Duration.ofHours(1));
-        assertThat(limiter.tryAcquire("k", 1, Duration.ofHours(1))).isEmpty();
-        assertThat(limiter.tryAcquire("k", 1, Duration.ofHours(1))).isPresent();
-        limiter.release("k");
-        limiter.release("k");
-        limiter.release("absente");
-        assertThat(limiter.tryAcquire("k", 1, Duration.ofHours(1))).isEmpty();
-        assertThat(limiter.tryAcquire("k", 1, Duration.ofHours(1))).isPresent();
+    @DisplayName("release dans la même fenêtre rend le créneau, jamais sous zéro")
+    void releaseSameWindowGivesBackSlot() {
+        MutableClock clock = new MutableClock(0);
+        SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(clock, MINUTE);
+        var first = limiter.reserve("k", 2, MINUTE);
+        limiter.reserve("k", 2, MINUTE);
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isPresent();
+        limiter.release(first.reservation());
+        limiter.release(first.reservation()); // double rendu : le compteur reste cohérent
+        limiter.release(new SlidingWindowRateLimiter.Reservation("absente", 0, MINUTE));
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("release après passage de fenêtre ne touche pas la nouvelle fenêtre")
+    void releaseAfterWindowChangeLeavesNewWindowAlone() {
+        MutableClock clock = new MutableClock(0);
+        SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(clock, MINUTE);
+        var old = limiter.reserve("k", 2, MINUTE);
+        clock.advance(Duration.ofMinutes(3)); // l'ancienne fenêtre a expiré
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isEmpty();
+        limiter.release(old.reservation());
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isEmpty();
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isPresent();
+    }
+
+    @Test
+    @DisplayName("release d'une réservation de la fenêtre précédente décrémente previous")
+    void releasePreviousWindowDecrementsPrevious() {
+        MutableClock clock = new MutableClock(0);
+        SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(clock, MINUTE);
+        var old = limiter.reserve("k", 2, MINUTE);
+        clock.advance(MINUTE); // fenêtre suivante, poids de la précédente = 1
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isEmpty(); // previous 1 + current 1
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isPresent();
+        limiter.release(old.reservation());
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isEmpty();
+        assertThat(limiter.tryAcquire("k", 2, MINUTE)).isPresent();
+        limiter.release(old.reservation()); // previous déjà à 0 : sans effet
+        limiter.release(old.reservation());
     }
 }
