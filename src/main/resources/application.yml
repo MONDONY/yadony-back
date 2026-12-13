@@ -89,6 +89,10 @@ management:
       exposure:
         include: health,info,metrics,prometheus
       base-path: /actuator
+      # Pas de page de découverte /actuator (liste des endpoints) : inutile, et elle
+      # répondait 200 à un compte connecté (test d'intrusion du 13/12).
+      discovery:
+        enabled: false
   endpoint:
     health:
       show-details: when-authorized
