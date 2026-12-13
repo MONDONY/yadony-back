@@ -665,9 +665,9 @@ class KnowledgeBaseFichesTest {
 
     @Test
     void ecranCreerTrajet_describesBothVersions() {
-        assertThat(body("fr", "ecran-creer-trajet")).contains("6 écrans").contains("3 étapes")
+        assertThat(body("fr", "ecran-creer-trajet")).contains("9 écrans").contains("3 étapes")
                 .contains("« Lieux et capacité »").contains("Publier mon trajet").contains("Passer");
-        assertThat(body("en", "ecran-creer-trajet")).contains("6 screens").contains("3 steps")
+        assertThat(body("en", "ecran-creer-trajet")).contains("9 screens").contains("3 steps")
                 .contains("\"Places and capacity\"").contains("Post my trip").contains("Skip");
     }
 
@@ -681,9 +681,9 @@ class KnowledgeBaseFichesTest {
 
     @Test
     void proposerTrajet_describesTheModeStep() {
-        assertThat(body("fr", "proposer-trajet")).contains("6 écrans").contains("3 étapes")
+        assertThat(body("fr", "proposer-trajet")).contains("9 écrans").contains("3 étapes")
                 .contains("mode si plusieurs sont proposés").contains("« Lieux et capacité »");
-        assertThat(body("en", "proposer-trajet")).contains("6 screens").contains("3-step")
+        assertThat(body("en", "proposer-trajet")).contains("9 screens").contains("3-step")
                 .contains("mode if several are offered").contains("\"Places and capacity\"");
     }
 
