@@ -17,5 +17,5 @@ Selon votre compte, Yadony affiche ce parcours en 9 écrans ou l'ancien formulai
 6. « À quel prix le kilo ? » : prix conseillé sur votre route et « J'accepte les propositions de prix ».
 7. « Des prix par article ? » (facultatif) : interrupteur « Vos prix par article », « Modifier mes prix », ou « Non, c'est bon comme ça ».
 8. « Que prenez-vous dans votre valise ? » : contenus acceptés et refusés, facultatif (« Passer »).
-9. « Tout est bon ? » : récapitulatif et moyens de paiement (espèces, carte si activée, mobile money pour un trajet en francs CFA). Puis « Publier mon trajet » ou « Enregistrer en brouillon ». « Ajouter une étape » (voyage à plusieurs étapes) est au récapitulatif ; dans l'ancien formulaire, en bas de la dernière étape.
+9. « Tout est bon ? » : moyens de paiement (espèces, carte si activée, mobile money pour un trajet en francs CFA) et somme que vous recevrez. « Publier le trajet » ouvre un résumé complet, avec un crayon pour modifier chaque ligne, puis « Publier mon trajet » ou « Enregistrer en brouillon ». « Ajouter une étape » (voyage à plusieurs étapes) est au récapitulatif ; dans l'ancien formulaire, en bas de la dernière étape.
 Si un champ manque, il s'entoure d'orange après « Suivant ». Engagements, identité et limite mensuelle restent demandés au moment de publier.

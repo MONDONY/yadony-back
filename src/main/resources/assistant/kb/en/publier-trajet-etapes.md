@@ -17,5 +17,5 @@ Depending on your account, Yadony shows this 9-screen flow or the old 3-step for
 6. "What price per kilo?": suggested price on your route and "I accept price proposals".
 7. "Prices per item?" (optional): the "Your prices per item" switch, "Edit my prices", or "No, that's fine as it is".
 8. "What are you taking in your suitcase?": accepted and refused contents, optional ("Skip").
-9. "All good?": summary and payment methods (cash, card if activated, mobile money for a trip in CFA francs). Then "Post my trip" or "Save as draft". "Add a stop" (multi-leg trip) is in the summary; in the old form, at the bottom of the last step.
+9. "All good?": payment methods (cash, card if activated, mobile money for a trip in CFA francs) and the amount you will receive. "Post the trip" opens a full summary, with a pencil to edit each line, then "Post my trip" or "Save as draft". "Add a stop" (multi-leg trip) is in the summary; in the old form, at the bottom of the last step.
 If a field is missing, it turns orange after "Next". Commitments, identity check and the monthly limit are still asked when you publish.
