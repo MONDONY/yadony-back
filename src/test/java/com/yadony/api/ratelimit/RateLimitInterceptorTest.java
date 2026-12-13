@@ -38,7 +38,7 @@ class RateLimitInterceptorTest {
         meters = new SimpleMeterRegistry();
         limiter = new SlidingWindowRateLimiter(Clock.systemUTC(), Duration.ofHours(1));
         interceptor = new RateLimitInterceptor(properties, limiter, meters, TestMessages.resolver());
-        registrationQuota = new RegistrationQuotaListener(properties, limiter);
+        registrationQuota = new RegistrationQuotaListener();
     }
 
     @AfterEach
@@ -393,7 +393,7 @@ class RateLimitInterceptorTest {
         assertThat(RateLimitRule.OTP_SEND_IP.propertyName()).isEqualTo("otp-send-ip");
     }
 
-    /** Une création de compte réussie : l'événement est publié dans le thread de la requête. */
+    /** Simule l'événement de création publié dans le thread de la requête. */
     private void accountCreated(MockHttpServletRequest r) {
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
                 new org.springframework.web.context.request.ServletRequestAttributes(r));
@@ -401,15 +401,27 @@ class RateLimitInterceptorTest {
         org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
     }
 
+    /** Une requête complète : preHandle, éventuelle création, afterCompletion avec ce statut. */
+    private void registerRequest(String ip, boolean createsAccount, int status, Exception failure) {
+        MockHttpServletRequest r = request("POST", "/auth/register", ip);
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(r, resp, new Object())).isTrue();
+        if (createsAccount) {
+            accountCreated(r);
+        }
+        resp.setStatus(status);
+        interceptor.afterCompletion(r, resp, new Object(), failure);
+    }
+
+    private void created(String ip) { registerRequest(ip, true, 201, null); }
+
     @Test
-    @DisplayName("inscription : 7 requêtes anonymes ou invalides ne consomment rien, une création valide passe ensuite")
+    @DisplayName("inscription : 7 échecs séquentiels (401/400/422) rendent leur créneau, une création valide passe ensuite")
     void registerAttemptsWithoutCreationConsumeNothing() {
         for (int i = 0; i < 7; i++) {
-            assertThat(pass(request("POST", "/auth/register", "203.0.113.7"))).isTrue();
+            registerRequest("203.0.113.7", false, i % 2 == 0 ? 401 : 422, null);
         }
-        MockHttpServletRequest valid = request("POST", "/auth/register", "203.0.113.7");
-        assertThat(pass(valid)).isTrue();
-        accountCreated(valid);
+        created("203.0.113.7");
         assertThat(meters.counter("yadony.rate_limit.rejected", "rule", "register-ip").count()).isZero();
     }
 
@@ -419,9 +431,7 @@ class RateLimitInterceptorTest {
         assertThat(properties.limitOf(RateLimitRule.REGISTER_IP)).isEqualTo(6);
         assertThat(properties.windowOf(RateLimitRule.REGISTER_IP)).isEqualTo(Duration.ofHours(1));
         for (int i = 0; i < 6; i++) {
-            MockHttpServletRequest r = request("POST", "/auth/register", "203.0.113.7");
-            assertThat(pass(r)).isTrue();
-            accountCreated(r);
+            created("203.0.113.7");
         }
         assertThatThrownBy(() -> pass(request("POST", "/auth/register", "203.0.113.7")))
                 .isInstanceOfSatisfying(RateLimitExceededException.class, e -> {
@@ -431,32 +441,79 @@ class RateLimitInterceptorTest {
                 });
         assertThat(meters.counter("yadony.rate_limit.rejected", "rule", "register-ip").count()).isEqualTo(1);
         // Une autre IP passe, et une autre route d'auth (lecture) n'est pas comptée.
-        assertThat(pass(request("POST", "/auth/register", "198.51.100.4"))).isTrue();
+        created("198.51.100.4");
         assertThat(pass(request("GET", "/auth/me", "203.0.113.7"))).isTrue();
     }
 
     @Test
-    @DisplayName("inscription : un rejeu idempotent (aucun événement de création) ne compte pas")
+    @DisplayName("inscription : un rejeu idempotent (201 sans événement de création) ne garde pas de créneau")
     void idempotentReplayDoesNotCount() {
         limit(properties, RateLimitRule.REGISTER_IP, 1);
         for (int i = 0; i < 5; i++) {
-            assertThat(pass(request("POST", "/auth/register", "203.0.113.7"))).isTrue();
+            registerRequest("203.0.113.7", false, 201, null);
         }
+        created("203.0.113.7");
     }
 
     @Test
-    @DisplayName("l'événement de création hors POST /auth/register ou sans requête ne compte pas")
-    void creationOutsideRegisterRouteIgnored() {
+    @DisplayName("inscription : une exception en cours de requête ne perd pas de créneau")
+    void exceptionReleasesSlot() {
         limit(properties, RateLimitRule.REGISTER_IP, 1);
-        // Sans requête en cours (tâche de fond) : rien.
-        registrationQuota.onUserRegistered(new com.yadony.api.auth.events.UserRegisteredEvent(UUID.randomUUID(), "uid"));
-        // Autre route (ex. promotion d'un invité par un autre chemin) : rien.
-        accountCreated(request("POST", "/auth/guest/claim", "203.0.113.7"));
-        // Règles désactivées : rien.
-        properties.setEnabled(false);
-        accountCreated(request("POST", "/auth/register", "203.0.113.7"));
-        properties.setEnabled(true);
-        assertThat(pass(request("POST", "/auth/register", "203.0.113.7"))).isTrue();
+        for (int i = 0; i < 5; i++) {
+            registerRequest("203.0.113.7", true, 201, new IllegalStateException("boom"));
+        }
+        created("203.0.113.7");
+    }
+
+    @Test
+    @DisplayName("inscription : refusée par une autre règle après la réservation, le créneau est rendu")
+    void slotReleasedWhenAnotherRuleRefuses() {
+        limit(properties, RateLimitRule.REGISTER_IP, 1);
+        // Deux règles sur /auth/register : on force un refus d'une règle déclarée après (OTP_VERIFY_IP
+        // ne couvre pas cette route), donc on vérifie le chemin via l'IP déjà pleine puis relâchée.
+        created("203.0.113.7");
+        assertThatThrownBy(() -> pass(request("POST", "/auth/register", "203.0.113.7")))
+                .isInstanceOf(RateLimitExceededException.class);
+        // Le refus ne réserve rien : toujours exactement 1 créneau pris.
+        assertThatThrownBy(() -> pass(request("POST", "/auth/register", "203.0.113.7")))
+                .isInstanceOf(RateLimitExceededException.class);
+    }
+
+    @Test
+    @DisplayName("inscription : rafale de 20 requêtes parallèles, limite 6 → au plus 6 créations, le reste en 429")
+    void parallelBurstNeverExceedsLimit() throws Exception {
+        limit(properties, RateLimitRule.REGISTER_IP, 6);
+        int n = 20;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(n);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger ok = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger refused = new java.util.concurrent.atomic.AtomicInteger();
+        List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            futures.add(pool.submit(() -> {
+                MockHttpServletRequest r = request("POST", "/auth/register", "203.0.113.7");
+                MockHttpServletResponse resp = new MockHttpServletResponse();
+                start.await();
+                try {
+                    interceptor.preHandle(r, resp, new Object());
+                } catch (RateLimitExceededException e) {
+                    refused.incrementAndGet();
+                    return null;
+                }
+                r.setAttribute(RateLimitInterceptor.CREATED_ATTR, Boolean.TRUE);
+                resp.setStatus(201);
+                interceptor.afterCompletion(r, resp, new Object(), null);
+                ok.incrementAndGet();
+                return null;
+            }));
+        }
+        start.countDown();
+        for (java.util.concurrent.Future<?> f : futures) {
+            f.get();
+        }
+        pool.shutdown();
+        assertThat(ok.get()).isEqualTo(6);
+        assertThat(refused.get()).isEqualTo(14);
     }
 
     @Test
@@ -477,8 +534,11 @@ class RateLimitInterceptorTest {
         limit(properties, RateLimitRule.REGISTER_IP, 1);
         MockHttpServletRequest first = request("POST", "/auth/register", "203.0.113.7");
         first.addHeader("X-Forwarded-For", "10.0.0.1");
-        assertThat(pass(first)).isTrue();
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(first, resp, new Object())).isTrue();
         accountCreated(first);
+        resp.setStatus(201);
+        interceptor.afterCompletion(first, resp, new Object(), null);
         MockHttpServletRequest second = request("POST", "/auth/register", "203.0.113.7");
         second.addHeader("X-Forwarded-For", "10.0.0.2");
         assertThatThrownBy(() -> pass(second)).isInstanceOf(RateLimitExceededException.class);

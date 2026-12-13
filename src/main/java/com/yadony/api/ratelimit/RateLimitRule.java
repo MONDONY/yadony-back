@@ -76,9 +76,10 @@ public enum RateLimitRule {
      * refus porte le code {@code too-many-registrations} et {@code Retry-After}.
      *
      * <p>Seules les créations de compte <b>réussies</b> sont comptées (voir
-     * {@link RegistrationQuotaListener}) : la règle est vérifiée avant l'inscription mais ne
-     * se consomme pas sur une requête anonyme, invalide ou rejouée. Sinon un script anonyme
-     * épuiserait le quota d'une IP partagée (CGNAT) et bloquerait les vraies inscriptions.
+     * {@link RegistrationQuotaListener}) : le créneau est réservé atomiquement à l'entrée (une
+     * rafale parallèle ne dépasse pas la limite) puis rendu si la requête n'a pas créé de
+     * compte (anonyme, invalide, rejouée, exception). Sinon un script anonyme épuiserait le
+     * quota d'une IP partagée (CGNAT) et bloquerait les vraies inscriptions.
      * Ajuster sans déployer de code : {@code YADONY_RATE_LIMIT_REGISTER_PER_IP} (limite) et
      * {@code YADONY_RATE_LIMIT_REGISTER_WINDOW} (fenêtre, ex. {@code 1h}), ou
      * {@code yadony.rate-limit.rules.register-ip.limit|window}.
@@ -200,7 +201,7 @@ public enum RateLimitRule {
     /** Code métier du 429 (RFC 7807) ; {@code too-many-requests} sauf règle dédiée. */
     String errorCode() { return errorCode; }
 
-    /** Règle qui ne compte que les succès : vérifiée à l'entrée, consommée par {@link RegistrationQuotaListener}. */
+    /** Règle qui ne garde son créneau que si la requête a créé un compte (sinon rendu en fin de requête). */
     boolean countsOnSuccessOnly() { return this == REGISTER_IP; }
 
     /** Nom de propriété : {@code PAYMENT_MINUTE} → {@code payment-minute}. */

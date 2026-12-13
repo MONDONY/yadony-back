@@ -36,29 +36,27 @@ class SlidingWindowRateLimiter {
      * secondes avant qu'une requête puisse repasser ; une requête refusée n'est pas comptée.
      */
     OptionalLong tryAcquire(String key, int limit, Duration window) {
-        return acquire(key, limit, window, true);
+        return acquire(key, limit, window);
     }
 
     /**
-     * Comme {@link #tryAcquire} mais sans compter : dit seulement si une requête passerait
-     * maintenant. Sert aux règles qui ne comptent que les succès ({@link #record}).
+     * Rend un créneau pris par {@link #tryAcquire} (requête finalement non comptée : échec,
+     * rejeu). Retire une unité de la fenêtre en cours ; sans effet si elle est déjà à zéro
+     * (la fenêtre a tourné entre-temps : le créneau a alors expiré avec elle).
      */
-    OptionalLong check(String key, int limit, Duration window) {
-        return acquire(key, limit, window, false);
-    }
-
-    /** Compte un événement pour {@code key} sans le refuser (le succès est déjà acquis). */
-    void record(String key, Duration window) {
-        long windowMs = window.toMillis();
-        long now = clock.millis();
-        Window w = windows.get(key, k -> new Window());
+    void release(String key) {
+        Window w = windows.getIfPresent(key);
+        if (w == null) {
+            return;
+        }
         synchronized (w) {
-            roll(w, now, windowMs);
-            w.current++;
+            if (w.current > 0) {
+                w.current--;
+            }
         }
     }
 
-    private OptionalLong acquire(String key, int limit, Duration window, boolean consume) {
+    private OptionalLong acquire(String key, int limit, Duration window) {
         long windowMs = window.toMillis();
         long now = clock.millis();
         Window w = windows.get(key, k -> new Window());
@@ -69,9 +67,7 @@ class SlidingWindowRateLimiter {
             if (estimate + 1 > limit) {
                 return OptionalLong.of(retryAfterSeconds(w, limit, now, start, windowMs));
             }
-            if (consume) {
-                w.current++;
-            }
+            w.current++;
             return OptionalLong.empty();
         }
     }

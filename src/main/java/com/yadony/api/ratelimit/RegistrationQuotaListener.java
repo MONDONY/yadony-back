@@ -9,42 +9,27 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.util.UrlPathHelper;
 
 /**
- * Consomme le quota {@link RateLimitRule#REGISTER_IP} quand un compte est réellement
- * créé (événement {@link UserRegisteredEvent}, publié après l'insertion), et seulement
- * pour {@code POST /auth/register}. Les requêtes anonymes, invalides (400, 401, 422) ou
- * qui rejouent un compte existant ne publient pas l'événement : elles ne consomment rien.
- * Le seuil, lui, est vérifié avant l'inscription par {@link RateLimitInterceptor}.
+ * Signale à {@link RateLimitInterceptor} que {@code POST /auth/register} a réellement créé
+ * un compte ({@link UserRegisteredEvent}, publié après l'insertion) : le créneau
+ * {@link RateLimitRule#REGISTER_IP} réservé à l'entrée est alors gardé. Sans cet événement
+ * (requête anonyme, invalide, rejeu d'un compte existant, exception) l'intercepteur rend le
+ * créneau en fin de requête. Aucun comptage ici : une création = exactement un créneau.
  *
- * <p>Le listener s'exécute dans le thread de la requête (après commit) : l'IP est lue sur
- * la requête courante, comme pour les autres règles.
+ * <p>Le listener s'exécute dans le thread de la requête (après commit).
  */
 class RegistrationQuotaListener {
 
     private static final UrlPathHelper PATH_HELPER = new UrlPathHelper();
 
-    private final RateLimitProperties properties;
-    private final SlidingWindowRateLimiter limiter;
-
-    RegistrationQuotaListener(RateLimitProperties properties, SlidingWindowRateLimiter limiter) {
-        this.properties = properties;
-        this.limiter = limiter;
-    }
-
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     void onUserRegistered(UserRegisteredEvent event) {
-        if (!properties.isEnabled()
-                || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
+        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
             return;
         }
         HttpServletRequest request = attrs.getRequest();
-        if (!"POST".equals(request.getMethod())
-                || !"/auth/register".equals(PATH_HELPER.getPathWithinApplication(request))) {
-            return;
-        }
-        String subject = RateLimitInterceptor.ipKey(request.getRemoteAddr());
-        if (subject != null) {
-            limiter.record(RateLimitInterceptor.limiterKey(RateLimitRule.REGISTER_IP, subject),
-                    properties.windowOf(RateLimitRule.REGISTER_IP));
+        if ("POST".equals(request.getMethod())
+                && "/auth/register".equals(PATH_HELPER.getPathWithinApplication(request))) {
+            request.setAttribute(RateLimitInterceptor.CREATED_ATTR, Boolean.TRUE);
         }
     }
 }

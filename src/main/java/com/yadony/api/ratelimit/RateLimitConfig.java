@@ -45,10 +45,10 @@ class RateLimitConfig implements WebMvcConfigurer {
                 .orElse(Duration.ofHours(1));
         SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(Clock.systemUTC(), longest);
         this.interceptor = new RateLimitInterceptor(properties, limiter, meterRegistry, messagesResolver);
-        this.registrationQuota = new RegistrationQuotaListener(properties, limiter);
+        this.registrationQuota = new RegistrationQuotaListener();
     }
 
-    /** Compte les créations de compte réussies (règle {@code REGISTER_IP}). */
+    /** Marque les créations de compte réussies (règle {@code REGISTER_IP}). */
     @Bean
     RegistrationQuotaListener registrationQuotaListener() {
         return registrationQuota;
