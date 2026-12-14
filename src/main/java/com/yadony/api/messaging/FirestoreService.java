@@ -152,6 +152,65 @@ public class FirestoreService {
         }
     }
 
+    /**
+     * Aperçu du dernier message pour un vocal (liste des conversations), et texte de repli du
+     * document : une ancienne version de l'app range un type inconnu en bulle de texte, elle
+     * affiche alors ce libellé au lieu d'une bulle vide. La nouvelle app l'ignore.
+     */
+    public static final String VOICE_PREVIEW = "🎤 Message vocal";
+
+    /**
+     * Écrit un message vocal (YADO-2249). Seul le serveur écrit ce type : les règles Firestore
+     * n'acceptent des clients que TEXT et LOCATION. L'identifiant du document est fixé par
+     * l'appelant, qui l'a déjà utilisé pour nommer l'objet R2.
+     *
+     * @throws IllegalStateException si Firestore est désactivé : un vocal qui n'arriverait
+     *         jamais doit échouer, pas réussir en silence
+     */
+    public void addVoiceMessage(String conversationId, String messageId, String senderFirebaseUid,
+                                String voiceKey, int durationMs, String voiceUrl,
+                                @Nullable String replyToId) {
+        if (firestore == null) {
+            throw new IllegalStateException("Firestore disabled — cannot add voice message");
+        }
+        Map<String, Object> msg = new HashMap<>();
+        msg.put("senderId", senderFirebaseUid);
+        msg.put("body", VOICE_PREVIEW);
+        msg.put("type", "VOICE");
+        msg.put("voiceKey", voiceKey);
+        msg.put("voiceDurationMs", durationMs);
+        msg.put("voiceUrl", voiceUrl);
+        msg.put("sentAt", Instant.now().toString());
+        msg.put("readAt", null);
+        if (replyToId != null) {
+            msg.put("replyToId", replyToId);
+        }
+        try {
+            firestore.collection("conversations").document(conversationId)
+                     .collection("messages").document(messageId).set(msg).get();
+        } catch (Exception e) {
+            throw new RuntimeException("Firestore addVoiceMessage failed", e);
+        }
+    }
+
+    /**
+     * Signale à l'app qu'un vocal a été purgé ({@code voiceExpired: true}) : elle affiche
+     * « Message vocal expiré » sans requête. Meilleur effort : l'endpoint de lecture répond 410
+     * de toute façon.
+     */
+    public void markVoiceExpired(String conversationId, String messageId) {
+        if (firestore == null) {
+            return;
+        }
+        try {
+            firestore.collection("conversations").document(conversationId)
+                     .collection("messages").document(messageId)
+                     .update("voiceExpired", true).get();
+        } catch (Exception e) {
+            log.warn("Firestore markVoiceExpired failed for {}/{}: {}", conversationId, messageId, e.getMessage());
+        }
+    }
+
     /** Messages d'une conversation, ordonnés par date d'envoi (lecture admin). */
     public java.util.List<Map<String, Object>> listMessages(String conversationId) {
         if (firestore == null) {
