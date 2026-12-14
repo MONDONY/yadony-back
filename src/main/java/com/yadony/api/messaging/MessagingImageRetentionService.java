@@ -44,6 +44,11 @@ import java.util.stream.Collectors;
  * </ul>
  * Après purge, la ligne reste avec {@code purged_at} et le message Firestore reçoit
  * {@code imageExpired: true} : l'app affiche « Photo expirée ».
+ *
+ * <p>Les messages vocaux (YADO-2249) suivent exactement les mêmes règles : même échéance, même
+ * retenue, même purge de conversation. Leur ligne reçoit {@code purged_at}, le message Firestore
+ * {@code voiceExpired: true} (« Message vocal expiré »), et l'audit porte
+ * {@code MESSAGING_VOICES_PURGED}.
  */
 @Service
 public class MessagingImageRetentionService {
@@ -51,6 +56,7 @@ public class MessagingImageRetentionService {
     private static final Logger log = LoggerFactory.getLogger(MessagingImageRetentionService.class);
 
     private final MessagingImageRepository imageRepository;
+    private final MessagingVoiceRepository voiceRepository;
     private final ConversationRepository conversationRepository;
     private final BidRepository bidRepository;
     private final StorageService storageService;
@@ -62,6 +68,7 @@ public class MessagingImageRetentionService {
 
     @Autowired
     public MessagingImageRetentionService(MessagingImageRepository imageRepository,
+                                          MessagingVoiceRepository voiceRepository,
                                           ConversationRepository conversationRepository,
                                           BidRepository bidRepository,
                                           StorageService storageService,
@@ -69,11 +76,12 @@ public class MessagingImageRetentionService {
                                           AuditService auditService,
                                           List<MessagingMediaRetentionHold> holds,
                                           PlatformSettingsService settings) {
-        this(imageRepository, conversationRepository, bidRepository, storageService, firestoreService,
-                auditService, holds, settings, Clock.systemUTC());
+        this(imageRepository, voiceRepository, conversationRepository, bidRepository, storageService,
+                firestoreService, auditService, holds, settings, Clock.systemUTC());
     }
 
     MessagingImageRetentionService(MessagingImageRepository imageRepository,
+                                   MessagingVoiceRepository voiceRepository,
                                    ConversationRepository conversationRepository,
                                    BidRepository bidRepository,
                                    StorageService storageService,
@@ -83,6 +91,7 @@ public class MessagingImageRetentionService {
                                    PlatformSettingsService settings,
                                    Clock clock) {
         this.imageRepository = imageRepository;
+        this.voiceRepository = voiceRepository;
         this.conversationRepository = conversationRepository;
         this.bidRepository = bidRepository;
         this.storageService = storageService;
@@ -100,10 +109,15 @@ public class MessagingImageRetentionService {
         return BidMediaRetention.end(bid, retentionDays);
     }
 
-    /** Passe planifiée : purge les photos de chaque bid échu. Rend le nombre de photos purgées. */
+    /**
+     * Passe planifiée : purge les photos et les vocaux de chaque bid échu. Rend le nombre de
+     * médias purgés.
+     */
     public int purgeExpired() {
         int purged = 0;
-        for (UUID bidId : imageRepository.findBidIdsWithLiveImages()) {
+        Set<UUID> bidIds = new LinkedHashSet<>(imageRepository.findBidIdsWithLiveImages());
+        bidIds.addAll(voiceRepository.findBidIdsWithLiveVoices());
+        for (UUID bidId : bidIds) {
             try {
                 purged += purgeBidIfDue(bidId);
             } catch (Exception e) {
@@ -111,7 +125,7 @@ public class MessagingImageRetentionService {
             }
         }
         if (purged > 0) {
-            log.info("MessagingImageRetention: {} photo(s) purgée(s)", purged);
+            log.info("MessagingImageRetention: {} média(s) purgé(s)", purged);
         }
         return purged;
     }
@@ -127,11 +141,13 @@ public class MessagingImageRetentionService {
             }
         }
         List<MessagingImageEntity> images = imageRepository.findLiveByBidId(bidId);
-        if (images.isEmpty()) {
+        List<MessagingVoiceEntity> voices = voiceRepository.findLiveByBidId(bidId);
+        if (images.isEmpty() && voices.isEmpty()) {
             return 0;
         }
         Set<UUID> conversationIds = new LinkedHashSet<>();
         images.forEach(i -> conversationIds.add(i.getConversationId()));
+        voices.forEach(v -> conversationIds.add(v.getConversationId()));
         conversationRepository.findAllByBidId(bidId).forEach(c -> conversationIds.add(c.getId()));
         if (isHeld(bidId, conversationIds)) {
             return 0;
@@ -149,7 +165,17 @@ public class MessagingImageRetentionService {
             auditService.log("bid", bidId, "MESSAGING_IMAGES_PURGED", null,
                     Map.of("count", purged, "reason", "RETENTION_EXPIRED"));
         }
-        return purged;
+        int purgedVoices = 0;
+        for (MessagingVoiceEntity voice : voices) {
+            if (purgeVoice(voice, conversations.get(voice.getConversationId()), now)) {
+                purgedVoices++;
+            }
+        }
+        if (purgedVoices > 0) {
+            auditService.log("bid", bidId, "MESSAGING_VOICES_PURGED", null,
+                    Map.of("count", purgedVoices, "reason", "RETENTION_EXPIRED"));
+        }
+        return purged + purgedVoices;
     }
 
     /**
@@ -191,6 +217,19 @@ public class MessagingImageRetentionService {
             auditService.log("conversation", conv.getId(), "MESSAGING_IMAGES_PURGED", actorId,
                     Map.of("count", count, "reason", "CONVERSATION_PURGED"));
         }
+        // Le préfixe a aussi effacé les vocaux : leurs lignes le disent (la lecture répondrait 410).
+        int voices = 0;
+        for (MessagingVoiceEntity voice : voiceRepository.findByConversationId(conv.getId())) {
+            if (!voice.isPurged()) {
+                voice.markPurged(now);
+                voiceRepository.save(voice);
+                voices++;
+            }
+        }
+        if (voices > 0) {
+            auditService.log("conversation", conv.getId(), "MESSAGING_VOICES_PURGED", actorId,
+                    Map.of("count", voices, "reason", "CONVERSATION_PURGED"));
+        }
         return true;
     }
 
@@ -207,6 +246,22 @@ public class MessagingImageRetentionService {
         imageRepository.save(image);
         if (conv != null) {
             firestoreService.markImageExpired(conv.getFirestoreConversationId(), image.getFirestoreMessageId());
+        }
+        return true;
+    }
+
+    private boolean purgeVoice(MessagingVoiceEntity voice, ConversationEntity conv, LocalDateTime now) {
+        try {
+            storageService.deleteFile(voice.getVoiceKey());
+        } catch (Exception e) {
+            // Ligne laissée intacte : la prochaine passe réessaiera.
+            log.warn("MessagingImageRetention: suppression R2 du vocal {} en échec : {}", voice.getId(), e.toString());
+            return false;
+        }
+        voice.markPurged(now);
+        voiceRepository.save(voice);
+        if (conv != null) {
+            firestoreService.markVoiceExpired(conv.getFirestoreConversationId(), voice.getFirestoreMessageId());
         }
         return true;
     }
