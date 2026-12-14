@@ -23,6 +23,7 @@ class AdminConversationControllerTest {
     @Mock AuditService auditService;
     @Mock com.yadony.api.auth.UserRepository userRepository;
     @Mock MessagingImageRepository imageRepository;
+    @Mock MessagingVoiceRepository voiceRepository;
     @Mock com.yadony.api.common.StorageService storageService;
     @Mock com.yadony.api.signalements.ReportRepository reportRepository;
 
@@ -41,7 +42,7 @@ class AdminConversationControllerTest {
     void setUp() {
         controller = new AdminConversationController(repo, firestoreService, auditService, userRepository,
                 new com.yadony.api.admin.AdminMessageModerationService(firestoreService, auditService),
-                imageRepository, storageService, reportRepository);
+                imageRepository, voiceRepository, storageService, reportRepository);
     }
 
     @Test
@@ -475,11 +476,80 @@ class AdminConversationControllerTest {
         org.assertj.core.api.Assertions.assertThat(only.thumbUrl()).isNull();
     }
 
+    // ── YADO-2249 : vocaux écoutés par l'admin ──────────────────────────────────
+
+    private static java.util.Map<String, Object> voiceMessage(String id, String deletedAt) {
+        java.util.Map<String, Object> m = new java.util.HashMap<>();
+        m.put("id", id);
+        m.put("senderId", "fbUid");
+        m.put("body", "🎤 Message vocal");
+        m.put("type", "VOICE");
+        m.put("sentAt", "2026-12-13T10:00:00Z");
+        if (deletedAt != null) m.put("deletedAt", deletedAt);
+        return m;
+    }
+
+    @Test
+    void getMessages_exposesAShortSignedAudioUrlAndDuration_forLiveVoices_evenDeletedOnes() throws Exception {
+        var conv = ConversationMediaPolicyTest.withId(
+                new ConversationEntity(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "conv_voc"));
+        when(repo.findByFirestoreConversationId("conv_voc")).thenReturn(Optional.of(conv));
+        var live = new MessagingVoiceEntity(conv.getId(), conv.getBidId(), "v1", UUID.randomUUID(),
+                "messaging/conv_voc/v1_voice.m4a", 12_000, 9_000);
+        var purged = new MessagingVoiceEntity(conv.getId(), conv.getBidId(), "v2", UUID.randomUUID(),
+                "messaging/conv_voc/v2_voice.m4a", 7_000, 5_000);
+        purged.markPurged(java.time.LocalDateTime.now());
+        when(voiceRepository.findByConversationId(conv.getId())).thenReturn(java.util.List.of(live, purged));
+        when(storageService.generatePresignedUrl("messaging/conv_voc/v1_voice.m4a", AdminConversationController_TTL))
+                .thenReturn("https://r2/voice?sig");
+        java.util.Map<String, Object> text = new java.util.HashMap<>();
+        text.put("id", "txt");
+        text.put("senderId", "fbUid");
+        text.put("body", "Bonjour");
+        text.put("sentAt", "2026-12-13T12:00:00Z");
+        when(firestoreService.listMessages("conv_voc")).thenReturn(java.util.List.of(
+                voiceMessage("v1", "2026-12-13T11:00:00Z"), voiceMessage("v2", null), text));
+
+        var body = controller.getMessages("conv_voc").getBody();
+
+        org.assertj.core.api.Assertions.assertThat(body).hasSize(3);
+        var a = body.get(0);
+        org.assertj.core.api.Assertions.assertThat(a.type()).isEqualTo("VOICE");
+        org.assertj.core.api.Assertions.assertThat(a.deleted()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(a.audioUrl()).isEqualTo("https://r2/voice?sig");
+        org.assertj.core.api.Assertions.assertThat(a.audioDurationMs()).isEqualTo(12_000);
+        var b = body.get(1);
+        org.assertj.core.api.Assertions.assertThat(b.type()).isEqualTo("VOICE");
+        org.assertj.core.api.Assertions.assertThat(b.audioUrl()).isNull();
+        org.assertj.core.api.Assertions.assertThat(b.audioDurationMs()).isEqualTo(7_000);
+        var c = body.get(2);
+        org.assertj.core.api.Assertions.assertThat(c.audioUrl()).isNull();
+        org.assertj.core.api.Assertions.assertThat(c.audioDurationMs()).isNull();
+        org.assertj.core.api.Assertions.assertThat(c.imageUrl()).isNull();
+    }
+
+    @Test
+    void getMessages_voiceSigningFailure_leavesTheAudioUrlNull() throws Exception {
+        var conv = ConversationMediaPolicyTest.withId(
+                new ConversationEntity(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "conv_vsig"));
+        when(repo.findByFirestoreConversationId("conv_vsig")).thenReturn(Optional.of(conv));
+        when(voiceRepository.findByConversationId(conv.getId())).thenReturn(java.util.List.of(
+                new MessagingVoiceEntity(conv.getId(), conv.getBidId(), "v1", UUID.randomUUID(), "k", 3_000, 100)));
+        when(storageService.generatePresignedUrl(any(), any())).thenThrow(new RuntimeException("no creds"));
+        when(firestoreService.listMessages("conv_vsig")).thenReturn(java.util.List.of(voiceMessage("v1", null)));
+
+        var only = controller.getMessages("conv_vsig").getBody().get(0);
+        org.assertj.core.api.Assertions.assertThat(only.audioUrl()).isNull();
+        org.assertj.core.api.Assertions.assertThat(only.audioDurationMs()).isEqualTo(3_000);
+    }
+
     @Test
     void adminMessageResponse_legacyConstructor_isText() {
         var r = new com.yadony.api.admin.dto.AdminMessageResponse("i", "c", "n", "b", false, false, "t", null, false);
         org.assertj.core.api.Assertions.assertThat(r.type()).isEqualTo("TEXT");
         org.assertj.core.api.Assertions.assertThat(r.imageUrl()).isNull();
+        org.assertj.core.api.Assertions.assertThat(r.audioUrl()).isNull();
+        org.assertj.core.api.Assertions.assertThat(r.audioDurationMs()).isNull();
     }
 
     private static final java.time.Duration AdminConversationController_TTL = java.time.Duration.ofMinutes(15);

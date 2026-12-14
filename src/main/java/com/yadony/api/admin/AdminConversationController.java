@@ -17,6 +17,8 @@ import com.yadony.api.messaging.ConversationRepository;
 import com.yadony.api.messaging.FirestoreService;
 import com.yadony.api.messaging.MessagingImageEntity;
 import com.yadony.api.messaging.MessagingImageRepository;
+import com.yadony.api.messaging.MessagingVoiceEntity;
+import com.yadony.api.messaging.MessagingVoiceRepository;
 import com.yadony.api.signalements.ReportRepository;
 import com.yadony.api.common.StorageService;
 import org.springframework.data.domain.Page;
@@ -48,6 +50,7 @@ public class AdminConversationController {
     private final UserRepository userRepository;
     private final AdminMessageModerationService messageModeration;
     private final MessagingImageRepository imageRepository;
+    private final MessagingVoiceRepository voiceRepository;
     private final StorageService storageService;
     private final ReportRepository reportRepository;
 
@@ -66,6 +69,7 @@ public class AdminConversationController {
                                        UserRepository userRepository,
                                        AdminMessageModerationService messageModeration,
                                        MessagingImageRepository imageRepository,
+                                       MessagingVoiceRepository voiceRepository,
                                        StorageService storageService,
                                        ReportRepository reportRepository) {
         this.conversationRepository = conversationRepository;
@@ -74,6 +78,7 @@ public class AdminConversationController {
         this.userRepository = userRepository;
         this.messageModeration = messageModeration;
         this.imageRepository = imageRepository;
+        this.voiceRepository = voiceRepository;
         this.storageService = storageService;
         this.reportRepository = reportRepository;
     }
@@ -162,6 +167,12 @@ public class AdminConversationController {
                 .collect(Collectors.toMap(MessagingImageEntity::getFirestoreMessageId, Function.identity(),
                         (a, b) -> a));
 
+        // Idem pour les vocaux (YADO-2249).
+        Map<String, MessagingVoiceEntity> voicesByMessageId = voiceRepository.findByConversationId(conv.getId())
+                .stream()
+                .collect(Collectors.toMap(MessagingVoiceEntity::getFirestoreMessageId, Function.identity(),
+                        (a, b) -> a));
+
         List<Map<String, Object>> raw = firestoreService.listMessages(conversationId);
 
         // Noms d'expéditeur en lot : senderId = UID Firebase (UUID accepté, "SYSTEM" = plateforme).
@@ -177,6 +188,8 @@ public class AdminConversationController {
                     String type = m.get("type") != null ? m.get("type").toString() : "TEXT";
                     MessagingImageEntity image = imagesByMessageId.get((String) m.get("id"));
                     boolean liveImage = image != null && !image.isPurged();
+                    MessagingVoiceEntity voice = voicesByMessageId.get((String) m.get("id"));
+                    boolean liveVoice = voice != null && !voice.isPurged();
                     return new AdminMessageResponse(
                             (String) m.get("id"),
                             conversationId,
@@ -190,7 +203,9 @@ public class AdminConversationController {
                             deletedAt != null,
                             type,
                             liveImage ? signedUrl(image.getImageKey()) : null,
-                            liveImage ? signedUrl(image.getThumbKey()) : null);
+                            liveImage ? signedUrl(image.getThumbKey()) : null,
+                            liveVoice ? signedUrl(voice.getVoiceKey()) : null,
+                            voice != null ? voice.getDurationMs() : null);
                 })
                 .toList();
         return ResponseEntity.ok(messages);
