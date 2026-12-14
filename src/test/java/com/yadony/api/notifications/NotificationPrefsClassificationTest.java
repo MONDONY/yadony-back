@@ -31,6 +31,7 @@ class NotificationPrefsClassificationTest {
     /** Chaînes captées par le motif sans être des types de notification. */
     private static final Set<String> NOT_NOTIFICATIONS = Set.of(
             "IMAGE",    // type d'un message Firestore (FirestoreService)
+            "VOICE",    // type d'un message vocal Firestore (FirestoreService, YADO-2249)
             "MMO",      // type de partie pawaPay (PawapayClient)
             "payments", // type de ressource d'une réponse admin (AdminPaymentController)
             "json_object" // format de réponse JSON d'un fournisseur LLM (OpenAiCompatibleClient)

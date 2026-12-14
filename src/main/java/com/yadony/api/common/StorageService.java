@@ -44,6 +44,11 @@ public class StorageService {
     /** Source de vérité : MediaKeys.KNOWN_PREFIXES (le rapprochement reconnaît ainsi chaque préfixe). */
     private static final Set<String> ALLOWED_PREFIXES = Set.copyOf(MediaKeys.KNOWN_PREFIXES);
     private static final long MAX_FILE_SIZE = 5L * 1024 * 1024; // 5 Mo : l'app compresse avant envoi
+    /** Message vocal : 60 s en AAC 64 kbit/s pèsent environ 0,5 Mo, 2 Mio laissent une large marge. */
+    private static final long MAX_VOICE_SIZE = 2L * 1024 * 1024;
+    private static final Set<String> ALLOWED_VOICE_CONTENT_TYPES = Set.of("audio/mp4", "audio/x-m4a", "audio/m4a");
+    /** Boîte « ftyp » d'un conteneur MP4 : taille (4 octets) puis les quatre lettres. */
+    private static final int VOICE_HEADER_SIZE = 8;
     private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
             "image/jpeg", "image/jpg", "image/png", "image/webp");
 
@@ -296,6 +301,55 @@ public class StorageService {
             release(reservation);
             throw e;
         }
+    }
+
+    /**
+     * Valide un message vocal envoyé : non vide, 2 Mio au plus, type déclaré audio MP4/M4A, et
+     * octets 4 à 7 valant « ftyp » (signature d'un conteneur MP4, qui empêche de déposer autre
+     * chose sous un type audio). Rien n'est décodé : la durée est déclarée par le client, la vraie
+     * limite côté serveur est la taille.
+     */
+    public void validateVoiceUpload(MultipartFile file) {
+        String contentType = file.getContentType();
+        if (file.isEmpty() || file.getSize() > MAX_VOICE_SIZE
+                || contentType == null || !ALLOWED_VOICE_CONTENT_TYPES.contains(contentType)) {
+            throw invalidVoice();
+        }
+        byte[] header = new byte[VOICE_HEADER_SIZE];
+        int bytesRead;
+        try (InputStream is = file.getInputStream()) {
+            bytesRead = is.readNBytes(header, 0, VOICE_HEADER_SIZE);
+        } catch (IOException e) {
+            throw invalidVoice();
+        }
+        if (bytesRead < VOICE_HEADER_SIZE || header[4] != 'f' || header[5] != 't'
+                || header[6] != 'y' || header[7] != 'p') {
+            throw invalidVoice();
+        }
+    }
+
+    /**
+     * Message vocal de messagerie : le fichier M4A validé est stocké tel quel (pas de transcodage)
+     * sous {@code {prefix}{baseName}_voice.m4a}, inscrit au registre des envois (MESSAGING, même
+     * quota journalier que les photos). Rend la clé R2.
+     */
+    public String storeMessagingVoice(String prefix, String baseName, byte[] bytes, UUID ownerId) {
+        validatePrefix(prefix);
+        String key = prefix + baseName + "_voice.m4a";
+        MediaUploadEntity reservation = reserve(key, MediaUpload.of(prefix, ownerId, MediaPurpose.MESSAGING));
+        try {
+            putBytes(key, bytes, "audio/mp4");
+            finalizeSize(reservation, bytes.length);
+            return key;
+        } catch (RuntimeException e) {
+            release(reservation);
+            throw e;
+        }
+    }
+
+    private static YadonyBusinessException invalidVoice() {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-voice",
+                "problem.invalid-voice");
     }
 
     /**

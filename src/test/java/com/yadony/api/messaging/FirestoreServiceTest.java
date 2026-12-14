@@ -502,6 +502,103 @@ class FirestoreServiceTest {
         verify(message, org.mockito.Mockito.times(2)).update("imageExpired", true);
     }
 
+    // ── YADO-2249 : message vocal écrit par le serveur ──────────────────────────
+
+    @Test
+    void addVoiceMessage_throws_whenFirestoreIsNull() {
+        var service = new FirestoreService(null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.addVoiceMessage(
+                "conv_1", "msg1", "uid", "k", 12_000, "u", null))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void addVoiceMessage_writesExactFields_underFixedDocumentId() {
+        Firestore firestore = mock(Firestore.class);
+        CollectionReference conversations = mock(CollectionReference.class);
+        DocumentReference conversation = mock(DocumentReference.class);
+        CollectionReference messages = mock(CollectionReference.class);
+        DocumentReference message = mock(DocumentReference.class);
+        when(firestore.collection("conversations")).thenReturn(conversations);
+        when(conversations.document("conv_1")).thenReturn(conversation);
+        when(conversation.collection("messages")).thenReturn(messages);
+        when(messages.document("Msg123")).thenReturn(message);
+        when(message.set(anyMap())).thenReturn(ApiFutures.immediateFuture(mock(WriteResult.class)));
+
+        new FirestoreService(firestore).addVoiceMessage("conv_1", "Msg123", "fbUid42",
+                "messaging/conv_1/Msg123_voice.m4a", 12_000,
+                "https://api.example/api/v1/conversations/c/messages/Msg123/voice", "Reply9");
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(message).set(captor.capture());
+        Map<String, Object> written = captor.getValue();
+        assertThat(written).containsOnlyKeys("senderId", "body", "type", "voiceKey", "voiceDurationMs", "voiceUrl",
+                "sentAt", "readAt", "replyToId");
+        assertThat(written.get("senderId")).isEqualTo("fbUid42");
+        assertThat(written.get("type")).isEqualTo("VOICE");
+        // Texte de repli : une ancienne version de l'app range un type inconnu en bulle de texte.
+        assertThat(written.get("body")).isEqualTo(FirestoreService.VOICE_PREVIEW);
+        assertThat(written.get("voiceKey")).isEqualTo("messaging/conv_1/Msg123_voice.m4a");
+        assertThat(written.get("voiceDurationMs")).isEqualTo(12_000);
+        assertThat(written.get("voiceUrl"))
+                .isEqualTo("https://api.example/api/v1/conversations/c/messages/Msg123/voice");
+        assertThat(written.get("readAt")).isNull();
+        assertThat(written.get("replyToId")).isEqualTo("Reply9");
+        assertThat(Instant.parse((String) written.get("sentAt"))).isNotNull();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void addVoiceMessage_omitsReplyToId_whenAbsent_andWrapsFailures() {
+        Firestore firestore = mock(Firestore.class);
+        CollectionReference conversations = mock(CollectionReference.class);
+        DocumentReference conversation = mock(DocumentReference.class);
+        CollectionReference messages = mock(CollectionReference.class);
+        DocumentReference message = mock(DocumentReference.class);
+        when(firestore.collection("conversations")).thenReturn(conversations);
+        when(conversations.document("conv_1")).thenReturn(conversation);
+        when(conversation.collection("messages")).thenReturn(messages);
+        when(messages.document("Msg123")).thenReturn(message);
+        when(message.set(anyMap()))
+                .thenReturn(ApiFutures.immediateFuture(mock(WriteResult.class)))
+                .thenReturn(ApiFutures.immediateFailedFuture(new RuntimeException("down")));
+        var service = new FirestoreService(firestore);
+
+        service.addVoiceMessage("conv_1", "Msg123", "uid", "k", 5_000, "u", null);
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(message).set(captor.capture());
+        assertThat(captor.getValue()).doesNotContainKey("replyToId");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                service.addVoiceMessage("conv_1", "Msg123", "uid", "k", 5_000, "u", null))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("addVoiceMessage");
+    }
+
+    @Test
+    void markVoiceExpired_setsFlag_andNeverThrows() {
+        Firestore firestore = mock(Firestore.class);
+        CollectionReference conversations = mock(CollectionReference.class);
+        DocumentReference conversation = mock(DocumentReference.class);
+        CollectionReference messages = mock(CollectionReference.class);
+        DocumentReference message = mock(DocumentReference.class);
+        when(firestore.collection("conversations")).thenReturn(conversations);
+        when(conversations.document("conv_1")).thenReturn(conversation);
+        when(conversation.collection("messages")).thenReturn(messages);
+        when(messages.document("Msg123")).thenReturn(message);
+        when(message.update("voiceExpired", true))
+                .thenReturn(ApiFutures.immediateFuture(mock(WriteResult.class)))
+                .thenReturn(ApiFutures.immediateFailedFuture(new RuntimeException("no doc")));
+        var service = new FirestoreService(firestore);
+
+        service.markVoiceExpired("conv_1", "Msg123");
+        service.markVoiceExpired("conv_1", "Msg123");
+        new FirestoreService(null).markVoiceExpired("conv_1", "Msg123");
+
+        verify(message, org.mockito.Mockito.times(2)).update("voiceExpired", true);
+    }
+
     // ── Purge des messages 3 jours après la livraison ───────────────────────────
 
     @Test

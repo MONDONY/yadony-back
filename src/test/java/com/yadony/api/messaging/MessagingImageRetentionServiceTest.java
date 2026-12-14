@@ -39,6 +39,7 @@ class MessagingImageRetentionServiceTest {
     static final LocalDateTime NOW_LDT = LocalDateTime.ofInstant(NOW, ZoneOffset.UTC);
 
     MessagingImageRepository imageRepository = mock(MessagingImageRepository.class);
+    MessagingVoiceRepository voiceRepository = mock(MessagingVoiceRepository.class);
     ConversationRepository conversationRepository = mock(ConversationRepository.class);
     BidRepository bidRepository = mock(BidRepository.class);
     StorageService storageService = mock(StorageService.class);
@@ -55,7 +56,7 @@ class MessagingImageRetentionServiceTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        service = new MessagingImageRetentionService(imageRepository, conversationRepository, bidRepository,
+        service = new MessagingImageRetentionService(imageRepository, voiceRepository, conversationRepository, bidRepository,
                 storageService, firestoreService, auditService, List.of(disputeHold, reportHold), settings,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         conv = ConversationMediaPolicyTest.withId(
@@ -232,6 +233,135 @@ class MessagingImageRetentionServiceTest {
         when(imageRepository.findByConversationId(conv.getId())).thenReturn(List.of());
         assertThat(service.purgeConversation(conv, conv.getTravelerId())).isTrue();
         verify(auditService, never()).log(any(), any(), any(), any(), any());
+    }
+
+    // ── Messages vocaux (YADO-2249) : mêmes règles que les photos ───────────────
+
+    MessagingVoiceEntity voiceRow(String messageId) {
+        return new MessagingVoiceEntity(conv.getId(), bidId, messageId, UUID.randomUUID(),
+                "messaging/conv_x/" + messageId + "_voice.m4a", 9_000, 5_000);
+    }
+
+    void onlyVoices(MessagingVoiceEntity... voices) {
+        when(imageRepository.findBidIdsWithLiveImages()).thenReturn(List.of());
+        when(imageRepository.findLiveByBidId(bidId)).thenReturn(List.of());
+        when(voiceRepository.findBidIdsWithLiveVoices()).thenReturn(List.of(bidId));
+        when(voiceRepository.findLiveByBidId(bidId)).thenReturn(List.of(voices));
+    }
+
+    @Test
+    void purgeExpired_purgesAVoice_deletesTheObject_marksRow_flagsFirestore_andAudits() throws Exception {
+        MessagingVoiceEntity voice = voiceRow("Voice1");
+        onlyVoices(voice);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(
+                bid(BidStatus.COMPLETED, NOW_LDT.minusDays(8), NOW_LDT.minusDays(7))));
+
+        assertThat(service.purgeExpired()).isEqualTo(1);
+
+        verify(storageService).deleteFile("messaging/conv_x/Voice1_voice.m4a");
+        assertThat(voice.getPurgedAt()).isEqualTo(NOW_LDT);
+        verify(voiceRepository).save(voice);
+        verify(firestoreService).markVoiceExpired(conv.getFirestoreConversationId(), "Voice1");
+        verify(auditService).log(eq("bid"), eq(bidId), eq("MESSAGING_VOICES_PURGED"), eq(null), any());
+        verify(auditService, never()).log(any(), any(), eq("MESSAGING_IMAGES_PURGED"), any(), any());
+    }
+
+    @Test
+    void purgeExpired_purgesPhotosAndVoicesTogether_andCountsBoth() throws Exception {
+        MessagingVoiceEntity voice = voiceRow("Voice1");
+        when(voiceRepository.findBidIdsWithLiveVoices()).thenReturn(List.of(bidId));
+        when(voiceRepository.findLiveByBidId(bidId)).thenReturn(List.of(voice));
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(
+                bid(BidStatus.COMPLETED, NOW_LDT.minusDays(8), NOW_LDT.minusDays(7))));
+
+        assertThat(service.purgeExpired()).isEqualTo(2);
+
+        assertThat(img.isPurged()).isTrue();
+        assertThat(voice.isPurged()).isTrue();
+        verify(auditService).log(eq("bid"), eq(bidId), eq("MESSAGING_IMAGES_PURGED"), eq(null), any());
+        verify(auditService).log(eq("bid"), eq(bidId), eq("MESSAGING_VOICES_PURGED"), eq(null), any());
+    }
+
+    @Test
+    void purgeExpired_keepsVoices_beforeTheDeadline_ofARunningBid_andWhileAProcedureIsOpen() throws Exception {
+        MessagingVoiceEntity voice = voiceRow("Voice1");
+        onlyVoices(voice);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(
+                bid(BidStatus.COMPLETED, NOW_LDT, NOW_LDT.minusDays(6))));
+        assertThat(service.purgeExpired()).isZero();
+
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid(BidStatus.IN_TRANSIT, NOW_LDT.minusDays(60), null)));
+        assertThat(service.purgeExpired()).isZero();
+
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(
+                bid(BidStatus.CANCELLED, NOW_LDT.minusDays(30), null)));
+        when(disputeHold.holds(eq(bidId), any())).thenReturn(true);
+        assertThat(service.purgeExpired()).isZero();
+
+        verify(storageService, never()).deleteFile(anyString());
+        assertThat(voice.isPurged()).isFalse();
+    }
+
+    @Test
+    void purgeExpired_leavesTheVoiceRowIntact_whenR2Fails_soTheNextRunRetries() throws Exception {
+        MessagingVoiceEntity voice = voiceRow("Voice1");
+        onlyVoices(voice);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(
+                bid(BidStatus.COMPLETED, NOW_LDT.minusDays(30), NOW_LDT.minusDays(30))));
+        doThrow(new RuntimeException("R2 down")).when(storageService).deleteFile(anyString());
+
+        assertThat(service.purgeExpired()).isZero();
+
+        assertThat(voice.isPurged()).isFalse();
+        verify(voiceRepository, never()).save(any());
+        verify(firestoreService, never()).markVoiceExpired(any(), any());
+        verify(auditService, never()).log(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void purgeExpired_purgesAVoice_ofAVanishedBid_withoutFirestoreFlagWhenTheConversationIsGone() {
+        MessagingVoiceEntity voice = voiceRow("Voice1");
+        onlyVoices(voice);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.empty());
+        when(conversationRepository.findAllById(any())).thenReturn(List.of());
+
+        assertThat(service.purgeExpired()).isEqualTo(1);
+
+        assertThat(voice.isPurged()).isTrue();
+        verify(firestoreService, never()).markVoiceExpired(any(), any());
+    }
+
+    @Test
+    void purgeConversation_marksTheVoiceRows_afterTheR2Prefix_andAudits() {
+        MessagingVoiceEntity voice = voiceRow("Voice1");
+        MessagingVoiceEntity already = voiceRow("Old");
+        already.markPurged(NOW_LDT.minusDays(1));
+        when(voiceRepository.findByConversationId(conv.getId())).thenReturn(List.of(voice, already));
+
+        assertThat(service.purgeConversation(conv, conv.getTravelerId())).isTrue();
+
+        verify(storageService).deleteByPrefix("messaging/" + conv.getFirestoreConversationId() + "/");
+        assertThat(voice.getPurgedAt()).isEqualTo(NOW_LDT);
+        assertThat(already.getPurgedAt()).isEqualTo(NOW_LDT.minusDays(1));
+        verify(voiceRepository).save(voice);
+        verify(auditService).log(eq("conversation"), eq(conv.getId()), eq("MESSAGING_VOICES_PURGED"),
+                eq(conv.getTravelerId()), any());
+    }
+
+    @Test
+    void purgeConversation_withProcedureOrR2Failure_leavesTheVoiceRowsAlone() {
+        MessagingVoiceEntity voice = voiceRow("Voice1");
+        when(voiceRepository.findByConversationId(conv.getId())).thenReturn(List.of(voice));
+
+        when(reportHold.holds(eq(bidId), any())).thenReturn(true);
+        assertThat(service.purgeConversation(conv, conv.getTravelerId())).isFalse();
+
+        when(reportHold.holds(eq(bidId), any())).thenReturn(false);
+        doThrow(new RuntimeException("R2 down")).when(storageService).deleteByPrefix(anyString());
+        assertThat(service.purgeConversation(conv, conv.getTravelerId())).isFalse();
+
+        assertThat(voice.isPurged()).isFalse();
+        verify(voiceRepository, never()).save(any());
     }
 
     @Test

@@ -15,8 +15,6 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
-import java.security.SecureRandom;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -39,10 +37,7 @@ public class ConversationMediaService {
     static final int USER_LIMIT = 10;
     static final int CONVERSATION_DAILY_LIMIT = 50;
 
-    /** Même alphabet et même longueur que les identifiants auto de Firestore. */
-    private static final String ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    private static final int ID_LENGTH = 20;
-    static final Pattern MESSAGE_ID = Pattern.compile("[A-Za-z0-9]{1,40}");
+    static final Pattern MESSAGE_ID = MediaSendSupport.MESSAGE_ID;
 
     public enum Variant { THUMB, FULL }
 
@@ -56,7 +51,6 @@ public class ConversationMediaService {
     private final Cache<String, AtomicInteger> userRateCache;
     private final Cache<String, AtomicInteger> conversationRateCache;
     private final String apiBaseUrl;
-    private final SecureRandom random = new SecureRandom();
 
     public ConversationMediaService(ConversationRepository conversationRepository,
                                     ConversationService conversationService,
@@ -182,39 +176,17 @@ public class ConversationMediaService {
     }
 
     private List<AtomicInteger> consumeQuota(UUID userId, UUID conversationId) {
-        List<AtomicInteger> taken = new ArrayList<>(2);
-        AtomicInteger user = userRateCache.get(userId.toString(), k -> new AtomicInteger());
-        taken.add(user);
-        AtomicInteger conversation = conversationRateCache.get(conversationId + ":" + userId,
-                k -> new AtomicInteger());
-        taken.add(conversation);
-        boolean overUser = user.incrementAndGet() > USER_LIMIT;
-        boolean overConversation = conversation.incrementAndGet() > CONVERSATION_DAILY_LIMIT;
-        if (overUser || overConversation) {
-            taken.forEach(AtomicInteger::decrementAndGet);
-            throw YadonyBusinessException.localized(HttpStatus.TOO_MANY_REQUESTS, "media-rate-limited",
-                    overUser ? "problem.media-rate-limited.user" : "problem.media-rate-limited.conversation");
-        }
-        return taken;
+        return MediaSendSupport.consumeQuota(userRateCache, conversationRateCache, userId, conversationId,
+                USER_LIMIT, CONVERSATION_DAILY_LIMIT,
+                "problem.media-rate-limited.user", "problem.media-rate-limited.conversation");
     }
 
     private static String normalizeReplyTo(String replyToId) {
-        if (replyToId == null || replyToId.isBlank()) {
-            return null;
-        }
-        String trimmed = replyToId.trim();
-        if (!MESSAGE_ID.matcher(trimmed).matches()) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-reply-to", "problem.invalid-reply-to");
-        }
-        return trimmed;
+        return MediaSendSupport.normalizeReplyTo(replyToId);
     }
 
-    private String newMessageId() {
-        StringBuilder sb = new StringBuilder(ID_LENGTH);
-        for (int i = 0; i < ID_LENGTH; i++) {
-            sb.append(ID_ALPHABET.charAt(random.nextInt(ID_ALPHABET.length())));
-        }
-        return sb.toString();
+    private static String newMessageId() {
+        return MediaSendSupport.newMessageId();
     }
 
     private static YadonyBusinessException imageNotFound() {
