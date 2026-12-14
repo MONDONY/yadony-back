@@ -29,6 +29,9 @@ import java.util.UUID;
  *                         la demande, null pour tout autre lecteur ou sans lien
  * @param cartCaptureUrl   URL signée (1 h) de la capture du panier ; mêmes lecteurs, null sans capture ou une fois
  *                         purgée
+ * @param items            articles de la sélection joints à la demande, dans leur ordre : servis aux deux parties à tout
+ *                         statut, dans une liste comme au détail (aucune donnée personnelle) ; vide sans article et pour
+ *                         tout autre lecteur
  */
 public record ShoppingView(
         String state,
@@ -43,7 +46,8 @@ public record ShoppingView(
         LocalDateTime strayArrivalAt,
         boolean strayDeclarable,
         String cartUrl,
-        String cartCaptureUrl
+        String cartCaptureUrl,
+        List<ItemView> items
 ) {
 
     /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */
@@ -54,6 +58,14 @@ public record ShoppingView(
     /** Commande chez le marchand ; {@code captureUrl} est l'URL signée (1 h) de la capture de confirmation. */
     public record OrderView(UUID id, String orderNumber, BigDecimal amount, String currency,
                             LocalDate expectedDeliveryDate, String trackingUrl, String captureUrl) {
+    }
+
+    /**
+     * Article de la sélection : {@code imageUrl} est l'URL signée (1 h) de sa photo, null sans photo ou une fois purgée ;
+     * {@code productUrl} est la page de l'article chez le marchand, que le voyageur ouvre dans son navigateur.
+     */
+    public record ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
+                           String productUrl, String imageUrl) {
     }
 
     /**

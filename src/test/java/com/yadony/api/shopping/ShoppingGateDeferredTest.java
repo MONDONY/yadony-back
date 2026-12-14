@@ -18,7 +18,7 @@ class ShoppingGateDeferredTest {
 
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
     private final ShoppingGateAdapter gate = new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels,
-            mock(ShoppingViewService.class));
+            mock(ShoppingParcelItemRepository.class), mock(ShoppingViewService.class));
     private final UUID bidId = UUID.randomUUID();
 
     private void givenParcel(ShoppingParcelState state, LocalDateTime deferredAt) {

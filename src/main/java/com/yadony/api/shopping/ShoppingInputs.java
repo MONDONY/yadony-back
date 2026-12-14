@@ -7,8 +7,9 @@ import org.springframework.http.HttpStatus;
 import java.util.UUID;
 
 /**
- * Contrôles partagés des saisies d'un achat en ligne : liens du marchand (panier, suivi) et captures téléversées par
- * l'expéditeur (panier, confirmation de commande). Une seule règle pour chaque sorte de saisie, avant toute écriture.
+ * Contrôles partagés des saisies d'un achat en ligne : liens du marchand (panier, suivi, page d'un article) et images
+ * téléversées par l'expéditeur (capture du panier, confirmation de commande, photo d'un article). Une seule règle pour
+ * chaque sorte de saisie, avant toute écriture.
  */
 final class ShoppingInputs {
 
@@ -39,6 +40,20 @@ final class ShoppingInputs {
         return url;
     }
 
+    /**
+     * Lien public d'une page du marchand (article de la sélection), que le voyageur ouvre dans son navigateur : les règles
+     * de {@link #httpsUrlOrNull}, plus aucun identifiant dans l'autorité ({@code https://u:p@hôte}, qui peut aussi
+     * maquiller l'hôte affiché) et aucun fragment ({@code #}). Obligatoire : vide ou absent est refusé. Refus : 422
+     * {@code errorCode}.
+     */
+    static String publicHttpsUrl(String raw, int maxLength, String errorCode) {
+        String url = isBlank(raw) ? null : httpsUrlOrNull(raw, maxLength, errorCode);
+        if (url == null || url.indexOf('#') >= 0 || authority(url.substring(HTTPS.length())).indexOf('@') >= 0) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
+        }
+        return url;
+    }
+
     private static boolean hasSpaceOrControl(String value) {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
@@ -49,8 +64,8 @@ final class ShoppingInputs {
         return false;
     }
 
-    /** Hôte du lien (après {@code https://}) : sans chemin, requête, fragment, identifiants ni port. */
-    private static String host(String afterScheme) {
+    /** Autorité du lien (après {@code https://}) : identifiants, hôte et port, sans chemin, requête ni fragment. */
+    private static String authority(String afterScheme) {
         int end = afterScheme.length();
         for (char stop : new char[]{'/', '?', '#'}) {
             int at = afterScheme.indexOf(stop);
@@ -58,7 +73,12 @@ final class ShoppingInputs {
                 end = at;
             }
         }
-        String authority = afterScheme.substring(0, end);
+        return afterScheme.substring(0, end);
+    }
+
+    /** Hôte du lien (après {@code https://}) : sans chemin, requête, fragment, identifiants ni port. */
+    private static String host(String afterScheme) {
+        String authority = authority(afterScheme);
         String hostAndPort = authority.substring(authority.lastIndexOf('@') + 1);
         if (hostAndPort.startsWith("[")) {
             int close = hostAndPort.indexOf(']');

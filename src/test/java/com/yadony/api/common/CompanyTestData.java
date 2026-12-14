@@ -18,6 +18,7 @@ public final class CompanyTestData {
             "DELETE FROM external_parcels",
             // colis d'achat en ligne : clés étrangères vers les offres
             "DELETE FROM shopping_orders",
+            "DELETE FROM shopping_parcel_items",
             "DELETE FROM shopping_parcels",
             "DELETE FROM company_proof_reminders",
             "UPDATE gp_pro_documents SET company_proof_id = NULL",

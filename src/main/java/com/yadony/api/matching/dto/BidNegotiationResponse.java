@@ -87,7 +87,11 @@ public record BidNegotiationResponse(
         // (1 h). Absents (null) pour un colis ordinaire ou sans cette preuve. Jamais de téléphone ni d'adresse ici.
         // Champs de fin de contrat.
         String shoppingCartUrl,
-        String shoppingCartCaptureUrl
+        String shoppingCartCaptureUrl,
+        // Articles de la sélection joints à la demande (photo en URL signée d'une heure), mêmes lecteurs que le panier :
+        // les deux parties du fil. Vide pour un colis ordinaire ou sans article. Champ de fin de contrat : un client qui
+        // l'ignore ne change pas.
+        List<ShoppingView.ItemView> shoppingItems
 ) {
     /** Ancienne arité, sans {@code commissionRate}, {@code counterpartyGpPro} ni grille. */
     public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
@@ -105,7 +109,7 @@ public record BidNegotiationResponse(
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
                 commissionDueBy, null, false, null, null, null, "STANDARD", null, null, false, null, null, null,
-                null);
+                null, List.of());
     }
 
     /** Arité d'avant {@code counterpartyGpPro}. */
@@ -125,7 +129,7 @@ public record BidNegotiationResponse(
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
                 commissionDueBy, commissionRate, false, null, null, null, "STANDARD", null, null, false, null, null, null,
-                null);
+                null, List.of());
     }
 
     /** Arité d'avant la grille de commission ({@code commissionGridId} et réductions figées). */
@@ -145,6 +149,6 @@ public record BidNegotiationResponse(
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
                 commissionDueBy, commissionRate, counterpartyGpPro, null, null, null, "STANDARD", null, null, false, null, null, null,
-                null);
+                null, List.of());
     }
 }

@@ -18,22 +18,27 @@ public interface ShoppingGate {
      * Contrôle une demande de colis achat en ligne, avant toute écriture : drapeau allumé (404
      * {@code feature-disabled} sinon : c'est le seul endroit où le drapeau compte), trajet en avion, sans magasin de
      * départ ({@code shopping-store-trip-not-supported}), valeur du colis connue, date de livraison ni passée ni trop
-     * proche du départ, preuve du panier : lien HTTPS ({@code shopping-invalid-cart-url}) ou capture de l'expéditeur
-     * sous {@code bids/{senderId}/} ({@code invalid-photo-key}), au moins l'un des deux
-     * ({@code shopping-cart-proof-required}) (422 sinon). Le moyen de paiement du transport n'est pas contrôlé ici : il
-     * suit les règles de tout colis (carte acceptée par le trajet, devise, Mobile Money en XOF ou XAF).
+     * proche du départ, articles de la sélection : 20 au plus ({@code shopping-too-many-items}), nom, prix et devise
+     * ({@code shopping-invalid-item}), lien HTTPS public ({@code shopping-invalid-item-url}), photo de l'expéditeur
+     * ({@code invalid-photo-key}) ; lien du panier HTTPS s'il est fourni ({@code shopping-invalid-cart-url}), capture
+     * de l'expéditeur sous {@code bids/{senderId}/} ({@code invalid-photo-key}) ; preuve : au moins un article OU une
+     * capture ({@code shopping-cart-proof-required}), un lien du panier seul ne suffit plus (lot 2b) (422 sinon). Le
+     * moyen de paiement du transport n'est pas contrôlé ici : il suit les règles de tout colis (carte acceptée par le
+     * trajet, devise, Mobile Money en XOF ou XAF).
      *
-     * @param senderId expéditeur de la demande : seule sa capture du panier est acceptée
+     * @param senderId expéditeur de la demande : seules ses images (capture du panier, photos d'articles) sont acceptées
      */
     void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details, BigDecimal parcelValue,
                           UUID senderId);
 
     /**
      * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}, avec la
-     * preuve du panier. Idempotent, pour la reprise d'un paiement en attente : une fiche déjà là est mise à jour, jamais
-     * doublée. Une capture du panier déjà portée par une autre demande vivante est refusée (422
-     * {@code invalid-photo-key}, la transaction de la création annule tout). {@code details} nul = colis ordinaire : une
-     * fiche laissée par la demande précédente est retirée, sa capture du panier détachée.
+     * preuve du panier et les articles de la sélection (positions 0 à n-1). Idempotent, pour la reprise d'un paiement en
+     * attente : une fiche déjà là est mise à jour, jamais doublée, et les articles envoyés remplacent les anciens
+     * (supprimés en douceur et détachés de leur image). Une image (capture du panier ou photo d'un article) déjà portée
+     * par une autre demande vivante est refusée (422 {@code invalid-photo-key}, la transaction de la création annule
+     * tout). {@code details} nul = colis ordinaire : une fiche laissée par la demande précédente est retirée avec ses
+     * articles, capture du panier et images détachées.
      */
     void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details);
 
@@ -52,9 +57,9 @@ public interface ShoppingGate {
      * dont le colis est {@code ACCEPTED}, {@code HANDED_OVER}, {@code IN_TRANSIT} ou {@code ARRIVED}, à la lecture du
      * colis seulement ({@code singleBid}) : la première fois, la révélation est horodatée et auditée (sans donnée
      * personnelle). Dans une liste, l'expéditeur reçoit tout le reste sans adresse et rien n'est révélé. Jamais le
-     * téléphone du voyageur ({@code GET /bids/{id}/contact}). Le panier (lien et capture signée) est servi aux deux
-     * parties dès la demande. Un lecteur qui n'est ni l'un ni l'autre reçoit le résumé seul (marchand, date, accord),
-     * sans panier, commande ni adresse.
+     * téléphone du voyageur ({@code GET /bids/{id}/contact}). Le panier (lien, capture signée et articles de la
+     * sélection, photos signées) est servi aux deux parties dès la demande, liste comprise. Un lecteur qui n'est ni l'un
+     * ni l'autre reçoit le résumé seul (marchand, date, accord), sans panier, article, commande ni adresse.
      *
      * @param singleBid lecture d'un colis isolé ({@code GET /bids/{id}}, relecture après une mutation), faux pour une
      *                  liste

@@ -9,6 +9,7 @@ import com.yadony.api.matching.dto.BidCheckoutRequest;
 import com.yadony.api.matching.dto.BidNegotiationStartRequest;
 import com.yadony.api.matching.dto.BidRequest;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
+import com.yadony.api.matching.dto.ShoppingItemRequest;
 import com.yadony.api.payments.cash.PaymentMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -89,18 +90,33 @@ final class ShoppingBidFixtures {
         return trip(TransportMode.PLANE, departInDays);
     }
 
-    /** Lien du panier joint par défaut : la preuve du panier est obligatoire (lien ou capture). */
+    /** Lien du panier joint par défaut : accepté et contrôlé, mais plus une preuve suffisante seul (lot 2b). */
     static final String CART_URL = "https://www.zara.com/fr/fr/shop/cart";
 
-    /** Bloc achat en ligne, livraison chez le voyageur dans {@code deliveryInDays} jours, lien du panier joint. */
-    static ShoppingDetailsRequest shopping(int deliveryInDays) {
-        return shopping(deliveryInDays, CART_URL, null);
+    /** Article de la sélection sans image : à lui seul, une preuve suffisante (lot 2b). */
+    static ShoppingItemRequest item(String name) {
+        return new ShoppingItemRequest(name, new BigDecimal("39.95"), "EUR",
+                "https://www.zara.com/fr/fr/robe-midi-p02731.html", null);
     }
 
-    /** Bloc achat en ligne avec la preuve du panier voulue (lien, clé de capture, l'un, l'autre ou aucun). */
+    /**
+     * Bloc achat en ligne, livraison chez le voyageur dans {@code deliveryInDays} jours, lien du panier et un article de
+     * la sélection joints (la preuve est l'article).
+     */
+    static ShoppingDetailsRequest shopping(int deliveryInDays) {
+        return shopping(deliveryInDays, CART_URL, null, List.of(item("Robe midi satinée")));
+    }
+
+    /** Bloc achat en ligne avec la preuve du panier voulue (lien, clé de capture, l'un, l'autre ou aucun), sans article. */
     static ShoppingDetailsRequest shopping(int deliveryInDays, String cartUrl, String cartCaptureKey) {
+        return shopping(deliveryInDays, cartUrl, cartCaptureKey, null);
+    }
+
+    /** Bloc achat en ligne complet : lien, capture et articles de la sélection voulus. */
+    static ShoppingDetailsRequest shopping(int deliveryInDays, String cartUrl, String cartCaptureKey,
+                                           List<ShoppingItemRequest> items) {
         return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(deliveryInDays),
-                cartUrl, cartCaptureKey);
+                cartUrl, cartCaptureKey, items);
     }
 
     static BidRequest firmOffer(String paymentMethod, ShoppingDetailsRequest shopping, BigDecimal parcelValue) {
