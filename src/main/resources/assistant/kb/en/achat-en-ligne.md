@@ -5,8 +5,11 @@ keywords: online purchase, shopping, Shein, Zara, Amazon, delivered to the trave
 routes:
   - path: /envois
     label: My parcels
+  - path: /shopping
+    label: Shopping
 ---
 An "online purchase" parcel is something an online merchant delivers to the traveler, who brings it to you by plane. Yadony never handles the money for the item: you pay the merchant yourself.
+In the Shopping section of the home screen, choose a shop, fill your cart on its site, then look for a traveler before paying the merchant.
 Attach your cart to the request: the cart link or a screenshot. The traveler sees it before answering. Do not buy anything until they have accepted.
 Transport is paid like any parcel: card, cash or Mobile Money, depending on what the trip accepts. If you pay in cash, agree with the traveler on when to pay, in the chat.
 To accept, the traveler gives the address where to receive the parcel and the name to write on it. As soon as they have accepted (transport paid, if you pay by card or Mobile Money), their address appears on the parcel page. Then place your order and record it: order number and amount.

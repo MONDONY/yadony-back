@@ -1,0 +1,53 @@
+# Boutiques de la vitrine Shopping, servies par GET /config/shopping-merchants (public, invités compris).
+# Un seul fichier pour tous les environnements : une modification n'a d'effet qu'après un déploiement du back.
+# Validé au démarrage (ShoppingMerchantCatalog) : une erreur ici refuse le démarrage.
+#   code          unique, [a-z0-9-]{1,40} (yes, no, on, off sont lus comme des booléens par YAML : refusés)
+#   name          1 à 80 caractères
+#   startUrl      https avec un hôte (adresse française de la boutique)
+#   categories    parmi fashion, electronics, beauty, home, sport, other (l'app les traduit)
+#   deliveryDays  facultatif, 1 à 60 : délai indicatif de livraison chez le voyageur
+#   order         unique : ordre d'affichage
+#   active        facultatif, vrai par défaut : false retire la boutique de la liste
+merchants:
+  - code: shein
+    name: Shein
+    startUrl: https://fr.shein.com/
+    categories: [fashion]
+    deliveryDays: 8
+    order: 1
+    active: true
+  - code: amazon
+    name: Amazon
+    startUrl: https://www.amazon.fr/
+    categories: [fashion, electronics, home]
+    deliveryDays: 4
+    order: 2
+    active: true
+  - code: zara
+    name: Zara
+    startUrl: https://www.zara.com/fr/
+    categories: [fashion]
+    deliveryDays: 5
+    order: 3
+    active: true
+  - code: asos
+    name: ASOS
+    startUrl: https://www.asos.com/fr/
+    categories: [fashion]
+    deliveryDays: 7
+    order: 4
+    active: true
+  - code: hm
+    name: H&M
+    startUrl: https://www2.hm.com/fr_fr/
+    categories: [fashion]
+    deliveryDays: 6
+    order: 5
+    active: true
+  - code: zalando
+    name: Zalando
+    startUrl: https://www.zalando.fr/
+    categories: [fashion]
+    deliveryDays: 5
+    order: 6
+    active: true
