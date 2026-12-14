@@ -28,7 +28,8 @@ class ShoppingReceptionConsentGateTest {
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
-            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels, viewService);
+            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels,
+                    mock(ShoppingParcelItemRepository.class), viewService);
 
     private static BidEntity bid(ParcelKind kind) {
         BidEntity bid = new BidEntity();
@@ -116,7 +117,8 @@ class ShoppingReceptionConsentGateTest {
     void shoppingParcelDelegatesToTheViewService() {
         BidEntity bid = bid(ParcelKind.SHOPPING);
         var view = new com.yadony.api.matching.dto.ShoppingView("CONSENTED", null, "Zara", LocalDate.now(), true,
-                null, java.util.List.of(), null, null, null, false, "https://www.zara.com/fr/cart", null);
+                null, java.util.List.of(), null, null, null, false, "https://www.zara.com/fr/cart", null,
+                java.util.List.of());
         when(viewService.viewFor(bid, true, false, false)).thenReturn(Optional.of(view));
 
         assertThat(gate.viewFor(bid, true, false, false)).contains(view);

@@ -1031,8 +1031,9 @@ public class BidNegotiationService {
         UUID counterpartyId = viewerIsTraveler ? bid.getSenderId() : announcement.getTravelerId();
         Optional<UserEntity> counterparty = userRepository.findById(counterpartyId);
 
-        // Colis achat en ligne : résumé de la fiche (marchand, date, accord) et panier, lus avec le rôle de partie de
-        // l'appelant, en lecture de liste (aucune révélation). L'adresse de la vue n'est jamais recopiée dans le fil.
+        // Colis achat en ligne : résumé de la fiche (marchand, date, accord), panier et articles de la sélection, lus avec
+        // le rôle de partie de l'appelant, en lecture de liste (aucune révélation). L'adresse de la vue n'est jamais
+        // recopiée dans le fil.
         boolean viewerIsSender = bid.getSenderId().equals(viewerId);
         com.yadony.api.matching.dto.ShoppingView shopping =
                 bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
@@ -1081,7 +1082,8 @@ public class BidNegotiationService {
                 shopping != null ? bid.getParcelValueAmount() : null,
                 shopping != null ? bid.getParcelValueCurrency() : null,
                 shopping != null ? shopping.cartUrl() : null,
-                shopping != null ? shopping.cartCaptureUrl() : null);
+                shopping != null ? shopping.cartCaptureUrl() : null,
+                shopping != null ? shopping.items() : List.of());
     }
 
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */

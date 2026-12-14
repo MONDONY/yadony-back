@@ -387,7 +387,8 @@ class ShoppingBidCreationIT {
                 new MockHttpServletRequest()).bidId();
         UUID resumed = bidCheckoutService.checkout(s.uid(), checkout(trip.getId(),
                 new com.yadony.api.matching.dto.ShoppingDetailsRequest(null, "Nike",
-                        LocalDate.now(ZoneOffset.UTC).plusDays(4), "https://www.nike.com/fr/cart", null),
+                        LocalDate.now(ZoneOffset.UTC).plusDays(4), "https://www.nike.com/fr/cart", null,
+                        java.util.List.of(ShoppingBidFixtures.item("Air Max"))),
                 VALUE), new MockHttpServletRequest()).bidId();
 
         assertThat(resumed).isEqualTo(first);
@@ -397,6 +398,11 @@ class ShoppingBidCreationIT {
             assertThat(row.get("cart_url")).isEqualTo("https://www.nike.com/fr/cart");
             assertThat(row.get("expected_delivery_date")).hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(4).toString());
         });
+        // Articles de la sélection remplacés : l'ancien supprimé en douceur, le nouveau seul vivant, en position 0.
+        assertThat(jdbc.queryForList("SELECT name FROM shopping_parcel_items WHERE bid_id = ? AND deleted_at IS NULL",
+                String.class, resumed)).containsExactly("Air Max");
+        assertThat(jdbc.queryForList("SELECT name FROM shopping_parcel_items WHERE bid_id = ? "
+                + "AND deleted_at IS NOT NULL", String.class, resumed)).containsExactly("Robe midi satinée");
     }
 
     @Test

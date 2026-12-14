@@ -98,13 +98,20 @@ class ShoppingBidCreationHttpIT {
                 List.of(new SimpleGrantedAuthority("ROLE_SENDER"))));
     }
 
-    /** Proposition de prix JSON, bloc shopping écrit à la main : la date arrive en texte ISO, comme de l'app. */
+    /**
+     * Proposition de prix JSON, bloc shopping écrit à la main : la date arrive en texte ISO, comme de l'app. Lien du
+     * panier et un article de la sélection (la preuve, lot 2b).
+     */
     private String proposalJson(String paymentMethod) throws Exception {
-        return proposalJson(paymentMethod, ShoppingBidFixtures.CART_URL);
+        return proposalJson(paymentMethod, ShoppingBidFixtures.CART_URL, true);
     }
 
-    /** Idem avec le lien du panier voulu ({@code null} : pas de lien ni de capture). */
+    /** Idem avec le lien du panier voulu ({@code null} : pas de lien), sans article ni capture. */
     private String proposalJson(String paymentMethod, String cartUrl) throws Exception {
+        return proposalJson(paymentMethod, cartUrl, false);
+    }
+
+    private String proposalJson(String paymentMethod, String cartUrl, boolean withItem) throws Exception {
         ObjectNode body = objectMapper.valueToTree(
                 ShoppingBidFixtures.proposal(paymentMethod, null, new BigDecimal("40")));
         ObjectNode shopping = body.putObject("shopping");
@@ -113,6 +120,11 @@ class ShoppingBidCreationHttpIT {
         shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
         if (cartUrl != null) {
             shopping.put("cartUrl", cartUrl);
+        }
+        if (withItem) {
+            shopping.putArray("items").addObject()
+                    .put("name", "Robe midi satinée")
+                    .put("productUrl", "https://www.zara.com/fr/fr/robe-midi-p02731.html");
         }
         return objectMapper.writeValueAsString(body);
     }

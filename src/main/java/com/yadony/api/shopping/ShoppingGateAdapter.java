@@ -7,19 +7,25 @@ import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.TransportMode;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
+import com.yadony.api.matching.dto.ShoppingItemRequest;
 import com.yadony.api.matching.dto.ShoppingView;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
- * Règles de création d'un colis achat en ligne ({@link ShoppingGate}) et écriture de sa fiche. Appelé dans la
- * transaction de la création du colis : un refus annule tout, la fiche naît avec l'offre ou pas du tout.
+ * Règles de création d'un colis achat en ligne ({@link ShoppingGate}) et écriture de sa fiche et des articles de sa
+ * sélection. Appelé dans la transaction de la création du colis : un refus annule tout, la fiche naît avec l'offre ou
+ * pas du tout.
  */
 @Component
 public class ShoppingGateAdapter implements ShoppingGate {
@@ -28,14 +34,28 @@ public class ShoppingGateAdapter implements ShoppingGate {
     static final int CART_URL_MAX = 500;
     static final int CART_CAPTURE_KEY_MAX = 300;
 
+    /** Articles de la sélection par demande, et longueurs des colonnes de {@code shopping_parcel_items} (V435). */
+    static final int MAX_ITEMS = 20;
+    static final int ITEM_NAME_MAX = 200;
+    static final int ITEM_URL_MAX = 500;
+    static final int ITEM_IMAGE_KEY_MAX = 300;
+
+    /** Prix d'un article : dans ]0 ; 100 000], deux décimales (colonne NUMERIC(12, 2)). */
+    private static final BigDecimal ITEM_PRICE_MAX = new BigDecimal("100000");
+    private static final Pattern CURRENCY_CODE = Pattern.compile("[A-Z]{3}");
+    /** Blancs Unicode (espaces insécables, retours à la ligne...) : regroupés en une espace dans un nom d'article. */
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
+
     private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
+    private final ShoppingParcelItemRepository items;
     private final ShoppingViewService viewService;
 
     ShoppingGateAdapter(ShoppingProperties properties, ShoppingParcelRepository parcels,
-                        ShoppingViewService viewService) {
+                        ShoppingParcelItemRepository items, ShoppingViewService viewService) {
         this.properties = properties;
         this.parcels = parcels;
+        this.items = items;
         this.viewService = viewService;
     }
 
@@ -63,37 +83,48 @@ public class ShoppingGateAdapter implements ShoppingGate {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-late",
                     "problem.shopping-delivery-too-late", properties.minDaysBeforeDeparture());
         }
-        // Le panier part avec la demande : le voyageur voit ce qu'il recevra avant d'accepter, et l'expéditeur n'achète
-        // rien avant cette acceptation. Chaque preuve donnée est contrôlée, même si l'autre suffirait.
-        String cartUrl = cartUrl(details);
+        // Ce que l'expéditeur achètera part avec la demande : le voyageur le voit avant d'accepter, et l'expéditeur
+        // n'achète rien avant cette acceptation. Preuve : au moins un article de la sélection, ou une capture du panier.
+        // Le lien du panier mène le plus souvent à l'accueil du marchand : contrôlé s'il est fourni, plus suffisant
+        // seul (lot 2b). Chaque saisie donnée est contrôlée, même si une autre suffirait.
+        List<Item> selection = items(details, senderId);
+        cartUrl(details);
         String cartCaptureKey = cartCaptureKey(details, senderId);
-        if (cartUrl == null && cartCaptureKey == null) {
+        if (selection.isEmpty() && cartCaptureKey == null) {
             throw unprocessable("shopping-cart-proof-required");
         }
     }
 
     @Override
     public void recordCreation(BidEntity savedBid, ShoppingDetailsRequest details) {
-        var existing = parcels.findByBidId(savedBid.getId());
+        UUID bidId = savedBid.getId();
+        var existing = parcels.findByBidId(bidId);
         if (details == null) {
-            // Reprise d'un paiement en attente par une demande ordinaire : la fiche de l'ancienne demande tombe. Sa
-            // capture du panier en est détachée : plus revendiquée, le rapprochement R2 supprime l'orphelin.
+            // Reprise d'un paiement en attente par une demande ordinaire : la fiche de l'ancienne demande tombe, ses
+            // articles aussi. Capture du panier et images en sont détachées : plus revendiquées, le rapprochement R2
+            // supprime les orphelines.
             existing.ifPresent(parcel -> {
                 parcel.setCartCaptureKey(null);
                 parcel.softDelete();
                 parcels.save(parcel);
             });
+            retireItems(bidId);
             return;
         }
+        // Une image (capture du panier ou photo d'un article) sert une seule demande vivante. Refus avant toute
+        // écriture ; la transaction de la création annule le reste.
         String cartCaptureKey = blankToNull(details.cartCaptureKey());
-        if (cartCaptureKey != null && parcels.existsLiveCartCaptureOnOtherBid(cartCaptureKey, savedBid.getId())) {
-            // Une capture sert une seule demande vivante. Refus avant toute écriture de la fiche ; la transaction de la
-            // création annule le reste.
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key",
-                    "problem.invalid-photo-key");
+        List<Item> selection = items(details, savedBid.getSenderId());
+        if (cartCaptureKey != null && usedByAnotherLiveRequest(cartCaptureKey, bidId)) {
+            throw invalidPhotoKey();
+        }
+        for (Item item : selection) {
+            if (item.imageKey() != null && usedByAnotherLiveRequest(item.imageKey(), bidId)) {
+                throw invalidPhotoKey();
+            }
         }
         ShoppingParcelEntity parcel = existing.orElseGet(() ->
-                new ShoppingParcelEntity(savedBid.getId(), details.merchantName(), details.expectedDeliveryDate()));
+                new ShoppingParcelEntity(bidId, details.merchantName(), details.expectedDeliveryDate()));
         parcel.setMerchantCode(blankToNull(details.merchantCode()));
         parcel.setMerchantName(details.merchantName().strip());
         parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
@@ -105,6 +136,18 @@ public class ShoppingGateAdapter implements ShoppingGate {
             parcel.setCartCapturePurgedAt(null);
         }
         parcels.save(parcel);
+
+        // Reprise : la sélection envoyée remplace l'ancienne (aucune ligne à une demande neuve).
+        retireItems(bidId);
+        for (int position = 0; position < selection.size(); position++) {
+            Item item = selection.get(position);
+            ShoppingParcelItemEntity row = new ShoppingParcelItemEntity(bidId, position, item.name(),
+                    item.productUrl());
+            row.setPriceAmount(item.priceAmount());
+            row.setPriceCurrency(item.priceCurrency());
+            row.setImageKey(item.imageKey());
+            items.save(row);
+        }
     }
 
     @Override
@@ -144,6 +187,96 @@ public class ShoppingGateAdapter implements ShoppingGate {
         return bidId != null && parcels.findByBidId(bidId).map(ShoppingParcelEntity::isProblemReported).orElse(false);
     }
 
+    // ── Articles de la sélection ─────────────────────────────────────────────
+
+    /** Article contrôlé et nettoyé, prêt à écrire. */
+    private record Item(String name, BigDecimal priceAmount, String priceCurrency, String productUrl,
+                        String imageKey) {
+    }
+
+    /**
+     * Articles de la demande, contrôlés dans cet ordre (422) : 20 au plus ({@code shopping-too-many-items}) ; puis pour
+     * chaque article, nom, prix et devise ({@code shopping-invalid-item}), lien ({@code shopping-invalid-item-url}),
+     * image ({@code invalid-photo-key}). Absents = aucun.
+     */
+    private static List<Item> items(ShoppingDetailsRequest details, UUID senderId) {
+        List<ShoppingItemRequest> raw = details.items();
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        if (raw.size() > MAX_ITEMS) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-too-many-items",
+                    "problem.shopping-too-many-items", MAX_ITEMS);
+        }
+        List<Item> selection = new ArrayList<>(raw.size());
+        for (ShoppingItemRequest item : raw) {
+            if (item == null) {
+                throw unprocessable("shopping-invalid-item");
+            }
+            String name = itemName(item.name());
+            BigDecimal price = itemPrice(item.priceAmount());
+            String currency = itemCurrency(item.priceCurrency());
+            if ((price == null) != (currency == null)) {
+                throw unprocessable("shopping-invalid-item");
+            }
+            String url = ShoppingInputs.publicHttpsUrl(item.productUrl(), ITEM_URL_MAX, "shopping-invalid-item-url");
+            String imageKey = ShoppingInputs.ownedCaptureKeyOrNull(item.imageKey(), senderId, ITEM_IMAGE_KEY_MAX);
+            selection.add(new Item(name, price, currency, url, imageKey));
+        }
+        return selection;
+    }
+
+    /**
+     * Nom affiché au voyageur : blancs regroupés en une espace et rognés ; vide, trop long ou porteur d'un caractère de
+     * contrôle (refusé par la base, jamais montré) : 422 {@code shopping-invalid-item}.
+     */
+    private static String itemName(String raw) {
+        String name = raw == null ? "" : WHITESPACE.matcher(raw).replaceAll(" ").strip();
+        if (name.isEmpty() || name.length() > ITEM_NAME_MAX || name.chars().anyMatch(Character::isISOControl)) {
+            throw unprocessable("shopping-invalid-item");
+        }
+        return name;
+    }
+
+    /** Prix arrondi aux centimes (colonne NUMERIC(12, 2)), dans ]0 ; 100 000] ; absent = aucun. */
+    private static BigDecimal itemPrice(BigDecimal raw) {
+        if (raw == null) {
+            return null;
+        }
+        BigDecimal price = raw.setScale(2, RoundingMode.HALF_UP);
+        if (price.signum() <= 0 || price.compareTo(ITEM_PRICE_MAX) > 0) {
+            throw unprocessable("shopping-invalid-item");
+        }
+        return price;
+    }
+
+    /** Devise : code ISO à trois lettres majuscules (une devise en minuscules est refusée, pas devinée) ; vide = aucune. */
+    private static String itemCurrency(String raw) {
+        if (ShoppingInputs.isBlank(raw)) {
+            return null;
+        }
+        String code = raw.strip();
+        if (!CURRENCY_CODE.matcher(code).matches()) {
+            throw unprocessable("shopping-invalid-item");
+        }
+        return code;
+    }
+
+    /** Une autre demande vivante porte-t-elle déjà cette image, comme capture du panier ou photo d'un article ? */
+    private boolean usedByAnotherLiveRequest(String key, UUID bidId) {
+        return parcels.existsLiveCartCaptureOnOtherBid(key, bidId) || items.existsLiveImageOnOtherBid(key, bidId);
+    }
+
+    /** Articles vivants de la demande supprimés en douceur et détachés de leur image (reprise). */
+    private void retireItems(UUID bidId) {
+        for (ShoppingParcelItemEntity old : items.findByBidIdOrderByPositionAsc(bidId)) {
+            old.retire();
+            items.save(old);
+        }
+    }
+
+    // ── Preuve du panier ─────────────────────────────────────────────────────
+
     private static String cartUrl(ShoppingDetailsRequest details) {
         return ShoppingInputs.httpsUrlOrNull(details.cartUrl(), CART_URL_MAX, "shopping-invalid-cart-url");
     }
@@ -154,6 +287,11 @@ public class ShoppingGateAdapter implements ShoppingGate {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.strip();
+    }
+
+    private static YadonyBusinessException invalidPhotoKey() {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-photo-key",
+                "problem.invalid-photo-key");
     }
 
     private static YadonyBusinessException unprocessable(String code) {

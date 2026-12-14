@@ -37,8 +37,9 @@ import java.util.UUID;
  * <p>Carton orphelin : la date du signalement est servie aux deux parties, le bouton « Je l'ai reçu »
  * ({@code strayDeclarable}) au seul voyageur du trajet, selon la règle de la déclaration ({@link ShoppingStrayRules}).
  *
- * <p>Panier : le lien et la capture (URL signée d'une heure) sont servis aux deux parties dès la demande, à tout statut,
- * pour que le voyageur voie ce qu'il recevra avant d'accepter. Jamais à un tiers.
+ * <p>Panier : le lien, la capture (URL signée d'une heure) et les articles de la sélection (photo en URL signée d'une
+ * heure) sont servis aux deux parties dès la demande, à tout statut, dans une liste comme au détail (aucune donnée
+ * personnelle), pour que le voyageur voie ce qu'il recevra avant d'accepter. Jamais à un tiers.
  *
  * <p>La première révélation à l'expéditeur pose {@code address_revealed_at} et écrit l'audit
  * {@code SHOPPING_ADDRESS_REVEALED} avant que l'adresse ne soit rendue. La lecture d'un colis tourne en transaction en
@@ -68,15 +69,17 @@ public class ShoppingViewService {
 
     private final ShoppingParcelRepository parcels;
     private final ShoppingOrderRepository orders;
+    private final ShoppingParcelItemRepository items;
     private final StorageService storage;
     private final AuditService auditService;
     private final TransactionTemplate newTransaction;
 
     public ShoppingViewService(ShoppingParcelRepository parcels, ShoppingOrderRepository orders,
-                               StorageService storage, AuditService auditService,
+                               ShoppingParcelItemRepository items, StorageService storage, AuditService auditService,
                                PlatformTransactionManager transactionManager) {
         this.parcels = parcels;
         this.orders = orders;
+        this.items = items;
         this.storage = storage;
         this.auditService = auditService;
         this.newTransaction = new TransactionTemplate(transactionManager);
@@ -119,7 +122,24 @@ public class ShoppingViewService {
                 party ? parcel.getStrayArrivalAt() : null,
                 callerIsTraveler && ShoppingStrayRules.declarable(bid, parcel),
                 party ? parcel.getCartUrl() : null,
-                party ? cartCaptureUrl(parcel) : null);
+                party ? cartCaptureUrl(parcel) : null,
+                party ? itemViews(bid.getId()) : List.of());
+    }
+
+    /** Articles de la sélection, dans leur ordre ; photo en URL signée d'une heure, rien sans photo ou une fois purgée. */
+    private List<ShoppingView.ItemView> itemViews(UUID bidId) {
+        return items.findByBidIdOrderByPositionAsc(bidId).stream()
+                .map(item -> new ShoppingView.ItemView(item.getId(), item.getPosition(), item.getName(),
+                        item.getPriceAmount(), item.getPriceCurrency(), item.getProductUrl(), itemImageUrl(item)))
+                .toList();
+    }
+
+    private String itemImageUrl(ShoppingParcelItemEntity item) {
+        String key = item.getImageKey();
+        if (key == null || key.isBlank() || item.getImagePurgedAt() != null) {
+            return null;
+        }
+        return storage.generatePresignedUrl(key.strip(), SIGNED_URL_TTL);
     }
 
     /** Capture du panier en URL signée d'une heure ; rien sans capture ou une fois purgée. */

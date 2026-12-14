@@ -53,8 +53,8 @@ class ShoppingViewServiceTest {
     private final StorageService storage = mock(StorageService.class);
     private final AuditService audit = mock(AuditService.class);
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
-    private final ShoppingViewService service = new ShoppingViewService(parcels, orders, storage, audit,
-            transactionManager);
+    private final ShoppingViewService service = new ShoppingViewService(parcels, orders,
+            mock(ShoppingParcelItemRepository.class), storage, audit, transactionManager);
 
     private final UUID senderId = UUID.randomUUID();
     private BidEntity bid;

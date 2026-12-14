@@ -30,8 +30,9 @@ import static org.mockito.Mockito.when;
 /**
  * Règles de création d'un colis achat en ligne que le parcours HTTP ne couvre pas : un trajet de société avec un magasin
  * de départ est refusé (la réception en magasin n'est pas dans ce lot : l'achat serait livré chez le voyageur alors que
- * le trajet prévoit une remise au magasin), et la preuve du panier (lien HTTPS ou capture de l'expéditeur) est
- * obligatoire et contrôlée avant toute écriture.
+ * le trajet prévoit une remise au magasin), et la preuve du panier est obligatoire et contrôlée avant toute écriture :
+ * capture de l'expéditeur ou articles de la sélection ({@link ShoppingGateAdapterItemsTest}) ; un lien HTTPS reste
+ * contrôlé mais ne suffit plus seul (lot 2b).
  */
 @DisplayName("Création d'un colis achat en ligne : règles du port")
 class ShoppingGateCreationTest {
@@ -41,9 +42,13 @@ class ShoppingGateCreationTest {
     private static final String CART_URL = "https://www.zara.com/fr/fr/shop/cart";
 
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
+    private final ShoppingParcelItemRepository items = mock(ShoppingParcelItemRepository.class);
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
-            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels, viewService);
+            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels, items, viewService);
+
+    /** Capture du panier de l'expéditeur : depuis le lot 2b, la preuve qui accompagne un lien (un lien seul ne suffit plus). */
+    private static final String OWN_CAPTURE = "bids/" + SENDER + "/1700000000_cart.jpg";
 
     private static AnnouncementEntity planeTrip() {
         AnnouncementEntity trip = new AnnouncementEntity();
@@ -53,7 +58,7 @@ class ShoppingGateCreationTest {
     }
 
     private static ShoppingDetailsRequest details() {
-        return details(CART_URL, null);
+        return details(CART_URL, OWN_CAPTURE);
     }
 
     private static ShoppingDetailsRequest details(String cartUrl, String cartCaptureKey) {
@@ -80,7 +85,7 @@ class ShoppingGateCreationTest {
 
         assertRefusal(() -> gate.validateCreation(trip, details(), VALUE, SENDER),
                 HttpStatus.UNPROCESSABLE_ENTITY, "shopping-store-trip-not-supported");
-        verifyNoInteractions(parcels, viewService);
+        verifyNoInteractions(parcels, items, viewService);
     }
 
     @Test
@@ -101,15 +106,17 @@ class ShoppingGateCreationTest {
                 "shopping-cart-proof-required");
         assertRefusal(() -> validate(details("  ", "")), HttpStatus.UNPROCESSABLE_ENTITY,
                 "shopping-cart-proof-required");
-        verifyNoInteractions(parcels, viewService);
+        verifyNoInteractions(parcels, items, viewService);
     }
 
     @Test
-    @DisplayName("lien du panier seul, en HTTPS avec un hôte : accepté")
-    void httpsCartUrlAloneIsAccepted() {
-        assertThatCode(() -> validate(details(CART_URL, null))).doesNotThrowAnyException();
-        assertThatCode(() -> validate(details("  HTTPS://fr.shein.com/cart?x=1  ", null)))
+    @DisplayName("lien du panier en HTTPS avec un hôte, joint à une capture : accepté (seul, il ne suffit plus : lot 2b)")
+    void httpsCartUrlWithACaptureIsAccepted() {
+        assertThatCode(() -> validate(details(CART_URL, OWN_CAPTURE))).doesNotThrowAnyException();
+        assertThatCode(() -> validate(details("  HTTPS://fr.shein.com/cart?x=1  ", OWN_CAPTURE)))
                 .doesNotThrowAnyException();
+        assertRefusal(() -> validate(details(CART_URL, null)), HttpStatus.UNPROCESSABLE_ENTITY,
+                "shopping-cart-proof-required");
     }
 
     @Test
@@ -119,7 +126,7 @@ class ShoppingGateCreationTest {
                 "https://www.shein.com/cart?items[0]=12&items[1]=13", "https://shop.test/p/{sku}|x",
                 "https://bücher.example/warenkorb", "https://shop.test:8443/cart#top", "HtTpS://SHOP.TEST/CART",
                 "https://[2001:db8::1]:443/cart"}) {
-            assertThatCode(() -> validate(details(url, null))).as(url).doesNotThrowAnyException();
+            assertThatCode(() -> validate(details(url, OWN_CAPTURE))).as(url).doesNotThrowAnyException();
         }
     }
 
@@ -130,7 +137,7 @@ class ShoppingGateCreationTest {
                 "https://", "https://exa mple.com/cart", "ftp://zara.com/cart", "data:text/html,<b>x</b>",
                 "https:///cart", "https://user@/cart", "https://:443/cart", "https://[/cart", "https://[]/cart", "https://shop.test/a\tb",
                 "https://shop.test/a\u00A0b", "https://shop.test/" + "a".repeat(500)}) {
-            assertRefusal(() -> validate(details(url, null)), HttpStatus.UNPROCESSABLE_ENTITY,
+            assertRefusal(() -> validate(details(url, OWN_CAPTURE)), HttpStatus.UNPROCESSABLE_ENTITY,
                     "shopping-invalid-cart-url");
         }
     }

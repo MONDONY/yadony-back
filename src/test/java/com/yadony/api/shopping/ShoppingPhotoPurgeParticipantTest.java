@@ -47,6 +47,7 @@ class ShoppingPhotoPurgeParticipantTest {
 
     @Mock ShoppingParcelRepository parcels;
     @Mock ShoppingOrderRepository orders;
+    @Mock ShoppingParcelItemRepository items;
     @Mock BidRepository bids;
     @Mock StorageService storage;
     @Mock AuditService audit;
@@ -63,7 +64,7 @@ class ShoppingPhotoPurgeParticipantTest {
 
     @BeforeEach
     void setUp() {
-        participant = new ShoppingPhotoPurgeParticipant(parcels, orders, bids, storage, audit, List.of(hold), txm,
+        participant = new ShoppingPhotoPurgeParticipant(parcels, orders, items, bids, storage, audit, List.of(hold), txm,
                 new ShoppingProperties(true, 2, 60, 30));
         lenient().when(parcels.findBidIdsWithLivePhotos()).thenReturn(List.of(bidId));
         lenient().when(orders.findBidIdsWithLiveCaptures()).thenReturn(List.of());

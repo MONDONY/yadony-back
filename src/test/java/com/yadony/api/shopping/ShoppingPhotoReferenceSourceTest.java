@@ -24,6 +24,7 @@ class ShoppingPhotoReferenceSourceTest {
 
     @Autowired ShoppingParcelRepository parcels;
     @Autowired ShoppingOrderRepository orders;
+    @Autowired ShoppingParcelItemRepository items;
     @Autowired ShoppingPhotoReferenceSource source;
 
     @Test
@@ -138,6 +139,47 @@ class ShoppingPhotoReferenceSourceTest {
         parcels.saveAndFlush(purged);
 
         assertThat(parcels.findBidIdsWithLivePhotos()).contains(withCapture).doesNotContain(linkOnly, purgedBid);
+    }
+
+    // ── Images des articles de la sélection (lot 2b) ─────────────────────────
+
+    @Test
+    void claimsItemImagesOfDeletedRows() {
+        UUID sender = UUID.randomUUID();
+        UUID liveBid = UUID.randomUUID();
+        ShoppingParcelItemEntity live = item(liveBid, 0);
+        live.setImageKey("bids/" + sender + "/robe.jpg");
+        items.saveAndFlush(live);
+        items.saveAndFlush(item(liveBid, 1));
+        UUID deletedBid = UUID.randomUUID();
+        ShoppingParcelItemEntity deleted = item(deletedBid, 0);
+        deleted.setImageKey("bids/" + sender + "/deleted.jpg");
+        deleted.softDelete();
+        items.saveAndFlush(deleted);
+
+        assertThat(source.referencedKeys("bids/")).contains("bids/" + sender + "/robe.jpg",
+                "bids/" + sender + "/deleted.jpg");
+        assertThat(source.referencedKeys("tracking/")).doesNotContain("bids/" + sender + "/robe.jpg");
+        // Candidats de la purge : les articles vivants qui portent encore une image.
+        assertThat(items.findBidIdsWithLiveImages()).contains(liveBid).doesNotContain(deletedBid);
+    }
+
+    @Test
+    void doesNotClaimPurgedItemImages() {
+        UUID sender = UUID.randomUUID();
+        UUID bid = UUID.randomUUID();
+        ShoppingParcelItemEntity purged = item(bid, 0);
+        purged.setImageKey("bids/" + sender + "/purged.jpg");
+        purged.setImagePurgedAt(LocalDateTime.now());
+        items.saveAndFlush(purged);
+
+        assertThat(source.referencedKeys("bids/")).doesNotContain("bids/" + sender + "/purged.jpg");
+        assertThat(items.findBidIdsWithLiveImages()).doesNotContain(bid);
+    }
+
+    private static ShoppingParcelItemEntity item(UUID bidId, int position) {
+        return new ShoppingParcelItemEntity(bidId, position, "Robe midi satinée",
+                "https://www.zara.com/fr/fr/robe-midi-p02731.html");
     }
 
     private static ShoppingParcelEntity parcel(UUID bidId) {
