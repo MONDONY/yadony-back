@@ -133,6 +133,20 @@ class ConversationVoiceIntegrationTest {
     }
 
     @Test
+    void send_andRead_byAnAccountUnknownToTheDatabase_return401() throws Exception {
+        UserEntity ghost = new UserEntity();
+        ghost.setFirebaseUid("uid-voice-ghost-" + UUID.randomUUID());
+
+        mockMvc.perform(upload(conversation.getId(), M4A, "audio/mp4", "5000").with(authentication(as(ghost))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("user-not-found"));
+        mockMvc.perform(get("/conversations/{id}/messages/{m}/voice", conversation.getId(), "Any1")
+                        .with(authentication(as(ghost))))
+                .andExpect(status().isUnauthorized());
+        verify(firestoreService, never()).addVoiceMessage(any(), any(), any(), any(), anyInt(), any(), any());
+    }
+
+    @Test
     void send_awaitingMobileMoneyPayment_returns403MediaNotAllowed() throws Exception {
         bid.setStatus(BidStatus.AWAITING_PAYMENT);
         bid.setPaymentMethod(PaymentMethod.MOBILE_MONEY);
