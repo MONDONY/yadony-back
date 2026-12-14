@@ -149,6 +149,43 @@ class ShoppingMerchantCatalogTest {
     }
 
     @Test
+    void urlWithCredentials_orDeceptiveHost_refuses() {
+        assertRefused(file(merchant("a", 1, "startUrl: https://user:pass@www.zara.com/")), "startUrl");
+        // l'hôte réel est evil.example : « www.zara.com » n'est que l'identifiant
+        assertRefused(file(merchant("a", 1, "startUrl: https://www.zara.com@evil.example/")), "startUrl");
+        assertRefused(file(merchant("a", 1, "startUrl: 'https://'")), "startUrl");
+    }
+
+    @Test
+    void urlWithFragment_refuses() {
+        assertRefused(file(merchant("a", 1, "startUrl: 'https://www.zara.com/fr/#panier'")), "startUrl");
+    }
+
+    @Test
+    void duplicateCategory_refuses() {
+        assertRefused(file(merchant("a", 1, "categories: [fashion, fashion]")), "catégorie en double");
+    }
+
+    @Test
+    void yamlObjectTag_isRefusedBySafeConstructor_andKeepsTheCause() {
+        String yaml = "merchants: !!javax.script.ScriptEngineManager [!!java.net.URLClassLoader "
+                + "[[!!java.net.URL [\"http://exemple.invalid/\"]]]]\n";
+
+        assertThatThrownBy(() -> parse(yaml))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("test.yml")
+                .hasMessageContaining("illisible")
+                .hasCauseInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void malformedYaml_keepsTheYamlCause_withLineAndColumn() {
+        assertThatThrownBy(() -> parse("merchants: [\n  - a"))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(e -> assertThat(e.getCause().getMessage()).contains("line"));
+    }
+
+    @Test
     void unknownCategory_refuses() {
         assertRefused(file(merchant("a", 1, "categories: [fashion, jouets]")), "catégorie inconnue");
     }

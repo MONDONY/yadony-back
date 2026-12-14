@@ -63,7 +63,7 @@ public class ShoppingMerchantCatalog {
     }
 
     /** Lit et valide un fichier ; {@code where} nomme la source dans les messages d'erreur. */
-    public static ShoppingMerchantCatalog parse(String where, String yaml) {
+    static ShoppingMerchantCatalog parse(String where, String yaml) {
         return new ShoppingMerchantCatalog(parseActive(where, yaml));
     }
 
@@ -83,7 +83,8 @@ public class ShoppingMerchantCatalog {
             options.setAllowDuplicateKeys(false);
             parsed = new Yaml(new SafeConstructor(options)).load(yaml);
         } catch (RuntimeException e) {
-            throw invalid(where, "fichier illisible");
+            // La cause garde la ligne et la colonne YAML pour qui lit le journal de démarrage.
+            throw invalid(where, "fichier illisible", e);
         }
         if (!(parsed instanceof Map<?, ?> root) || !(root.get("merchants") instanceof List<?> entries)) {
             throw invalid(where, "liste « merchants » manquante");
@@ -146,14 +147,17 @@ public class ShoppingMerchantCatalog {
         if (value instanceof String url) {
             try {
                 URI uri = new URI(url);
-                if ("https".equals(uri.getScheme()) && uri.getHost() != null && !uri.getHost().isBlank()) {
+                // Ni identifiant (https://www.zara.com@evil.example/ a pour hôte réel evil.example), ni fragment.
+                if ("https".equals(uri.getScheme()) && uri.getHost() != null && !uri.getHost().isBlank()
+                        && uri.getUserInfo() == null && uri.getRawFragment() == null) {
                     return url;
                 }
             } catch (java.net.URISyntaxException ignored) {
                 // tombe dans l'erreur ci-dessous
             }
         }
-        throw invalid(where, "startUrl doit être une adresse https avec un hôte (" + code + ")");
+        throw invalid(where, "startUrl doit être une adresse https avec un hôte, sans identifiant ni fragment ("
+                + code + ")");
     }
 
     private static List<String> categories(String where, String code, Object value) {
@@ -165,9 +169,10 @@ public class ShoppingMerchantCatalog {
             if (!(item instanceof String category) || !CATEGORIES.contains(category)) {
                 throw invalid(where, "catégorie inconnue : " + item + " (" + code + ")");
             }
-            if (!result.contains(category)) {
-                result.add(category);
+            if (result.contains(category)) {
+                throw invalid(where, "catégorie en double : " + category + " (" + code + ")");
             }
+            result.add(category);
         }
         return List.copyOf(result);
     }
@@ -190,6 +195,10 @@ public class ShoppingMerchantCatalog {
     }
 
     private static IllegalStateException invalid(String where, String reason) {
-        return new IllegalStateException("Boutiques Shopping invalides (" + where + ") : " + reason);
+        return invalid(where, reason, null);
+    }
+
+    private static IllegalStateException invalid(String where, String reason, Throwable cause) {
+        return new IllegalStateException("Boutiques Shopping invalides (" + where + ") : " + reason, cause);
     }
 }
