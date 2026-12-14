@@ -194,6 +194,11 @@ jobs:
           # allumée par la variable d'environnement GitHub. Manquait ici alors que staging
           # la transmettait : la variable posée en production restait sans effet.
           BID_AMENDMENT_ENABLED=${{ vars.BID_AMENDMENT_ENABLED || 'false' }}
+          # Déclarations de remise et de livraison confirmées par l'autre partie (spec 2026-11-30) : éteintes par défaut,
+          # allumées par la variable d'environnement GitHub. Allumées, plus AUCUNE annulation automatique d'un colis accepté
+          # (NoShowScheduler) : une remise jamais confirmée 24 h après le départ ouvre un litige admin. Manquait ici (staging
+          # l'allume par application-staging.yml) : la variable posée en production restait sans effet, comme BID_AMENDMENT_ENABLED avant elle.
+          YADONY_HANDOVER_DECLARATIONS_ENABLED=${{ vars.YADONY_HANDOVER_DECLARATIONS_ENABLED || 'false' }}
           # Frais d'annulation de l'expéditeur : éteints par défaut. Allumés seulement avec une date d'effet : seuls
           # les colis créés à partir d'elle portent des frais. Format EXACT de YADONY_CANCELLATION_FEE_EFFECTIVE_FROM :
           # 2026-12-15T00:00:00Z (date, heure et fuseau). Chiffres seuls (20261215), date seule (2026-12-15) ou date
