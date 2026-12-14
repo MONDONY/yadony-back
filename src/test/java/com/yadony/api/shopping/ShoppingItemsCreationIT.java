@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
@@ -265,6 +267,42 @@ class ShoppingItemsCreationIT {
                 .andExpect(jsonPath("$.shopping.items").isArray())
                 .andExpect(jsonPath("$.shopping.items").isEmpty());
         assertThat(liveItemNames(bidId)).isEmpty();
+    }
+
+    /**
+     * Prix hostile écrit tel quel dans le JSON. Deux remparts, chacun en coût borné : la lecture du corps
+     * ({@code JacksonConfig.BoundedBigDecimalDeserializer}, échelle au plus 18 et 15 chiffres entiers) répond 400
+     * {@code malformed-request} pour un exposant démesuré ; dans ces bornes, le port refuse en 422
+     * {@code shopping-invalid-item} une échelle hors de [-10 ; 10] ou plus de deux décimales. Jamais de 500.
+     */
+    @Test
+    @Timeout(5)
+    @DisplayName("prix hostile dans le JSON brut : 400 malformed-request (1E-300000000, 1E+300000000) ou 422 shopping-invalid-item (1E-15, 39.955), vite, jamais 500")
+    void extremePriceExponentsAreRefusedQuickly() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender sender = fx.sender();
+        for (String price : List.of("1E-300000000", "1E+300000000", "1E-15", "39.955")) {
+            ObjectNode body = body(Route.NEGOTIATION, trip.getId());
+            ((ObjectNode) body.get("shopping")).putArray("items").addObject()
+                    .put("name", "Robe midi satinée").put("priceAmount", "__PRICE__").put("priceCurrency", "EUR")
+                    .put("productUrl", ROBE_URL);
+            // Le nombre est écrit tel quel dans le corps, comme un client hostile l'enverrait (pas de texte entre
+            // guillemets, pas de 300 millions de zéros).
+            String json = objectMapper.writeValueAsString(body).replace("\"__PRICE__\"", price);
+            assertThat(json).contains("\"priceAmount\":" + price);
+
+            ResultActions result = mockMvc.perform(post("/announcements/" + trip.getId() + "/bids/negotiation")
+                            .with(as(sender.uid())).contentType(MediaType.APPLICATION_JSON).content(json))
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+            if (price.startsWith("1E+3") || price.startsWith("1E-3")) {
+                result.andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.type").value(endsWith("/malformed-request")));
+            } else {
+                result.andExpect(status().isUnprocessableEntity())
+                        .andExpect(jsonPath("$.code").value("shopping-invalid-item"));
+            }
+        }
+        assertThat(fx.bids(trip.getId())).isZero();
     }
 
     @Test

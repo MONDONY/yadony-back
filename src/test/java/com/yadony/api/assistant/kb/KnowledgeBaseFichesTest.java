@@ -933,17 +933,22 @@ class KnowledgeBaseFichesTest {
     }
 
     /**
-     * Vitrine Shopping (lot 2) : la fiche renvoie vers l'écran « Shopping » (bouton « Y aller » : la route fait partie de la
-     * liste blanche) et explique le parcours : boutique, panier, voyageur trouvé AVANT de payer.
+     * Vitrine Shopping (lots 2 et 2b) : la fiche renvoie vers l'écran « Shopping » (bouton « Y aller » : la route fait
+     * partie de la liste blanche) et explique le parcours : boutique, articles ajoutés à la sélection, voyageur trouvé,
+     * son accord attendu, PUIS la commande chez le marchand livrée à son adresse (le panier ne se remplit plus avant).
      */
     @Test
     void achatEnLigne_renvoieVersLaVitrineShopping_enFrEtEn_sousLaLimite() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> parcours = Map.of(
-                "fr", List.of("partie Shopping de l'accueil", "choisissez une boutique", "remplissez votre panier",
-                        "cherchez un voyageur avant de payer"),
-                "en", List.of("Shopping section of the home screen", "choose a shop", "fill your cart",
-                        "look for a traveler before paying"));
+                "fr", List.of("partie Shopping de l'accueil", "choisissez une boutique",
+                        "« Ajouter à ma sélection », puis cherchez un voyageur",
+                        "N'achetez rien tant qu'il n'a pas accepté",
+                        "Commandez alors chez le marchand en faisant livrer à cette adresse"),
+                "en", List.of("Shopping section of the home screen", "choose a shop",
+                        "\"Add to my selection\", then look for a traveler",
+                        "Do not buy anything until they have accepted",
+                        "Then order from the merchant, with delivery to that address"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
@@ -951,7 +956,8 @@ class KnowledgeBaseFichesTest {
                 assertThat(route.path()).isEqualTo("/shopping");
                 assertThat(route.label()).isEqualTo("Shopping");
             });
-            assertThat(fiche.body()).as(locale).contains(parcours.get(locale));
+            assertThat(fiche.body()).as(locale).contains(parcours.get(locale))
+                    .doesNotContain("remplissez votre panier", "fill your cart");
             assertThat(fiche.body().length()).as(locale).isLessThan(2000);
         }
         assertThat(productionKb().routeWhitelist()).contains("/shopping", "/envois");

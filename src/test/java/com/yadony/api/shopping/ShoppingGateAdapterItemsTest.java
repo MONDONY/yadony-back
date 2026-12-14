@@ -9,6 +9,7 @@ import com.yadony.api.matching.dto.ShoppingItemRequest;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -198,6 +199,62 @@ class ShoppingGateAdapterItemsTest {
             assertThatCode(() -> validate(withItems(item("Robe", price[0], price[1], ROBE_URL, null))))
                     .as(Arrays.toString(price)).doesNotThrowAnyException();
         }
+    }
+
+    @Test
+    @Timeout(value = 1, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @DisplayName("prix à exposant extrême, nul, négatif ou à plus de deux décimales : 422 shopping-invalid-item, en moins d'une seconde")
+    void rejectsExtremeOrOverPrecisePricesInBoundedTime() {
+        for (String price : new String[]{"1E-300000000", "1E+300000000", "-1E+300000000", "1E+400", "1E-11", "0.001",
+                "39.955", "39.9500000000001", "-1", "0", "100000.01"}) {
+            assertRefusal(() -> validate(withItems(new ShoppingItemRequest("Robe", new BigDecimal(price), "EUR",
+                    ROBE_URL, null))), "shopping-invalid-item");
+        }
+        for (String price : new String[]{"39.95", "39.950", "100000", "1E+5", "0.01"}) {
+            assertThatCode(() -> validate(withItems(new ShoppingItemRequest("Robe", new BigDecimal(price), "EUR",
+                    ROBE_URL, null)))).as(price).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("prix exact à deux décimales près : 39,950 enregistré 39,95 (échelle des centimes), jamais arrondi")
+    void exactPriceIsStoredAtCentScale() {
+        BidEntity bid = savedBid();
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+
+        gate.recordCreation(bid, withItems(item("Robe", "39.950", "EUR", ROBE_URL, null),
+                item("Pull", "1E+2", "EUR", ROBE_URL, null)));
+
+        assertThat(insertedItems()).extracting(ShoppingParcelItemEntity::getPriceAmount)
+                .containsExactly(new BigDecimal("39.95"), new BigDecimal("100.00"));
+    }
+
+    @Test
+    @DisplayName("devise : code ISO 4217 connu (EUR, XOF, XAF, USD acceptés ; ZZZ refusé)")
+    void currencyMustBeAKnownIsoCode() {
+        for (String currency : new String[]{"EUR", "XOF", "XAF", "USD", "GBP", "CAD", "CHF", "MAD"}) {
+            assertThatCode(() -> validate(withItems(item("Robe", "12", currency, ROBE_URL, null)))).as(currency)
+                    .doesNotThrowAnyException();
+        }
+        for (String currency : new String[]{"ZZZ", "ABC"}) {
+            assertRefusal(() -> validate(withItems(item("Robe", "12", currency, ROBE_URL, null))),
+                    "shopping-invalid-item");
+        }
+    }
+
+    @Test
+    @DisplayName("nom : caractères de format invisibles retirés (largeur nulle, sens d'écriture, U+FEFF) ; invisible seul : 422")
+    void invisibleFormatCharactersAreRemovedFromTheName() {
+        for (String name : new String[]{"\u200B\u202E", "\uFEFF \u2066\u2069 \u200F"}) {
+            assertRefusal(() -> validate(withItems(item(name))), "shopping-invalid-item");
+        }
+        BidEntity bid = savedBid();
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+
+        gate.recordCreation(bid, withItems(item("Robe\u202E"), item("\uFEFFPull\u200B col\u200D rond")));
+
+        assertThat(insertedItems()).extracting(ShoppingParcelItemEntity::getName)
+                .containsExactly("Robe", "Pull col rond");
     }
 
     @Test

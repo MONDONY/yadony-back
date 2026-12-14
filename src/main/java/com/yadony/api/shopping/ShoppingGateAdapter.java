@@ -17,10 +17,13 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Currency;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Règles de création d'un colis achat en ligne ({@link ShoppingGate}) et écriture de sa fiche et des articles de sa
@@ -40,9 +43,17 @@ public class ShoppingGateAdapter implements ShoppingGate {
     static final int ITEM_URL_MAX = 500;
     static final int ITEM_IMAGE_KEY_MAX = 300;
 
-    /** Prix d'un article : dans ]0 ; 100 000], deux décimales (colonne NUMERIC(12, 2)). */
+    /** Prix d'un article : dans ]0 ; 100 000], deux décimales au plus (colonne NUMERIC(12, 2)). */
     private static final BigDecimal ITEM_PRICE_MAX = new BigDecimal("100000");
+    /**
+     * Échelle (exposant décimal) admise pour un prix reçu, contrôlée avant tout calcul : un {@code BigDecimal} du client
+     * comme {@code 1E-300000000} ferait calculer 10^300000000 à {@code setScale} ou {@code stripTrailingZeros}.
+     */
+    private static final int ITEM_PRICE_SCALE_LIMIT = 10;
     private static final Pattern CURRENCY_CODE = Pattern.compile("[A-Z]{3}");
+    /** Codes ISO 4217 connus du JDK : toutes les devises qu'un marchand peut afficher, celles du produit comprises. */
+    private static final Set<String> ISO_CURRENCIES = Currency.getAvailableCurrencies().stream()
+            .map(Currency::getCurrencyCode).collect(Collectors.toUnmodifiableSet());
     /** Blancs Unicode (espaces insécables, retours à la ligne...) : regroupés en une espace dans un nom d'article. */
     private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
@@ -227,36 +238,55 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Nom affiché au voyageur : blancs regroupés en une espace et rognés ; vide, trop long ou porteur d'un caractère de
-     * contrôle (refusé par la base, jamais montré) : 422 {@code shopping-invalid-item}.
+     * Nom affiché au voyageur : caractères de format invisibles retirés (espaces de largeur nulle, marques et
+     * renversements de sens d'écriture, U+FEFF...), qui pourraient masquer ou retourner le nom affiché, puis blancs
+     * regroupés en une espace et rognés ; vide, trop long ou porteur d'un caractère de contrôle (refusé par la base,
+     * jamais montré) : 422 {@code shopping-invalid-item}.
      */
     private static String itemName(String raw) {
-        String name = raw == null ? "" : WHITESPACE.matcher(raw).replaceAll(" ").strip();
+        String visible = raw == null ? "" : raw.codePoints()
+                .filter(cp -> Character.getType(cp) != Character.FORMAT)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                .toString();
+        String name = WHITESPACE.matcher(visible).replaceAll(" ").strip();
         if (name.isEmpty() || name.length() > ITEM_NAME_MAX || name.chars().anyMatch(Character::isISOControl)) {
             throw unprocessable("shopping-invalid-item");
         }
         return name;
     }
 
-    /** Prix arrondi aux centimes (colonne NUMERIC(12, 2)), dans ]0 ; 100 000] ; absent = aucun. */
+    /**
+     * Prix dans ]0 ; 100 000], deux décimales significatives au plus (39,95 et 39,950 acceptés, 39,955 refusé : jamais
+     * arrondi en silence), mis à l'échelle des centimes (colonne NUMERIC(12, 2)) ; absent = aucun. Tout en coût borné, dans
+     * cet ordre : signe et plafond ({@code compareTo} compare d'abord les exposants), échelle dans
+     * [-10 ; 10] ({@code ITEM_PRICE_SCALE_LIMIT}), puis seulement la mise à l'échelle exacte.
+     * Refus : 422 {@code shopping-invalid-item}.
+     */
     private static BigDecimal itemPrice(BigDecimal raw) {
         if (raw == null) {
             return null;
         }
-        BigDecimal price = raw.setScale(2, RoundingMode.HALF_UP);
-        if (price.signum() <= 0 || price.compareTo(ITEM_PRICE_MAX) > 0) {
+        if (raw.signum() <= 0 || raw.compareTo(ITEM_PRICE_MAX) > 0
+                || raw.scale() > ITEM_PRICE_SCALE_LIMIT || raw.scale() < -ITEM_PRICE_SCALE_LIMIT) {
             throw unprocessable("shopping-invalid-item");
         }
-        return price;
+        try {
+            return raw.setScale(2, RoundingMode.UNNECESSARY);
+        } catch (ArithmeticException moreThanTwoDecimals) {
+            throw unprocessable("shopping-invalid-item");
+        }
     }
 
-    /** Devise : code ISO à trois lettres majuscules (une devise en minuscules est refusée, pas devinée) ; vide = aucune. */
+    /**
+     * Devise : code ISO 4217 à trois lettres majuscules connu (une devise en minuscules est refusée, pas devinée ;
+     * {@code ZZZ} aussi) ; vide = aucune.
+     */
     private static String itemCurrency(String raw) {
         if (ShoppingInputs.isBlank(raw)) {
             return null;
         }
         String code = raw.strip();
-        if (!CURRENCY_CODE.matcher(code).matches()) {
+        if (!CURRENCY_CODE.matcher(code).matches() || !ISO_CURRENCIES.contains(code)) {
             throw unprocessable("shopping-invalid-item");
         }
         return code;
