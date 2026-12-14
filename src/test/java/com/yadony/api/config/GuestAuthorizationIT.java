@@ -103,6 +103,15 @@ class GuestAuthorizationIT {
                 .andExpect(status().isOk());
     }
 
+    /** La vitrine Shopping lit la liste des boutiques sous {@code /config/**}, ouvert a tous (invites compris). */
+    @Test
+    @DisplayName("un invite peut lire la liste des boutiques Shopping")
+    void guestCanReadShoppingMerchants() throws Exception {
+        mockMvc.perform(get("/config/shopping-merchants").with(authentication(guest())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.merchants.length()").value(6));
+    }
+
     /**
      * Amendement A7 : le detail d'un colis resout une ligne « users » via
      * {@code requireUserId()}. Un invite n'en a pas (materialisation paresseuse) et

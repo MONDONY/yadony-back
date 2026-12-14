@@ -921,10 +921,8 @@ class KnowledgeBaseFichesTest {
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
-            assertThat(fiche.routes()).as(locale).singleElement().satisfies(route -> {
-                assertThat(route.path()).isEqualTo("/envois");
-                assertThat(route.label()).isEqualTo(labels.get(locale));
-            });
+            assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/envois", "/shopping");
+            assertThat(fiche.routes().get(0).label()).as(locale).isEqualTo(labels.get(locale));
             assertThat(fiche.body()).as(locale).contains(faits.get(locale))
                     .doesNotContain("%", "€", "EUR", "carte bancaire seulement", "bank card only");
             assertThat(fiche.body().length()).as(locale).isLessThanOrEqualTo(2000);
@@ -934,6 +932,31 @@ class KnowledgeBaseFichesTest {
             assertThat(body("fr", id)).as("fr/" + id).contains("« achat en ligne »").contains("fiche « Colis achat en ligne »");
             assertThat(body("en", id)).as("en/" + id).contains("\"Online purchase\"").contains("\"Online-purchase parcel\"");
         }
+    }
+
+    /**
+     * Vitrine Shopping (lot 2) : la fiche renvoie vers l'écran « Shopping » (bouton « Y aller » : la route fait partie de la
+     * liste blanche) et explique le parcours : boutique, panier, voyageur trouvé AVANT de payer.
+     */
+    @Test
+    void achatEnLigne_renvoieVersLaVitrineShopping_enFrEtEn_sousLaLimite() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, List<String>> parcours = Map.of(
+                "fr", List.of("partie Shopping de l'accueil", "choisissez une boutique", "remplissez votre panier",
+                        "cherchez un voyageur avant de payer"),
+                "en", List.of("Shopping section of the home screen", "choose a shop", "fill your cart",
+                        "look for a traveler before paying"));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).anySatisfy(route -> {
+                assertThat(route.path()).isEqualTo("/shopping");
+                assertThat(route.label()).isEqualTo("Shopping");
+            });
+            assertThat(fiche.body()).as(locale).contains(parcours.get(locale));
+            assertThat(fiche.body().length()).as(locale).isLessThan(2000);
+        }
+        assertThat(productionKb().routeWhitelist()).contains("/shopping", "/envois");
     }
 
     @Test

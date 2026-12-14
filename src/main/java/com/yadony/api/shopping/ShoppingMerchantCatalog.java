@@ -1,0 +1,195 @@
+package com.yadony.api.shopping;
+
+import com.yadony.api.shopping.dto.ShoppingMerchantResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.stereotype.Component;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Liste des boutiques de la vitrine Shopping, lue une fois au démarrage dans {@code shopping/merchants.yml} (un seul
+ * fichier pour tous les environnements ; une modification n'a d'effet qu'après un déploiement du back). Un fichier
+ * invalide fait échouer le démarrage : jamais de boutique mal formée servie à l'app (même doctrine que
+ * {@code KnowledgeBaseLoader}).
+ *
+ * <p>Règles : code unique {@code [a-z0-9-]{1,40}}, nom de 1 à 80 caractères, {@code startUrl} en https avec un hôte,
+ * catégories dans la liste fermée {@link #CATEGORIES} (au moins une), {@code deliveryDays} de 1 à 60 si présent,
+ * {@code order} obligatoire et unique (boutiques inactives comprises), {@code active} vrai par défaut. Les catégories
+ * restent des codes : l'app les traduit.
+ */
+@Component
+public class ShoppingMerchantCatalog {
+
+    static final String DEFAULT_LOCATION = "classpath:shopping/merchants.yml";
+    static final List<String> CATEGORIES = List.of("fashion", "electronics", "beauty", "home", "sport", "other");
+    private static final Set<String> KEYS =
+            Set.of("code", "name", "startUrl", "categories", "deliveryDays", "order", "active");
+    private static final Pattern CODE = Pattern.compile("[a-z0-9-]{1,40}");
+    private static final int MAX_NAME = 80;
+    private static final int MAX_DELIVERY_DAYS = 60;
+
+    private final List<ShoppingMerchantResponse> active;
+
+    @Autowired
+    public ShoppingMerchantCatalog(ResourceLoader resourceLoader) {
+        this(resourceLoader, DEFAULT_LOCATION);
+    }
+
+    ShoppingMerchantCatalog(ResourceLoader resourceLoader, String location) {
+        this(read(resourceLoader.getResource(location)));
+    }
+
+    private ShoppingMerchantCatalog(List<ShoppingMerchantResponse> active) {
+        this.active = active;
+    }
+
+    /** Boutiques actives, triées par {@code order} ; liste immuable. */
+    public List<ShoppingMerchantResponse> active() {
+        return active;
+    }
+
+    /** Lit et valide un fichier ; {@code where} nomme la source dans les messages d'erreur. */
+    public static ShoppingMerchantCatalog parse(String where, String yaml) {
+        return new ShoppingMerchantCatalog(parseActive(where, yaml));
+    }
+
+    private static List<ShoppingMerchantResponse> read(Resource resource) {
+        try {
+            return parseActive(resource.getDescription(), resource.getContentAsString(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException("Boutiques Shopping illisibles : " + resource.getDescription(), e);
+        }
+    }
+
+    private static List<ShoppingMerchantResponse> parseActive(String where, String yaml) {
+        Object parsed;
+        try {
+            LoaderOptions options = new LoaderOptions();
+            // Deux « code: » dans une boutique : SnakeYAML garderait le dernier sans rien dire.
+            options.setAllowDuplicateKeys(false);
+            parsed = new Yaml(new SafeConstructor(options)).load(yaml);
+        } catch (RuntimeException e) {
+            throw invalid(where, "fichier illisible");
+        }
+        if (!(parsed instanceof Map<?, ?> root) || !(root.get("merchants") instanceof List<?> entries)) {
+            throw invalid(where, "liste « merchants » manquante");
+        }
+        if (entries.isEmpty()) {
+            throw invalid(where, "aucune boutique");
+        }
+        Set<String> codes = new HashSet<>();
+        Set<Integer> orders = new HashSet<>();
+        List<ShoppingMerchantResponse> result = new ArrayList<>();
+        for (Object entry : entries) {
+            if (!(entry instanceof Map<?, ?> m)) {
+                throw invalid(where, "boutique illisible");
+            }
+            for (Object key : m.keySet()) {
+                if (!KEYS.contains(String.valueOf(key))) {
+                    throw invalid(where, "clé inconnue : " + key);
+                }
+            }
+            String code = code(where, m.get("code"));
+            if (!codes.add(code)) {
+                throw invalid(where, "code en double : " + code);
+            }
+            ShoppingMerchantResponse merchant = new ShoppingMerchantResponse(code, name(where, code, m.get("name")),
+                    startUrl(where, code, m.get("startUrl")), categories(where, code, m.get("categories")),
+                    deliveryDays(where, code, m.get("deliveryDays")), order(where, code, m.get("order")));
+            if (!orders.add(merchant.order())) {
+                throw invalid(where, "order en double : " + merchant.order() + " (" + code + ")");
+            }
+            Object activeFlag = m.containsKey("active") ? m.get("active") : Boolean.TRUE;
+            if (!(activeFlag instanceof Boolean isActive)) {
+                throw invalid(where, "active doit être vrai ou faux (" + code + ")");
+            }
+            if (isActive) {
+                result.add(merchant);
+            }
+        }
+        if (result.isEmpty()) {
+            throw invalid(where, "aucune boutique active");
+        }
+        result.sort(Comparator.comparingInt(ShoppingMerchantResponse::order));
+        return List.copyOf(result);
+    }
+
+    private static String code(String where, Object value) {
+        if (!(value instanceof String code) || !CODE.matcher(code).matches()) {
+            throw invalid(where, "code invalide : " + value);
+        }
+        return code;
+    }
+
+    private static String name(String where, String code, Object value) {
+        if (!(value instanceof String name) || name.isBlank() || name.length() > MAX_NAME) {
+            throw invalid(where, "name vide ou trop long (" + code + ")");
+        }
+        return name;
+    }
+
+    private static String startUrl(String where, String code, Object value) {
+        if (value instanceof String url) {
+            try {
+                URI uri = new URI(url);
+                if ("https".equals(uri.getScheme()) && uri.getHost() != null && !uri.getHost().isBlank()) {
+                    return url;
+                }
+            } catch (java.net.URISyntaxException ignored) {
+                // tombe dans l'erreur ci-dessous
+            }
+        }
+        throw invalid(where, "startUrl doit être une adresse https avec un hôte (" + code + ")");
+    }
+
+    private static List<String> categories(String where, String code, Object value) {
+        if (!(value instanceof List<?> list) || list.isEmpty()) {
+            throw invalid(where, "categories doit être une liste non vide (" + code + ")");
+        }
+        List<String> result = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof String category) || !CATEGORIES.contains(category)) {
+                throw invalid(where, "catégorie inconnue : " + item + " (" + code + ")");
+            }
+            if (!result.contains(category)) {
+                result.add(category);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static Integer deliveryDays(String where, String code, Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof Integer days) || days < 1 || days > MAX_DELIVERY_DAYS) {
+            throw invalid(where, "deliveryDays doit être un entier de 1 à " + MAX_DELIVERY_DAYS + " (" + code + ")");
+        }
+        return days;
+    }
+
+    private static int order(String where, String code, Object value) {
+        if (!(value instanceof Integer order)) {
+            throw invalid(where, "order manquant ou non entier (" + code + ")");
+        }
+        return order;
+    }
+
+    private static IllegalStateException invalid(String where, String reason) {
+        return new IllegalStateException("Boutiques Shopping invalides (" + where + ") : " + reason);
+    }
+}

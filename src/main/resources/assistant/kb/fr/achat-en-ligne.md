@@ -5,8 +5,11 @@ keywords: achat en ligne, shopping, Shein, Zara, Amazon, livré chez le voyageur
 routes:
   - path: /envois
     label: Mes colis
+  - path: /shopping
+    label: Shopping
 ---
 Un colis « achat en ligne » est un achat qu'un marchand en ligne livre chez le voyageur : il vous l'apporte en avion. Yadony ne touche pas à l'argent de l'article : vous payez le marchand vous-même.
+Dans la partie Shopping de l'accueil, choisissez une boutique, remplissez votre panier sur son site, puis cherchez un voyageur avant de payer le marchand.
 Joignez votre panier à la demande : le lien du panier ou une capture. Le voyageur le voit avant de répondre. N'achetez rien tant qu'il n'a pas accepté.
 Le transport se paie comme pour tout colis : carte, espèces ou Mobile Money, selon ce que le trajet accepte. Si vous payez en espèces, convenez avec le voyageur du moment du règlement dans la discussion.
 Pour accepter, le voyageur donne l'adresse où recevoir le colis et le nom à écrire dessus. Dès qu'il a accepté (transport payé, si vous payez par carte ou Mobile Money), son adresse s'affiche sur la fiche du colis. Commandez alors, puis enregistrez la commande : numéro et montant.
