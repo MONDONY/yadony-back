@@ -1003,6 +1003,55 @@ class KnowledgeBaseFichesTest {
                 .extracting(h -> h.article().id()).contains("achat-en-ligne");
     }
 
+    /**
+     * Shopping lot 3 : trouver un voyageur (délais, livraison lente, une seule boutique) puis discuter de la commande
+     * (vocaux, appels, contre-offres sans limite, 7 jours, paiement après l'accord, espèces impossibles). Mêmes id et
+     * routes en FR et EN, corps sous la limite, routes dans la liste blanche des boutons « Y aller ».
+     */
+    @Test
+    void shoppingLot3_voyageursEtDiscussionDeCommande_existentEnFrEtEn_sousLaLimite() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, List<String>> voyageurs = Map.of(
+                "fr", List.of("au moins 2 jours après la date de livraison", "Temu 10 à 25", "AliExpress 15 à 35",
+                        "la date est donc fixe", "une seule boutique", "« Créer une alerte »"),
+                "en", List.of("at least 2 days after the estimated delivery date", "Temu 10 to 25",
+                        "AliExpress 15 to 35", "the date is fixed", "single shop", "\"Create an alert\""));
+        Map<String, List<String>> discussion = Map.of(
+                "fr", List.of("sans rien débiter", "des vocaux", "vous appeler depuis l'app",
+                        "reste caché tant que le voyageur n'a pas accepté", "sans limite de tours",
+                        "20 contre-offres par heure", "7 jours sans message", "Les espèces ne sont pas possibles"),
+                "en", List.of("without charging anything", "voice messages", "call each other from the app",
+                        "stays hidden until the traveler has accepted", "no limit on rounds",
+                        "20 counter-offers per hour", "7 days without a message", "Cash is not possible"));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle v = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("voyageurs-commande")).findFirst().orElseThrow();
+            assertThat(v.routes()).as(locale).extracting(KbRoute::path).containsExactly("/shopping");
+            assertThat(v.routes().get(0).label()).as(locale).isEqualTo("Shopping");
+            assertThat(v.body()).as(locale).contains(voyageurs.get(locale)).doesNotContain("« Autre site », 7 à 14", "\"Other site\", 7 to 14");
+            assertThat(v.body().length()).as(locale).isLessThanOrEqualTo(2000);
+            KbArticle d = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("discussion-commande")).findFirst().orElseThrow();
+            assertThat(d.routes()).as(locale).extracting(KbRoute::path).containsExactly("/shopping", "/messages");
+            assertThat(d.routes().get(1).label()).as(locale).isEqualTo("Messages");
+            assertThat(d.body()).as(locale).contains(discussion.get(locale));
+            assertThat(d.body().length()).as(locale).isLessThanOrEqualTo(2000);
+            KbArticle achat = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
+            assertThat(achat.body()).as(locale).contains(locale.equals("fr")
+                    ? "« Trouver un voyageur »" : "\"Find a traveler\"");
+            assertThat(achat.body().length()).as(locale).isLessThan(2000);
+        }
+        assertThat(body("fr", "negocier-prix")).contains("sans limite de propositions").contains("7 jours");
+        assertThat(body("en", "negocier-prix")).contains("no limit on offers").contains("7 days");
+        assertThat(productionKb().routeWhitelist()).contains("/shopping", "/messages");
+        KnowledgeBase kb = productionKb();
+        assertThat(kb.search("fr", "Pourquoi Temu a une date de livraison fixe ?", null, 4))
+                .extracting(h -> h.article().id()).contains("voyageurs-commande");
+        assertThat(kb.search("en", "Can I call the traveler before they accept my order?", null, 4))
+                .extracting(h -> h.article().id()).contains("discussion-commande");
+    }
+
     @Test
     void fiches_noEmDash() {
         assertThat(allBodies()).isNotEmpty().noneMatch(b -> b.contains("\u2014"));

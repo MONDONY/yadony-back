@@ -1,0 +1,15 @@
+---
+id: voyageurs-commande
+title: Trouver un voyageur pour ma commande en ligne
+keywords: trouver un voyageur, délai, livraison, date de livraison, Temu, AliExpress, Shein, livraison lente, aucun trajet, alerte, trajets compatibles, autre site
+routes:
+  - path: /shopping
+    label: Shopping
+---
+Après avoir ajouté vos articles à votre sélection, touchez « Trouver un voyageur ». Yadony ne montre que les voyageurs dont le trajet en avion part de France au moins 2 jours après la date de livraison estimée, vers votre pays, et qui acceptent la carte ou Mobile Money. Les trajets où vous avez déjà une demande en cours n'apparaissent pas.
+La date estimée est la fin du délai de la boutique. Délais indicatifs : Amazon et Zalando 2 à 5 jours, Zara et H&M 3 à 7, ASOS 4 à 8, Shein 7 à 14, Temu 10 à 25, AliExpress 15 à 35. Vous pouvez choisir une date plus proche, mais jamais avant le début du délai.
+Pour Temu, AliExpress et un site hors liste (« Autre site », 10 à 25 jours), la livraison est lente : ces colis arrivent souvent en retard, la date est donc fixe et vous ne pouvez pas la changer.
+Une proposition concerne une seule boutique. Si votre sélection en contient plusieurs, proposez-les boutique par boutique.
+Chaque carte de voyageur montre la date de départ, le prix au kilo, les places et la note. L'adresse du voyageur ne s'affiche jamais ici. S'il demande une vérification d'identité, l'app vous la propose avant l'envoi.
+Aucun trajet ne convient ? Touchez « Créer une alerte » : vous êtes prévenu dès qu'un trajet est publié sur ce parcours.
+Touchez ensuite un voyageur, puis « Proposer ma commande » : voir la fiche « Discuter de ma commande avec un voyageur ».
