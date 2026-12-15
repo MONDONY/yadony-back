@@ -54,6 +54,35 @@ public final class ContactWindow {
     }
 
     /**
+     * Négociation d'un achat en ligne en cours (shopping lot 3, C8) : bid {@code NEGOTIATING}
+     * de nature {@link ParcelKind#SHOPPING}. Un colis ordinaire en négociation n'est jamais concerné.
+     */
+    public static boolean isShoppingNegotiation(BidEntity bid) {
+        return bid != null && isShoppingNegotiation(bid.getStatus(), bid.getParcelKind());
+    }
+
+    private static boolean isShoppingNegotiation(BidStatus status, ParcelKind parcelKind) {
+        return status == BidStatus.NEGOTIATING && parcelKind == ParcelKind.SHOPPING;
+    }
+
+    /**
+     * Fenêtre de la conversation expéditeur ↔ voyageur (photos, vocaux, appels in-app) : la fenêtre
+     * de contact ({@link #isOpen(BidEntity, int, LocalDateTime)}), plus la négociation d'un achat
+     * en ligne ({@link #isShoppingNegotiation(BidEntity)}). Ne révèle AUCUN numéro :
+     * {@link #phoneVisible} et {@link #isOpen} (bouton téléphone) restent inchangés. Jamais lue
+     * pour la conversation destinataire.
+     */
+    public static boolean isChatOpen(BidEntity bid, int graceDays, LocalDateTime nowUtc) {
+        return isOpen(bid, graceDays, nowUtc) || isShoppingNegotiation(bid);
+    }
+
+    /** Variante par statut ({@link #isOpen(BidStatus, LocalDateTime, int, LocalDateTime)} + négociation shopping). */
+    public static boolean isChatOpen(BidStatus status, ParcelKind parcelKind, LocalDateTime deliveredAt,
+                                     int graceDays, LocalDateTime nowUtc) {
+        return isOpen(status, deliveredAt, graceDays, nowUtc) || isShoppingNegotiation(status, parcelKind);
+    }
+
+    /**
      * Commande annulée il y a moins de {@link #AFTER_CANCELLATION} (FLUTTER-P1), alors qu'elle
      * était en cours ({@link #OPEN_STATUSES} : le contact était déjà ouvert). Une demande annulée
      * avant son acceptation n'ouvre rien : les parties n'avaient jamais eu le contact. Borne

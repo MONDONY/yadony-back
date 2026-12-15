@@ -365,6 +365,72 @@ class CallEligibilityServiceTest {
         assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(OUT_OF_WINDOW);
     }
 
+    // ── Discussion d'une commande en ligne (shopping lot 3, C8) ─────────────
+
+    @Test
+    void shoppingNegotiationOpensCalls_bothWays() {
+        bid.setStatus(BidStatus.NEGOTIATING);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        var e = service.check(sender, conv.getId());
+        assertThat(e.allowed()).isTrue();
+        assertThat(e.calleeId()).isEqualTo(traveler);
+
+        UserEntity senderUser = new UserEntity();
+        ReflectionTestUtils.setField(senderUser, "id", sender);
+        senderUser.setStatus(UserStatus.ACTIVE);
+        lenient().when(users.findById(sender)).thenReturn(Optional.of(senderUser));
+        assertThat(service.check(traveler, conv.getId()).calleeId()).isEqualTo(sender);
+    }
+
+    @Test
+    void ordinaryNegotiationKeepsCallsClosed() {
+        bid.setStatus(BidStatus.NEGOTIATING);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.STANDARD);
+        assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(OUT_OF_WINDOW);
+        bid.setParcelKind(null);
+        assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(OUT_OF_WINDOW);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidStatus.class, names = {"PENDING", "PAYMENT_ESCROWED", "AWAITING_PAYMENT", "REJECTED",
+            "EXPIRED", "NEGOTIATION_CLOSED"})
+    void shoppingOutsideNegotiationKeepsCallsClosed(BidStatus status) {
+        bid.setStatus(status);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(OUT_OF_WINDOW);
+    }
+
+    @Test
+    void shoppingNegotiation_recipientConversationUnaffected() {
+        bid.setStatus(BidStatus.NEGOTIATING);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        ConversationEntity recipientConv = ConversationEntity.forRecipient(bidId, sender, traveler, "fs-rs");
+        ReflectionTestUtils.setField(recipientConv, "id", UUID.randomUUID());
+        lenient().when(conversations.findById(recipientConv.getId())).thenReturn(Optional.of(recipientConv));
+        assertThat(service.check(sender, recipientConv.getId()).reason()).isEqualTo(OUT_OF_WINDOW);
+    }
+
+    @Test
+    void shoppingNegotiation_blockedMutedClosedOrThirdPartyStillDenied() {
+        bid.setStatus(BidStatus.NEGOTIATING);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        assertThat(service.check(UUID.randomUUID(), conv.getId()).reason()).isEqualTo(NOT_PARTICIPANT);
+
+        lenient().when(blocks.isHidden(traveler, sender)).thenReturn(true);
+        assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(BLOCKED);
+        lenient().when(blocks.isHidden(traveler, sender)).thenReturn(false);
+
+        UserEntity mutedSender = new UserEntity();
+        ReflectionTestUtils.setField(mutedSender, "id", sender);
+        mutedSender.setMessagingMutedUntil(NOW.plusSeconds(3600));
+        lenient().when(users.findById(sender)).thenReturn(Optional.of(mutedSender));
+        assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(MESSAGING_MUTED);
+
+        lenient().when(users.findById(sender)).thenReturn(Optional.empty());
+        conv.close(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+        assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(CONVERSATION_CLOSED);
+    }
+
     @Test
     void commandeAnnuleeRecemment_unTiersNePeutPasAppeler() {
         bid.setStatus(BidStatus.CANCELLED);
