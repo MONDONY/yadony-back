@@ -39,11 +39,13 @@ import static org.mockito.Mockito.when;
 
 /**
  * Drapeau {@code yadony.shopping.enabled} éteint : un bloc shopping répond 404 {@code feature-disabled} sur les trois
- * chemins de création et n'écrit rien ; sans bloc, les colis ordinaires se créent comme avant ({@code STANDARD}).
+ * chemins de création et n'écrit rien, formulaire classique fermé compris (jamais 422
+ * {@code shopping-classic-path-closed}, qui trahirait la fonction) ; sans bloc, les colis ordinaires se créent comme avant ({@code STANDARD}).
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
-@TestPropertySource(properties = "yadony.shopping.enabled=false")
+// Formulaire classique fermé aussi (lot 3) : le drapeau éteint répond 404 avant tout 422 shopping-classic-path-closed.
+@TestPropertySource(properties = {"yadony.shopping.enabled=false", "yadony.shopping.classic-path-enabled=false"})
 @DisplayName("Création d'un colis achat en ligne, drapeau éteint (Postgres)")
 class ShoppingBidCreationFlagOffIT {
 
@@ -99,7 +101,7 @@ class ShoppingBidCreationFlagOffIT {
     }
 
     @Test
-    @DisplayName("bloc shopping : 404 feature-disabled sur les trois chemins, aucun colis ni fiche")
+    @DisplayName("bloc shopping : 404 feature-disabled sur les trois chemins, même formulaire classique fermé, rien d'écrit")
     void flagOffRejectsShopping() {
         AnnouncementEntity trip = fx.planeTrip(10);
         ShoppingBidFixtures.Sender s = fx.sender();

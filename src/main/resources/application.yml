@@ -793,7 +793,7 @@ yadony:
       # Fil d'une commande en ligne (shopping) : tours illimités, fermé après 7 jours sans message, au départ du
       # trajet ou à la date limite de remise ; au plus 20 messages par heure et par auteur (429 au-delà).
       shopping-inactivity-hours: ${YADONY_MATCHING_NEGOTIATION_SHOPPING_INACTIVITY_HOURS:168}
-      shopping-max-messages-per-hour: 20
+      shopping-max-messages-per-hour: ${YADONY_MATCHING_NEGOTIATION_SHOPPING_MAX_MESSAGES_PER_HOUR:20}
       awaiting-payment-hours: ${YADONY_MATCHING_NEGOTIATION_AWAITING_PAYMENT_HOURS:24}
       expire-check-cron: ${YADONY_MATCHING_NEGOTIATION_EXPIRE_CRON:0 */15 * * * *}
     # FLUTTER-GA : annulation des demandes non engagées à la date limite de dépôt du trajet.

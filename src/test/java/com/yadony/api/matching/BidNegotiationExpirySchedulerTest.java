@@ -222,8 +222,8 @@ class BidNegotiationExpirySchedulerTest {
     }
 
     @Test
-    @DisplayName("réglage par défaut : un fil shopping se ferme après 7 jours (168 h) sans message")
-    void shoppingThreadExpiresAfterSevenDaysWithoutMessage() {
+    @DisplayName("réglages par défaut 168 h et 20 messages ; un fil shopping remonté par la requête est confié au runner")
+    void shoppingDefaultsAndStaleShoppingThreadHandedToRunner() {
         assertThat(config.shoppingInactivityHours()).isEqualTo(168);
         assertThat(config.shoppingMaxMessagesPerHour()).isEqualTo(20);
         BidEntity shopping = negotiatingBid();

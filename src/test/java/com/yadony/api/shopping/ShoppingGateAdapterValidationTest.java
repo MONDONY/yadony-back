@@ -90,11 +90,11 @@ class ShoppingGateAdapterValidationTest {
     void onlyTheSenderCanPurchase() {
         assertThatCode(() -> validate(details("zara", 5, null, List.of(item(null))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
-        assertThatCode(() -> validate(details("zara", 5, "SENDER", List.of(item(null))), PaymentMethod.STRIPE))
+        assertThatCode(() -> validate(details("zara", 5, "SENDER", List.of(item("zara"))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
-        assertRefusal(() -> validate(details("zara", 5, "TRAVELER", List.of(item(null))), PaymentMethod.STRIPE),
+        assertRefusal(() -> validate(details("zara", 5, "TRAVELER", List.of(item("zara"))), PaymentMethod.STRIPE),
                 "shopping-purchaser-not-supported");
-        assertRefusal(() -> validate(details("zara", 5, "sender", List.of(item(null))), PaymentMethod.STRIPE),
+        assertRefusal(() -> validate(details("zara", 5, "sender", List.of(item("zara"))), PaymentMethod.STRIPE),
                 "shopping-purchaser-not-supported");
     }
 
@@ -158,5 +158,36 @@ class ShoppingGateAdapterValidationTest {
                 mock(ShoppingViewService.class), new ShoppingMerchantCatalog(new DefaultResourceLoader()))
                 .classicPathEnabled()).isTrue();
         verify(parcels, org.mockito.Mockito.never()).save(any());
+    }
+
+    // ── Saisie libre toujours prudente pour un build du lot 3 (fix round 1) ─
+
+    @Test
+    @DisplayName("build du lot 3 (purchaser présent), bloc sans code : « Autre site » 10-25, J+5 et J+12 refusés, J+25 accepté")
+    void lot3BlockWithoutCodeIsAnUnknownSite() {
+        assertRefusal(() -> validate(details(null, 5, "SENDER", List.of(item(null))), PaymentMethod.STRIPE),
+                "shopping-delivery-too-early");
+        assertRefusal(() -> validate(details(null, 12, "SENDER", List.of(item(null))), PaymentMethod.STRIPE),
+                "shopping-delivery-fixed");
+        assertThatCode(() -> validate(details(null, 25, "SENDER", List.of(item(null))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("requête avec codes : Zara + un article sans code = « Autre site », J+5 refusé, J+12 date figée")
+    void lot3ItemWithoutCodeIsAnUnknownSite() {
+        assertRefusal(() -> validate(details("zara", 5, null, List.of(item("zara"), item(null))),
+                PaymentMethod.STRIPE), "shopping-delivery-too-early");
+        assertRefusal(() -> validate(details("zara", 12, null, List.of(item("zara"), item(null))),
+                PaymentMethod.STRIPE), "shopping-delivery-fixed");
+        assertRefusal(() -> validate(details("zara", 5, "SENDER", List.of(item(null))), PaymentMethod.STRIPE),
+                "shopping-delivery-too-early");
+    }
+
+    @Test
+    @DisplayName("ancien corps (build 1188 : ni purchaser ni code d'article) : Zara à J+5 toujours accepté")
+    void legacyBodyKeepsTheBlockMerchantOnly() {
+        assertThatCode(() -> validate(details("zara", 5, null, List.of(item(null), item(null))),
+                PaymentMethod.STRIPE)).doesNotThrowAnyException();
     }
 }

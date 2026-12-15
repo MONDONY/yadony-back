@@ -257,21 +257,27 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Codes de boutique de la commande : celui du bloc et ceux des articles, renseignés seulement (un article sans code,
-     * d'un ancien build, ne compte pas comme « Autre site »). Aucun code : fenêtre « Autre site ».
+     * Codes de boutique de la commande, pour la fenêtre de livraison : celui du bloc et ceux des articles ; une entrée
+     * nulle compte comme « Autre site » (fourchette prudente, date figée si lente).
+     *
+     * <p>Requête d'un build du lot 3 (marqueur : champ {@code purchaser} présent, ou au moins un article avec son
+     * {@code merchantCode} ; un ancien build n'envoie ni l'un ni l'autre) : un bloc sans code et chaque article sans
+     * code comptent comme « Autre site », la saisie libre reste toujours prudente. Ancien build (jusqu'au 1188) : seuls
+     * les codes renseignés comptent (ses articles n'ont jamais de code) ; aucun code du tout = « Autre site ».
      */
     private static List<String> merchantCodes(ShoppingDetailsRequest details) {
+        List<ShoppingItemRequest> selection = details.items() == null ? List.of() : details.items();
+        boolean lot3Build = details.purchaser() != null || selection.stream()
+                .anyMatch(item -> item != null && blankToNull(item.merchantCode()) != null);
         List<String> codes = new ArrayList<>();
         String code = blankToNull(details.merchantCode());
-        if (code != null) {
+        if (code != null || lot3Build) {
             codes.add(code);
         }
-        if (details.items() != null) {
-            for (ShoppingItemRequest item : details.items()) {
-                String itemCode = item == null ? null : blankToNull(item.merchantCode());
-                if (itemCode != null && !codes.contains(itemCode)) {
-                    codes.add(itemCode);
-                }
+        for (ShoppingItemRequest item : selection) {
+            String itemCode = item == null ? null : blankToNull(item.merchantCode());
+            if (itemCode == null ? lot3Build : !codes.contains(itemCode)) {
+                codes.add(itemCode);
             }
         }
         return codes;

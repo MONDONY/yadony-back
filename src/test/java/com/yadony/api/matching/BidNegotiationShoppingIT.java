@@ -216,7 +216,7 @@ class BidNegotiationShoppingIT {
 
     private static ShoppingDetailsRequest shopping(String merchantCode, int deliveryInDays, String purchaser) {
         return new ShoppingDetailsRequest(merchantCode, "Boutique", LocalDate.now(ZoneOffset.UTC)
-                .plusDays(deliveryInDays), null, null, List.of(item(null), item(merchantCode)), purchaser);
+                .plusDays(deliveryInDays), null, null, List.of(item(merchantCode), item(merchantCode)), purchaser);
     }
 
     private static ShoppingDetailsRequest zara() {
@@ -367,7 +367,7 @@ class BidNegotiationShoppingIT {
         UUID bidId = bidId(propose(sender.uid(), trip.getId(), proposal("STRIPE", zara(), new BigDecimal("50")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.shoppingPurchaser").value("SENDER"))
-                .andExpect(jsonPath("$.shoppingItems[0].merchantCode").doesNotExist())
+                .andExpect(jsonPath("$.shoppingItems[0].merchantCode").value("zara"))
                 .andExpect(jsonPath("$.shoppingItems[1].merchantCode").value("zara")));
 
         mockMvc.perform(get("/bids/{id}/negotiation", bidId).with(as(travelerUid())))
@@ -425,7 +425,7 @@ class BidNegotiationShoppingIT {
     }
 
     @Test
-    @DisplayName("21e message d'un auteur dans l'heure : 429 negotiation-rate-limited en problem+json")
+    @DisplayName("21e contre-offre d'un auteur dans l'heure : 429 negotiation-rate-limited ; l'accord reste possible")
     void twentyFirstMessageInAnHourIsRateLimited() throws Exception {
         AnnouncementEntity trip = trip(false);
         Sender sender = sender();
@@ -446,9 +446,9 @@ class BidNegotiationShoppingIT {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("negotiation-rate-limited"));
-        // Le voyageur peut toujours sortir du fil.
-        negotiationService.reject(bidId, travelerUid());
-        assertThat(bidStatus(bidId)).isEqualTo("NEGOTIATION_CLOSED");
+        // L'accord n'est pas compté : l'expéditeur conclut au prix du voyageur malgré le garde-fou.
+        negotiationService.accept(bidId, sender.uid());
+        assertThat(bidStatus(bidId)).isEqualTo("AWAITING_PAYMENT");
     }
 
     // ── Après l'accord : chemins de paiement inchangés ───────────────────────

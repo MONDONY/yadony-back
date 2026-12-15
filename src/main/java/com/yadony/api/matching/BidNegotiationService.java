@@ -413,9 +413,6 @@ public class BidNegotiationService {
         if (ctx.viewerIsTraveler() && ctx.bid().getParcelKind() == ParcelKind.SHOPPING) {
             shoppingGate.requireReceptionConsent(ctx.bid());
         }
-        if (isShopping(ctx.bid())) {
-            assertNotFlooding(ctx.bid(), ctx.userId());
-        }
 
         BigDecimal gross = last != null ? last.getProposedGrossEur() : null;
         if (gross == null) {
@@ -919,8 +916,8 @@ public class BidNegotiationService {
 
     /**
      * Garde-fou d'un fil shopping sans limite de tours : au plus {@code shoppingMaxMessagesPerHour} messages de cet
-     * auteur sur ce fil dans l'heure, 429 {@code negotiation-rate-limited} au-delà. Le refus et le retrait (fermeture)
-     * n'y passent pas : on peut toujours quitter un fil.
+     * auteur sur ce fil dans l'heure, 429 {@code negotiation-rate-limited} au-delà. Contre-offre seulement : l'accord,
+     * le refus et le retrait n'y passent pas (on peut toujours conclure ou quitter un fil).
      */
     private void assertNotFlooding(BidEntity bid, UUID authorId) {
         long lastHour = messageRepository.countByBidIdAndAuthorIdAndCreatedAtAfter(
