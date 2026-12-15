@@ -10,7 +10,7 @@ Termine le mode 1 du Shopping (l'expéditeur paie lui-même le marchand, le marc
 - « Autre site » (hors catalogue) : 10 à 25 jours, donc « livraison lente », date figée à aujourd'hui + 25 jours (l'ancien 7-14 est abandonné).
 - Temu 10-25 et AliExpress 15-35 : « livraison lente », date figée à la fin de fourchette. Autres : Amazon 2-5, Zalando 2-5, Zara 3-7, H&M 3-7, ASOS 4-8, Shein 7-14. Marge avant départ : 2 jours.
 - Une seule boutique par proposition (un bid shopping a un seul marchand) ; une sélection multi-boutiques se propose boutique par boutique.
-- Tous les trajets en avion (négociable ou non), tours illimités, fil fermé après 7 jours sans message, garde-fou de 20 contre-offres par heure et par auteur (l'accord n'est pas limité).
+- Tous les trajets en avion (négociable ou non), tours illimités, fil fermé après 7 jours sans nouvelle proposition de prix (les messages de la conversation ne comptent pas : `findStaleNegotiations` ne lit que les propositions du fil ; les faire compter serait une décision produit), garde-fou de 20 contre-offres par heure et par auteur (l'accord n'est pas limité).
 - Espèces refusées pour un achat en ligne. Paiement du transport après l'accord. Achat en ligne retiré du formulaire classique (côté app).
 - Vocaux, photos et appels ouverts pendant la négociation shopping ; le numéro de téléphone reste caché jusqu'à l'acceptation.
 
@@ -98,7 +98,7 @@ Champs ajoutés en fin : `roundsLimited` (booléen ; `false` pour un fil shoppin
 - Le paiement n'a lieu qu'à l'accord : carte, statut `AWAITING_PAYMENT` puis `POST /bids/{id}/negotiation/checkout` ; mobile money, statut `PENDING` puis acceptation. L'app n'appelle jamais `/bids/checkout` pour ce parcours.
 
 ### 6. Discussion
-Pendant `NEGOTIATING` d'un bid `SHOPPING`, la conversation expéditeur-voyageur (`GET /conversations/bid/{bidId}`) autorise photos, vocaux et appels (`mediaAllowed`, `callAvailable` vrais dans la liste et le détail). La conversation du destinataire n'est pas touchée. `phoneVisible`, `GET /bids/{id}/contact` (403) et le bouton téléphone restent inchangés : le numéro reste caché jusqu'au paiement (`ACCEPTED`), même après l'accord sur le prix. Le texte libre passe par Firestore (règles hors dépôt : à vérifier à l'essai). Une négociation terminée ou passée en `PENDING`/`AWAITING_PAYMENT` referme photos, vocaux et appels jusqu'à `ACCEPTED`.
+Pendant `NEGOTIATING` d'un bid `SHOPPING`, la conversation expéditeur-voyageur (`GET /conversations/bid/{bidId}`) autorise photos, vocaux et appels (`mediaAllowed`, `callAvailable` vrais dans la liste et le détail). La conversation du destinataire n'est pas touchée. `phoneVisible`, `GET /bids/{id}/contact` (403) et le bouton téléphone restent inchangés : le numéro reste caché jusqu'au paiement (`ACCEPTED`), même après l'accord sur le prix. Le texte libre passe par Firestore (règles hors dépôt : à vérifier à l'essai). Après l'accord (`PENDING` mobile money, `AWAITING_PAYMENT` carte, avec un prix d'accord posé), photos, vocaux et appels restent ouverts jusqu'à `ACCEPTED` (`ContactWindow.isChatOpen`) ; une négociation refusée ou expirée les referme.
 
 ## EXIGENCES pour l'app (contrat)
 - Toujours envoyer `purchaser: "SENDER"` dans le bloc `shopping`, sur les trois chemins de création : jamais nul, jamais omis. C'est le marqueur « build du lot 3 » : sans lui (et sans `merchantCode` d'article), le back applique l'ancien comportement (articles sans code ignorés dans la fenêtre).
@@ -139,7 +139,7 @@ Le voyageur achète lui-même. S'insérera ainsi : `purchaser: TRAVELER` accept�
 ## Critères d'acceptation couverts
 - [x] Les trajets proposés partent au moins 2 jours après la date de livraison, en avion, du pays de la boutique la plus lente : `ShoppingTripSearchIT`.
 - [x] Temu, AliExpress et « Autre site » : date figée ; plancher respecté : `ShoppingDeliveryWindowsTest`, `ShoppingGateAdapterValidationTest`.
-- [x] Une proposition de commande ne débite rien et se négocie sans limite de tours, 7 jours d'inactivité : `BidNegotiationShoppingIT`, `BidNegotiationExpirySchedulerTest`, `BidNegotiationRepositoryTest`.
+- [x] Une proposition de commande ne débite rien et se négocie sans limite de tours, 7 jours sans nouvelle proposition : `BidNegotiationShoppingIT`, `BidNegotiationExpirySchedulerTest`, `BidNegotiationRepositoryTest`.
 - [x] Messages, vocaux et appels pendant la négociation, numéro caché : `ShoppingNegotiationChatIT`, `ContactWindowTest`, `ConversationMediaPolicyTest`, `CallEligibilityServiceTest`.
 - [x] Espèces refusées, `purchaser` refusé hors `SENDER` : `ShoppingBidCreationIT`, `ShoppingGateAdapterValidationTest`.
 - [x] Fiches assistant FR et EN à jour, corps ≤ 2 000 caractères, routes dans la liste blanche : `KnowledgeBaseFichesTest`.
