@@ -166,8 +166,15 @@ public class BidCheckoutService {
         // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint),
         // AVANT tout colis et tout appel Stripe, reprise d'un paiement en attente comprise. L'adresse du voyageur ne
         // sera servie à l'expéditeur qu'une fois le colis accepté.
+        // Lot 3 : fermé avec le formulaire classique (yadony.shopping.classic-path-enabled), 422 avant tout appel Stripe.
         if (req.shopping() != null) {
-            shoppingGate.validateCreation(announcement, req.shopping(), req.parcelValue(), sender.getId());
+            shoppingGate.requireEnabled(); // drapeau éteint : 404 d'abord, jamais un 422 qui trahirait la fonction
+            if (!shoppingGate.classicPathEnabled()) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "shopping-classic-path-closed", "problem.shopping-classic-path-closed");
+            }
+            shoppingGate.validateCreation(announcement, req.shopping(), req.parcelValue(), sender.getId(),
+                    com.yadony.api.payments.cash.PaymentMethod.STRIPE);
         }
 
         // Idempotency: if an AWAITING_PAYMENT bid exists (e.g. payment sheet crashed),

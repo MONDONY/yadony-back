@@ -47,6 +47,10 @@ public class ShoppingParcelItemEntity extends BaseEntity {
     @Column(name = "image_purged_at")
     private LocalDateTime imagePurgedAt;
 
+    /** Boutique de la vitrine d'où vient l'article (V437) ; nul pour un « Autre site » ou un ancien build. */
+    @Column(name = "merchant_code", length = 40)
+    private String merchantCode;
+
     protected ShoppingParcelItemEntity() {
     }
 
@@ -82,6 +86,9 @@ public class ShoppingParcelItemEntity extends BaseEntity {
 
     public LocalDateTime getImagePurgedAt() { return imagePurgedAt; }
     public void setImagePurgedAt(LocalDateTime imagePurgedAt) { this.imagePurgedAt = imagePurgedAt; }
+
+    public String getMerchantCode() { return merchantCode; }
+    public void setMerchantCode(String merchantCode) { this.merchantCode = merchantCode; }
 
     @Override
     public String toString() {

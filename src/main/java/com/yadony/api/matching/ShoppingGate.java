@@ -25,14 +25,26 @@ public interface ShoppingGate {
      * ({@code shopping-invalid-item}), lien HTTPS public ({@code shopping-invalid-item-url}), photo de l'expéditeur
      * ({@code invalid-photo-key}) ; lien du panier HTTPS s'il est fourni ({@code shopping-invalid-cart-url}), capture
      * de l'expéditeur sous {@code bids/{senderId}/} ({@code invalid-photo-key}) ; preuve : au moins un article OU une
-     * capture ({@code shopping-cart-proof-required}), un lien du panier seul ne suffit plus (lot 2b) (422 sinon). Le
-     * moyen de paiement du transport n'est pas contrôlé ici : il suit les règles de tout colis (carte acceptée par le
-     * trajet, devise, Mobile Money en XOF ou XAF).
+     * capture ({@code shopping-cart-proof-required}), un lien du panier seul ne suffit plus (lot 2b) (422 sinon).
+     * Lot 3 : seul l'expéditeur commande ({@code purchaser} absent ou {@code SENDER}, sinon
+     * {@code shopping-purchaser-not-supported}) ; jamais d'espèces ({@code shopping-cash-not-allowed}) ; date de
+     * livraison dans la fenêtre des boutiques ({@link #deliveryWindow}, {@link #checkDeliveryDate}). Le moyen de
+     * paiement, déjà résolu, suit pour le reste les règles de tout colis (carte acceptée par le trajet, devise, Mobile
+     * Money en XOF ou XAF).
      *
-     * @param senderId expéditeur de la demande : seules ses images (capture du panier, photos d'articles) sont acceptées
+     * @param senderId      expéditeur de la demande : seules ses images (capture du panier, photos d'articles) sont
+     *                      acceptées
+     * @param paymentMethod moyen de paiement du transport résolu par l'appelant (carte pour {@code /bids/checkout})
      */
     void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details, BigDecimal parcelValue,
-                          UUID senderId);
+                          UUID senderId, com.yadony.api.payments.cash.PaymentMethod paymentMethod);
+
+    /**
+     * Le formulaire classique ({@code POST /announcements/{id}/bids}, {@code POST /bids/checkout}) accepte-t-il encore un
+     * bloc {@code shopping} ({@code yadony.shopping.classic-path-enabled}) ? Faux : 422
+     * {@code shopping-classic-path-closed}, la commande passe par la discussion de prix.
+     */
+    boolean classicPathEnabled();
 
     /**
      * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}, avec la

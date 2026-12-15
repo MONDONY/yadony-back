@@ -95,13 +95,13 @@ class BidNegotiationExpirySchedulerTest {
     @Test
     @DisplayName("un fil inactif au-delà du seuil est confié au runner")
     void staleThreadIsExpired() {
-        when(bidRepository.findStaleNegotiations(any(LocalDateTime.class)))
+        when(bidRepository.findStaleNegotiations(any(LocalDateTime.class), any(LocalDateTime.class)))
                 .thenReturn(List.of(negotiatingBid()));
 
         scheduler.runExpiration();
 
         ArgumentCaptor<LocalDateTime> threshold = ArgumentCaptor.forClass(LocalDateTime.class);
-        verify(bidRepository).findStaleNegotiations(threshold.capture());
+        verify(bidRepository).findStaleNegotiations(threshold.capture(), any(LocalDateTime.class));
         // 1 h de seuil dans le profil test : le seuil doit être dans le passé.
         assertThat(threshold.getValue()).isBefore(LocalDateTime.now(ZoneOffset.UTC));
         verify(runner).expire(BID_ID, "INACTIVE");
@@ -137,7 +137,7 @@ class BidNegotiationExpirySchedulerTest {
         UUID secondId = UUID.randomUUID();
         setId(second, secondId);
 
-        when(bidRepository.findStaleNegotiations(any(LocalDateTime.class)))
+        when(bidRepository.findStaleNegotiations(any(LocalDateTime.class), any(LocalDateTime.class)))
                 .thenReturn(List.of(first, second));
         doThrow(new ObjectOptimisticLockingFailureException(BidEntity.class, BID_ID))
                 .when(runner).expire(BID_ID, "INACTIVE");
@@ -200,5 +200,51 @@ class BidNegotiationExpirySchedulerTest {
         assertThat(bid.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
         verify(bidRepository, never()).save(any(BidEntity.class));
         verify(eventPublisher, never()).publishEvent(any(BidNegotiationExpiredEvent.class));
+    }
+
+    // ── Fil d'une commande en ligne (shopping, lot 3) ────────────────────────
+
+    @Test
+    @DisplayName("deux seuils : 72 h pour un colis ordinaire, 168 h pour une commande en ligne")
+    void staleQuerySplitsSeventyTwoAndOneSixtyEight() {
+        MatchingNegotiationConfig prod = new MatchingNegotiationConfig(5, 72, 24, "-", 168, 20);
+        BidNegotiationExpiryScheduler prodScheduler = new BidNegotiationExpiryScheduler(bidRepository, runner, prod);
+        LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
+
+        prodScheduler.runExpiration();
+
+        ArgumentCaptor<LocalDateTime> ordinary = ArgumentCaptor.forClass(LocalDateTime.class);
+        ArgumentCaptor<LocalDateTime> shopping = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(bidRepository).findStaleNegotiations(ordinary.capture(), shopping.capture());
+        LocalDateTime after = LocalDateTime.now(ZoneOffset.UTC);
+        assertThat(ordinary.getValue()).isBetween(before.minusHours(72), after.minusHours(72));
+        assertThat(shopping.getValue()).isBetween(before.minusHours(168), after.minusHours(168));
+    }
+
+    @Test
+    @DisplayName("réglage par défaut : un fil shopping se ferme après 7 jours (168 h) sans message")
+    void shoppingThreadExpiresAfterSevenDaysWithoutMessage() {
+        assertThat(config.shoppingInactivityHours()).isEqualTo(168);
+        assertThat(config.shoppingMaxMessagesPerHour()).isEqualTo(20);
+        BidEntity shopping = negotiatingBid();
+        shopping.setParcelKind(ParcelKind.SHOPPING);
+        when(bidRepository.findStaleNegotiations(any(LocalDateTime.class), any(LocalDateTime.class)))
+                .thenReturn(List.of(shopping));
+
+        scheduler.runExpiration();
+
+        verify(runner).expire(BID_ID, "INACTIVE");
+    }
+
+    @Test
+    @DisplayName("un fil shopping sur un trajet parti est fermé, même animé il y a une heure")
+    void shoppingThreadClosedAtDeparture() {
+        BidEntity shopping = negotiatingBid();
+        shopping.setParcelKind(ParcelKind.SHOPPING);
+        when(bidRepository.findNegotiationsOnDepartedTrips(any(LocalDate.class))).thenReturn(List.of(shopping));
+
+        scheduler.runExpiration();
+
+        verify(runner).expire(BID_ID, "TRIP_DEPARTED");
     }
 }

@@ -91,8 +91,42 @@ public record BidNegotiationResponse(
         // Articles de la sélection joints à la demande (photo en URL signée d'une heure), mêmes lecteurs que le panier :
         // les deux parties du fil. Vide pour un colis ordinaire ou sans article. Champ de fin de contrat : un client qui
         // l'ignore ne change pas.
-        List<ShoppingView.ItemView> shoppingItems
+        List<ShoppingView.ItemView> shoppingItems,
+        // Lot 3 : faux pour un fil de commande en ligne (tours illimités, maxRounds toujours au-delà du tour courant),
+        // vrai sinon (limite de tours habituelle). Champ de fin de contrat : un client qui l'ignore garde sa jauge.
+        boolean roundsLimited,
+        // Qui passe la commande chez le marchand (SENDER, seul mode construit) ; null pour un colis ordinaire. Champ de
+        // fin de contrat : absent, l'app comprend SENDER.
+        String shoppingPurchaser
 ) {
+    /** Arité d'avant {@code roundsLimited} et {@code shoppingPurchaser} (lot 3) : tours limités, sans acheteur. */
+    public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
+                                  int maxRounds, boolean myTurn, boolean canCounter, String currency,
+                                  BigDecimal proposedGrossEur, BigDecimal netEur, BigDecimal commissionEur,
+                                  BigDecimal suggestedGrossEur, BigDecimal weightKg, String description,
+                                  String contentCategory, List<BidGridItemLine> gridItems,
+                                  List<BidCustomItemResponse> customItems, List<String> photoUrls,
+                                  String counterpartyName, String departureCity, String arrivalCity,
+                                  LocalDate departureDate, LocalDateTime expiresAt,
+                                  List<BidNegotiationMessageResponse> messages, String paymentMethod,
+                                  UUID counterpartyId, LocalDateTime commissionDueBy,
+                                  BigDecimal commissionRate, boolean counterpartyGpPro, UUID commissionGridId,
+                                  BigDecimal commissionOverrideRate, BigDecimal commissionVoucherFactor,
+                                  String parcelKind, String shoppingMerchantName,
+                                  LocalDate shoppingExpectedDeliveryDate, boolean shoppingConsentGiven,
+                                  BigDecimal shoppingParcelValue, String shoppingParcelValueCurrency,
+                                  String shoppingCartUrl, String shoppingCartCaptureUrl,
+                                  List<ShoppingView.ItemView> shoppingItems) {
+        this(bidId, announcementId, status, role, round, maxRounds, myTurn, canCounter, currency,
+                proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
+                contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
+                arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
+                commissionDueBy, commissionRate, counterpartyGpPro, commissionGridId, commissionOverrideRate,
+                commissionVoucherFactor, parcelKind, shoppingMerchantName, shoppingExpectedDeliveryDate,
+                shoppingConsentGiven, shoppingParcelValue, shoppingParcelValueCurrency, shoppingCartUrl,
+                shoppingCartCaptureUrl, shoppingItems, true, null);
+    }
+
     /** Ancienne arité, sans {@code commissionRate}, {@code counterpartyGpPro} ni grille. */
     public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
                                   int maxRounds, boolean myTurn, boolean canCounter, String currency,
@@ -109,7 +143,7 @@ public record BidNegotiationResponse(
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
                 commissionDueBy, null, false, null, null, null, "STANDARD", null, null, false, null, null, null,
-                null, List.of());
+                null, List.of(), true, null);
     }
 
     /** Arité d'avant {@code counterpartyGpPro}. */
@@ -129,7 +163,7 @@ public record BidNegotiationResponse(
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
                 commissionDueBy, commissionRate, false, null, null, null, "STANDARD", null, null, false, null, null, null,
-                null, List.of());
+                null, List.of(), true, null);
     }
 
     /** Arité d'avant la grille de commission ({@code commissionGridId} et réductions figées). */
@@ -149,6 +183,6 @@ public record BidNegotiationResponse(
                 contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
                 arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
                 commissionDueBy, commissionRate, counterpartyGpPro, null, null, null, "STANDARD", null, null, false, null, null, null,
-                null, List.of());
+                null, List.of(), true, null);
     }
 }

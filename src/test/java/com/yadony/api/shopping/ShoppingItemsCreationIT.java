@@ -141,7 +141,7 @@ class ShoppingItemsCreationIT {
     private ObjectNode body(Route route, UUID tripId) {
         Object request = switch (route) {
             case NEGOTIATION -> ShoppingBidFixtures.proposal("STRIPE", null, VALUE);
-            case FIRM_OFFER -> ShoppingBidFixtures.firmOffer("CASH", null, VALUE);
+            case FIRM_OFFER -> ShoppingBidFixtures.firmOffer("STRIPE", null, VALUE);
             case CHECKOUT -> ShoppingBidFixtures.checkout(tripId, null, VALUE);
         };
         ObjectNode body = objectMapper.valueToTree(request);

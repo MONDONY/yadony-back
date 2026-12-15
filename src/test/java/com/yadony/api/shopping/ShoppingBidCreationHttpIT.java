@@ -45,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Création d'un colis achat en ligne par HTTP : le bloc {@code shopping} (date en ISO) de
  * {@code POST /announcements/{id}/bids/negotiation} crée un colis {@code SHOPPING}, drapeau éteint la même requête
- * répond 404 {@code feature-disabled}, un paiement en espèces crée aussi un colis {@code SHOPPING}, la preuve du panier
+ * répond 404 {@code feature-disabled}, un paiement en espèces est refusé (lot 3), la preuve du panier
  * (lien HTTPS ou capture) est obligatoire et servie dans la discussion. Les règles de fond sont
  * dans {@link ShoppingBidCreationIT}, ici seul le contrat HTTP est vérifié.
  */
@@ -155,19 +155,24 @@ class ShoppingBidCreationHttpIT {
     }
 
     @Test
-    @DisplayName("paiement en espèces : 201, colis SHOPPING payé comme d'habitude")
-    void cashCreatesAShoppingBid() throws Exception {
+    @DisplayName("paiement en espèces : 422 shopping-cash-not-allowed en problem+json (FR et EN), rien d'écrit (lot 3)")
+    void cashIsRefused() throws Exception {
         AnnouncementEntity trip = fx.planeTrip(10);
 
-        String response = propose(fx.sender().uid(), trip.getId(), proposalJson("CASH"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.paymentMethod").value("CASH"))
-                .andExpect(jsonPath("$.parcelKind").value("SHOPPING"))
-                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(post("/announcements/{id}/bids/negotiation", trip.getId()).with(as(fx.sender().uid()))
+                        .header("Accept-Language", "fr")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposalJson("CASH")))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("shopping-cash-not-allowed"))
+                .andExpect(jsonPath("$.detail").value(containsString("espèces")));
+        mockMvc.perform(post("/announcements/{id}/bids/negotiation", trip.getId()).with(as(fx.sender().uid()))
+                        .header("Accept-Language", "en")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposalJson("CASH")))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value(containsString("cash")));
 
-        UUID bidId = UUID.fromString(objectMapper.readTree(response).get("bidId").asText());
-        assertThat(fx.shoppingRows(bidId)).singleElement()
-                .satisfies(row -> assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT"));
+        assertThat(fx.bids(trip.getId())).isZero();
     }
 
     @Test

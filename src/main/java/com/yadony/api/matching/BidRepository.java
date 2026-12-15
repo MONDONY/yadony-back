@@ -1150,14 +1150,21 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
      * alors de zéro à chaque ouverture de l'écran — un fil abandonné mais consulté
      * n'expirerait jamais.
      */
+    // Fil d'une commande en ligne (shopping, lot 3) : seuil propre ({@code shoppingThreshold}, 168 h), tours illimités.
+    // Tout autre fil (parcel_kind STANDARD ou nul) garde {@code threshold} (72 h).
     @Query("""
         SELECT b FROM BidEntity b
         WHERE b.status = com.yadony.api.matching.BidStatus.NEGOTIATING
           AND b.deletedAt IS NULL
-          AND (SELECT MAX(m.createdAt) FROM BidNegotiationMessageEntity m
-               WHERE m.bidId = b.id) < :threshold
+          AND ((b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING
+                AND (SELECT MAX(m.createdAt) FROM BidNegotiationMessageEntity m
+                     WHERE m.bidId = b.id) < :shoppingThreshold)
+            OR ((b.parcelKind IS NULL OR b.parcelKind <> com.yadony.api.matching.ParcelKind.SHOPPING)
+                AND (SELECT MAX(m2.createdAt) FROM BidNegotiationMessageEntity m2
+                     WHERE m2.bidId = b.id) < :threshold))
     """)
-    List<BidEntity> findStaleNegotiations(@Param("threshold") LocalDateTime threshold);
+    List<BidEntity> findStaleNegotiations(@Param("threshold") LocalDateTime threshold,
+                                          @Param("shoppingThreshold") LocalDateTime shoppingThreshold);
 
     /**
      * Fils encore ouverts sur un trajet déjà parti. Complète

@@ -32,6 +32,8 @@ import java.util.UUID;
  * @param items            articles de la sélection joints à la demande, dans leur ordre : servis aux deux parties à tout
  *                         statut, dans une liste comme au détail (aucune donnée personnelle) ; vide sans article et pour
  *                         tout autre lecteur
+ * @param purchaser        qui passe la commande chez le marchand ({@code SENDER}, seul mode construit) ; servi à tout
+ *                         lecteur (aucune donnée personnelle)
  */
 public record ShoppingView(
         String state,
@@ -47,8 +49,18 @@ public record ShoppingView(
         boolean strayDeclarable,
         String cartUrl,
         String cartCaptureUrl,
-        List<ItemView> items
+        List<ItemView> items,
+        String purchaser
 ) {
+
+    /** Arité d'avant {@code purchaser} (lot 3) : l'expéditeur commande. */
+    public ShoppingView(String state, String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
+                        boolean consentGiven, ReceptionAddress receptionAddress, List<OrderView> orders,
+                        ReceptionView reception, LocalDateTime deferredAt, LocalDateTime strayArrivalAt,
+                        boolean strayDeclarable, String cartUrl, String cartCaptureUrl, List<ItemView> items) {
+        this(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress, orders, reception,
+                deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items, "SENDER");
+    }
 
     /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */
     public record ReceptionAddress(String label, String street, String extra, String postalCode, String city,
@@ -62,10 +74,17 @@ public record ShoppingView(
 
     /**
      * Article de la sélection : {@code imageUrl} est l'URL signée (1 h) de sa photo, null sans photo ou une fois purgée ;
-     * {@code productUrl} est la page de l'article chez le marchand, que le voyageur ouvre dans son navigateur.
+     * {@code productUrl} est la page de l'article chez le marchand, que le voyageur ouvre dans son navigateur ;
+     * {@code merchantCode} est la boutique de la vitrine d'où il vient, null pour un « Autre site » ou un ancien build.
      */
     public record ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
-                           String productUrl, String imageUrl) {
+                           String productUrl, String imageUrl, String merchantCode) {
+
+        /** Arité d'avant {@code merchantCode} (lot 3). */
+        public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
+                        String productUrl, String imageUrl) {
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, null);
+        }
     }
 
     /**

@@ -123,14 +123,16 @@ public class ShoppingViewService {
                 callerIsTraveler && ShoppingStrayRules.declarable(bid, parcel),
                 party ? parcel.getCartUrl() : null,
                 party ? cartCaptureUrl(parcel) : null,
-                party ? itemViews(bid.getId()) : List.of());
+                party ? itemViews(bid.getId()) : List.of(),
+                parcel.getPurchaser());
     }
 
     /** Articles de la sélection, dans leur ordre ; photo en URL signée d'une heure, rien sans photo ou une fois purgée. */
     private List<ShoppingView.ItemView> itemViews(UUID bidId) {
         return items.findByBidIdOrderByPositionAsc(bidId).stream()
                 .map(item -> new ShoppingView.ItemView(item.getId(), item.getPosition(), item.getName(),
-                        item.getPriceAmount(), item.getPriceCurrency(), item.getProductUrl(), itemImageUrl(item)))
+                        item.getPriceAmount(), item.getPriceCurrency(), item.getProductUrl(), itemImageUrl(item),
+                        item.getMerchantCode()))
                 .toList();
     }
 

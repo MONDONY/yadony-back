@@ -16,6 +16,9 @@ public interface BidNegotiationMessageRepository extends JpaRepository<BidNegoti
 
     Optional<BidNegotiationMessageEntity> findFirstByBidIdOrderByCreatedAtDesc(UUID bidId);
 
+    /** Messages postés par cet auteur sur ce fil depuis {@code since} : garde-fou du fil shopping (20 par heure). */
+    long countByBidIdAndAuthorIdAndCreatedAtAfter(UUID bidId, UUID authorId, java.time.LocalDateTime since);
+
     /**
      * Dernier message de chaque fil, en une requête pour toute la liste « Discussions
      * de prix ». Deux messages d'un même fil à la même date exacte remontent tous les

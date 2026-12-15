@@ -17,14 +17,23 @@ import java.math.BigDecimal;
  * @param priceCurrency devise du prix (code ISO à trois lettres), avec le prix seulement
  * @param productUrl    lien de la page de l'article chez le marchand, en HTTPS
  * @param imageKey      clé de la photo de l'article, téléversée par {@code POST /bids/photos}, facultative
+ * @param merchantCode  code de la boutique de la vitrine d'où vient l'article (lot 3), facultatif ; un code hors vitrine
+ *                      (« Autre site ») est accepté et enregistré nul
  */
 public record ShoppingItemRequest(
         @NotBlank @Size(max = 200) String name,
         BigDecimal priceAmount,
         @Size(max = 3) String priceCurrency,
         @NotBlank @Size(max = 500) String productUrl,
-        @Size(max = 300) String imageKey
+        @Size(max = 300) String imageKey,
+        @Size(max = 40) String merchantCode
 ) {
+
+    /** Arité d'avant {@code merchantCode} (lot 3) : boutique inconnue. */
+    public ShoppingItemRequest(String name, BigDecimal priceAmount, String priceCurrency, String productUrl,
+                               String imageKey) {
+        this(name, priceAmount, priceCurrency, productUrl, imageKey, null);
+    }
 
     /** Ni nom ni lien : ils ne doivent jamais finir dans un journal. */
     @Override

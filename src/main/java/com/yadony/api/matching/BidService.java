@@ -431,9 +431,16 @@ public class BidService {
         PaymentMethod pm = resolvePaymentMethodFor(announcement, request.paymentMethod());
 
         // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint), AVANT
-        // toute écriture. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus).
+        // toute écriture. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus), espèces
+        // exclues. Lot 3 : la commande passe par la discussion de prix ; le formulaire classique ne l'accepte plus une
+        // fois yadony.shopping.classic-path-enabled éteint (422 shopping-classic-path-closed).
         if (request.shopping() != null) {
-            shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId());
+            shoppingGate.requireEnabled(); // drapeau éteint : 404 d'abord, jamais un 422 qui trahirait la fonction
+            if (!shoppingGate.classicPathEnabled()) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "shopping-classic-path-closed", "problem.shopping-classic-path-closed");
+            }
+            shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId(), pm);
         }
 
         String clientIp = resolveClientIp(httpRequest);
