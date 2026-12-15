@@ -15,12 +15,27 @@ import org.springframework.http.HttpStatus;
  * @param minDaysBeforeDeparture délai minimal (en jours) entre la commande et le départ du trajet
  * @param deferralMaxDays        report maximal (en jours) d'une livraison
  * @param strayPickupDays        délai (en jours) laissé pour retirer un colis égaré
+ * @param unknownMerchantDaysMin début de la fourchette de livraison (en jours) d'un site hors vitrine (« Autre site »)
+ * @param unknownMerchantDaysMax fin de cette fourchette : 25 jours, prudent (délai inconnu, souvent hors d'Europe) ;
+ *                               au-delà de {@code ShoppingMerchantCatalog.SLOW_DELIVERY_DAYS}, la date est figée
+ * @param classicPathEnabled     le formulaire classique ({@code /bids/checkout}, {@code /announcements/{id}/bids})
+ *                               accepte encore un bloc {@code shopping} (anciens builds de recette)
  */
 @ConfigurationProperties(prefix = "yadony.shopping")
 public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                                  @DefaultValue("2") int minDaysBeforeDeparture,
                                  @DefaultValue("60") int deferralMaxDays,
-                                 @DefaultValue("30") int strayPickupDays) {
+                                 @DefaultValue("30") int strayPickupDays,
+                                 @DefaultValue("10") int unknownMerchantDaysMin,
+                                 @DefaultValue("25") int unknownMerchantDaysMax,
+                                 @DefaultValue("true") boolean classicPathEnabled) {
+
+    public ShoppingProperties {
+        if (unknownMerchantDaysMin < 1 || unknownMerchantDaysMax > 60
+                || unknownMerchantDaysMin > unknownMerchantDaysMax) {
+            throw new IllegalStateException("yadony.shopping.unknown-merchant-days-min/max : 1 <= min <= max <= 60");
+        }
+    }
 
     /** Interrupteur éteint : 404 {@code feature-disabled}, à la création d'un colis achat en ligne seulement. */
     public void requireEnabled() {

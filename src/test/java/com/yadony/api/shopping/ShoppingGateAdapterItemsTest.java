@@ -53,7 +53,8 @@ class ShoppingGateAdapterItemsTest {
     private final ShoppingParcelItemRepository items = mock(ShoppingParcelItemRepository.class);
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
-            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels, items, viewService);
+            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true), parcels, items, viewService,
+                    mock(ShoppingMerchantCatalog.class));
 
     // ── Décor ────────────────────────────────────────────────────────────────
 

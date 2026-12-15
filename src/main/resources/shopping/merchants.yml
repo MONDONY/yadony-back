@@ -1,53 +1,88 @@
 # Boutiques de la vitrine Shopping, servies par GET /config/shopping-merchants (public, invités compris).
 # Un seul fichier pour tous les environnements : une modification n'a d'effet qu'après un déploiement du back.
 # Validé au démarrage (ShoppingMerchantCatalog) : une erreur ici refuse le démarrage.
-#   code          unique, [a-z0-9-]{1,40} (yes, no, on, off sont lus comme des booléens par YAML : refusés)
-#   name          1 à 80 caractères
-#   startUrl      https avec un hôte (adresse française de la boutique)
-#   categories    parmi fashion, electronics, beauty, home, sport, other (l'app les traduit)
-#   deliveryDays  facultatif, 1 à 60 : délai indicatif de livraison chez le voyageur
-#   order         unique : ordre d'affichage
-#   active        facultatif, vrai par défaut : false retire la boutique de la liste
+#   code             unique, [a-z0-9-]{1,40} (yes, no, on, off sont lus comme des booléens par YAML : refusés)
+#   name             1 à 80 caractères
+#   startUrl         https avec un hôte (adresse française de la boutique)
+#   categories       parmi fashion, electronics, beauty, home, sport, other (l'app les traduit)
+#   deliveryDaysMin  facultatifs, ensemble : fourchette (en jours, 1 à 60, min <= max) de livraison chez le voyageur
+#   deliveryDaysMax  dans deliveryCountry. Max >= 15 jours = « livraison lente » : date de livraison figée à la fin
+#                    de la fourchette, trajets proposés seulement après cette fin + yadony.shopping.min-days-before-departure.
+#                    Sans fourchette : fourchette « Autre site » (yadony.shopping.unknown-merchant-days-min/max).
+#                    L'ancienne clé deliveryDays est refusée ; la réponse la sert encore (= deliveryDaysMax) aux anciens builds.
+#   deliveryCountry  obligatoire, ISO alpha-2 en majuscules : pays où la boutique livre (pays de départ des trajets)
+#   order            unique : ordre d'affichage
+#   active           facultatif, vrai par défaut : false retire la boutique de la liste
 merchants:
   - code: shein
     name: Shein
     startUrl: https://fr.shein.com/
     categories: [fashion]
-    deliveryDays: 8
+    deliveryDaysMin: 7
+    deliveryDaysMax: 14
+    deliveryCountry: FR
     order: 1
     active: true
   - code: amazon
     name: Amazon
     startUrl: https://www.amazon.fr/
     categories: [fashion, electronics, home]
-    deliveryDays: 4
+    deliveryDaysMin: 2
+    deliveryDaysMax: 5
+    deliveryCountry: FR
     order: 2
     active: true
   - code: zara
     name: Zara
     startUrl: https://www.zara.com/fr/
     categories: [fashion]
-    deliveryDays: 5
+    deliveryDaysMin: 3
+    deliveryDaysMax: 7
+    deliveryCountry: FR
     order: 3
     active: true
   - code: asos
     name: ASOS
     startUrl: https://www.asos.com/fr/
     categories: [fashion]
-    deliveryDays: 7
+    deliveryDaysMin: 4
+    deliveryDaysMax: 8
+    deliveryCountry: FR
     order: 4
     active: true
   - code: hm
     name: H&M
     startUrl: https://www2.hm.com/fr_fr/
     categories: [fashion]
-    deliveryDays: 6
+    deliveryDaysMin: 3
+    deliveryDaysMax: 7
+    deliveryCountry: FR
     order: 5
     active: true
   - code: zalando
     name: Zalando
     startUrl: https://www.zalando.fr/
     categories: [fashion]
-    deliveryDays: 5
+    deliveryDaysMin: 2
+    deliveryDaysMax: 5
+    deliveryCountry: FR
     order: 6
+    active: true
+  - code: temu
+    name: Temu
+    startUrl: https://www.temu.com/fr
+    categories: [home, fashion, electronics, other]
+    deliveryDaysMin: 10
+    deliveryDaysMax: 25
+    deliveryCountry: FR
+    order: 7
+    active: true
+  - code: aliexpress
+    name: AliExpress
+    startUrl: https://fr.aliexpress.com/
+    categories: [electronics, home, fashion, other]
+    deliveryDaysMin: 15
+    deliveryDaysMax: 35
+    deliveryCountry: FR
+    order: 8
     active: true

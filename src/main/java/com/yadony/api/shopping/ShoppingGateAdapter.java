@@ -6,6 +6,7 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingItemRequest;
 import com.yadony.api.matching.dto.ShoppingView;
@@ -17,6 +18,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Currency;
 import java.util.List;
 import java.util.Optional;
@@ -61,13 +63,27 @@ public class ShoppingGateAdapter implements ShoppingGate {
     private final ShoppingParcelRepository parcels;
     private final ShoppingParcelItemRepository items;
     private final ShoppingViewService viewService;
+    private final ShoppingMerchantCatalog merchantCatalog;
 
     ShoppingGateAdapter(ShoppingProperties properties, ShoppingParcelRepository parcels,
-                        ShoppingParcelItemRepository items, ShoppingViewService viewService) {
+                        ShoppingParcelItemRepository items, ShoppingViewService viewService,
+                        ShoppingMerchantCatalog merchantCatalog) {
         this.properties = properties;
         this.parcels = parcels;
         this.items = items;
         this.viewService = viewService;
+        this.merchantCatalog = merchantCatalog;
+    }
+
+    @Override
+    public ShoppingDeliveryWindow deliveryWindow(Collection<String> merchantCodes, LocalDate today) {
+        return ShoppingDeliveryWindows.window(merchantCodes, merchantCatalog::byCode,
+                properties.unknownMerchantDaysMin(), properties.unknownMerchantDaysMax(), today);
+    }
+
+    @Override
+    public LocalDate checkDeliveryDate(ShoppingDeliveryWindow window, LocalDate requested) {
+        return ShoppingDeliveryWindows.check(window, requested);
     }
 
     @Override

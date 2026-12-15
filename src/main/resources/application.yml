@@ -356,6 +356,11 @@ yadony:
     min-days-before-departure: ${YADONY_SHOPPING_MIN_DAYS:2}
     deferral-max-days: 60
     stray-pickup-days: 30
+    # Fourchette de livraison (en jours) d'un site hors vitrine (« Autre site ») : prudente, délai inconnu.
+    unknown-merchant-days-min: 10
+    unknown-merchant-days-max: 25
+    # Bloc shopping encore accepté par le formulaire classique (anciens builds de recette) ; false = 422.
+    classic-path-enabled: ${YADONY_SHOPPING_CLASSIC_PATH_ENABLED:true}
     # Rattrapage horaire du report d'un achat au départ du trajet (ShoppingDeferralCatchUpJob) ; « - » = jamais.
     catch-up-cron: "0 35 * * * *"
     # Rappels J-2 / J-1 avant le départ (ShoppingScheduler), toutes les heures ; « - » = jamais.

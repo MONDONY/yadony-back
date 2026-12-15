@@ -1,9 +1,12 @@
 package com.yadony.api.matching;
 
+import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingView;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -89,4 +92,20 @@ public interface ShoppingGate {
      * fiabilité. Faux pour un colis ordinaire ou une fiche absente.
      */
     boolean hasProblemReported(java.util.UUID bidId);
+
+    /**
+     * Fenêtre de livraison chez le voyageur d'une commande passée sur ces boutiques (codes de la vitrine), calculée à
+     * partir de {@code today} : plancher = plus grand minimum, fin = plus grand maximum des fourchettes ; lente si une
+     * fin atteint 15 jours ; pays de livraison et code de la boutique la plus lente (à égalité, la première dans la
+     * vitrine). Un code inconnu, une liste vide ou nulle comptent avec la fourchette « Autre site »
+     * ({@code yadony.shopping.unknown-merchant-days-min/max}). Sans écriture ni contrôle du drapeau.
+     */
+    ShoppingDeliveryWindow deliveryWindow(Collection<String> merchantCodes, LocalDate today);
+
+    /**
+     * Date de livraison retenue dans cette fenêtre : nulle → fin de fourchette ; avant le plancher → 422
+     * {@code shopping-delivery-too-early} ; boutique lente et date différente de la fin → 422
+     * {@code shopping-delivery-fixed} ; après la fin → acceptée telle quelle (plus tard est sûr).
+     */
+    LocalDate checkDeliveryDate(ShoppingDeliveryWindow window, LocalDate requested);
 }

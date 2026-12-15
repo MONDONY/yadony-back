@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -27,17 +28,21 @@ import java.util.regex.Pattern;
  * {@code KnowledgeBaseLoader}).
  *
  * <p>Règles : code unique {@code [a-z0-9-]{1,40}}, nom de 1 à 80 caractères, {@code startUrl} en https avec un hôte,
- * catégories dans la liste fermée {@link #CATEGORIES} (au moins une), {@code deliveryDays} de 1 à 60 si présent,
- * {@code order} obligatoire et unique (boutiques inactives comprises), {@code active} vrai par défaut. Les catégories
- * restent des codes : l'app les traduit.
+ * catégories dans la liste fermée {@link #CATEGORIES} (au moins une), fourchette {@code deliveryDaysMin} /
+ * {@code deliveryDaysMax} de 1 à 60 (les deux ou aucune, min ≤ max), {@code deliveryCountry} ISO alpha-2 obligatoire,
+ * {@code order} obligatoire et unique (boutiques inactives comprises), {@code active} vrai par défaut. L'ancienne clé
+ * {@code deliveryDays} est inconnue (refusée). Les catégories restent des codes : l'app les traduit.
  */
 @Component
 public class ShoppingMerchantCatalog {
 
     static final String DEFAULT_LOCATION = "classpath:shopping/merchants.yml";
     static final List<String> CATEGORIES = List.of("fashion", "electronics", "beauty", "home", "sport", "other");
-    private static final Set<String> KEYS =
-            Set.of("code", "name", "startUrl", "categories", "deliveryDays", "order", "active");
+    /** Fin de fourchette (en jours) à partir de laquelle une boutique livre lentement : date de livraison figée. */
+    public static final int SLOW_DELIVERY_DAYS = 15;
+    private static final Set<String> KEYS = Set.of("code", "name", "startUrl", "categories", "deliveryDaysMin",
+            "deliveryDaysMax", "deliveryCountry", "order", "active");
+    private static final Pattern COUNTRY = Pattern.compile("[A-Z]{2}");
     private static final Pattern CODE = Pattern.compile("[a-z0-9-]{1,40}");
     private static final int MAX_NAME = 80;
     private static final int MAX_DELIVERY_DAYS = 60;
@@ -60,6 +65,14 @@ public class ShoppingMerchantCatalog {
     /** Boutiques actives, triées par {@code order} ; liste immuable. */
     public List<ShoppingMerchantResponse> active() {
         return active;
+    }
+
+    /** Boutique active de ce code ; vide pour un code inconnu, nul ou une boutique inactive. */
+    public Optional<ShoppingMerchantResponse> byCode(String code) {
+        if (code == null) {
+            return Optional.empty();
+        }
+        return active.stream().filter(m -> m.code().equals(code)).findFirst();
     }
 
     /** Lit et valide un fichier ; {@code where} nomme la source dans les messages d'erreur. */
@@ -108,9 +121,21 @@ public class ShoppingMerchantCatalog {
             if (!codes.add(code)) {
                 throw invalid(where, "code en double : " + code);
             }
-            ShoppingMerchantResponse merchant = new ShoppingMerchantResponse(code, name(where, code, m.get("name")),
-                    startUrl(where, code, m.get("startUrl")), categories(where, code, m.get("categories")),
-                    deliveryDays(where, code, m.get("deliveryDays")), order(where, code, m.get("order")));
+            String name = name(where, code, m.get("name"));
+            String startUrl = startUrl(where, code, m.get("startUrl"));
+            List<String> categories = categories(where, code, m.get("categories"));
+            Integer daysMin = deliveryDays(where, code, "deliveryDaysMin", m.get("deliveryDaysMin"));
+            Integer daysMax = deliveryDays(where, code, "deliveryDaysMax", m.get("deliveryDaysMax"));
+            if ((daysMin == null) != (daysMax == null)) {
+                throw invalid(where, "deliveryDaysMin et deliveryDaysMax vont ensemble (" + code + ")");
+            }
+            if (daysMin != null && daysMin > daysMax) {
+                throw invalid(where, "deliveryDaysMin doit être inférieur ou égal à deliveryDaysMax (" + code + ")");
+            }
+            Boolean slow = daysMax == null ? null : daysMax >= SLOW_DELIVERY_DAYS;
+            ShoppingMerchantResponse merchant = new ShoppingMerchantResponse(code, name, startUrl, categories,
+                    daysMin, daysMax, slow, country(where, code, m.get("deliveryCountry")),
+                    order(where, code, m.get("order")));
             if (!orders.add(merchant.order())) {
                 throw invalid(where, "order en double : " + merchant.order() + " (" + code + ")");
             }
@@ -177,14 +202,22 @@ public class ShoppingMerchantCatalog {
         return List.copyOf(result);
     }
 
-    private static Integer deliveryDays(String where, String code, Object value) {
+    private static Integer deliveryDays(String where, String code, String key, Object value) {
         if (value == null) {
             return null;
         }
         if (!(value instanceof Integer days) || days < 1 || days > MAX_DELIVERY_DAYS) {
-            throw invalid(where, "deliveryDays doit être un entier de 1 à " + MAX_DELIVERY_DAYS + " (" + code + ")");
+            throw invalid(where, key + " doit être un entier de 1 à " + MAX_DELIVERY_DAYS + " (" + code + ")");
         }
         return days;
+    }
+
+    private static String country(String where, String code, Object value) {
+        if (!(value instanceof String country) || !COUNTRY.matcher(country).matches()) {
+            throw invalid(where, "deliveryCountry doit être un code pays ISO de deux majuscules, comme FR (" + code
+                    + ")");
+        }
+        return country;
     }
 
     private static int order(String where, String code, Object value) {

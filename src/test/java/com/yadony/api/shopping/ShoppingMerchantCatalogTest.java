@@ -26,6 +26,7 @@ class ShoppingMerchantCatalogTest {
         fields.put("name", "Boutique " + code);
         fields.put("startUrl", "https://www.exemple.fr/" + code);
         fields.put("categories", "[fashion]");
+        fields.put("deliveryCountry", "FR");
         fields.put("order", String.valueOf(order));
         for (String o : overrides) {
             int i = o.indexOf(':');
@@ -54,23 +55,25 @@ class ShoppingMerchantCatalogTest {
     // ── le vrai fichier ───────────────────────────────────────────────────────
 
     @Test
-    void realCatalog_hasTheSixActiveMerchants_inOrder() {
+    void realCatalog_hasTheEightActiveMerchants_inOrder() {
         ShoppingMerchantCatalog catalog = new ShoppingMerchantCatalog(new DefaultResourceLoader());
 
         List<ShoppingMerchantResponse> active = catalog.active();
 
         assertThat(active).extracting(ShoppingMerchantResponse::code)
-                .containsExactlyInAnyOrder("shein", "zara", "amazon", "asos", "hm", "zalando");
+                .containsExactlyInAnyOrder("shein", "zara", "amazon", "asos", "hm", "zalando", "temu", "aliexpress");
         assertThat(active).extracting(ShoppingMerchantResponse::order).isSorted().doesNotHaveDuplicates();
         assertThat(active).allSatisfy(m -> {
             assertThat(URI.create(m.startUrl()).getScheme()).isEqualTo("https");
             assertThat(URI.create(m.startUrl()).getHost()).isNotBlank();
             assertThat(m.categories()).isNotEmpty();
-            assertThat(m.deliveryDays()).isBetween(1, 60);
+            assertThat(m.deliveryDaysMin()).isBetween(1, 60);
+            assertThat(m.deliveryDaysMax()).isBetween(m.deliveryDaysMin(), 60);
+            assertThat(m.deliveryCountry()).isEqualTo("FR");
         });
         assertThat(active).filteredOn(m -> m.code().equals("amazon")).singleElement()
                 .satisfies(m -> assertThat(m.categories()).containsExactly("fashion", "electronics", "home"));
-        assertThat(active).filteredOn(m -> !m.code().equals("amazon"))
+        assertThat(active).filteredOn(m -> !List.of("amazon", "temu", "aliexpress").contains(m.code()))
                 .allSatisfy(m -> assertThat(m.categories()).containsExactly("fashion"));
     }
 
@@ -80,7 +83,95 @@ class ShoppingMerchantCatalogTest {
 
         assertThat(catalog.active()).filteredOn(m -> m.code().equals("zara")).singleElement()
                 .isEqualTo(new ShoppingMerchantResponse("zara", "Zara", "https://www.zara.com/fr/",
-                        List.of("fashion"), 5, 3));
+                        List.of("fashion"), 3, 7, false, "FR", 3));
+    }
+
+    /** Fourchettes du propriétaire (15/12) : livraison chez le voyageur en France, en jours. */
+    @Test
+    void servesRangesAndSlowFlag() {
+        ShoppingMerchantCatalog catalog = new ShoppingMerchantCatalog(new DefaultResourceLoader());
+
+        assertThat(catalog.byCode("temu")).get().satisfies(m -> {
+            assertThat(m.deliveryDaysMin()).isEqualTo(10);
+            assertThat(m.deliveryDaysMax()).isEqualTo(25);
+            assertThat(m.slowDelivery()).isTrue();
+        });
+        assertThat(catalog.byCode("amazon")).get().satisfies(m -> {
+            assertThat(m.deliveryDaysMin()).isEqualTo(2);
+            assertThat(m.deliveryDaysMax()).isEqualTo(5);
+            assertThat(m.slowDelivery()).isFalse();
+        });
+        assertThat(catalog.active()).extracting(ShoppingMerchantResponse::code, ShoppingMerchantResponse::deliveryDaysMin,
+                        ShoppingMerchantResponse::deliveryDaysMax)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("shein", 7, 14),
+                        org.assertj.core.groups.Tuple.tuple("amazon", 2, 5),
+                        org.assertj.core.groups.Tuple.tuple("zara", 3, 7),
+                        org.assertj.core.groups.Tuple.tuple("asos", 4, 8),
+                        org.assertj.core.groups.Tuple.tuple("hm", 3, 7),
+                        org.assertj.core.groups.Tuple.tuple("zalando", 2, 5),
+                        org.assertj.core.groups.Tuple.tuple("temu", 10, 25),
+                        org.assertj.core.groups.Tuple.tuple("aliexpress", 15, 35));
+        assertThat(catalog.byCode("inconnu")).isEmpty();
+        assertThat(catalog.byCode(null)).isEmpty();
+    }
+
+    /** Les builds d'avant le lot 3 lisent encore {@code deliveryDays} : c'est la fin de fourchette (valeur prudente). */
+    @Test
+    void legacyDeliveryDaysIsRangeEnd() throws Exception {
+        ShoppingMerchantCatalog catalog = new ShoppingMerchantCatalog(new DefaultResourceLoader());
+        ShoppingMerchantResponse shein = catalog.byCode("shein").orElseThrow();
+
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(shein);
+
+        assertThat(json).contains("\"deliveryDays\":14").contains("\"deliveryDaysMin\":7")
+                .contains("\"deliveryDaysMax\":14").contains("\"slowDelivery\":false")
+                .contains("\"deliveryCountry\":\"FR\"");
+    }
+
+    @Test
+    void temuAndAliexpressListedHttpsInOrder() {
+        ShoppingMerchantCatalog catalog = new ShoppingMerchantCatalog(new DefaultResourceLoader());
+
+        assertThat(catalog.active()).extracting(ShoppingMerchantResponse::order)
+                .containsExactly(1, 2, 3, 4, 5, 6, 7, 8);
+        assertThat(catalog.active()).extracting(ShoppingMerchantResponse::code)
+                .endsWith("temu", "aliexpress");
+        assertThat(catalog.byCode("temu")).get().satisfies(m -> {
+            assertThat(m.startUrl()).isEqualTo("https://www.temu.com/fr");
+            assertThat(m.categories()).containsExactly("home", "fashion", "electronics", "other");
+        });
+        assertThat(catalog.byCode("aliexpress")).get().satisfies(m -> {
+            assertThat(m.startUrl()).isEqualTo("https://fr.aliexpress.com/");
+            assertThat(m.categories()).containsExactly("electronics", "home", "fashion", "other");
+            assertThat(m.slowDelivery()).isTrue();
+        });
+        assertThat(ShoppingMerchantCatalog.SLOW_DELIVERY_DAYS).isEqualTo(15);
+    }
+
+    @Test
+    void refusesLegacyDeliveryDaysKey() {
+        assertRefused(file(merchant("a", 1, "deliveryDays: 8")), "clé inconnue : deliveryDays");
+    }
+
+    @Test
+    void refusesMinAboveMax() {
+        assertRefused(file(merchant("a", 1, "deliveryDaysMin: 9", "deliveryDaysMax: 5")), "deliveryDaysMin");
+    }
+
+    @Test
+    void refusesOnlyOneBound() {
+        assertRefused(file(merchant("a", 1, "deliveryDaysMin: 3")), "deliveryDaysMin");
+        assertRefused(file(merchant("a", 1, "deliveryDaysMax: 3")), "deliveryDaysMin");
+    }
+
+    @Test
+    void refusesBadCountry() {
+        assertRefused(file(merchant("a", 1, "deliveryCountry: fra")), "deliveryCountry");
+        assertRefused(file(merchant("a", 1, "deliveryCountry: fr")), "deliveryCountry");
+        assertRefused(file(merchant("a", 1, "deliveryCountry: 12")), "deliveryCountry");
+        assertRefused("merchants:\n  - code: a\n    name: A\n    startUrl: https://a.fr/\n    categories: [fashion]\n"
+                + "    order: 1\n", "deliveryCountry");
     }
 
     @Test
@@ -101,18 +192,24 @@ class ShoppingMerchantCatalogTest {
     // ── fichier valide ────────────────────────────────────────────────────────
 
     @Test
-    void validFile_isSortedByOrder_inactiveOmitted_deliveryDaysOptional() {
+    void validFile_isSortedByOrder_inactiveOmitted_rangeOptional() {
         ShoppingMerchantCatalog catalog = parse(file(
-                merchant("c", 30, "deliveryDays: 60"),
+                merchant("c", 30, "deliveryDaysMin: 60", "deliveryDaysMax: 60"),
                 merchant("a", 10),
                 merchant("ferme", 20, "active: false"),
-                merchant("b", 25, "deliveryDays: 1", "categories: [home, other, beauty, sport, electronics]")));
+                merchant("b", 25, "deliveryDaysMin: 1", "deliveryDaysMax: 14",
+                        "categories: [home, other, beauty, sport, electronics]")));
 
         assertThat(catalog.active()).extracting(ShoppingMerchantResponse::code).containsExactly("a", "b", "c");
+        assertThat(catalog.active().get(0).deliveryDaysMin()).isNull();
         assertThat(catalog.active().get(0).deliveryDays()).isNull();
+        assertThat(catalog.active().get(0).slowDelivery()).isNull();
         assertThat(catalog.active().get(1).categories())
                 .containsExactly("home", "other", "beauty", "sport", "electronics");
+        assertThat(catalog.active().get(1).slowDelivery()).isFalse();
         assertThat(catalog.active().get(2).deliveryDays()).isEqualTo(60);
+        assertThat(catalog.active().get(2).slowDelivery()).isTrue();
+        assertThat(catalog.byCode("ferme")).isEmpty();
     }
 
     // ── fichiers invalides : le démarrage est refusé ─────────────────────────
@@ -208,15 +305,15 @@ class ShoppingMerchantCatalogTest {
 
     @Test
     void deliveryDaysOutOfBounds_refuses() {
-        assertRefused(file(merchant("a", 1, "deliveryDays: 0")), "deliveryDays");
-        assertRefused(file(merchant("a", 1, "deliveryDays: 61")), "deliveryDays");
-        assertRefused(file(merchant("a", 1, "deliveryDays: cinq")), "deliveryDays");
+        assertRefused(file(merchant("a", 1, "deliveryDaysMin: 0", "deliveryDaysMax: 5")), "deliveryDaysMin");
+        assertRefused(file(merchant("a", 1, "deliveryDaysMin: 2", "deliveryDaysMax: 61")), "deliveryDaysMax");
+        assertRefused(file(merchant("a", 1, "deliveryDaysMin: cinq", "deliveryDaysMax: 5")), "deliveryDaysMin");
     }
 
     @Test
     void missingOrder_refuses() {
-        assertRefused("merchants:\n  - code: a\n    name: A\n    startUrl: https://a.fr/\n    categories: [fashion]\n",
-                "order");
+        assertRefused("merchants:\n  - code: a\n    name: A\n    startUrl: https://a.fr/\n    categories: [fashion]\n"
+                + "    deliveryCountry: FR\n", "order");
     }
 
     @Test

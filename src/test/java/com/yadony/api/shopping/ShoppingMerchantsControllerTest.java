@@ -44,19 +44,31 @@ class ShoppingMerchantsControllerTest {
                         name: Zara
                         startUrl: https://www.zara.com/fr/
                         categories: [fashion]
-                        deliveryDays: 5
+                        deliveryDaysMin: 3
+                        deliveryDaysMax: 7
+                        deliveryCountry: FR
                         order: 3
                       - code: nu
                         name: Sans delai
                         startUrl: https://www.nu.fr/
                         categories: [home, other]
+                        deliveryCountry: FR
                         order: 1
                       - code: ferme
                         name: Fermee
                         startUrl: https://www.ferme.fr/
                         categories: [fashion]
+                        deliveryCountry: FR
                         order: 2
                         active: false
+                      - code: temu
+                        name: Temu
+                        startUrl: https://www.temu.com/fr
+                        categories: [home, fashion, electronics, other]
+                        deliveryDaysMin: 10
+                        deliveryDaysMax: 25
+                        deliveryCountry: FR
+                        order: 7
                     """);
         }
     }
@@ -68,7 +80,7 @@ class ShoppingMerchantsControllerTest {
     void anonymous_gets200_flagOffIncluded() throws Exception {
         mockMvc.perform(get("/config/shopping-merchants"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.merchants.length()").value(2));
+                .andExpect(jsonPath("$.merchants.length()").value(3));
     }
 
     @Test
@@ -88,9 +100,13 @@ class ShoppingMerchantsControllerTest {
                 .andExpect(content().json("""
                         {"merchants":[
                           {"code":"nu","name":"Sans delai","startUrl":"https://www.nu.fr/",
-                           "categories":["home","other"],"order":1},
+                           "categories":["home","other"],"deliveryCountry":"FR","order":1},
                           {"code":"zara","name":"Zara","startUrl":"https://www.zara.com/fr/",
-                           "categories":["fashion"],"deliveryDays":5,"order":3}
+                           "categories":["fashion"],"deliveryDaysMin":3,"deliveryDaysMax":7,"slowDelivery":false,
+                           "deliveryCountry":"FR","deliveryDays":7,"order":3},
+                          {"code":"temu","name":"Temu","startUrl":"https://www.temu.com/fr",
+                           "categories":["home","fashion","electronics","other"],"deliveryDaysMin":10,
+                           "deliveryDaysMax":25,"slowDelivery":true,"deliveryCountry":"FR","deliveryDays":25,"order":7}
                         ]}
                         """, true));
     }
@@ -101,6 +117,18 @@ class ShoppingMerchantsControllerTest {
 
         String body = result.getResponse().getContentAsString();
         assertThat(body).doesNotContain("null").doesNotContain("ferme");
-        assertThat(catalog.active()).hasSize(2);
+        assertThat(catalog.active()).hasSize(3);
+    }
+
+    /** Fourchette, étiquette « livraison lente » et {@code deliveryDays} (fin de fourchette) pour les builds ≤ lot 2c. */
+    @Test
+    void merchantsServeRangesAndLegacyField() throws Exception {
+        mockMvc.perform(get("/config/shopping-merchants"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.merchants[?(@.code=='temu')].slowDelivery").value(true))
+                .andExpect(jsonPath("$.merchants[?(@.code=='temu')].deliveryDays").value(25))
+                .andExpect(jsonPath("$.merchants[?(@.code=='temu')].deliveryDaysMin").value(10))
+                .andExpect(jsonPath("$.merchants[?(@.code=='zara')].deliveryDays").value(7))
+                .andExpect(jsonPath("$.merchants[?(@.code=='zara')].slowDelivery").value(false));
     }
 }
