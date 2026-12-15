@@ -126,11 +126,15 @@ public class ShoppingViewService {
                 party ? itemViews(bid.getId()) : List.of());
     }
 
-    /** Articles de la sélection, dans leur ordre ; photo en URL signée d'une heure, rien sans photo ou une fois purgée. */
+    /**
+     * Articles de la sélection, dans leur ordre, avec leur quantité et leurs précisions ; photo en URL signée d'une heure,
+     * rien sans photo ou une fois purgée.
+     */
     private List<ShoppingView.ItemView> itemViews(UUID bidId) {
         return items.findByBidIdOrderByPositionAsc(bidId).stream()
                 .map(item -> new ShoppingView.ItemView(item.getId(), item.getPosition(), item.getName(),
-                        item.getPriceAmount(), item.getPriceCurrency(), item.getProductUrl(), itemImageUrl(item)))
+                        item.getPriceAmount(), item.getPriceCurrency(), item.getProductUrl(), itemImageUrl(item),
+                        item.getQuantity(), item.getOptions()))
                 .toList();
     }
 

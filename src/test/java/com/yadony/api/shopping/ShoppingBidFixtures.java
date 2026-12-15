@@ -136,6 +136,14 @@ final class ShoppingBidFixtures {
                 true, null, null, null, null, null, null, null, null, shopping, parcelValue, null);
     }
 
+    /** Articles vivants de l'offre, dans l'ordre : nom, quantité (entier) et précisions (lot 2c). */
+    List<Map<String, Object>> itemRows(UUID bidId) {
+        return jdbc.queryForList("""
+                SELECT name, quantity::int AS quantity, options FROM shopping_parcel_items
+                WHERE bid_id = ? AND deleted_at IS NULL ORDER BY position
+                """, bidId);
+    }
+
     Map<String, Object> bidRow(UUID bidId) {
         return jdbc.queryForMap("SELECT status, parcel_kind FROM bids WHERE id = ?", bidId);
     }
