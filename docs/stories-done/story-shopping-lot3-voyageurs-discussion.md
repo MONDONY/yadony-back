@@ -43,7 +43,7 @@ Compatibilité build 1188 et antérieurs (staging) : voir plus bas.
 ## Contrat d'API
 
 ### 1. `GET /api/v1/announcements/shopping-trips` (authentifié, tout rôle connecté ; invités exclus)
-Paramètres : `merchantCodes` (répétable, 0 à 10 ; absent ou code inconnu = « Autre site »), `deliveryDate` (`YYYY-MM-DD`, facultatif ; défaut = fin de fourchette), `arrivalCountry` (ISO alpha-2, facultatif ; défaut = pays du profil du lecteur ; aucun des deux = pas de filtre d'arrivée), `page` (≥ 0, défaut 0), `size` (1 à 50, défaut 20).
+Paramètres : `merchantCodes` (répétable, 0 à 10 ; absent ou code inconnu = « Autre site »), `deliveryDate` (`YYYY-MM-DD`, facultatif ; défaut = fin de fourchette), `arrivalCountry` (ISO alpha-2, facultatif ; défaut = pays de résidence du lecteur, sauf s'il est le pays de départ (diaspora en France), puis `intentDestinationCountry` sous la même condition ; sinon pas de filtre d'arrivée. L'app passe `arrivalCountry` quand elle le connaît), `page` (≥ 0, défaut 0), `size` (1 à 50, défaut 20).
 
 Réponse 200 :
 ```json
@@ -56,7 +56,7 @@ Réponse 200 :
   "trips": { "content": [ /* AnnouncementSearchResponse sans adresse de remise ni d'arrivée */ ], "page": 0, "size": 20, "totalElements": 0, "totalPages": 0 }
 }
 ```
-Règles : la boutique la plus lente fixe tout. `deliveryDateMin` = aujourd'hui (UTC) + plus grand minimum ; `deliveryDateMax` = aujourd'hui + plus grand maximum ; `earliestDeparture` = `deliveryDate` + 2 jours. `slowDelivery` = une fin de fourchette ≥ 15 jours (Temu, AliExpress, « Autre site »), et alors la date est figée à `deliveryDateMax`. Les trajets listés : ACTIVE, avion, sans magasin de départ, pays de départ = pays de livraison de la boutique la plus lente (`FR`), pays d'arrivée = `arrivalCountry`, kilos restants > 0 (ou kilo libre), départ ≥ `earliestDeparture`, accepte carte ou mobile money, ni bloqué ni propre trajet du lecteur, sans demande vivante du lecteur dessus (sinon 409 `already-bid` à la création). Tri : départ croissant, puis prix au kilo.
+Règles : la boutique la plus lente fixe tout. `deliveryDateMin` = aujourd'hui (UTC) + plus grand minimum ; `deliveryDateMax` = aujourd'hui + plus grand maximum ; `earliestDeparture` = `deliveryDate` + 2 jours. `slowDelivery` = une fin de fourchette ≥ 15 jours (Temu, AliExpress, « Autre site »), et alors la date ne peut pas être avant `deliveryDateMax` (égale ou plus tardive : acceptée). Un jour de tolérance couvre le changement de jour UTC entre la vue et l'envoi (la veille du plancher ou de la date fixe passe). Les trajets listés : ACTIVE, avion, sans magasin de départ, pays de départ = pays de livraison de la boutique la plus lente (`FR`), pays d'arrivée = `arrivalCountry`, kilos restants > 0 (ou kilo libre), départ ≥ `earliestDeparture`, accepte carte ou mobile money, ni bloqué ni propre trajet du lecteur, sans demande vivante du lecteur dessus (sinon 409 `already-bid` à la création), sans commande en ligne accordée par le voyageur en attente de paiement carte (sinon 409 `shopping-agreement-pending`). Tri : départ croissant, puis prix au kilo.
 Les trajets dont le voyageur n'accepte que les expéditeurs vérifiés (`acceptsUnverified` faux) ne sont PAS filtrés : l'app montre la porte de vérification d'identité avant l'envoi.
 
 Erreurs (RFC 7807, `application/problem+json`) :
@@ -64,7 +64,8 @@ Erreurs (RFC 7807, `application/problem+json`) :
 - 401 `unauthorized` : lecteur introuvable.
 - 422 `invalid-request` : plus de 10 `merchantCodes`.
 - 422 `shopping-delivery-too-early` : date sous le plancher (propriété `earliestDeliveryDate`).
-- 422 `shopping-delivery-fixed` : date différente de la fin avec une boutique lente (propriété `deliveryDate`).
+- 422 `shopping-delivery-fixed` : date antérieure à la fin (moins un jour de tolérance) avec une boutique lente (propriété `deliveryDate`). L'app la traite comme `too-early` : recharger la vue des trajets.
+- 409 `shopping-agreement-pending` (création) : le voyageur a déjà accepté le prix d'une commande de cet expéditeur sur ce trajet, en attente du paiement carte ; l'accord n'est jamais effacé par une nouvelle proposition. Payer par `/bids/{id}/negotiation/checkout`. Une demande carte impayée sans accord reste remplacée comme avant.
 - 422 `shopping-delivery-too-far` : date au-delà d'aujourd'hui + 365 jours.
 
 ### 2. `GET /api/v1/announcements` : filtres ajoutés
@@ -97,7 +98,7 @@ Champs ajoutés en fin : `roundsLimited` (booléen ; `false` pour un fil shoppin
 - Le paiement n'a lieu qu'à l'accord : carte, statut `AWAITING_PAYMENT` puis `POST /bids/{id}/negotiation/checkout` ; mobile money, statut `PENDING` puis acceptation. L'app n'appelle jamais `/bids/checkout` pour ce parcours.
 
 ### 6. Discussion
-Pendant `NEGOTIATING` d'un bid `SHOPPING`, la conversation expéditeur-voyageur (`GET /conversations/bid/{bidId}`) autorise photos, vocaux et appels (`mediaAllowed`, `callAvailable` vrais dans la liste et le détail). La conversation du destinataire n'est pas touchée. `phoneVisible`, `GET /bids/{id}/contact` (403) et le bouton téléphone restent inchangés : le numéro reste caché jusqu'à l'acceptation. Le texte libre passe par Firestore (règles hors dépôt : à vérifier à l'essai). Une négociation terminée ou passée en `PENDING`/`AWAITING_PAYMENT` referme photos, vocaux et appels jusqu'à `ACCEPTED`.
+Pendant `NEGOTIATING` d'un bid `SHOPPING`, la conversation expéditeur-voyageur (`GET /conversations/bid/{bidId}`) autorise photos, vocaux et appels (`mediaAllowed`, `callAvailable` vrais dans la liste et le détail). La conversation du destinataire n'est pas touchée. `phoneVisible`, `GET /bids/{id}/contact` (403) et le bouton téléphone restent inchangés : le numéro reste caché jusqu'au paiement (`ACCEPTED`), même après l'accord sur le prix. Le texte libre passe par Firestore (règles hors dépôt : à vérifier à l'essai). Une négociation terminée ou passée en `PENDING`/`AWAITING_PAYMENT` referme photos, vocaux et appels jusqu'à `ACCEPTED`.
 
 ## EXIGENCES pour l'app (contrat)
 - Toujours envoyer `purchaser: "SENDER"` dans le bloc `shopping`, sur les trois chemins de création : jamais nul, jamais omis. C'est le marqueur « build du lot 3 » : sans lui (et sans `merchantCode` d'article), le back applique l'ancien comportement (articles sans code ignorés dans la fenêtre).
@@ -111,13 +112,14 @@ Pendant `NEGOTIATING` d'un bid `SHOPPING`, la conversation expéditeur-voyageur 
 - Un corps sans `purchaser` et sans `merchantCode` d'article est traité comme un ancien build : la fenêtre ne compte que le `merchantCode` du bloc (pas de date figée à J+25 sur un article sans code).
 - Conséquence acceptée (staging, drapeau éteint en prod) : un build ≤ 1188 peut recevoir un 422 `shopping-delivery-too-early` (plancher de date), ou `shopping-cash-not-allowed` pour des espèces, sur le formulaire classique.
 - Recommandation : passer `YADONY_SHOPPING_CLASSIC_PATH_ENABLED=false` dès qu'aucun build de recette ≤ 1188 n'est utilisé, puis retirer le chemin classique au lot suivant.
+- **Obligatoire avant d'allumer le shopping en prod : passer `YADONY_SHOPPING_CLASSIC_PATH_ENABLED=false`.** Tant qu'il vaut `true` (défaut, nécessaire à l'app de staging avant la sortie du lot 3 app), `/bids/checkout` avec un bloc shopping débite l'expéditeur avant tout accord du voyageur.
 - Les demandes d'achat en espèces déjà en base restent valides (gardes inchangées) ; seules les créations sont refusées.
 
 ## Migration V437
 Additive : `shopping_parcels.purchaser VARCHAR(16) NOT NULL DEFAULT 'SENDER'` avec CHECK `SENDER|TRAVELER` ; `shopping_parcel_items.merchant_code VARCHAR(40)` nullable. Les fiches existantes valent `SENDER`. Dépend de V436 (#847) : voir l'ordre de déploiement.
 
 ## Configuration
-- `YADONY_SHOPPING_CLASSIC_PATH_ENABLED` (vrai par défaut), `yadony.shopping.unknown-merchant-days-min/max` (10/25).
+- `YADONY_SHOPPING_CLASSIC_PATH_ENABLED` (vrai par défaut ; à passer à `false` avant d'allumer le shopping en prod), `yadony.shopping.unknown-merchant-days-min/max` (10/25).
 - `YADONY_MATCHING_NEGOTIATION_SHOPPING_INACTIVITY_HOURS` (168), `YADONY_MATCHING_NEGOTIATION_SHOPPING_MAX_MESSAGES_PER_HOUR` (20).
 
 ## Mode 2 (non construit, préparé)
@@ -128,7 +130,8 @@ Le voyageur achète lui-même. S'insérera ainsi : `purchaser: TRAVELER` accept�
 À aligner après la fusion de #847 : la fiche `selection-shopping` (lot 2c, « part avec toute votre sélection ») arrive par #847 ; elle doit passer à « une boutique par proposition » et pointer vers `voyageurs-commande`.
 
 ## Pièges et points d'attention
-- Ordre des contrôles de date : `too-early` avant `fixed` ; pour une boutique lente sous le plancher, c'est `too-early` qui répond.
+- Ordre des contrôles de date : `fixed` avant `too-early` ; pour une boutique lente sous le plancher, c'est `fixed` qui répond. Les deux tolèrent un jour (`ShoppingDeliveryWindows.DAY_CHANGE_GRACE_DAYS`).
+- Accord et contre-offre verrouillent le fil (`BidRepository.lockForUpdate`, avant la lecture) : un double envoi n'écrit pas deux messages ; le garde-fou de 20/h ne peut pas être dépassé par course.
 - `LIVE_BID_STATUSES` de `ShoppingTripSearch` doit suivre la garde `already-bid` de `BidService.assertCanBidOn` (le statut `AWAITING_PAYMENT` mobile money n'y figure pas : 409 possible, rare).
 - Un trajet de société (porteur `carrierId`) dont le lecteur est le porteur n'est pas exclu de la liste ; les règles de création le refusent.
 - `phoneVisible` et `contactWindowOpen` ne doivent jamais lire `isChatOpen` : le numéro doit rester caché pendant la négociation.

@@ -6,9 +6,9 @@ routes:
   - path: /shopping
     label: Shopping
 ---
-After adding your items to your selection, tap "Find a traveler". Yadony only shows travelers whose plane trip leaves France at least 2 days after the estimated delivery date, heading to your country, and who accept card or Mobile Money. Trips where you already have a request in progress do not appear.
+After adding your items to your selection, tap "Find a traveler". Yadony only shows travelers whose plane trip leaves France at least 2 days after the estimated delivery date, heading to your destination country, and who accept card or Mobile Money. If you live in France, these are trips to your usual destination, or to every country if it is not known. Trips where you already have a request in progress, or an accepted price to pay, do not appear.
 The estimated date is the end of the shop's delivery range. Indicative ranges: Amazon and Zalando 2 to 5 days, Zara and H&M 3 to 7, ASOS 4 to 8, Shein 7 to 14, Temu 10 to 25, AliExpress 15 to 35. You can pick an earlier date, but never before the start of the range.
-For Temu, AliExpress and a site outside the list ("Other site", 10 to 25 days), delivery is slow: these parcels often arrive late, so the date is fixed and you cannot change it.
+For Temu, AliExpress and a site outside the list ("Other site", 10 to 25 days), delivery is slow: these parcels often arrive late, so the date cannot be brought forward. You can only pick a later date.
 An offer covers a single shop. If your selection holds several, offer them shop by shop.
 Each traveler card shows the departure date, the price per kilo, the seats and the rating. The traveler's address never shows here. If they ask for identity verification, the app offers it before you send.
 No trip fits? Tap "Create an alert": you are notified as soon as a trip is published on that route.

@@ -1070,15 +1070,15 @@ class KnowledgeBaseFichesTest {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> voyageurs = Map.of(
                 "fr", List.of("au moins 2 jours après la date de livraison", "Temu 10 à 25", "AliExpress 15 à 35",
-                        "la date est donc fixe", "une seule boutique", "« Créer une alerte »"),
+                        "la date ne peut donc pas être avancée", "une date plus lointaine", "une seule boutique", "« Créer une alerte »"),
                 "en", List.of("at least 2 days after the estimated delivery date", "Temu 10 to 25",
-                        "AliExpress 15 to 35", "the date is fixed", "single shop", "\"Create an alert\""));
+                        "AliExpress 15 to 35", "the date cannot be brought forward", "a later date", "single shop", "\"Create an alert\""));
         Map<String, List<String>> discussion = Map.of(
                 "fr", List.of("sans rien débiter", "des vocaux", "vous appeler depuis l'app",
-                        "reste caché tant que le voyageur n'a pas accepté", "sans limite de tours",
+                        "reste caché jusqu'au paiement du transport", "sans limite de tours",
                         "20 contre-offres par heure", "7 jours sans message", "Les espèces ne sont pas possibles"),
                 "en", List.of("without charging anything", "voice messages", "call each other from the app",
-                        "stays hidden until the traveler has accepted", "no limit on rounds",
+                        "stays hidden until the transport is paid", "no limit on rounds",
                         "20 counter-offers per hour", "7 days without a message", "Cash is not possible"));
         for (String locale : List.of("fr", "en")) {
             KbArticle v = corpus.articles(locale).stream()
@@ -1091,7 +1091,8 @@ class KnowledgeBaseFichesTest {
                     .filter(a -> a.id().equals("discussion-commande")).findFirst().orElseThrow();
             assertThat(d.routes()).as(locale).extracting(KbRoute::path).containsExactly("/shopping", "/messages");
             assertThat(d.routes().get(1).label()).as(locale).isEqualTo("Messages");
-            assertThat(d.body()).as(locale).contains(discussion.get(locale));
+            assertThat(d.body()).as(locale).contains(discussion.get(locale))
+                    .doesNotContain("tant que le voyageur n'a pas accepté", "until the traveler has accepted");
             assertThat(d.body().length()).as(locale).isLessThanOrEqualTo(2000);
             KbArticle achat = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
