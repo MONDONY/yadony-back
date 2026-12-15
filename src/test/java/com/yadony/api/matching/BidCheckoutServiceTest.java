@@ -954,6 +954,68 @@ class BidCheckoutServiceTest {
         return existing;
     }
 
+    // ── Commande en ligne accordée : jamais reprise par le formulaire classique (N1) ─────────
+
+    private BidCheckoutRequest withShopping(com.yadony.api.matching.dto.ShoppingDetailsRequest shopping,
+                                            String parcelValue) {
+        return new BidCheckoutRequest(announcement.getId(), new BigDecimal("2.00"), "test", "OTHER",
+            "Recipient", "+221771234567", true, null, null, null, null, null, null, null, null, shopping,
+            new BigDecimal(parcelValue), null);
+    }
+
+    private static com.yadony.api.matching.dto.ShoppingDetailsRequest otherOrder() {
+        return new com.yadony.api.matching.dto.ShoppingDetailsRequest("zara", "Zara",
+            java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(5), null, null, java.util.List.of(), "SENDER");
+    }
+
+    @Test
+    void checkout_resumingAnAgreedShoppingBid_isRejected409_withAndWithoutShoppingBlock_andNothingChanges() {
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.classicPathEnabled()).thenReturn(true);
+        service.setShoppingGate(gate);
+        BidEntity agreed = awaitingPaymentBidToResume();
+        agreed.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.STRIPE);
+        agreed.setParcelKind(ParcelKind.SHOPPING);
+        agreed.setNegotiatedGrossEur(new BigDecimal("56.00"));
+
+        for (BidCheckoutRequest attempt : java.util.List.of(withShopping(otherOrder(), "30"),
+                withParcelValue("30", null))) {
+            assertThatThrownBy(() -> service.checkout("uid-sender", attempt, httpRequest))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("shopping-agreement-pending");
+                    assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT);
+                });
+        }
+
+        assertThat(agreed.getParcelKind()).isEqualTo(ParcelKind.SHOPPING);
+        assertThat(agreed.getParcelValueAmount()).isEqualByComparingTo("100");
+        assertThat(agreed.getParcelValueEur()).isEqualByComparingTo("100.0000");
+        assertThat(agreed.getNegotiatedGrossEur()).isEqualByComparingTo("56.00");
+        verify(gate, never()).recordCreation(any(), any());
+        verify(paymentService, never()).createEscrow(any(), any());
+        verify(bidRepository, never()).save(any());
+    }
+
+    @Test
+    void checkout_resumingAShoppingBidWithoutAgreement_isResumedAsBefore() {
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.classicPathEnabled()).thenReturn(true);
+        service.setShoppingGate(gate);
+        BidEntity unpaid = awaitingPaymentBidToResume();
+        unpaid.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.STRIPE);
+        unpaid.setParcelKind(ParcelKind.SHOPPING);
+        when(paymentService.createEscrow(any(), eq("uid-sender"))).thenReturn(stubPaymentResponse());
+        BidCheckoutRequest request = withShopping(otherOrder(), "30");
+
+        BidCheckoutResponse resp = service.checkout("uid-sender", request, httpRequest);
+
+        assertThat(resp.bidId()).isEqualTo(unpaid.getId());
+        assertThat(unpaid.getParcelKind()).isEqualTo(ParcelKind.SHOPPING);
+        assertThat(unpaid.getParcelValueAmount()).isEqualByComparingTo("30");
+        verify(gate).recordCreation(unpaid, request.shopping());
+        verify(paymentService).createEscrow(any(), eq("uid-sender"));
+    }
+
     @Test
     void checkout_highValueWithoutAck_throws422CustomsRiskNotAcknowledged() {
         for (Boolean acknowledged : java.util.Arrays.asList(null, Boolean.FALSE)) {

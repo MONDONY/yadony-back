@@ -194,6 +194,13 @@ public class BidCheckoutService {
             // payment-already-completed — l'expéditeur ne peut alors ni payer ni
             // reposter sur ce trajet. Voir settleIfAlreadyEscrowed.
             settleIfAlreadyEscrowed(existing);
+            // Commande en ligne dont le voyageur a accepté le prix : c'est un accord, il ne se reprend pas ici (valeur,
+            // nature du colis et fiche shopping seraient réécrites sans le voyageur). Il se paie par
+            // /bids/{id}/negotiation/checkout. Refus AVANT toute mutation. Les colis ordinaires ne changent pas.
+            if (BidService.isAgreedShoppingBid(existing)) {
+                throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-agreement-pending",
+                        "problem.shopping-agreement-pending");
+            }
             // Le colis repris porte la déclaration de CETTE demande (entité gérée : écrite au commit).
             BidParcelValue.apply(existing, parcelValue, req.customsRiskAcknowledged(),
                     LocalDateTime.now(ZoneOffset.UTC));
