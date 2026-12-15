@@ -10,7 +10,7 @@ routes:
 ---
 An "online purchase" parcel is something an online merchant delivers to the traveler, who brings it to you by plane. Yadony never handles the money for the item: you pay the merchant yourself.
 In the Shopping section of the home screen, choose a shop. On each item's page, tap "Add to my selection", then look for a traveler: your selection goes with the request.
-The traveler sees the photo, name, price and link of each item before answering. If you cannot add your items, attach a screenshot of your cart. Do not buy anything until they have accepted.
+The traveler sees the photo, name, price and link of each item before answering. You can also attach a screenshot of your cart. Do not buy anything until they have accepted.
 Transport is paid by card or Mobile Money, depending on what the trip accepts.
 To accept, the traveler gives the address where to receive the parcel and the name to write on it. As soon as they have accepted (transport paid), their address appears on the parcel page. Then order from the merchant, with delivery to that address, and record the order: order number and amount.
 When the box arrives, the traveler opens it, checks the contents and confirms reception with at least one photo and the real weight. If there is a problem (missing, damaged, prohibited item), they report it and can refuse the parcel: you are not charged for transport, or you are refunded.

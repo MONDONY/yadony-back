@@ -974,11 +974,11 @@ class KnowledgeBaseFichesTest {
         Map<String, List<String>> selection = Map.of(
                 "fr", List.of("Sur la page de chaque article, touchez « Ajouter à ma sélection »",
                         "Le voyageur voit la photo, le nom, le prix et le lien de chaque article avant de répondre",
-                        "une capture de votre panier",
+                        "Vous pouvez aussi joindre une capture de votre panier.",
                         "Le transport se paie par carte ou Mobile Money, selon ce que le trajet accepte."),
                 "en", List.of("On each item's page, tap \"Add to my selection\"",
                         "The traveler sees the photo, name, price and link of each item before answering",
-                        "a screenshot of your cart",
+                        "You can also attach a screenshot of your cart.",
                         "Transport is paid by card or Mobile Money, depending on what the trip accepts."));
         Map<String, List<String>> keywords = Map.of("fr", List.of("sélection", "article"),
                 "en", List.of("selection", "item"));
@@ -987,11 +987,68 @@ class KnowledgeBaseFichesTest {
                     .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
             assertThat(fiche.body()).as(locale).contains(selection.get(locale))
                     .doesNotContain("le lien du panier ou une capture", "the cart link or a screenshot",
-                            "espèces", "cash");
+                            "espèces", "cash")
+                    // Lot 2c : l'ajout réussit toujours (titre de la page à défaut), la capture n'est plus un repli.
+                    .doesNotContain("Si vous ne pouvez pas ajouter vos articles", "If you cannot add your items");
             assertThat(fiche.keywords()).as(locale).containsAll(keywords.get(locale));
             assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/envois", "/shopping");
             assertThat(fiche.body().length()).as(locale).isLessThan(2000);
         }
+    }
+
+    /**
+     * Shopping lot 2c : la sélection a sa propre fiche (la fiche achat-en-ligne approchait des 2 000 caractères), même
+     * {@code id} en français et en anglais, bouton « Y aller » vers l'écran Shopping. Elle dit la réalité de l'app :
+     * l'ajout réussit toujours (titre de la page à défaut), quantité de 1 à 99 et précisions de 120 caractères (bornes
+     * du back), une ligne par précision, prix indicatif « ≈ » dans la devise du lecteur, changement de boutique sans
+     * perte, une demande par boutique, rien à payer au marchand avant l'accord du voyageur.
+     */
+    @Test
+    void selectionShopping_existeEnFrEtEn_memeIdEtRoute_avecLesBornesDuBack_sousLaLimite() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, List<String>> faits = Map.of(
+                "fr", List.of("« Ajouter à ma sélection »", "le lien de la page ouverte", "au titre de la page",
+                        "la quantité (1 à 99)", "120 caractères au plus", "« Passer »",
+                        "« Déjà dans ma sélection »", "« Ajouter une autre taille »", "une ligne à part", "« ≈ »",
+                        "le marchand facture dans sa devise", "« Continuer vos achats »",
+                        "sans perdre votre sélection", "une seule boutique", "« Trouver un voyageur »",
+                        "après l'accord du voyageur"),
+                "en", List.of("\"Add to my selection\"", "the link of the open page", "under the page title",
+                        "the quantity (1 to 99)", "120 characters at most", "\"Skip\"",
+                        "\"Already in my selection\"", "\"Add another size\"", "a separate line", "\"≈\"",
+                        "the merchant charges in their currency", "\"Keep shopping\"",
+                        "without losing your selection", "a single shop", "\"Find a traveler\"",
+                        "once the traveler has accepted"));
+        Map<String, List<String>> keywords = Map.of(
+                "fr", List.of("sélection", "Ma sélection", "quantité", "taille", "couleur", "précisions",
+                        "autre taille", "devise", "changer de boutique"),
+                "en", List.of("selection", "My selection", "quantity", "size", "color", "details", "another size",
+                        "currency", "change shop"));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("selection-shopping")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).singleElement().satisfies(route -> {
+                assertThat(route.path()).isEqualTo("/shopping");
+                assertThat(route.label()).isEqualTo("Shopping");
+            });
+            assertThat(fiche.screens()).as(locale).isEmpty();
+            assertThat(fiche.keywords()).as(locale).containsAll(keywords.get(locale));
+            assertThat(fiche.body()).as(locale).contains(faits.get(locale))
+                    .doesNotContain("Ajouter à la main", "Add manually", "€", "EUR", "%");
+            assertThat(fiche.body().length()).as(locale).isBetween(200, 2000);
+        }
+        assertThat(productionKb().routeWhitelist()).contains("/shopping");
+    }
+
+    @Test
+    void lesQuestionsSurLaSelectionShoppingTrouventSaFiche() {
+        KnowledgeBase kb = productionKb();
+        assertThat(kb.search("fr", "Comment indiquer la taille et la couleur d'un article de ma sélection ?", null, 4))
+                .extracting(h -> h.article().id()).contains("selection-shopping");
+        assertThat(kb.search("fr", "Comment ajouter une autre taille du même article ?", null, 4))
+                .extracting(h -> h.article().id()).contains("selection-shopping");
+        assertThat(kb.search("en", "How do I set the size and color of an item in my selection?", null, 4))
+                .extracting(h -> h.article().id()).contains("selection-shopping");
     }
 
     @Test

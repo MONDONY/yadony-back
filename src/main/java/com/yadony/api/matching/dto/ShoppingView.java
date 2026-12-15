@@ -62,10 +62,19 @@ public record ShoppingView(
 
     /**
      * Article de la sélection : {@code imageUrl} est l'URL signée (1 h) de sa photo, null sans photo ou une fois purgée ;
-     * {@code productUrl} est la page de l'article chez le marchand, que le voyageur ouvre dans son navigateur.
+     * {@code productUrl} est la page de l'article chez le marchand, que le voyageur ouvre dans son navigateur ;
+     * {@code quantity} le nombre d'exemplaires voulus (1 à 99, 1 pour un article envoyé sans quantité) ; {@code options}
+     * la taille, la couleur ou le détail voulus, null sans précisions (absent du JSON). Lot 2c : les deux champs sont
+     * ajoutés en fin, un ancien client les ignore.
      */
     public record ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
-                           String productUrl, String imageUrl) {
+                           String productUrl, String imageUrl, int quantity, String options) {
+
+        /** Arité d'avant la quantité et les précisions (lot 2c) : quantité 1, aucune précision. */
+        public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
+                        String productUrl, String imageUrl) {
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, 1, null);
+        }
     }
 
     /**

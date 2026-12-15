@@ -39,7 +39,9 @@ import static org.mockito.Mockito.when;
  * Articles de la sélection joints à une demande d'achat en ligne (lot 2b) : au moins un article OU une capture du panier
  * suffit (D2), un lien du panier seul ne suffit plus mais reste contrôlé, le corps d'un build 1186 (capture + lien,
  * sans {@code items}) passe toujours. Chaque article est contrôlé avant toute écriture, son image ne sert qu'à une demande
- * vivante, et une reprise remplace les articles en détachant les anciennes images.
+ * vivante, et une reprise remplace les articles en détachant les anciennes images. Lot 2c : quantité (1 à 99, absente =
+ * 1) et précisions (nettoyées comme le nom, 120 caractères au plus, vides = absentes) facultatives, le corps du build
+ * #952 (sans l'une ni l'autre) passe sans erreur.
  */
 @DisplayName("Articles de la sélection dans une demande d'achat en ligne : contrôles et écriture")
 class ShoppingGateAdapterItemsTest {
@@ -365,6 +367,132 @@ class ShoppingGateAdapterItemsTest {
         assertThat(request.toString()).doesNotContain("Robe", "zara", "bids/").contains("priced=true", "image=true");
         assertThat(item("Robe", null, null, ROBE_URL, null).toString()).contains("priced=false", "image=false");
         assertThat(row.toString()).doesNotContain("Ancien", "zara", "bids/").contains("position=3");
+    }
+
+    // ── Quantité et précisions (lot 2c) ──────────────────────────────────────
+
+    private static ShoppingItemRequest item(String name, Integer quantity, String options) {
+        return new ShoppingItemRequest(name, new BigDecimal("39.95"), "EUR", ROBE_URL, null, quantity, options);
+    }
+
+    @Test
+    @DisplayName("quantité 3 et précisions avec espace de largeur nulle et retour à la ligne : 3 et « M , bleu marine » en base (format retiré, blancs regroupés)")
+    void storesQuantityAndOptions() {
+        BidEntity bid = savedBid();
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+
+        gate.recordCreation(bid, withItems(item("Robe midi satinée", 3, " M ,\u200B bleu\n marine ")));
+
+        assertThat(insertedItems()).singleElement().satisfies(saved -> {
+            assertThat(saved.getQuantity()).isEqualTo(3);
+            assertThat(saved.getOptions()).isEqualTo("M , bleu marine");
+        });
+    }
+
+    @Test
+    @DisplayName("corps du build #952 (sans quantité ni précisions) : accepté, quantité 1 et précisions nulles")
+    void legacyItemWithoutQuantityGetsOne() {
+        ShoppingItemRequest legacy = new ShoppingItemRequest("Robe midi satinée", new BigDecimal("39.95"), "EUR",
+                ROBE_URL, null);
+        assertThat(legacy.quantity()).isNull();
+        assertThat(legacy.options()).isNull();
+        assertThatCode(() -> validate(withItems(legacy))).doesNotThrowAnyException();
+
+        BidEntity bid = savedBid();
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+        gate.recordCreation(bid, withItems(legacy));
+
+        assertThat(insertedItems()).singleElement().satisfies(saved -> {
+            assertThat(saved.getQuantity()).isEqualTo(1);
+            assertThat(saved.getOptions()).isNull();
+        });
+    }
+
+    @Test
+    @DisplayName("quantité 0, 100 ou -1 : 422 shopping-invalid-item, contrôlée avant le lien ; 1 et 99 acceptées")
+    void rejectsQuantityOutOfRange() {
+        for (int quantity : new int[]{0, 100, -1, Integer.MIN_VALUE, Integer.MAX_VALUE}) {
+            assertRefusal(() -> validate(withItems(item("Robe", quantity, null))), "shopping-invalid-item");
+            // Contrôlée juste après le prix, avant le lien : un lien invalide à côté ne change pas le code.
+            assertRefusal(() -> validate(withItems(new ShoppingItemRequest("Robe", null, null, "http://zara.com/a",
+                    null, quantity, null))), "shopping-invalid-item");
+        }
+        for (int quantity : new int[]{1, 99}) {
+            assertThatCode(() -> validate(withItems(item("Robe", quantity, null)))).as("quantité " + quantity)
+                    .doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("précisions de 121 caractères après nettoyage : 422 shopping-invalid-item ; 120 acceptées, même entourées de blancs et de format")
+    void rejectsOptionsOverHundredTwenty() {
+        assertRefusal(() -> validate(withItems(item("Robe", 1, "a".repeat(121)))), "shopping-invalid-item");
+        assertRefusal(() -> validate(withItems(item("Robe", 1, "a".repeat(60) + "   " + "b".repeat(60)))),
+                "shopping-invalid-item");
+        // Contrôlées avant le lien, comme la quantité.
+        assertRefusal(() -> validate(withItems(new ShoppingItemRequest("Robe", null, null, "http://zara.com/a",
+                null, 1, "a".repeat(121)))), "shopping-invalid-item");
+
+        String hundredTwenty = "a".repeat(120);
+        BidEntity bid = savedBid();
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+        gate.recordCreation(bid, withItems(item("Robe", 1, "  \u200B" + hundredTwenty + "\uFEFF \n")));
+
+        assertThat(insertedItems()).singleElement().extracting(ShoppingParcelItemEntity::getOptions)
+                .isEqualTo(hundredTwenty);
+    }
+
+    @Test
+    @DisplayName("précisions vides, faites de blancs ou de caractères invisibles : enregistrées nulles")
+    void blankOptionsStoredAsNull() {
+        BidEntity bid = savedBid();
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+
+        gate.recordCreation(bid, withItems(item("Robe", 2, "  \u200B  "), item("Pull", 1, ""),
+                item("Jupe", 1, " \n\t ")));
+
+        assertThat(insertedItems()).extracting(ShoppingParcelItemEntity::getOptions).containsExactly(null, null, null);
+        assertThat(insertedItems()).extracting(ShoppingParcelItemEntity::getQuantity).containsExactly(2, 1, 1);
+    }
+
+    @Test
+    @DisplayName("précisions porteuses d'un caractère de contrôle : 422 shopping-invalid-item")
+    void rejectsOptionsWithControlCharacter() {
+        for (String options : new String[]{"M\u0007", "M\u0000bleu", "\u001Bbleu"}) {
+            assertRefusal(() -> validate(withItems(item("Robe", 1, options))), "shopping-invalid-item");
+        }
+    }
+
+    @Test
+    @DisplayName("reprise : les nouvelles lignes portent leurs quantité et précisions, les anciennes sont retirées")
+    void repriseReplacesQuantityAndOptions() {
+        BidEntity bid = savedBid();
+        ShoppingParcelEntity existing = new ShoppingParcelEntity(bid.getId(), "Zara", LocalDate.now().plusDays(3));
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.of(existing));
+        ShoppingParcelItemEntity old = storedItem(bid.getId(), 0, null);
+        old.setQuantity(5);
+        old.setOptions("S, noir");
+        when(items.findByBidIdOrderByPositionAsc(bid.getId())).thenReturn(List.of(old));
+
+        gate.recordCreation(bid, withItems(item("Robe midi satinée", 2, "M, bleu"),
+                item("Robe midi satinée", 1, "L, bleu")));
+
+        assertThat(old.getDeletedAt()).isNotNull();
+        assertThat(insertedItems()).extracting(ShoppingParcelItemEntity::getQuantity).containsExactly(2, 1);
+        assertThat(insertedItems()).extracting(ShoppingParcelItemEntity::getOptions)
+                .containsExactly("M, bleu", "L, bleu");
+    }
+
+    @Test
+    @DisplayName("toString (requête et ligne) : ni nom ni précisions ; la requête dit la quantité")
+    void toStringHidesOptions() {
+        ShoppingItemRequest request = item("Robe midi satinée", 3, "M, bleu, pour Awa");
+        ShoppingParcelItemEntity row = storedItem(UUID.randomUUID(), 0, null);
+        row.setOptions("M, bleu, pour Awa");
+
+        assertThat(request.toString()).doesNotContain("Robe", "Awa", "bleu", "zara").contains("quantity=3");
+        assertThat(item("Robe", null, null).toString()).contains("quantity=null");
+        assertThat(row.toString()).doesNotContain("Awa", "bleu", "Ancien");
     }
 
     @Test
