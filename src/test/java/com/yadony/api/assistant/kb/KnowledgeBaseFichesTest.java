@@ -1070,16 +1070,16 @@ class KnowledgeBaseFichesTest {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> voyageurs = Map.of(
                 "fr", List.of("au moins 2 jours après la date de livraison", "Temu 10 à 25", "AliExpress 15 à 35",
-                        "la date ne peut donc pas être avancée", "une date plus lointaine", "une seule boutique", "« Créer une alerte »"),
+                        "ne peut pas être changée", "une seule boutique", "« Créer une alerte »"),
                 "en", List.of("at least 2 days after the estimated delivery date", "Temu 10 to 25",
-                        "AliExpress 15 to 35", "the date cannot be brought forward", "a later date", "single shop", "\"Create an alert\""));
+                        "AliExpress 15 to 35", "cannot be changed", "single shop", "\"Create an alert\""));
         Map<String, List<String>> discussion = Map.of(
                 "fr", List.of("sans rien débiter", "des vocaux", "vous appeler depuis l'app",
                         "reste caché jusqu'au paiement du transport", "sans limite de tours",
-                        "20 contre-offres par heure", "7 jours sans message", "Les espèces ne sont pas possibles"),
+                        "20 contre-offres par heure", "7 jours sans nouvelle proposition de prix", "Les espèces ne sont pas possibles"),
                 "en", List.of("without charging anything", "voice messages", "call each other from the app",
                         "stays hidden until the transport is paid", "no limit on rounds",
-                        "20 counter-offers per hour", "7 days without a message", "Cash is not possible"));
+                        "20 counter-offers per hour", "7 days without a new price offer", "Cash is not possible"));
         for (String locale : List.of("fr", "en")) {
             KbArticle v = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("voyageurs-commande")).findFirst().orElseThrow();
