@@ -491,6 +491,23 @@ public class AnnouncementSpecification {
         return (root, query, cb) -> cb.isNull(root.get("departureStoreId"));
     }
 
+    /**
+     * Trajets où cet expéditeur n'a aucune demande dans ces statuts (demande vivante : une nouvelle y serait refusée
+     * en 409 {@code already-bid}). {@code senderId} nul : aucun filtre. Les demandes supprimées en douceur ne comptent
+     * pas ({@code @Where} de {@link BidEntity}).
+     */
+    public static Specification<AnnouncementEntity> noBidFrom(UUID senderId, Collection<BidStatus> statuses) {
+        return (root, query, cb) -> {
+            if (senderId == null) return cb.conjunction();
+            Subquery<UUID> bids = query.subquery(UUID.class);
+            Root<BidEntity> bid = bids.from(BidEntity.class);
+            bids.select(bid.<UUID>get("announcementId")).where(
+                    cb.equal(bid.get("senderId"), senderId),
+                    bid.get("status").in(statuses));
+            return cb.not(root.get("id").in(bids));
+        };
+    }
+
     /** Trajets publiés par un autre que ce voyageur ; {@code travelerId} nul : aucun filtre. */
     public static Specification<AnnouncementEntity> notTraveledBy(UUID travelerId) {
         return (root, query, cb) -> travelerId == null

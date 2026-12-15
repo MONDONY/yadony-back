@@ -44,6 +44,14 @@ public class ShoppingTripSearch {
     static final int MAX_MERCHANTS = 10;
     /** Taille de page maximale. */
     static final int MAX_PAGE_SIZE = 50;
+    /** Date de livraison choisie : au plus aujourd'hui + ce nombre de jours. */
+    static final int MAX_DELIVERY_DAYS = 365;
+    /**
+     * Demandes vivantes du lecteur : un trajet qui en porte une est écarté, une nouvelle demande y serait refusée en 409
+     * {@code already-bid} ({@code BidService.assertCanBidOn}, mêmes statuts, à faire évoluer ensemble).
+     */
+    static final List<BidStatus> LIVE_BID_STATUSES = List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED,
+            BidStatus.ACCEPTED, BidStatus.NEGOTIATING);
 
     private final ShoppingGate shoppingGate;
     private final AnnouncementRepository announcementRepository;
@@ -64,20 +72,29 @@ public class ShoppingTripSearch {
         this.clock = clock;
     }
 
-    /** Lecteur identifié par son compte Firebase : son id et son pays (destination par défaut). */
+    /**
+     * Lecteur identifié par son compte Firebase : son id et son pays (destination par défaut). Drapeau d'abord (404
+     * {@code feature-disabled}), puis lecteur : un compte introuvable en base répond 401, jamais une recherche aux
+     * filtres du lecteur coupés (blocages, demandes en cours, ses propres trajets).
+     */
     @Transactional(readOnly = true)
     public ShoppingTripsResponse search(String viewerFirebaseUid, List<String> merchantCodes, LocalDate deliveryDate,
                                         String arrivalCountry, int page, int size) {
+        shoppingGate.requireEnabled();
         UserEntity viewer = viewerFirebaseUid == null ? null
                 : userRepository.findByFirebaseUid(viewerFirebaseUid).orElse(null);
-        return search(viewer == null ? null : viewer.getId(), viewer == null ? null : viewer.getCountry(),
-                merchantCodes, deliveryDate, arrivalCountry,
+        if (viewer == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthorized",
+                    "problem.auth.token-required");
+        }
+        return search(viewer.getId(), viewer.getCountry(), merchantCodes, deliveryDate, arrivalCountry,
                 PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)));
     }
 
+    /** Recherche pour un lecteur connu ; page bornée (numéro ≥ 0, taille 1 à {@link #MAX_PAGE_SIZE}). */
     @Transactional(readOnly = true)
-    public ShoppingTripsResponse search(UUID viewerId, String viewerCountry, List<String> merchantCodes,
-                                        LocalDate requested, String arrivalCountry, Pageable pageable) {
+    ShoppingTripsResponse search(UUID viewerId, String viewerCountry, List<String> merchantCodes,
+                                 LocalDate requested, String arrivalCountry, Pageable pageable) {
         shoppingGate.requireEnabled();
         List<String> codes = merchantCodes == null ? List.of() : merchantCodes;
         if (codes.size() > MAX_MERCHANTS) {
@@ -85,6 +102,11 @@ public class ShoppingTripSearch {
                     "problem.shopping-too-many-merchants", MAX_MERCHANTS);
         }
         LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        // Date lointaine refusée avant tout calcul (une date géante ferait déborder date + marge en 500).
+        if (requested != null && requested.isAfter(today.plusDays(MAX_DELIVERY_DAYS))) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-far",
+                    "problem.shopping-delivery-too-far", MAX_DELIVERY_DAYS);
+        }
         ShoppingDeliveryWindow window = shoppingGate.deliveryWindow(codes, today);
         LocalDate date = shoppingGate.checkDeliveryDate(window, requested);
         LocalDate earliestDeparture = date.plusDays(shoppingGate.minDaysBeforeDeparture());
@@ -101,12 +123,14 @@ public class ShoppingTripSearch {
                 .and(AnnouncementSpecification.offersAnyPaymentMethod(
                         EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.MOBILE_MONEY)))
                 .and(AnnouncementSpecification.notBlockedBy(viewerId))
-                .and(AnnouncementSpecification.notTraveledBy(viewerId));
+                .and(AnnouncementSpecification.notTraveledBy(viewerId))
+                .and(AnnouncementSpecification.noBidFrom(viewerId, LIVE_BID_STATUSES));
         Sort order = Sort.by(Sort.Direction.ASC, "departureDate")
                 .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
                 .and(Sort.by(Sort.Direction.ASC, "id"));
         Page<AnnouncementEntity> trips = announcementRepository.findAll(spec,
-                PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), order));
+                PageRequest.of(Math.max(pageable.getPageNumber(), 0),
+                        Math.min(Math.max(pageable.getPageSize(), 1), MAX_PAGE_SIZE), order));
         List<AnnouncementSearchResponse> cards =
                 announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
         return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),

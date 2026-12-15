@@ -67,6 +67,9 @@ class ShoppingTripSearchIT {
     @Autowired UserRepository userRepository;
     @Autowired ShoppingTripSearch shoppingTripSearch;
     @Autowired com.yadony.api.payments.currency.ExchangeRateRepository exchangeRateRepository;
+    @Autowired BidRepository bidRepository;
+    @Autowired com.yadony.api.auth.UserBlockJpaRepository userBlockRepository;
+    @Autowired com.yadony.api.shopping.ShoppingProperties shoppingProperties;
     @MockitoSpyBean ShoppingGate shoppingGate;
 
     private UUID travelerId;
@@ -75,6 +78,8 @@ class ShoppingTripSearchIT {
     @BeforeEach
     void seed() {
         shoppingTripSearch.setClock(Clock.fixed(Instant.parse("2026-12-15T10:00:00Z"), ZoneOffset.UTC));
+        bidRepository.deleteAll();
+        userBlockRepository.deleteAll();
         announcementRepository.deleteAll();
         userRepository.deleteAll();
         // Prix convertis dans la devise du lecteur (sénégalais : F CFA) : taux requis.
@@ -269,6 +274,131 @@ class ShoppingTripSearchIT {
 
         assertThat(json).doesNotContain("Rue du Voyageur").doesNotContain("Rue de l'aéroport")
                 .doesNotContainIgnoringCase("phone");
+    }
+
+    // ── Fix round 1 ────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    void tripWithLiveBidOfReaderExcluded() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID free = planeTrip(d);
+        UUID negotiating = planeTrip(d);
+        UUID pending = planeTrip(d);
+        UUID rejectedBefore = planeTrip(d);
+        UUID otherSender = planeTrip(d);
+        bid(negotiating, readerId, BidStatus.NEGOTIATING);
+        bid(pending, readerId, BidStatus.PENDING);
+        bid(rejectedBefore, readerId, BidStatus.REJECTED);
+        bid(otherSender, travelerId, BidStatus.PENDING);
+
+        assertThat(ids(ok(request("shein")))).containsExactlyInAnyOrder(free, rejectedBefore, otherSender)
+                .doesNotContain(negotiating, pending);
+    }
+
+    @Test
+    void unknownReaderIs401() throws Exception {
+        mockMvc.perform(get("/announcements/shopping-trips").param("merchantCodes", "shein")
+                        .with(authentication(new UsernamePasswordAuthenticationToken("shop-trips-ghost", null,
+                                List.of(new SimpleGrantedAuthority("ROLE_SENDER"))))))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void farDeliveryDateRefusedWithout500() throws Exception {
+        mockMvc.perform(request("amazon").param("deliveryDate", "+999999999-12-31"))
+                .andExpect(status().is4xxClientError());
+        mockMvc.perform(request("amazon").param("deliveryDate", "2027-12-16"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type").value(endsWith("shopping-delivery-too-far")));
+        // Aujourd'hui + 365 : accepté (plus tard est sûr).
+        mockMvc.perform(request("amazon").param("deliveryDate", "2027-12-15")).andExpect(status().isOk());
+    }
+
+    @Test
+    void capacityZeroExcludedAndFreeKgIncluded() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID open = planeTrip(d);
+        AnnouncementEntity empty = announcementRepository.findById(planeTrip(d)).orElseThrow();
+        empty.setAvailableKg(BigDecimal.ZERO);
+        announcementRepository.save(empty);
+        AnnouncementEntity freeKg = announcementRepository.findById(planeTrip(d)).orElseThrow();
+        freeKg.setCapacityUnit(CapacityUnit.KG_FREE);
+        freeKg.setAvailableKg(BigDecimal.ZERO);
+        announcementRepository.save(freeKg);
+
+        assertThat(ids(ok(request("shein")))).containsExactlyInAnyOrder(open, freeKg.getId())
+                .doesNotContain(empty.getId());
+    }
+
+    @Test
+    void blockedTravelerExcludedBothWays() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID blockedByReader = planeTrip(d);
+        UUID otherTravelerId = user("shop-trips-blocker", null).getId();
+        UUID blockerTrip = trip(otherTravelerId, "FR", "SN", d, TransportMode.PLANE, "5",
+                EnumSet.of(PaymentMethod.STRIPE), null);
+        block(readerId, travelerId);
+        block(otherTravelerId, readerId);
+
+        assertThat(ids(ok(request("shein")))).doesNotContain(blockedByReader, blockerTrip).isEmpty();
+    }
+
+    @Test
+    void pageBoundsAreClamped() throws Exception {
+        UUID trip = planeTrip(TODAY.plusDays(20));
+
+        JsonNode big = ok(request("shein").param("size", "500"));
+        assertThat(big.get("trips").get("size").asInt()).isEqualTo(50);
+        JsonNode negative = ok(request("shein").param("page", "-1").param("size", "0"));
+        assertThat(negative.get("trips").get("page").asInt()).isZero();
+        assertThat(negative.get("trips").get("size").asInt()).isEqualTo(1);
+        assertThat(ids(negative)).containsExactly(trip);
+    }
+
+    @Test
+    void noProfileCountryNorParamMeansNoArrivalFilter() throws Exception {
+        UserEntity reader = userRepository.findById(readerId).orElseThrow();
+        reader.setCountry(null);
+        userRepository.save(reader);
+        LocalDate d = TODAY.plusDays(20);
+        UUID toSenegal = planeTrip(d);
+        UUID toIvoryCoast = trip(travelerId, "FR", "CI", d, TransportMode.PLANE, "5",
+                EnumSet.of(PaymentMethod.STRIPE), null);
+
+        assertThat(ids(ok(request("shein")))).containsExactlyInAnyOrder(toSenegal, toIvoryCoast);
+    }
+
+    @Test
+    void realFlagOffWinsOverTooManyMerchants() throws Exception {
+        // Le vrai contrôle du drapeau (ShoppingProperties éteint), pas un bouchon : il passe avant la validation.
+        org.mockito.Mockito.doAnswer(invocation -> {
+            new com.yadony.api.shopping.ShoppingProperties(false, shoppingProperties.minDaysBeforeDeparture(),
+                    shoppingProperties.deferralMaxDays(), shoppingProperties.strayPickupDays(),
+                    shoppingProperties.unknownMerchantDaysMin(), shoppingProperties.unknownMerchantDaysMax(),
+                    shoppingProperties.classicPathEnabled()).requireEnabled();
+            return null;
+        }).when(shoppingGate).requireEnabled();
+        String[] eleven = new String[11];
+        java.util.Arrays.fill(eleven, "amazon");
+
+        mockMvc.perform(request(eleven))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.type").value(endsWith("feature-disabled")));
+    }
+
+    private void bid(UUID announcementId, UUID senderId, BidStatus status) {
+        BidEntity bid = new BidEntity();
+        bid.setAnnouncementId(announcementId);
+        bid.setSenderId(senderId);
+        bid.setStatus(status);
+        bidRepository.save(bid);
+    }
+
+    private void block(UUID blocker, UUID blocked) {
+        com.yadony.api.auth.UserBlockEntity block = new com.yadony.api.auth.UserBlockEntity();
+        block.setBlockerId(blocker);
+        block.setBlockedId(blocked);
+        userBlockRepository.save(block);
     }
 
     // ── helpers ────────────────────────────────────────────────────────────────────────────────
