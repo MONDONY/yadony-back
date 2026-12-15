@@ -34,8 +34,9 @@ import java.util.UUID;
  * figée d'une boutique lente) ; le premier départ accepté est cette date + la marge de la création
  * ({@link ShoppingGate#minDaysBeforeDeparture()}) : un trajet qui part avant n'est jamais listé. Filtres : ouvert dans
  * la recherche (réservable, visible, remise non close, pas encore parti), avion, sans magasin de départ, places
- * restantes, parti du pays de livraison de la boutique la plus lente, arrivé dans le pays demandé (sinon celui du
- * lecteur, sinon aucun filtre), payable par carte ou mobile money (jamais espèces seules), ni bloqué ni le sien.
+ * restantes, parti du pays de livraison de la boutique la plus lente, arrivé dans le pays demandé (sinon le pays par
+ * défaut du lecteur, voir {@link #defaultArrivalCountry}), payable par carte ou mobile money (jamais espèces seules),
+ * ni bloqué ni le sien.
  */
 @Service
 public class ShoppingTripSearch {
@@ -50,7 +51,8 @@ public class ShoppingTripSearch {
      * Demandes vivantes du lecteur : un trajet qui en porte une est écarté, une nouvelle demande y serait refusée en 409
      * {@code already-bid} ({@code BidService.assertCanBidOn}, mêmes statuts, à faire évoluer ensemble). S'y ajoute
      * {@code AWAITING_PAYMENT} payée par mobile money ({@code BidService.abandonUnpaidCardBid} la refuse aussi) ; une
-     * demande carte {@code AWAITING_PAYMENT} n'écarte pas le trajet : la nouvelle demande l'abandonne et la remplace.
+     * demande carte {@code AWAITING_PAYMENT} n'écarte pas le trajet : la nouvelle demande l'abandonne et la remplace, sauf
+     * une commande en ligne dont le voyageur a accepté le prix (409 {@code shopping-agreement-pending}, écartée).
      */
     static final List<BidStatus> LIVE_BID_STATUSES = List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED,
             BidStatus.ACCEPTED, BidStatus.NEGOTIATING);
@@ -89,14 +91,15 @@ public class ShoppingTripSearch {
             throw YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthorized",
                     "problem.auth.token-required");
         }
-        return search(viewer.getId(), viewer.getCountry(), merchantCodes, deliveryDate, arrivalCountry,
-                PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)));
+        return search(viewer.getId(), viewer.getCountry(), viewer.getIntentDestinationCountry(), merchantCodes,
+                deliveryDate, arrivalCountry, PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)));
     }
 
     /** Recherche pour un lecteur connu ; page bornée (numéro ≥ 0, taille 1 à {@link #MAX_PAGE_SIZE}). */
     @Transactional(readOnly = true)
-    ShoppingTripsResponse search(UUID viewerId, String viewerCountry, List<String> merchantCodes,
-                                 LocalDate requested, String arrivalCountry, Pageable pageable) {
+    ShoppingTripsResponse search(UUID viewerId, String viewerCountry, String viewerIntentDestination,
+                                 List<String> merchantCodes, LocalDate requested, String arrivalCountry,
+                                 Pageable pageable) {
         shoppingGate.requireEnabled();
         List<String> codes = merchantCodes == null ? List.of() : merchantCodes;
         if (codes.size() > MAX_MERCHANTS) {
@@ -112,7 +115,8 @@ public class ShoppingTripSearch {
         ShoppingDeliveryWindow window = shoppingGate.deliveryWindow(codes, today);
         LocalDate date = shoppingGate.checkDeliveryDate(window, requested);
         LocalDate earliestDeparture = date.plusDays(shoppingGate.minDaysBeforeDeparture());
-        String destination = blankToNull(arrivalCountry) != null ? arrivalCountry : viewerCountry;
+        String destination = blankToNull(arrivalCountry) != null ? arrivalCountry
+                : defaultArrivalCountry(window.deliveryCountry(), viewerCountry, viewerIntentDestination);
 
         Specification<AnnouncementEntity> spec = AnnouncementSpecification
                 .openInSearch(today, LocalDateTime.now(clock.withZone(ZoneOffset.UTC)))
@@ -128,7 +132,8 @@ public class ShoppingTripSearch {
                 .and(AnnouncementSpecification.notTraveledBy(viewerId))
                 .and(AnnouncementSpecification.noBidFrom(viewerId, LIVE_BID_STATUSES))
                 .and(AnnouncementSpecification.noBidFrom(viewerId, BidStatus.AWAITING_PAYMENT,
-                        PaymentMethod.MOBILE_MONEY));
+                        PaymentMethod.MOBILE_MONEY))
+                .and(AnnouncementSpecification.noAgreedShoppingBidFrom(viewerId));
         Sort order = Sort.by(Sort.Direction.ASC, "departureDate")
                 .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
                 .and(Sort.by(Sort.Direction.ASC, "id"));
@@ -139,6 +144,21 @@ public class ShoppingTripSearch {
                 announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
         return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),
                 TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())));
+    }
+
+    /**
+     * Pays d'arrivée quand l'app n'en donne pas : le pays de résidence, sauf s'il est le pays de départ (un expéditeur
+     * de la diaspora vit en France, d'où partent les trajets : filtrer FR → FR viderait la liste) ; sinon la destination
+     * déclarée à l'inscription ({@code intentDestinationCountry}), sous la même condition ; sinon aucun filtre.
+     */
+    static String defaultArrivalCountry(String departureCountry, String residenceCountry, String intentDestination) {
+        for (String candidate : new String[] {residenceCountry, intentDestination}) {
+            String country = blankToNull(candidate);
+            if (country != null && !country.strip().equalsIgnoreCase(departureCountry)) {
+                return country;
+            }
+        }
+        return null;
     }
 
     private static String blankToNull(String value) {

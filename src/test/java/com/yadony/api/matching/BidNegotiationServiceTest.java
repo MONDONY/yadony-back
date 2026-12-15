@@ -1212,6 +1212,28 @@ class BidNegotiationServiceTest {
     class Accept {
 
         @Test
+        @DisplayName("accord et contre-offre : fil verrouillé (UPDATE neutre) AVANT sa lecture")
+        void acceptAndCounter_lockTheThreadBeforeReadingIt() {
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(buildSender()));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(buildNegotiatingBid()));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID))
+                    .thenReturn(Optional.of(buildAnnouncement()));
+            when(messageRepository.findFirstByBidIdOrderByCreatedAtDesc(BID_ID))
+                    .thenReturn(Optional.of(lastMessageFrom(SENDER_ID, "45.00")));
+
+            assertThatThrownBy(() -> service.accept(BID_ID, SENDER_UID)).isInstanceOf(YadonyBusinessException.class);
+            assertThatThrownBy(() -> service.counter(BID_ID, SENDER_UID,
+                    new BidNegotiationCounterRequest(new BigDecimal("40.00"), null)))
+                    .isInstanceOf(YadonyBusinessException.class);
+
+            InOrder order = org.mockito.Mockito.inOrder(bidRepository);
+            order.verify(bidRepository).lockForUpdate(BID_ID);
+            order.verify(bidRepository).findById(BID_ID);
+            order.verify(bidRepository).lockForUpdate(BID_ID);
+            order.verify(bidRepository).findById(BID_ID);
+        }
+
+        @Test
         @DisplayName("accepter sa propre proposition → 409 not-your-turn")
         void accept_bySameAuthor_throws409() {
             when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(buildSender()));

@@ -173,9 +173,23 @@ class ShoppingTripSearchIT {
 
     @Test
     void belowFloorRefused() throws Exception {
-        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-16"))
+        // Plancher Amazon au 17/12 ; la veille (16/12) passe au titre du changement de jour UTC, le 15/12 non.
+        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-15"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.type").value(endsWith("shopping-delivery-too-early")));
+        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-16")).andExpect(status().isOk());
+    }
+
+    /** Boutique lente (AliExpress, date fixe 19/01/2027) : une date plus tardive est acceptée, jamais un 422. */
+    @Test
+    void slowMerchantAcceptsLaterDate() throws Exception {
+        UUID tooEarly = planeTrip(LocalDate.of(2027, 1, 30));
+        UUID ok = planeTrip(LocalDate.of(2027, 2, 1));
+
+        JsonNode body = ok(request("aliexpress").param("deliveryDate", "2027-01-30"));
+
+        assertThat(body.get("deliveryDate").asText()).isEqualTo("2027-01-30");
+        assertThat(ids(body)).containsExactly(ok).doesNotContain(tooEarly);
     }
 
     @Test
@@ -310,6 +324,29 @@ class ShoppingTripSearchIT {
         assertThat(ids(ok(request("shein")))).contains(awaitingCard).doesNotContain(awaitingMobileMoney);
     }
 
+    /**
+     * Commande en ligne accordée par le voyageur (prix d'accord posé), en attente du paiement carte : trajet écarté, une
+     * nouvelle proposition y répondrait 409 shopping-agreement-pending. Une demande shopping carte impayée sans accord
+     * reste listée (remplaçable).
+     */
+    @Test
+    void agreedCardBidAwaitingPaymentExcluded() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID agreed = planeTrip(d);
+        UUID unpaidWithoutAgreement = planeTrip(d);
+        BidEntity agreedBid = bidRepository.findById(
+                bid(agreed, readerId, BidStatus.AWAITING_PAYMENT, PaymentMethod.STRIPE)).orElseThrow();
+        agreedBid.setParcelKind(ParcelKind.SHOPPING);
+        agreedBid.setNegotiatedGrossEur(new BigDecimal("56.00"));
+        bidRepository.save(agreedBid);
+        BidEntity unpaidBid = bidRepository.findById(
+                bid(unpaidWithoutAgreement, readerId, BidStatus.AWAITING_PAYMENT, PaymentMethod.STRIPE)).orElseThrow();
+        unpaidBid.setParcelKind(ParcelKind.SHOPPING);
+        bidRepository.save(unpaidBid);
+
+        assertThat(ids(ok(request("shein")))).contains(unpaidWithoutAgreement).doesNotContain(agreed);
+    }
+
     @Test
     void unknownReaderIs401() throws Exception {
         mockMvc.perform(get("/announcements/shopping-trips").param("merchantCodes", "shein")
@@ -370,6 +407,45 @@ class ShoppingTripSearchIT {
         assertThat(ids(negative)).containsExactly(trip);
     }
 
+    /** Expéditeur de la diaspora (réside en France, pays de départ) : jamais de filtre FR → FR, ses trajets sortent. */
+    @Test
+    void residenceEqualToDepartureCountryIsNotAnArrivalFilter() throws Exception {
+        UserEntity reader = userRepository.findById(readerId).orElseThrow();
+        reader.setCountry("FR");
+        userRepository.save(reader);
+        LocalDate d = TODAY.plusDays(20);
+        UUID toSenegal = planeTrip(d);
+        UUID toIvoryCoast = trip(travelerId, "FR", "CI", d, TransportMode.PLANE, "5",
+                EnumSet.of(PaymentMethod.STRIPE), null);
+
+        assertThat(ids(ok(request("shein")))).containsExactlyInAnyOrder(toSenegal, toIvoryCoast);
+    }
+
+    /** Résidence = pays de départ, destination déclarée à l'inscription : repli sur elle. */
+    @Test
+    void residenceEqualToDepartureFallsBackToIntentDestination() throws Exception {
+        UserEntity reader = userRepository.findById(readerId).orElseThrow();
+        reader.setCountry("fr");
+        reader.setIntentDestinationCountry("CI");
+        userRepository.save(reader);
+        LocalDate d = TODAY.plusDays(20);
+        UUID toSenegal = planeTrip(d);
+        UUID toIvoryCoast = trip(travelerId, "FR", "CI", d, TransportMode.PLANE, "5",
+                EnumSet.of(PaymentMethod.STRIPE), null);
+
+        assertThat(ids(ok(request("shein")))).containsExactly(toIvoryCoast).doesNotContain(toSenegal);
+    }
+
+    @Test
+    void defaultArrivalCountryRules() {
+        assertThat(ShoppingTripSearch.defaultArrivalCountry("FR", "SN", "CI")).isEqualTo("SN");
+        assertThat(ShoppingTripSearch.defaultArrivalCountry("FR", "FR", "CI")).isEqualTo("CI");
+        assertThat(ShoppingTripSearch.defaultArrivalCountry("FR", "FR", null)).isNull();
+        assertThat(ShoppingTripSearch.defaultArrivalCountry("FR", "FR", "FR")).isNull();
+        assertThat(ShoppingTripSearch.defaultArrivalCountry("FR", null, " ")).isNull();
+        assertThat(ShoppingTripSearch.defaultArrivalCountry("FR", null, "ML")).isEqualTo("ML");
+    }
+
     @Test
     void noProfileCountryNorParamMeansNoArrivalFilter() throws Exception {
         UserEntity reader = userRepository.findById(readerId).orElseThrow();
@@ -405,13 +481,13 @@ class ShoppingTripSearchIT {
         bid(announcementId, senderId, status, PaymentMethod.STRIPE);
     }
 
-    private void bid(UUID announcementId, UUID senderId, BidStatus status, PaymentMethod paymentMethod) {
+    private UUID bid(UUID announcementId, UUID senderId, BidStatus status, PaymentMethod paymentMethod) {
         BidEntity bid = new BidEntity();
         bid.setPaymentMethod(paymentMethod);
         bid.setAnnouncementId(announcementId);
         bid.setSenderId(senderId);
         bid.setStatus(status);
-        bidRepository.save(bid);
+        return bidRepository.save(bid).getId();
     }
 
     private void block(UUID blocker, UUID blocked) {

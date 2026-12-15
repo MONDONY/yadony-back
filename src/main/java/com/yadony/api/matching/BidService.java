@@ -673,6 +673,13 @@ public class BidService {
         if (unpaid.getPaymentMethod() == PaymentMethod.MOBILE_MONEY) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "already-bid", "problem.already-bid.demande-attente-paiement-mobile");
         }
+        // Commande en ligne dont le voyageur a déjà accepté le prix (lot 3 shopping) : c'est un accord, pas une demande
+        // impayée. L'effacer retirerait son « oui » au voyageur sans le prévenir. L'expéditeur paie par
+        // /negotiation/checkout, ou annule le fil. Une demande carte impayée SANS accord reste remplaçable.
+        if (isAgreedShoppingBid(unpaid)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-agreement-pending",
+                    "problem.shopping-agreement-pending");
+        }
         String paymentIntentId = unpaid.getPaymentIntentId();
         if (paymentIntentId != null) {
             try {
@@ -693,6 +700,15 @@ public class BidService {
                         "paymentIntentId", paymentIntentId != null ? paymentIntentId : "null"));
         log.info("Bid {} (PI={}) abandonné : nouvelle demande du même expéditeur sur le trajet {}",
                 unpaid.getId(), paymentIntentId, announcement.getId());
+    }
+
+    /**
+     * Commande en ligne accordée, en attente du paiement par carte : prix d'accord posé par la négociation. Même
+     * prédicat que {@code AnnouncementSpecification.noAgreedShoppingBidFrom} (liste shopping-trips), à faire évoluer
+     * ensemble.
+     */
+    static boolean isAgreedShoppingBid(BidEntity bid) {
+        return bid.getParcelKind() == ParcelKind.SHOPPING && bid.getNegotiatedGrossEur() != null;
     }
 
     /**

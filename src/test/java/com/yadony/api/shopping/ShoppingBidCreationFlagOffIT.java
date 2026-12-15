@@ -101,6 +101,21 @@ class ShoppingBidCreationFlagOffIT {
     }
 
     @Test
+    @DisplayName("trajet à prix ferme + bloc shopping, drapeau éteint : proposition 404 feature-disabled (jamais le 422 du prix ferme), rien d'écrit")
+    void flagOffOnFixedPriceTripIs404() {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        trip.setNegotiable(false);
+        announcementRepository.saveAndFlush(trip);
+        ShoppingBidFixtures.Sender s = fx.sender();
+
+        assertFeatureDisabled(() -> bidNegotiationService.propose(trip.getId(), s.uid(),
+                proposal("STRIPE", shopping(3), new BigDecimal("40")), new MockHttpServletRequest()));
+
+        assertThat(fx.bids(trip.getId())).isZero();
+        assertThat(fx.shoppingRowsOnTrip(trip.getId())).isZero();
+    }
+
+    @Test
     @DisplayName("bloc shopping : 404 feature-disabled sur les trois chemins, même formulaire classique fermé, rien d'écrit")
     void flagOffRejectsShopping() {
         AnnouncementEntity trip = fx.planeTrip(10);

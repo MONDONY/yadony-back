@@ -116,8 +116,9 @@ public interface ShoppingGate {
 
     /**
      * Date de livraison retenue dans cette fenêtre : nulle → fin de fourchette ; avant le plancher → 422
-     * {@code shopping-delivery-too-early} ; boutique lente et date différente de la fin → 422
-     * {@code shopping-delivery-fixed} ; après la fin → acceptée telle quelle (plus tard est sûr).
+     * {@code shopping-delivery-too-early} ; boutique lente et date antérieure à la fin → 422
+     * {@code shopping-delivery-fixed} ; égale ou après la fin → acceptée telle quelle (plus tard est sûr). Un jour de
+     * tolérance couvre le changement de jour UTC entre la vue des trajets et l'envoi de la proposition.
      */
     LocalDate checkDeliveryDate(ShoppingDeliveryWindow window, LocalDate requested);
 

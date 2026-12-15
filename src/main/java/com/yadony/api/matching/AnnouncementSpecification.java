@@ -527,6 +527,26 @@ public class AnnouncementSpecification {
         };
     }
 
+    /**
+     * Trajets où cet expéditeur n'a aucune commande en ligne ACCORDÉE en attente de paiement ({@code AWAITING_PAYMENT},
+     * {@code parcel_kind = SHOPPING}, prix d'accord posé) : une nouvelle proposition y répond 409
+     * {@code shopping-agreement-pending} ({@code BidService.isAgreedShoppingBid}, même prédicat). {@code senderId} nul :
+     * aucun filtre.
+     */
+    public static Specification<AnnouncementEntity> noAgreedShoppingBidFrom(UUID senderId) {
+        return (root, query, cb) -> {
+            if (senderId == null) return cb.conjunction();
+            Subquery<UUID> bids = query.subquery(UUID.class);
+            Root<BidEntity> bid = bids.from(BidEntity.class);
+            bids.select(bid.<UUID>get("announcementId")).where(
+                    cb.equal(bid.get("senderId"), senderId),
+                    cb.equal(bid.get("status"), BidStatus.AWAITING_PAYMENT),
+                    cb.equal(bid.get("parcelKind"), ParcelKind.SHOPPING),
+                    cb.isNotNull(bid.get("negotiatedGrossEur")));
+            return cb.not(root.get("id").in(bids));
+        };
+    }
+
     /** Trajets publiés par un autre que ce voyageur ; {@code travelerId} nul : aucun filtre. */
     public static Specification<AnnouncementEntity> notTraveledBy(UUID travelerId) {
         return (root, query, cb) -> travelerId == null

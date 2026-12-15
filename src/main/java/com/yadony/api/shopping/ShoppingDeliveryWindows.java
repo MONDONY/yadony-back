@@ -63,21 +63,29 @@ final class ShoppingDeliveryWindows {
     }
 
     /**
-     * Date de livraison retenue pour une date demandée : nulle → fin de fourchette ; boutique lente et date différente
-     * de la fin → 422 {@code shopping-delivery-fixed}, contrôlé EN PREMIER (sous le plancher d'une boutique lente, le
-     * seul conseil juste est « date fixe », pas « choisissez une date plus lointaine ») ; avant le plancher → 422
-     * {@code shopping-delivery-too-early} ; boutique non lente après la fin → acceptée (plus tard est sûr).
+     * Tolérance du changement de jour UTC : l'app calcule la fenêtre (vue des trajets) à J, l'expéditeur envoie sa
+     * proposition juste après minuit, le back recalcule à J+1. La date de la veille, décalée d'un jour, doit passer :
+     * le contrôle « livraison + marge ≤ départ » protège le trajet quoi qu'il arrive.
+     */
+    static final int DAY_CHANGE_GRACE_DAYS = 1;
+
+    /**
+     * Date de livraison retenue pour une date demandée : nulle → fin de fourchette ; boutique lente et date ANTÉRIEURE
+     * à la fin (moins la tolérance du changement de jour) → 422 {@code shopping-delivery-fixed}, contrôlé EN PREMIER
+     * (sous le plancher d'une boutique lente, le seul conseil juste est « cette date ou plus tard », pas le plancher) ;
+     * avant le plancher (moins la même tolérance) → 422 {@code shopping-delivery-too-early} ; égale ou plus tardive →
+     * acceptée telle quelle (plus tard est sûr).
      */
     static LocalDate check(ShoppingDeliveryWindow window, LocalDate requested) {
         if (requested == null) {
             return window.max();
         }
-        if (window.slow() && !requested.equals(window.max())) {
+        if (window.slow() && requested.isBefore(window.max().minusDays(DAY_CHANGE_GRACE_DAYS))) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-fixed",
                     "problem.shopping-delivery-fixed",
                     Map.of("deliveryDate", window.max().toString()), window.max().toString());
         }
-        if (requested.isBefore(window.min())) {
+        if (requested.isBefore(window.min().minusDays(DAY_CHANGE_GRACE_DAYS))) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-early",
                     "problem.shopping-delivery-too-early",
                     Map.of("earliestDeliveryDate", window.min().toString()), window.min().toString());

@@ -305,7 +305,7 @@ public class BidNegotiationService {
     @Transactional
     public BidNegotiationResponse counter(UUID bidId, String firebaseUid,
                                           BidNegotiationCounterRequest request) {
-        Participant ctx = loadParticipant(bidId, firebaseUid);
+        Participant ctx = loadParticipantLocked(bidId, firebaseUid);
         assertThreadOpen(ctx);
         // FLUTTER-GA : passé la date limite de dépôt, plus de contre-offre ni d'accord —
         // le colis ne pourrait plus être remis. Le refus et le retrait restent possibles,
@@ -400,7 +400,7 @@ public class BidNegotiationService {
 
     @Transactional
     public BidNegotiationResponse accept(UUID bidId, String firebaseUid) {
-        Participant ctx = loadParticipant(bidId, firebaseUid);
+        Participant ctx = loadParticipantLocked(bidId, firebaseUid);
         assertThreadOpen(ctx);
         // FLUTTER-GA : passé la date limite de dépôt, plus de contre-offre ni d'accord —
         // le colis ne pourrait plus être remis. Le refus et le retrait restent possibles,
@@ -855,7 +855,25 @@ public class BidNegotiationService {
                                UUID userId, boolean viewerIsTraveler) {}
 
     private Participant loadParticipant(UUID bidId, String firebaseUid) {
+        return loadParticipant(bidId, firebaseUid, false);
+    }
+
+    /**
+     * Comme {@link #loadParticipant(UUID, String)}, le fil verrouillé jusqu'à la fin de la transaction
+     * ({@link BidRepository#lockForUpdate}, UPDATE neutre AVANT la lecture, qui voit alors le dernier statut commité).
+     * Accord et contre-offre : un double envoi du même auteur (accord + contre-offre, deux contre-offres) ne peut plus
+     * écrire deux messages, le second voit le fil déjà conclu ou le tour passé. Vaut pour tous les fils, d'autant plus
+     * utile que les fils d'une commande en ligne n'ont pas de limite de tours.
+     */
+    private Participant loadParticipantLocked(UUID bidId, String firebaseUid) {
+        return loadParticipant(bidId, firebaseUid, true);
+    }
+
+    private Participant loadParticipant(UUID bidId, String firebaseUid, boolean lock) {
         UserEntity user = findUser(firebaseUid);
+        if (lock) {
+            bidRepository.lockForUpdate(bidId);
+        }
         BidEntity bid = bidRepository.findById(bidId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found"));
         AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId())
@@ -917,7 +935,10 @@ public class BidNegotiationService {
     /**
      * Garde-fou d'un fil shopping sans limite de tours : au plus {@code shoppingMaxMessagesPerHour} messages de cet
      * auteur sur ce fil dans l'heure, 429 {@code negotiation-rate-limited} au-delà. Contre-offre seulement : l'accord,
-     * le refus et le retrait n'y passent pas (on peut toujours conclure ou quitter un fil).
+     * le refus et le retrait n'y passent pas (on peut toujours conclure ou quitter un fil). Le compte porte sur tous les
+     * messages de l'auteur (proposition et accord compris) : avec l'alternance des tours, la limite ne joue qu'après une
+     * quarantaine d'échanges dans l'heure. Lecture et écriture sont sérialisées par le verrou du fil
+     * ({@link #loadParticipantLocked}) : pas de dépassement par course.
      */
     private void assertNotFlooding(BidEntity bid, UUID authorId) {
         long lastHour = messageRepository.countByBidIdAndAuthorIdAndCreatedAtAfter(

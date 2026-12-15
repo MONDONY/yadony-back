@@ -472,6 +472,29 @@ class BidNegotiationShoppingIT {
     }
 
     @Test
+    @DisplayName("accord carte en attente de paiement : nouvelle proposition du même expéditeur → 409 shopping-agreement-pending, l'accord reste")
+    void agreedCardBidIsNeverErasedByANewProposal() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        Sender sender = sender();
+        UUID bidId = proposeShopping(sender, trip, "STRIPE");
+        consent(bidId);
+        negotiationService.accept(bidId, travelerUid());
+        assertThat(bidStatus(bidId)).isEqualTo("AWAITING_PAYMENT");
+
+        propose(sender.uid(), trip.getId(), proposal("STRIPE", zara(), new BigDecimal("50")))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("shopping-agreement-pending"));
+
+        assertThat(bidStatus(bidId)).isEqualTo("AWAITING_PAYMENT");
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NULL FROM bids WHERE id = ?", Boolean.class, bidId))
+                .isTrue();
+        assertThat(jdbc.queryForObject("SELECT negotiated_gross_eur FROM bids WHERE id = ?", BigDecimal.class,
+                bidId)).isNotNull();
+        assertThat(bidsOn(trip.getId())).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("Mobile Money : accord → AWAITING_PAYMENT, paiement pawaPay en attente au prix négocié")
     void acceptMobileMoneyUnchanged() throws Exception {
         UserEntity traveler = userRepository.findById(travelerId).orElseThrow();

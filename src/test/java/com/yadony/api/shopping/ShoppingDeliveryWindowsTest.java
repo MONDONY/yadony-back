@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Fenêtre de livraison d'une commande (C2) : plancher = aujourd'hui + max(min), fin = aujourd'hui + max(max), date
- * figée à la fin dès qu'une boutique est lente, « Autre site » sur la fourchette prudente 10-25 jours.
+ * au plus tôt à la fin dès qu'une boutique est lente (un jour de tolérance au changement de jour UTC), « Autre site » sur la fourchette prudente 10-25 jours.
  */
 class ShoppingDeliveryWindowsTest {
 
@@ -96,8 +96,10 @@ class ShoppingDeliveryWindowsTest {
     void requestedBelowFloorRefused() {
         ShoppingDeliveryWindow w = window(List.of("amazon"));
 
-        assertRefused(() -> ShoppingDeliveryWindows.check(w, LocalDate.of(2026, 12, 16)),
+        assertRefused(() -> ShoppingDeliveryWindows.check(w, LocalDate.of(2026, 12, 15)),
                 "shopping-delivery-too-early");
+        // la veille du plancher : tolérance du changement de jour UTC
+        assertThat(ShoppingDeliveryWindows.check(w, LocalDate.of(2026, 12, 16))).isEqualTo(LocalDate.of(2026, 12, 16));
         assertThat(ShoppingDeliveryWindows.check(w, LocalDate.of(2026, 12, 17))).isEqualTo(LocalDate.of(2026, 12, 17));
         assertThat(ShoppingDeliveryWindows.check(w, LocalDate.of(2026, 12, 19))).isEqualTo(LocalDate.of(2026, 12, 19));
         // plus tard que la fin : sûr, accepté
@@ -109,8 +111,46 @@ class ShoppingDeliveryWindowsTest {
         ShoppingDeliveryWindow w = window(List.of("aliexpress"));
 
         assertThat(w.max()).isEqualTo(LocalDate.of(2027, 1, 19));
-        assertRefused(() -> ShoppingDeliveryWindows.check(w, w.max().minusDays(1)), "shopping-delivery-fixed");
+        assertRefused(() -> ShoppingDeliveryWindows.check(w, w.max().minusDays(2)), "shopping-delivery-fixed");
         assertThat(ShoppingDeliveryWindows.check(w, w.max())).isEqualTo(w.max());
+    }
+
+    /** Boutique lente : égale ou plus tardive que la date fixe → acceptée (plus tard est sûr), jamais un 422. */
+    @Test
+    void slowMerchantAcceptsEqualOrLaterDate() {
+        ShoppingDeliveryWindow w = window(List.of("temu"));
+
+        assertThat(ShoppingDeliveryWindows.check(w, w.max())).isEqualTo(w.max());
+        assertThat(ShoppingDeliveryWindows.check(w, w.max().plusDays(1))).isEqualTo(w.max().plusDays(1));
+        assertThat(ShoppingDeliveryWindows.check(w, w.max().plusDays(30))).isEqualTo(w.max().plusDays(30));
+    }
+
+    /**
+     * Passage de minuit UTC : fenêtre vue la veille (J), proposition envoyée à J+1. La date fixe d'hier (fin à J+25)
+     * est un jour avant la nouvelle fin (J+26) : acceptée ; deux jours avant : refusée.
+     */
+    @Test
+    void slowMerchantToleratesDayChange() {
+        ShoppingDeliveryWindow yesterday = window(List.of("temu"));
+        ShoppingDeliveryWindow afterMidnight = ShoppingDeliveryWindows.window(List.of("temu"), CATALOG::byCode, 10, 25,
+                TODAY.plusDays(1));
+
+        assertThat(afterMidnight.max()).isEqualTo(yesterday.max().plusDays(1));
+        assertThat(ShoppingDeliveryWindows.check(afterMidnight, yesterday.max())).isEqualTo(yesterday.max());
+        assertRefused(() -> ShoppingDeliveryWindows.check(afterMidnight, yesterday.max().minusDays(1)),
+                "shopping-delivery-fixed");
+    }
+
+    /** Même tolérance pour le plancher d'une boutique rapide : le plancher d'hier passe juste après minuit. */
+    @Test
+    void floorToleratesDayChange() {
+        ShoppingDeliveryWindow yesterday = window(List.of("amazon"));
+        ShoppingDeliveryWindow afterMidnight = ShoppingDeliveryWindows.window(List.of("amazon"), CATALOG::byCode, 10,
+                25, TODAY.plusDays(1));
+
+        assertThat(ShoppingDeliveryWindows.check(afterMidnight, yesterday.min())).isEqualTo(yesterday.min());
+        assertRefused(() -> ShoppingDeliveryWindows.check(afterMidnight, yesterday.min().minusDays(1)),
+                "shopping-delivery-too-early");
     }
 
     /** Boutique lente, date sous le plancher : « date fixe » (contrôlé avant « trop tôt »), jamais « plus lointaine ». */
@@ -121,8 +161,6 @@ class ShoppingDeliveryWindowsTest {
         assertThat(w.slow()).isTrue();
         assertRefused(() -> ShoppingDeliveryWindows.check(w, w.min().minusDays(1)), "shopping-delivery-fixed");
         assertRefused(() -> ShoppingDeliveryWindows.check(w, TODAY), "shopping-delivery-fixed");
-        // après la fin aussi : la date d'une boutique lente est figée
-        assertRefused(() -> ShoppingDeliveryWindows.check(w, w.max().plusDays(1)), "shopping-delivery-fixed");
     }
 
     /** Seuil de lenteur : fin de fourchette à 14 jours = non lente, à 15 jours = lente. */
@@ -136,7 +174,7 @@ class ShoppingDeliveryWindowsTest {
         assertThat(ShoppingDeliveryWindows.check(fourteen, fourteen.max().minusDays(1)))
                 .isEqualTo(fourteen.max().minusDays(1));
         assertThat(fifteen.slow()).isTrue();
-        assertRefused(() -> ShoppingDeliveryWindows.check(fifteen, fifteen.max().minusDays(1)),
+        assertRefused(() -> ShoppingDeliveryWindows.check(fifteen, fifteen.max().minusDays(2)),
                 "shopping-delivery-fixed");
         assertRefused(() -> ShoppingDeliveryWindows.check(fifteen, fifteen.min().minusDays(1)),
                 "shopping-delivery-fixed");
@@ -155,6 +193,8 @@ class ShoppingDeliveryWindowsTest {
         assertThat(gate.deliveryWindow(List.of("temu"), TODAY).slowestMerchantCode()).isEqualTo("temu");
         assertThat(gate.checkDeliveryDate(unknown, null)).isEqualTo(unknown.max());
         assertRefused(() -> gate.checkDeliveryDate(unknown, TODAY), "shopping-delivery-too-early");
+        // la veille du plancher : tolérance du changement de jour
+        assertThat(gate.checkDeliveryDate(unknown, unknown.min().minusDays(1))).isEqualTo(unknown.min().minusDays(1));
     }
 
     @Test

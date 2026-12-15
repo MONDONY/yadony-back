@@ -86,7 +86,7 @@ class ShoppingGateAdapterValidationTest {
     }
 
     @Test
-    @DisplayName("acheteur absent ou SENDER : accepté ; TRAVELER ou toute autre valeur : 422 shopping-purchaser-not-supported")
+    @DisplayName("acheteur absent, vide ou SENDER (casse indifférente) : accepté ; TRAVELER ou toute autre valeur : 422 shopping-purchaser-not-supported")
     void onlyTheSenderCanPurchase() {
         assertThatCode(() -> validate(details("zara", 5, null, List.of(item(null))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
@@ -94,8 +94,21 @@ class ShoppingGateAdapterValidationTest {
                 .doesNotThrowAnyException();
         assertRefusal(() -> validate(details("zara", 5, "TRAVELER", List.of(item("zara"))), PaymentMethod.STRIPE),
                 "shopping-purchaser-not-supported");
-        assertRefusal(() -> validate(details("zara", 5, "sender", List.of(item("zara"))), PaymentMethod.STRIPE),
+        assertThatCode(() -> validate(details("zara", 5, "sender", List.of(item("zara"))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> validate(details("zara", 5, "", List.of(item("zara"))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+        assertRefusal(() -> validate(details("zara", 5, "traveler", List.of(item("zara"))), PaymentMethod.STRIPE),
                 "shopping-purchaser-not-supported");
+        assertRefusal(() -> validate(details("zara", 5, "OTHER", List.of(item("zara"))), PaymentMethod.STRIPE),
+                "shopping-purchaser-not-supported");
+    }
+
+    @Test
+    @DisplayName("acheteur vide : n'est pas le marqueur d'un build du lot 3, Zara à J+5 sans code d'article reste accepté")
+    void blankPurchaserIsNotALot3Marker() {
+        assertThatCode(() -> validate(details("zara", 5, "  ", List.of(item(null))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -128,6 +141,20 @@ class ShoppingGateAdapterValidationTest {
         assertRefusal(() -> validate(details(null, 12, null, List.of(item(null))), PaymentMethod.STRIPE),
                 "shopping-delivery-fixed");
         assertThatCode(() -> validate(details(null, 25, null, List.of(item(null))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("date fixe (« Autre site », J+25) : J+24 accepté (vue de la veille, passage de minuit), J+30 accepté (plus tard est sûr), J+23 refusé")
+    void fixedDateAcceptsLaterAndTheDayBefore() {
+        assertThatCode(() -> validate(details(null, 24, "SENDER", List.of(item(null))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> validate(details(null, 30, "SENDER", List.of(item(null))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+        assertRefusal(() -> validate(details(null, 23, "SENDER", List.of(item(null))), PaymentMethod.STRIPE),
+                "shopping-delivery-fixed");
+        // Temu (10-25) : même règle
+        assertThatCode(() -> validate(details("temu", 26, "SENDER", List.of(item("temu"))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
     }
 

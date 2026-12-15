@@ -114,8 +114,9 @@ public class ShoppingGateAdapter implements ShoppingGate {
         }
         // Lot 3 : l'expéditeur commande et fait livrer chez le voyageur ; « le voyageur achète » n'est pas construit
         // (contrat ouvert, refusé ici).
-        String purchaser = details.purchaser();
-        if (purchaser != null && !ShoppingParcelEntity.PURCHASER_SENDER.equals(purchaser)) {
+        // Vide = absent ; casse indifférente (« sender » vaut SENDER).
+        String purchaser = blankToNull(details.purchaser());
+        if (purchaser != null && !ShoppingParcelEntity.PURCHASER_SENDER.equalsIgnoreCase(purchaser.strip())) {
             throw unprocessable("shopping-purchaser-not-supported");
         }
         // Les espèces se règlent à la remise du colis : l'expéditeur aurait déjà acheté sans aucun engagement payé.
@@ -272,7 +273,7 @@ public class ShoppingGateAdapter implements ShoppingGate {
      */
     private static List<String> merchantCodes(ShoppingDetailsRequest details) {
         List<ShoppingItemRequest> selection = details.items() == null ? List.of() : details.items();
-        boolean lot3Build = details.purchaser() != null || selection.stream()
+        boolean lot3Build = blankToNull(details.purchaser()) != null || selection.stream()
                 .anyMatch(item -> item != null && blankToNull(item.merchantCode()) != null);
         List<String> codes = new ArrayList<>();
         String code = blankToNull(details.merchantCode());
