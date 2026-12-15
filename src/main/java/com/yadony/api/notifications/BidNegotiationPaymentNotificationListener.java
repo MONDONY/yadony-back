@@ -11,7 +11,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import java.util.Map;
 
 /**
- * « Paiement reçu » au voyageur quand l'expéditeur a payé par carte le prix convenu dans le fil d'un trajet
+ * « Transport payé » au voyageur quand l'expéditeur a payé par carte le prix convenu dans le fil d'un trajet
  * (recette staging du 15/12 : le fil du voyageur restait sur « Paiement » faute de push), colis ordinaire ou achat
  * en ligne.
  *

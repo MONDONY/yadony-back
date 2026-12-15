@@ -106,7 +106,7 @@ class NotificationPrefsClassificationTest {
     }
 
     /**
-     * « Paiement reçu » du fil d'un trajet : type effectif jamais écrit dans un {@code Map.of} (le push garde
+     * « Transport payé » du fil d'un trajet : type effectif jamais écrit dans un {@code Map.of} (le push garde
      * {@code bid_negotiation_message}), d'où ce test dédié. Argent : toujours actif, hors réglage des négociations et
      * hors plafond du jour, à la différence des messages du fil.
      */

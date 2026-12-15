@@ -834,9 +834,9 @@ class NotificationTextsTest {
     @Test
     void bidNegotiationPaymentReceived_textesExacts_sansMontantNiNom() {
         assertThat(NotificationTexts.bidNegotiationPaymentReceived(TestMessages.fr())).isEqualTo(new NotificationText(
-                "Paiement reçu", "L'expéditeur a payé le transport. Vous pouvez poursuivre."));
+                "Transport payé", "L'expéditeur a payé le transport. Ouvrez le colis pour la suite."));
         assertThat(NotificationTexts.bidNegotiationPaymentReceived(TestMessages.en())).isEqualTo(new NotificationText(
-                "Payment received", "The sender paid for the transport. You can go ahead."));
+                "Transport paid", "The sender paid for the transport. Open the parcel to continue."));
     }
 
     @Test

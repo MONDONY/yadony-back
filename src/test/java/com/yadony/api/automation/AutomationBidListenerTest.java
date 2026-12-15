@@ -81,7 +81,7 @@ class AutomationBidListenerTest {
         ));
 
         BidCreatedEvent event = new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", new BigDecimal("10"), "Paris → Dakar");
+                "Awa", new BigDecimal("10"), "Paris → Dakar", false);
         listener.onBidCreated(event);
 
         verify(bidService).rejectBidBySystem(eq(bidId), eq(travelerId), any());
@@ -103,7 +103,7 @@ class AutomationBidListenerTest {
         ));
 
         BidCreatedEvent event = new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", new BigDecimal("5"), "Paris → Dakar");
+                "Awa", new BigDecimal("5"), "Paris → Dakar", false);
         listener.onBidCreated(event);
 
         verify(bidService).acceptBidBySystem(bidId, travelerId);
@@ -140,7 +140,7 @@ class AutomationBidListenerTest {
 
         // Poids envoyé par l'app (poids max par colis) : jamais comparé à des kilos nuls (aucun NPE).
         listener.onBidCreated(new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", new BigDecimal("12"), "Marseille → Dakar"));
+                "Awa", new BigDecimal("12"), "Marseille → Dakar", false));
 
         verify(bidService, never()).rejectBidBySystem(any(), any(), any());
         verify(bidService).acceptBidBySystem(bidId, travelerId);
@@ -157,10 +157,10 @@ class AutomationBidListenerTest {
 
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(cardBidWithVolume("0.096")));
         listener.onBidCreated(new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", null, "Marseille → Dakar"));
+                "Awa", null, "Marseille → Dakar", false));
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(cardBidWithVolume(null)));
         listener.onBidCreated(new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", null, "Marseille → Dakar"));
+                "Awa", null, "Marseille → Dakar", false));
 
         verify(bidService, never()).acceptBidBySystem(any(), any());
     }
@@ -183,7 +183,7 @@ class AutomationBidListenerTest {
 
         listener.onBidCreated(new BidCreatedEvent(
                 bidId, announcementId, travelerId, senderId,
-                "Awa", new BigDecimal("5"), "Paris → Dakar"));
+                "Awa", new BigDecimal("5"), "Paris → Dakar", false));
 
         verify(bidService, never()).acceptBidBySystem(any(), any());
         verify(bidService, never()).rejectBidBySystem(any(), any(), any());
@@ -204,7 +204,7 @@ class AutomationBidListenerTest {
         ));
 
         BidCreatedEvent event = new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", new BigDecimal("5"), "Paris → Dakar");
+                "Awa", new BigDecimal("5"), "Paris → Dakar", false);
         listener.onBidCreated(event);
 
         verify(bidService, never()).acceptBidBySystem(any(), any());
@@ -227,7 +227,7 @@ class AutomationBidListenerTest {
         ));
 
         BidCreatedEvent event = new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", new BigDecimal("5"), "Paris → Dakar");
+                "Awa", new BigDecimal("5"), "Paris → Dakar", false);
         listener.onBidCreated(event);
 
         verify(notificationDispatcher).notifyUser(eq(travelerId), any(), any(), any());
@@ -249,7 +249,7 @@ class AutomationBidListenerTest {
         ));
 
         BidCreatedEvent event = new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", new BigDecimal("5"), "Paris → Dakar");
+                "Awa", new BigDecimal("5"), "Paris → Dakar", false);
         listener.onBidCreated(event);
 
         verify(notificationDispatcher, never()).notifyUser(any(), any(), any(), any());
@@ -290,7 +290,7 @@ class AutomationBidListenerTest {
 
     private BidCreatedEvent event(String weightKg) {
         return new BidCreatedEvent(bidId, announcementId, travelerId, senderId,
-                "Awa", weightKg == null ? null : new BigDecimal(weightKg), "Paris → Dakar");
+                "Awa", weightKg == null ? null : new BigDecimal(weightKg), "Paris → Dakar", false);
     }
 
     @Test

@@ -16,6 +16,7 @@ import com.yadony.api.matching.dto.BidNegotiationResponse;
 import com.yadony.api.matching.dto.BidNegotiationStartRequest;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingItemRequest;
+import com.yadony.api.payments.EscrowCaptureService;
 import com.yadony.api.payments.StripeGateway;
 import com.yadony.api.payments.cash.PaymentMethod;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
@@ -128,6 +129,12 @@ class BidNegotiationShoppingIT {
     @Autowired UserRepository userRepository;
 
     @MockitoBean StripeGateway stripeGateway;
+    /**
+     * L'acceptation automatique d'un achat en ligne payé déclenche la capture ({@code BidAcceptedEventListener}), qui
+     * lit le PaymentIntent par l'API statique de Stripe, hors {@link StripeGateway} : bouchonnée, aucun appel réel ne
+     * part vers Stripe pendant la suite.
+     */
+    @MockitoBean EscrowCaptureService escrowCapture;
     @MockitoBean StorageService storage;
     @MockitoBean GeoNamesDataLoader geoNamesDataLoader;
     @MockitoSpyBean ShoppingGate shoppingGate;
@@ -161,6 +168,8 @@ class BidNegotiationShoppingIT {
                 .thenAnswer(inv -> created.get(inv.getArgument(0, String.class)));
         when(storage.generatePresignedUrl(anyString(), any(Duration.class)))
                 .thenAnswer(call -> "https://r2.test/signed/" + call.getArgument(0));
+        when(escrowCapture.ensureCaptured(any(), any()))
+                .thenReturn(new EscrowCaptureService.Outcome("ch_nego_shopping", true));
     }
 
     // ── Décor ────────────────────────────────────────────────────────────────
@@ -471,11 +480,11 @@ class BidNegotiationShoppingIT {
         verify(stripeGateway, times(1)).createPaymentIntent(any());
     }
 
-    // ── Paiement de l'accord : « Paiement reçu » au voyageur (recette staging du 15/12) ─────────────
+    // ── Paiement de l'accord : « Transport payé » au voyageur (recette staging du 15/12) ─────────────
 
     /**
      * L'app de l'expéditeur paie dans la feuille Stripe puis confirme ({@code POST /bids/{id}/confirm-payment}) ; le
-     * webhook n'arrive pas (staging) ou après. Le voyageur reçoit une seule notification « Paiement reçu »
+     * webhook n'arrive pas (staging) ou après. Le voyageur reçoit une seule notification « Transport payé »
      * ({@code bid_negotiation_message} + {@code event=PAYMENT_RECEIVED}, que son fil ouvert relit), jamais « Nouvelle
      * demande d'envoi », et rien de plus quand la confirmation est rejouée. Sans jeton FCM : aucune erreur.
      */
@@ -494,7 +503,7 @@ class BidNegotiationShoppingIT {
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                 assertThat(paymentReceivedNotifications(travelerId, bidId)).isEqualTo(1));
         assertThat(jdbc.queryForObject("SELECT title FROM notifications WHERE user_id = ? AND data->>'event' = "
-                + "'PAYMENT_RECEIVED'", String.class, travelerId)).isEqualTo("Paiement reçu");
+                + "'PAYMENT_RECEIVED'", String.class, travelerId)).isEqualTo("Transport payé");
 
         // Confirmation rejouée (double tap, reprise de l'app) : rien de plus, jamais de « Nouvelle demande ».
         mockMvc.perform(post("/bids/{id}/confirm-payment", bidId).with(as(sender.uid())))
@@ -517,7 +526,7 @@ class BidNegotiationShoppingIT {
     }
 
     @Test
-    @DisplayName("achat en ligne, accord payé par carte : une seule notification « Paiement reçu » au voyageur")
+    @DisplayName("achat en ligne, accord payé par carte : une seule notification « Transport payé » au voyageur")
     void shoppingAgreementPaidByCardNotifiesTravelerOnce() throws Exception {
         AnnouncementEntity trip = trip(false);
         Sender sender = sender();
@@ -527,10 +536,13 @@ class BidNegotiationShoppingIT {
         assertThat(bidStatus(bidId)).isEqualTo("AWAITING_PAYMENT");
 
         assertPaymentReceivedOnceAfterCardConfirmation(sender, bidId);
+        // Acceptation automatique (accord de réception donné) : la capture passe par le bouchon, jamais par Stripe.
+        verify(escrowCapture, org.mockito.Mockito.timeout(10_000))
+                .ensureCaptured(any(), org.mockito.ArgumentMatchers.eq("bid-accepted"));
     }
 
     @Test
-    @DisplayName("colis ordinaire, accord payé par carte : même notification « Paiement reçu », une seule fois")
+    @DisplayName("colis ordinaire, accord payé par carte : même notification « Transport payé », une seule fois")
     void ordinaryAgreementPaidByCardNotifiesTravelerOnce() throws Exception {
         AnnouncementEntity trip = trip(true);
         Sender sender = sender();

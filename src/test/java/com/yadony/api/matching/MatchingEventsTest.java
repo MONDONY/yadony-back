@@ -30,7 +30,7 @@ class MatchingEventsTest {
         UUID bidId = UUID.randomUUID(), annId = UUID.randomUUID(),
                 travId = UUID.randomUUID(), sendId = UUID.randomUUID();
         BidCreatedEvent e = new BidCreatedEvent(bidId, annId, travId, sendId,
-                "Alice", BigDecimal.valueOf(5), "Paris-Dakar");
+                "Alice", BigDecimal.valueOf(5), "Paris-Dakar", false);
         assertThat(e.getSenderId()).isEqualTo(sendId);
     }
 

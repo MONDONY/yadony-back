@@ -218,7 +218,7 @@ public class NotificationDispatcher {
     public void onBidCreated(BidCreatedEvent event) {
         if (event.isNegotiated()) {
             // Prix convenu dans le fil du trajet : le voyageur n'a pas de nouvelle demande à découvrir, il reçoit
-            // « Paiement reçu » (BidNegotiationPaymentNotificationListener), qui ouvre le fil. Une seule push.
+            // « Transport payé » (BidNegotiationPaymentNotificationListener), qui ouvre le fil. Une seule push.
             return;
         }
         notifyNewBid(event.getBidId(), event.getAnnouncementId(), event.getTravelerId(),

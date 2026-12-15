@@ -23,11 +23,7 @@ public class BidCreatedEvent {
     private final String corridor;
     private final boolean negotiated;
 
-    public BidCreatedEvent(UUID bidId, UUID announcementId, UUID travelerId, UUID senderId,
-                           String senderFirstName, BigDecimal weightKg, String corridor) {
-        this(bidId, announcementId, travelerId, senderId, senderFirstName, weightKg, corridor, false);
-    }
-
+    /** {@code negotiated} est toujours explicite : un émetteur qui l'oublierait enverrait « Nouvelle demande d'envoi ». */
     public BidCreatedEvent(UUID bidId, UUID announcementId, UUID travelerId, UUID senderId,
                            String senderFirstName, BigDecimal weightKg, String corridor, boolean negotiated) {
         this.bidId = bidId;

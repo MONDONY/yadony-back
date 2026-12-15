@@ -37,11 +37,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * « Paiement reçu » au voyageur après le paiement carte d'un prix convenu dans le fil du trajet (recette staging du
+ * « Transport payé » au voyageur après le paiement carte d'un prix convenu dans le fil du trajet (recette staging du
  * 15/12). Vrai {@link NotificationDispatcher}, push et feed en bouchons : on éprouve ce qui part vraiment.
  */
 @ExtendWith(MockitoExtension.class)
-@DisplayName("Paiement carte d'un accord négocié : une push « Paiement reçu » au voyageur")
+@DisplayName("Paiement carte d'un accord négocié : une push « Transport payé » au voyageur")
 class BidNegotiationPaymentNotificationListenerTest {
 
     @Mock FcmService fcmService;
@@ -109,8 +109,8 @@ class BidNegotiationPaymentNotificationListenerTest {
 
         listener.onBidCreated(paid(true));
 
-        verify(fcmService, times(1)).sendToUser(eq(travelerId), eq("Paiement reçu"),
-                eq("L'expéditeur a payé le transport. Vous pouvez poursuivre."), any());
+        verify(fcmService, times(1)).sendToUser(eq(travelerId), eq("Transport payé"),
+                eq("L'expéditeur a payé le transport. Ouvrez le colis pour la suite."), any());
         verify(fcmService, never()).sendToUser(eq(senderId), any(), any(), any());
         assertThat(pushedData())
                 .containsEntry("type", "bid_negotiation_message")
@@ -119,7 +119,7 @@ class BidNegotiationPaymentNotificationListenerTest {
                 .containsKey("notificationId")
                 .hasSize(4);
         // Le feed garde le type que l'app sait ouvrir (le fil), pas de repli SMS : ce n'est pas un type critique.
-        verify(notificationService).persist(eq(travelerId), eq("bid_negotiation_message"), eq("Paiement reçu"),
+        verify(notificationService).persist(eq(travelerId), eq("bid_negotiation_message"), eq("Transport payé"),
                 any(), eq(Map.of("type", "bid_negotiation_message", "bidId", bidId.toString(),
                         "event", "PAYMENT_RECEIVED")), eq(false));
         verifyNoInteractions(smsService, blockVisibility);
@@ -133,8 +133,8 @@ class BidNegotiationPaymentNotificationListenerTest {
 
         listener.onBidCreated(paid(true));
 
-        verify(fcmService).sendToUser(eq(travelerId), eq("Payment received"),
-                eq("The sender paid for the transport. You can go ahead."), any());
+        verify(fcmService).sendToUser(eq(travelerId), eq("Transport paid"),
+                eq("The sender paid for the transport. Open the parcel to continue."), any());
         assertThat(pushedData()).containsEntry("type", "bid_negotiation_message")
                 .containsEntry("event", "PAYMENT_RECEIVED");
     }

@@ -647,7 +647,7 @@ class PaymentServiceTest {
 
             assertThat(service.confirmBidPayment(bidId)).isTrue();
         }
-        // Le webhook a déjà publié : la confirmation ne republie rien (une seule push « Paiement reçu »).
+        // Le webhook a déjà publié : la confirmation ne republie rien (une seule push « Transport payé »).
         verify(eventPublisher, never()).publishEvent(any(com.yadony.api.matching.events.BidCreatedEvent.class));
     }
 
@@ -1088,7 +1088,7 @@ class PaymentServiceTest {
             var eventCaptor = org.mockito.ArgumentCaptor.forClass(com.yadony.api.matching.events.BidCreatedEvent.class);
             verify(eventPublisher).publishEvent(eventCaptor.capture());
             assertThat(eventCaptor.getValue().getSenderFirstName()).isNull();
-            // Demande à prix ferme : « Nouvelle demande d'envoi », pas « Paiement reçu ».
+            // Demande à prix ferme : « Nouvelle demande d'envoi », pas « Transport payé ».
             assertThat(eventCaptor.getValue().isNegotiated()).isFalse();
         }
     }

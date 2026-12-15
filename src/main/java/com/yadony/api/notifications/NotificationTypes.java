@@ -67,7 +67,7 @@ public final class NotificationTypes {
     static final String PAYMENT_RECEIVED_EVENT = "PAYMENT_RECEIVED";
 
     /**
-     * « Paiement reçu » du voyageur, prix convenu dans le fil d'un trajet. Jamais émis tel quel : le push et le
+     * « Transport payé » du voyageur, prix convenu dans le fil d'un trajet. Jamais émis tel quel : le push et le
      * feed gardent {@code bid_negotiation_message} (l'app ouvre le fil et le relit), avec {@code event=PAYMENT_RECEIVED}.
      * Seules les règles du serveur suivent ce type : argent, donc toujours actif (ni réglage ni plafond du jour),
      * et jamais retenu par le délai de calme des messages du fil, qui l'aurait avalé quand l'accord vient d'y être

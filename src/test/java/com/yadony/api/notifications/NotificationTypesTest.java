@@ -73,7 +73,7 @@ class NotificationTypesTest {
         assertThat(NotificationTypes.effectiveType("bid_negotiation_message", null)).isEqualTo("bid_negotiation_message");
     }
 
-    // ── Paiement reçu dans le fil d'un trajet ────────────────────────────────
+    // ── Transport payé dans le fil d'un trajet ────────────────────────────────
     // Le push et le feed gardent bid_negotiation_message (l'app ouvre et relit le fil) ; les règles
     // du serveur suivent le type effectif, un paiement et non un message du fil.
 
