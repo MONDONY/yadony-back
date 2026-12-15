@@ -192,6 +192,7 @@ class NotificationTextsTest {
         map.put("bidNegotiationAccepted", NotificationTexts.bidNegotiationAccepted(m, "1250.50"));
         map.put("bidNegotiationCommissionDue", NotificationTexts.bidNegotiationCommissionDue(m, NOM, 24));
         map.put("bidNegotiationCommissionDue sans nom", NotificationTexts.bidNegotiationCommissionDue(m, null, 24));
+        map.put("bidNegotiationPaymentReceived", NotificationTexts.bidNegotiationPaymentReceived(m));
         map.put("bidNegotiationClosed", NotificationTexts.bidNegotiationClosed(m));
         map.put("bidNegotiationExpired", NotificationTexts.bidNegotiationExpired(m));
         map.put("negotiationStarted", NotificationTexts.negotiationStarted(m, MONTANT, "XOF"));
@@ -827,6 +828,15 @@ class NotificationTextsTest {
         NotificationText en = NotificationTexts.bidNegotiationCommissionDue(TestMessages.en(), "Mariama", 7);
         assertThat(en.title()).isEqualTo("Pay the Yadony service fee");
         assertThat(en.body()).isEqualTo("Price agreed with Mariama: pay the service fee within 7 h.");
+    }
+
+    /** Écran verrouillé : ni montant, ni nom, ni adresse ; même texte pour un colis ordinaire et un achat en ligne. */
+    @Test
+    void bidNegotiationPaymentReceived_textesExacts_sansMontantNiNom() {
+        assertThat(NotificationTexts.bidNegotiationPaymentReceived(TestMessages.fr())).isEqualTo(new NotificationText(
+                "Paiement reçu", "L'expéditeur a payé le transport. Vous pouvez poursuivre."));
+        assertThat(NotificationTexts.bidNegotiationPaymentReceived(TestMessages.en())).isEqualTo(new NotificationText(
+                "Payment received", "The sender paid for the transport. You can go ahead."));
     }
 
     @Test

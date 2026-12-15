@@ -471,6 +471,78 @@ class BidNegotiationShoppingIT {
         verify(stripeGateway, times(1)).createPaymentIntent(any());
     }
 
+    // ── Paiement de l'accord : « Paiement reçu » au voyageur (recette staging du 15/12) ─────────────
+
+    /**
+     * L'app de l'expéditeur paie dans la feuille Stripe puis confirme ({@code POST /bids/{id}/confirm-payment}) ; le
+     * webhook n'arrive pas (staging) ou après. Le voyageur reçoit une seule notification « Paiement reçu »
+     * ({@code bid_negotiation_message} + {@code event=PAYMENT_RECEIVED}, que son fil ouvert relit), jamais « Nouvelle
+     * demande d'envoi », et rien de plus quand la confirmation est rejouée. Sans jeton FCM : aucune erreur.
+     */
+    private void assertPaymentReceivedOnceAfterCardConfirmation(Sender sender, UUID bidId) throws Exception {
+        mockMvc.perform(post("/bids/{id}/negotiation/checkout", bidId).with(as(sender.uid())))
+                .andExpect(status().isOk());
+        String piId = jdbc.queryForObject("SELECT payment_intent_id FROM bids WHERE id = ?", String.class, bidId);
+        PaymentIntent authorized = new PaymentIntent();
+        authorized.setId(piId);
+        authorized.setStatus("requires_capture");
+        when(stripeGateway.retrievePaymentIntent(piId)).thenReturn(authorized);
+
+        mockMvc.perform(post("/bids/{id}/confirm-payment", bidId).with(as(sender.uid())))
+                .andExpect(status().isOk());
+
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(paymentReceivedNotifications(travelerId, bidId)).isEqualTo(1));
+        assertThat(jdbc.queryForObject("SELECT title FROM notifications WHERE user_id = ? AND data->>'event' = "
+                + "'PAYMENT_RECEIVED'", String.class, travelerId)).isEqualTo("Paiement reçu");
+
+        // Confirmation rejouée (double tap, reprise de l'app) : rien de plus, jamais de « Nouvelle demande ».
+        mockMvc.perform(post("/bids/{id}/confirm-payment", bidId).with(as(sender.uid())))
+                .andExpect(status().isOk());
+        org.awaitility.Awaitility.await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).until(() ->
+                paymentReceivedNotifications(travelerId, bidId) == 1
+                        && notificationsOfType(travelerId, "BID_CREATED") == 0);
+        assertThat(paymentReceivedNotifications(sender.id(), bidId)).isZero();
+    }
+
+    private long paymentReceivedNotifications(UUID userId, UUID bidId) {
+        return jdbc.queryForObject("SELECT count(*) FROM notifications WHERE user_id = ? "
+                + "AND type = 'bid_negotiation_message' AND data->>'event' = 'PAYMENT_RECEIVED' "
+                + "AND data->>'bidId' = ?", Long.class, userId, bidId.toString());
+    }
+
+    private long notificationsOfType(UUID userId, String type) {
+        return jdbc.queryForObject("SELECT count(*) FROM notifications WHERE user_id = ? AND type = ?",
+                Long.class, userId, type);
+    }
+
+    @Test
+    @DisplayName("achat en ligne, accord payé par carte : une seule notification « Paiement reçu » au voyageur")
+    void shoppingAgreementPaidByCardNotifiesTravelerOnce() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        Sender sender = sender();
+        UUID bidId = proposeShopping(sender, trip, "STRIPE");
+        consent(bidId);
+        negotiationService.accept(bidId, travelerUid());
+        assertThat(bidStatus(bidId)).isEqualTo("AWAITING_PAYMENT");
+
+        assertPaymentReceivedOnceAfterCardConfirmation(sender, bidId);
+    }
+
+    @Test
+    @DisplayName("colis ordinaire, accord payé par carte : même notification « Paiement reçu », une seule fois")
+    void ordinaryAgreementPaidByCardNotifiesTravelerOnce() throws Exception {
+        AnnouncementEntity trip = trip(true);
+        Sender sender = sender();
+        UUID bidId = negotiationService.propose(trip.getId(), sender.uid(),
+                proposal("STRIPE", null, new BigDecimal("50")), new MockHttpServletRequest()).bidId();
+        negotiationService.accept(bidId, travelerUid());
+        assertThat(bidStatus(bidId)).isEqualTo("AWAITING_PAYMENT");
+
+        assertPaymentReceivedOnceAfterCardConfirmation(sender, bidId);
+        assertThat(bidStatus(bidId)).isEqualTo("PAYMENT_ESCROWED");
+    }
+
     @Test
     @DisplayName("accord carte en attente de paiement : nouvelle proposition du même expéditeur → 409 shopping-agreement-pending, l'accord reste")
     void agreedCardBidIsNeverErasedByANewProposal() throws Exception {

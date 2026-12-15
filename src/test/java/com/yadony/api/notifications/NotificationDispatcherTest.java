@@ -153,6 +153,18 @@ class NotificationDispatcherTest {
         assertThat(dataCaptor.getValue()).containsEntry("type", "BID_CREATED");
     }
 
+    /**
+     * Prix convenu dans le fil du trajet, payé par carte : pas de « Nouvelle demande d'envoi », le voyageur reçoit
+     * « Paiement reçu » de BidNegotiationPaymentNotificationListener. Une seule push pour un paiement.
+     */
+    @Test
+    void onBidCreated_negotiatedPrice_noNewBidNotification() {
+        dispatcher.onBidCreated(new BidCreatedEvent(
+                bidId, annId, travelerId, senderId, "Mariama", BigDecimal.valueOf(3.5), "Paris → Dakar", true));
+
+        verifyNoInteractions(fcmService, notificationService, blockVisibility);
+    }
+
     @Test
     void onCashBidCreated_notifiesTravelerWithoutUsingAutomationSignal() throws NoSuchMethodException {
         CashBidCreatedEvent event = new CashBidCreatedEvent(

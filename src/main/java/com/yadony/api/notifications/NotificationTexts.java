@@ -612,6 +612,15 @@ public final class NotificationTexts {
         return new NotificationText(m.get("notification.bid-negotiation-commission-due.title"), body);
     }
 
+    /**
+     * Push voyageur : l'expéditeur a payé par carte le prix convenu dans le fil du trajet. Ni montant, ni nom, ni
+     * adresse : le texte s'affiche sur un écran verrouillé.
+     */
+    public static NotificationText bidNegotiationPaymentReceived(Messages m) {
+        return new NotificationText(m.get("notification.bid-negotiation-payment-received.title"),
+                m.get("notification.bid-negotiation-payment-received.body"));
+    }
+
     public static NotificationText bidNegotiationClosed(Messages m) {
         return new NotificationText(m.get("notification.bid-negotiation-closed.title"),
                 m.get("notification.bid-negotiation-closed.body"));

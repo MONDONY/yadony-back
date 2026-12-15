@@ -70,5 +70,30 @@ class NotificationTypesTest {
     @Test
     void effectiveType_dataNull_inchange() {
         assertThat(NotificationTypes.effectiveType("KYC_ACTION_REQUIRED", null)).isEqualTo("KYC_ACTION_REQUIRED");
+        assertThat(NotificationTypes.effectiveType("bid_negotiation_message", null)).isEqualTo("bid_negotiation_message");
+    }
+
+    // ── Paiement reçu dans le fil d'un trajet ────────────────────────────────
+    // Le push et le feed gardent bid_negotiation_message (l'app ouvre et relit le fil) ; les règles
+    // du serveur suivent le type effectif, un paiement et non un message du fil.
+
+    @Test
+    void effectiveType_paiementRecuDuFil_donneTypePaiement() {
+        assertThat(NotificationTypes.effectiveType("bid_negotiation_message",
+                Map.of("type", "bid_negotiation_message", "bidId", "b", "event", "PAYMENT_RECEIVED")))
+                .isEqualTo(NotificationTypes.BID_NEGOTIATION_PAYMENT_RECEIVED)
+                .isEqualTo("BID_NEGOTIATION_PAYMENT_RECEIVED");
+    }
+
+    @Test
+    void effectiveType_messageDuFil_inchange() {
+        assertThat(NotificationTypes.effectiveType("bid_negotiation_message",
+                Map.of("type", "bid_negotiation_message", "kind", "ACCEPT")))
+                .isEqualTo("bid_negotiation_message");
+        assertThat(NotificationTypes.effectiveType("bid_negotiation_message", Map.of("event", "OTHER")))
+                .isEqualTo("bid_negotiation_message");
+        // Le champ event ne vaut que pour le fil d'un trajet.
+        assertThat(NotificationTypes.effectiveType("BID_CREATED", Map.of("event", "PAYMENT_RECEIVED")))
+                .isEqualTo("BID_CREATED");
     }
 }

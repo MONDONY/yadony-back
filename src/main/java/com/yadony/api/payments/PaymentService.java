@@ -1340,7 +1340,8 @@ public class PaymentService {
     /**
      * Promotes a bid from AWAITING_PAYMENT → PENDING when the Stripe PaymentIntent
      * has been authorized (capture_method=manual hold posted).
-     * Publishes BidCreatedEvent so the traveler is notified.
+     * Publishes BidCreatedEvent so the traveler is notified (« nouvelle demande », ou « paiement reçu »
+     * pour un prix convenu dans le fil du trajet).
      * Idempotent: silent no-op if bid not in AWAITING_PAYMENT.
      */
     @Transactional
@@ -1405,9 +1406,11 @@ public class PaymentService {
                         "weightKg", bid.getWeightKg() != null ? bid.getWeightKg().toString() : "0",
                         "paymentIntentId", paymentIntentId));
 
+        // Prix convenu dans le fil du trajet (colis ordinaire ou achat en ligne) : le voyageur est prévenu que
+        // l'expéditeur a payé, pas d'une « nouvelle demande » (BidNegotiationPaymentNotificationListener).
         eventPublisher.publishEvent(new BidCreatedEvent(
                 bid.getId(), announcement.getId(), announcement.getTravelerId(), bid.getSenderId(),
-                senderName, bid.getWeightKg(), corridor));
+                senderName, bid.getWeightKg(), corridor, bid.getNegotiatedGrossEur() != null));
 
         log.info("Bid {} promoted to PAYMENT_ESCROWED (PI={})", bid.getId(), paymentIntentId);
         return true;

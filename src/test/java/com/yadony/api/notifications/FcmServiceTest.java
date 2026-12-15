@@ -331,6 +331,48 @@ class FcmServiceTest {
         assertThat(payload).containsEntry("type", "KYC_ACTION_REQUIRED").doesNotContainKey("reminder");
     }
 
+    // ── Paiement reçu dans le fil d'un trajet (recette staging du 15/12) ──────
+    // Le push garde bid_negotiation_message (l'app ouvre et relit le fil) ; les règles suivent le type
+    // effectif BID_NEGOTIATION_PAYMENT_RECEIVED. Sans lui, le délai de calme de 5 min ouvert par le message
+    // d'accord, le plafond du jour ou le réglage des négociations avalaient la seule push du paiement.
+
+    @Test
+    void fcm_paiementRecuDuFil_niDelaiDeCalme_niPlafond_niReglageDesNegociations() throws Exception {
+        String announcementId = UUID.randomUUID().toString();
+        String bidId = UUID.randomUUID().toString();
+        Map<String, String> message = Map.of("type", "bid_negotiation_message", "bidId", bidId,
+                "announcementId", announcementId, "kind", "ACCEPT");
+        Map<String, String> paiement = Map.of("type", "bid_negotiation_message", "bidId", bidId,
+                "announcementId", announcementId, "event", "PAYMENT_RECEIVED");
+        NotificationPrefsJpaRepository prefsRepository = mock(NotificationPrefsJpaRepository.class);
+        NotificationPrefsEntity prefs = new NotificationPrefsEntity();
+        when(prefsRepository.findById(USER_ID)).thenReturn(Optional.of(prefs));
+        stubUserWithToken();
+        FcmService real = realChain(prefsRepository, middayQuietHours());
+        FirebaseMessaging messaging = mock(FirebaseMessaging.class);
+        org.mockito.ArgumentCaptor<Message> sent = org.mockito.ArgumentCaptor.forClass(Message.class);
+        when(messaging.send(sent.capture())).thenReturn("msg-id");
+        try (MockedStatic<FirebaseMessaging> fcmStatic = mockStatic(FirebaseMessaging.class)) {
+            fcmStatic.when(FirebaseMessaging::getInstance).thenReturn(messaging);
+            // Le message d'accord sonne et ouvre le délai de calme du fil ; un second message y reste retenu.
+            assertThat(real.sendToUser(USER_ID, "Prix accepté", "Corps", message)).isTrue();
+            assertThat(real.sendToUser(USER_ID, "Prix accepté", "Corps", message)).isFalse();
+            // Le paiement sonne quand même, et autant de fois qu'il est émis : hors délai de calme et hors plafond.
+            for (int i = 0; i < PushQuietHours.DAILY_CAP + 2; i++) {
+                assertThat(real.sendToUser(USER_ID, "Paiement reçu", "Corps", paiement)).isTrue();
+            }
+            // Réglage « négociations » coupé : les messages du fil se taisent, le paiement part.
+            prefs.setPushActivityNegotiations(false);
+            assertThat(real.sendToUser(USER_ID, "Prix accepté", "Corps",
+                    Map.of("type", "bid_negotiation_message", "bidId", bidId, "kind", "PROPOSAL"))).isFalse();
+            assertThat(real.sendToUser(USER_ID, "Paiement reçu", "Corps", paiement)).isTrue();
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, String> payload = (Map<String, String>) ReflectionTestUtils.getField(sent.getValue(), "data");
+        assertThat(payload).containsEntry("type", "bid_negotiation_message").containsEntry("event", "PAYMENT_RECEIVED")
+                .containsEntry("bidId", bidId);
+    }
+
     private FcmService realChain(NotificationPrefsJpaRepository prefsRepository, PushQuietHours quietHours) {
         return new FcmService(userRepository, userDeviceRepository,
                 new NotificationPrefsService(prefsRepository, userRepository),
