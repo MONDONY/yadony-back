@@ -15,8 +15,9 @@ import java.util.UUID;
  * lien de la page de l'article chez le marchand et photo ({@code imageKey}, clé R2 sous {@code bids/{senderId}/}).
  * Ce que le voyageur voit avant d'accepter. Une reprise de la demande supprime en douceur les anciens articles et les
  * détache de leur image ({@link #retire()}) : plus revendiquée, une image qui ne resert pas devient orpheline.
+ * Quantité (1 à 99, 1 par défaut) et précisions (taille, couleur ou détail, 120 caractères au plus) : V436, lot 2c.
  *
- * <p>{@link #toString()} ne montre ni nom ni lien : ils ne doivent jamais finir dans un journal.
+ * <p>{@link #toString()} ne montre ni nom, ni lien, ni précisions : ils ne doivent jamais finir dans un journal.
  */
 @Entity
 @Table(name = "shopping_parcel_items")
@@ -46,6 +47,13 @@ public class ShoppingParcelItemEntity extends BaseEntity {
 
     @Column(name = "image_purged_at")
     private LocalDateTime imagePurgedAt;
+
+    /** Valeur Java par défaut : jamais de NULL inséré, même sur une base créée par Hibernate (H2 des tests). */
+    @Column(name = "quantity", nullable = false)
+    private short quantity = 1;
+
+    @Column(name = "options", length = 120)
+    private String options;
 
     /** Boutique de la vitrine d'où vient l'article (V437) ; nul pour un « Autre site » ou un ancien build. */
     @Column(name = "merchant_code", length = 40)
@@ -86,6 +94,13 @@ public class ShoppingParcelItemEntity extends BaseEntity {
 
     public LocalDateTime getImagePurgedAt() { return imagePurgedAt; }
     public void setImagePurgedAt(LocalDateTime imagePurgedAt) { this.imagePurgedAt = imagePurgedAt; }
+
+    public int getQuantity() { return quantity; }
+    /** Quantité déjà contrôlée (1 à 99) par {@code ShoppingGateAdapter} ; la base la borne aussi (CHECK). */
+    public void setQuantity(int quantity) { this.quantity = (short) quantity; }
+
+    public String getOptions() { return options; }
+    public void setOptions(String options) { this.options = options; }
 
     public String getMerchantCode() { return merchantCode; }
     public void setMerchantCode(String merchantCode) { this.merchantCode = merchantCode; }

@@ -45,6 +45,9 @@ public class ShoppingGateAdapter implements ShoppingGate {
     static final int ITEM_NAME_MAX = 200;
     static final int ITEM_URL_MAX = 500;
     static final int ITEM_IMAGE_KEY_MAX = 300;
+    /** Quantité d'un article (absente = 1) et longueur de ses précisions, colonnes de V436 (lot 2c). */
+    static final int ITEM_QUANTITY_MAX = 99;
+    static final int ITEM_OPTIONS_MAX = 120;
 
     /** Prix d'un article : dans ]0 ; 100 000], deux décimales au plus (colonne NUMERIC(12, 2)). */
     private static final BigDecimal ITEM_PRICE_MAX = new BigDecimal("100000");
@@ -205,6 +208,8 @@ public class ShoppingGateAdapter implements ShoppingGate {
             row.setPriceAmount(item.priceAmount());
             row.setPriceCurrency(item.priceCurrency());
             row.setImageKey(item.imageKey());
+            row.setQuantity(item.quantity());
+            row.setOptions(item.options());
             // Code hors vitrine (« Autre site ») : accepté, enregistré nul.
             row.setMerchantCode(item.merchantCode() == null ? null
                     : merchantCatalog.byCode(item.merchantCode()).map(m -> m.code()).orElse(null));
@@ -251,9 +256,9 @@ public class ShoppingGateAdapter implements ShoppingGate {
 
     // ── Articles de la sélection ─────────────────────────────────────────────
 
-    /** Article contrôlé et nettoyé, prêt à écrire. */
+    /** Article contrôlé et nettoyé, prêt à écrire. Jamais journalisé (nom, lien et précisions). */
     private record Item(String name, BigDecimal priceAmount, String priceCurrency, String productUrl,
-                        String imageKey, String merchantCode) {
+                        String imageKey, int quantity, String options, String merchantCode) {
     }
 
     /**
@@ -285,8 +290,8 @@ public class ShoppingGateAdapter implements ShoppingGate {
 
     /**
      * Articles de la demande, contrôlés dans cet ordre (422) : 20 au plus ({@code shopping-too-many-items}) ; puis pour
-     * chaque article, nom, prix et devise ({@code shopping-invalid-item}), lien ({@code shopping-invalid-item-url}),
-     * image ({@code invalid-photo-key}). Absents = aucun.
+     * chaque article, nom, prix et devise, quantité et précisions ({@code shopping-invalid-item}), lien
+     * ({@code shopping-invalid-item-url}), image ({@code invalid-photo-key}). Absents = aucun.
      */
     private static List<Item> items(ShoppingDetailsRequest details, UUID senderId) {
         List<ShoppingItemRequest> raw = details.items();
@@ -308,9 +313,12 @@ public class ShoppingGateAdapter implements ShoppingGate {
             if ((price == null) != (currency == null)) {
                 throw unprocessable("shopping-invalid-item");
             }
+            int quantity = itemQuantity(item.quantity());
+            String options = itemOptions(item.options());
             String url = ShoppingInputs.publicHttpsUrl(item.productUrl(), ITEM_URL_MAX, "shopping-invalid-item-url");
             String imageKey = ShoppingInputs.ownedCaptureKeyOrNull(item.imageKey(), senderId, ITEM_IMAGE_KEY_MAX);
-            selection.add(new Item(name, price, currency, url, imageKey, blankToNull(item.merchantCode())));
+            selection.add(new Item(name, price, currency, url, imageKey, quantity, options,
+                    blankToNull(item.merchantCode())));
         }
         return selection;
     }
@@ -322,15 +330,61 @@ public class ShoppingGateAdapter implements ShoppingGate {
      * jamais montré) : 422 {@code shopping-invalid-item}.
      */
     private static String itemName(String raw) {
-        String visible = raw == null ? "" : raw.codePoints()
-                .filter(cp -> Character.getType(cp) != Character.FORMAT)
-                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                .toString();
-        String name = WHITESPACE.matcher(visible).replaceAll(" ").strip();
-        if (name.isEmpty() || name.length() > ITEM_NAME_MAX || name.chars().anyMatch(Character::isISOControl)) {
+        String name = visibleText(raw);
+        if (name.isEmpty() || name.length() > ITEM_NAME_MAX || hasControlCharacter(name)) {
             throw unprocessable("shopping-invalid-item");
         }
         return name;
+    }
+
+    /**
+     * Quantité voulue : absente = 1 (corps du build #952 et avant) ; hors de [1 ; 99] : 422 {@code shopping-invalid-item}.
+     */
+    private static int itemQuantity(Integer raw) {
+        if (raw == null) {
+            return 1;
+        }
+        if (raw < 1 || raw > ITEM_QUANTITY_MAX) {
+            throw unprocessable("shopping-invalid-item");
+        }
+        return raw;
+    }
+
+    /**
+     * Précisions (taille, couleur, détail) montrées au voyageur : nettoyées comme le nom ({@link #visibleText}) ; vides
+     * une fois nettoyées = aucune (null) ; plus de 120 caractères ou porteuses d'un caractère de contrôle : 422
+     * {@code shopping-invalid-item}. Le texte n'est jamais repris dans le message d'erreur.
+     */
+    private static String itemOptions(String raw) {
+        String options = visibleText(raw);
+        if (options.isEmpty()) {
+            return null;
+        }
+        if (options.length() > ITEM_OPTIONS_MAX || hasControlCharacter(options)) {
+            throw unprocessable("shopping-invalid-item");
+        }
+        return options;
+    }
+
+    /**
+     * Texte affiché tel que le voyageur le lira : caractères de format invisibles retirés ({@code Character.FORMAT} :
+     * largeur nulle, marques et renversements de sens d'écriture, U+FEFF...), blancs Unicode regroupés en une espace,
+     * puis rogné. Absent = vide.
+     */
+    private static String visibleText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String visible = raw.codePoints()
+                .filter(cp -> Character.getType(cp) != Character.FORMAT)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                .toString();
+        return WHITESPACE.matcher(visible).replaceAll(" ").strip();
+    }
+
+    /** Caractère de contrôle ISO restant après le regroupement des blancs : jamais montré (NUL, la base le refuse). */
+    private static boolean hasControlCharacter(String text) {
+        return text.chars().anyMatch(Character::isISOControl);
     }
 
     /**

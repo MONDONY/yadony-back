@@ -60,7 +60,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Articles de la sélection par HTTP (lot 2b), sur PostgreSQL embarqué : sur chacune des trois routes de création, deux
  * articles sans capture du panier suffisent ; le voyageur et l'expéditeur lisent les articles (image en URL signée) sur
  * la fiche et dans la discussion de prix ; un tiers n'obtient rien ; le corps d'un build 1186 (capture + lien, sans
- * {@code items}) passe toujours.
+ * {@code items}) passe toujours. Lot 2c : quantité et précisions de chaque article servies aux deux parties (fiche et fil
+ * de négociation) ; le corps du build #952, sans l'une ni l'autre, vaut quantité 1 et aucune précision.
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
@@ -244,6 +245,88 @@ class ShoppingItemsCreationIT {
                     .andExpect(jsonPath("$.shoppingItems.length()").value(2))
                     .andExpect(jsonPath("$.shoppingItems[1].name").value("Pull col rond"));
         }
+    }
+
+    // ── Quantité et précisions (lot 2c) ──────────────────────────────────────
+
+    @Test
+    @DisplayName("quantité 2 et précisions « M, bleu » : servies à l'expéditeur et au voyageur, sur la fiche et dans le fil")
+    void itemsServeQuantityAndOptionsToBothParties() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender sender = fx.sender();
+        ObjectNode body = body(Route.NEGOTIATION, trip.getId());
+        ArrayNode items = ((ObjectNode) body.get("shopping")).putArray("items");
+        items.addObject().put("name", "Robe midi satinée").put("priceAmount", new BigDecimal("39.95"))
+                .put("priceCurrency", "EUR").put("productUrl", ROBE_URL).put("quantity", 2).put("options", " M,  bleu ");
+        items.addObject().put("name", "Pull col rond").put("productUrl", PULL_URL);
+
+        UUID bidId = createdBidId(Route.NEGOTIATION, create(Route.NEGOTIATION, trip.getId(), sender.uid(), body));
+
+        assertThat(fx.itemRows(bidId)).satisfiesExactly(
+                robe -> assertThat(robe).containsEntry("quantity", 2).containsEntry("options", "M, bleu"),
+                pull -> assertThat(pull).containsEntry("quantity", 1).containsEntry("options", null));
+        for (String uid : List.of(fx.travelerUid(), sender.uid())) {
+            mockMvc.perform(get("/bids/{id}", bidId).with(as(uid)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.shopping.items[0].quantity").value(2))
+                    .andExpect(jsonPath("$.shopping.items[0].options").value("M, bleu"))
+                    .andExpect(jsonPath("$.shopping.items[1].quantity").value(1))
+                    .andExpect(jsonPath("$.shopping.items[1].options").doesNotExist());
+            mockMvc.perform(get("/bids/{id}/negotiation", bidId).with(as(uid)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.shoppingItems[0].quantity").value(2))
+                    .andExpect(jsonPath("$.shoppingItems[0].options").value("M, bleu"))
+                    .andExpect(jsonPath("$.shoppingItems[1].quantity").value(1));
+        }
+    }
+
+    @Test
+    @DisplayName("corps du build #952 (articles sans quantity ni options) : 201, quantité 1 et précisions absentes, sur la fiche et dans le fil")
+    void legacyBodyWithoutQuantityServesOne() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender sender = fx.sender();
+        ObjectNode body = body(Route.NEGOTIATION, trip.getId());
+        twoItems(body, sender.id());
+        assertThat(objectMapper.writeValueAsString(body.get("shopping"))).doesNotContain("quantity", "options");
+
+        UUID bidId = createdBidId(Route.NEGOTIATION, create(Route.NEGOTIATION, trip.getId(), sender.uid(), body));
+
+        assertThat(fx.itemRows(bidId)).hasSize(2).allSatisfy(row ->
+                assertThat(row).containsEntry("quantity", 1).containsEntry("options", null));
+        mockMvc.perform(get("/bids/{id}", bidId).with(as(fx.travelerUid())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shopping.items[0].name").value("Robe midi satinée"))
+                .andExpect(jsonPath("$.shopping.items[0].quantity").value(1))
+                .andExpect(jsonPath("$.shopping.items[0].options").doesNotExist())
+                .andExpect(jsonPath("$.shopping.items[1].quantity").value(1));
+        mockMvc.perform(get("/bids/{id}/negotiation", bidId).with(as(sender.uid())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shoppingItems[0].quantity").value(1))
+                .andExpect(jsonPath("$.shoppingItems[0].options").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("quantité 100 ou précisions de 121 caractères : 422 shopping-invalid-item, message qui cite les bornes, rien d'écrit")
+    void quantityOrOptionsOutOfBoundsAreRefused() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+        ShoppingBidFixtures.Sender sender = fx.sender();
+        for (ObjectNode item : List.of(
+                objectMapper.createObjectNode().put("quantity", 100),
+                objectMapper.createObjectNode().put("quantity", 0),
+                objectMapper.createObjectNode().put("options", "a".repeat(121)))) {
+            ObjectNode body = body(Route.NEGOTIATION, trip.getId());
+            ((ObjectNode) body.get("shopping")).putArray("items").addObject()
+                    .put("name", "Robe midi satinée").put("productUrl", ROBE_URL).setAll(item);
+
+            create(Route.NEGOTIATION, trip.getId(), sender.uid(), body)
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("shopping-invalid-item"))
+                    .andExpect(jsonPath("$.detail").value(containsString("1 à 99")))
+                    .andExpect(jsonPath("$.detail").value(containsString("120 caractères")))
+                    .andExpect(jsonPath("$.detail").value(not(containsString("a".repeat(20)))));
+        }
+        assertThat(fx.bids(trip.getId())).isZero();
     }
 
     // ── Compatibilité et refus ───────────────────────────────────────────────

@@ -75,15 +75,30 @@ public record ShoppingView(
     /**
      * Article de la sélection : {@code imageUrl} est l'URL signée (1 h) de sa photo, null sans photo ou une fois purgée ;
      * {@code productUrl} est la page de l'article chez le marchand, que le voyageur ouvre dans son navigateur ;
-     * {@code merchantCode} est la boutique de la vitrine d'où il vient, null pour un « Autre site » ou un ancien build.
+     * {@code quantity} le nombre d'exemplaires voulus (1 à 99, 1 pour un article envoyé sans quantité) ; {@code options}
+     * la taille, la couleur ou le détail voulus, null sans précisions (absent du JSON). Lot 2c : les deux champs sont
+     * ajoutés en fin, un ancien client les ignore. {@code merchantCode} (lot 3) est la boutique de la vitrine d'où vient
+     * l'article, null pour un « Autre site » ou un ancien build.
      */
     public record ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
-                           String productUrl, String imageUrl, String merchantCode) {
+                           String productUrl, String imageUrl, int quantity, String options, String merchantCode) {
 
-        /** Arité d'avant {@code merchantCode} (lot 3). */
+        /** Arité d'avant la quantité et les précisions (lot 2c) : quantité 1, aucune précision, boutique inconnue. */
         public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
                         String productUrl, String imageUrl) {
-            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, null);
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, 1, null, null);
+        }
+
+        /** Arité du lot 2c (quantité et précisions), sans boutique. */
+        public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
+                        String productUrl, String imageUrl, int quantity, String options) {
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, quantity, options, null);
+        }
+
+        /** Arité du lot 3 (boutique), sans quantité ni précisions. */
+        public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
+                        String productUrl, String imageUrl, String merchantCode) {
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, 1, null, merchantCode);
         }
     }
 

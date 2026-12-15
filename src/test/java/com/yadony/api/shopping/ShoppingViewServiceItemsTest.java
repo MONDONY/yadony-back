@@ -106,6 +106,30 @@ class ShoppingViewServiceItemsTest {
     }
 
     @Test
+    @DisplayName("quantité et précisions servies aux deux parties ; ligne sans précisions : quantité 1, précisions nulles")
+    void itemViewCarriesQuantityAndOptions() {
+        robe.setQuantity(3);
+        robe.setOptions("M, bleu");
+
+        for (boolean[] caller : new boolean[][]{{true, false}, {false, true}}) {
+            ShoppingView view = service.viewFor(bid, caller[0], caller[1], false).orElseThrow();
+
+            assertThat(view.items()).extracting(ShoppingView.ItemView::quantity).containsExactly(3, 1);
+            assertThat(view.items()).extracting(ShoppingView.ItemView::options).containsExactly("M, bleu", null);
+        }
+    }
+
+    @Test
+    @DisplayName("vue d'article construite sans quantité ni précisions (7 arguments) : quantité 1, précisions nulles")
+    void sevenArgumentItemViewDefaultsToOneAndNoOptions() {
+        ShoppingView.ItemView view = new ShoppingView.ItemView(UUID.randomUUID(), 0, "Robe", null, null, ROBE_URL,
+                null);
+
+        assertThat(view.quantity()).isEqualTo(1);
+        assertThat(view.options()).isNull();
+    }
+
+    @Test
     @DisplayName("tiers (ni expéditeur ni voyageur) : aucun article, rien de lu ni signé")
     void itemsHiddenFromThirdParty() {
         ShoppingView view = service.viewFor(bid, false, false, true).orElseThrow();

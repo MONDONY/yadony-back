@@ -32,11 +32,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Table {@code shopping_parcel_items} (V435) sur PostgreSQL embarqué, Flyway réel et {@code ddl-auto=validate} : l'entité
  * s'y relit, la base refuse un prix sans devise (ou l'inverse), un prix nul et une position hors de 0 à 19, et les
- * requêtes du dépôt suivent les offres vivantes et les marqueurs de purge.
+ * requêtes du dépôt suivent les offres vivantes et les marqueurs de purge. V436 (lot 2c) : quantité de 1 à 99, 1 par
+ * défaut, et précisions de 120 caractères au plus.
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
-@DisplayName("Articles de la sélection : schéma V435 (Postgres)")
+@DisplayName("Articles de la sélection : schéma V435 et V436 (Postgres)")
 class ShoppingParcelItemsSchemaIT {
 
     private static final String INSERT = "INSERT INTO shopping_parcel_items (id, bid_id, position, name, price_amount, "
@@ -145,6 +146,57 @@ class ShoppingParcelItemsSchemaIT {
         insert(bidId, 0, null, null);
         assertThat(items.findByBidIdOrderByPositionAsc(bidId)).extracting(ShoppingParcelItemEntity::getPosition)
                 .containsExactly(0, 19);
+    }
+
+    @Test
+    @DisplayName("V436 : la base refuse une quantité de 0 ou de 100 et des précisions de plus de 120 caractères ; 1 et 99 passent")
+    void quantityOutsideOneToNinetyNineRefusedByDatabase() {
+        UUID bidId = bid().getId();
+        String insertWithQuantity = "INSERT INTO shopping_parcel_items (id, bid_id, position, name, product_url, quantity, "
+                + "options, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, now(), now())";
+
+        for (int quantity : new int[]{0, 100, -1}) {
+            assertThatThrownBy(() -> jdbc.update(insertWithQuantity, UUID.randomUUID(), bidId, 0, "Robe", URL,
+                    quantity, null)).as("quantité " + quantity).isInstanceOf(DataIntegrityViolationException.class);
+        }
+        assertThatThrownBy(() -> jdbc.update(insertWithQuantity, UUID.randomUUID(), bidId, 0, "Robe", URL, 1,
+                "a".repeat(121))).as("121 caractères").isInstanceOf(DataIntegrityViolationException.class);
+
+        jdbc.update(insertWithQuantity, UUID.randomUUID(), bidId, 0, "Robe", URL, 1, "a".repeat(120));
+        jdbc.update(insertWithQuantity, UUID.randomUUID(), bidId, 1, "Robe", URL, 99, "M, bleu");
+        assertThat(items.findByBidIdOrderByPositionAsc(bidId)).extracting(ShoppingParcelItemEntity::getQuantity)
+                .containsExactly(1, 99);
+    }
+
+    @Test
+    @DisplayName("V436 : une ligne insérée sans la colonne (écrivain d'avant le lot 2c) vaut quantité 1, sans précisions")
+    void quantityDefaultsToOne() {
+        UUID bidId = bid().getId();
+        insert(bidId, 0, "39.95", "EUR");
+
+        assertThat(jdbc.queryForMap("SELECT quantity::int AS quantity, options FROM shopping_parcel_items "
+                + "WHERE bid_id = ?", bidId)).containsEntry("quantity", 1).containsEntry("options", null);
+        assertThat(items.findByBidIdOrderByPositionAsc(bidId)).singleElement().satisfies(item -> {
+            assertThat(item.getQuantity()).isEqualTo(1);
+            assertThat(item.getOptions()).isNull();
+        });
+    }
+
+    @Test
+    @DisplayName("V436 : quantité et précisions s'écrivent et se relisent par l'entité ; une entité neuve vaut 1, sans précisions")
+    void quantityAndOptionsRoundTripThroughTheEntity() {
+        BidEntity bid = bid();
+        ShoppingParcelItemEntity robe = new ShoppingParcelItemEntity(bid.getId(), 0, "Robe midi satinée", URL);
+        robe.setQuantity(2);
+        robe.setOptions("M, bleu");
+        ShoppingParcelItemEntity pull = new ShoppingParcelItemEntity(bid.getId(), 1, "Pull col rond", URL);
+        items.saveAndFlush(robe);
+        items.saveAndFlush(pull);
+
+        assertThat(jdbc.queryForList("SELECT quantity::int AS quantity, options FROM shopping_parcel_items "
+                + "WHERE bid_id = ? ORDER BY position", bid.getId())).satisfiesExactly(
+                first -> assertThat(first).containsEntry("quantity", 2).containsEntry("options", "M, bleu"),
+                second -> assertThat(second).containsEntry("quantity", 1).containsEntry("options", null));
     }
 
     @Test
