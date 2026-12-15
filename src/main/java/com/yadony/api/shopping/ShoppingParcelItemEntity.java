@@ -55,6 +55,10 @@ public class ShoppingParcelItemEntity extends BaseEntity {
     @Column(name = "options", length = 120)
     private String options;
 
+    /** Boutique de la vitrine d'où vient l'article (V437) ; nul pour un « Autre site » ou un ancien build. */
+    @Column(name = "merchant_code", length = 40)
+    private String merchantCode;
+
     protected ShoppingParcelItemEntity() {
     }
 
@@ -97,6 +101,9 @@ public class ShoppingParcelItemEntity extends BaseEntity {
 
     public String getOptions() { return options; }
     public void setOptions(String options) { this.options = options; }
+
+    public String getMerchantCode() { return merchantCode; }
+    public void setMerchantCode(String merchantCode) { this.merchantCode = merchantCode; }
 
     @Override
     public String toString() {

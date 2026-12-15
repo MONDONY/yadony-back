@@ -683,6 +683,51 @@ class BidServiceTest {
         }
 
         @Test
+        @DisplayName("commande en ligne accordée (prix d'accord posé) en attente de paiement carte → 409 shopping-agreement-pending, rien n'est effacé")
+        void createBid_agreedShoppingBidOnSameTrip_throwsConflictAndKeepsIt() throws Exception {
+            UserEntity sender = buildSender();
+            AnnouncementEntity announcement = buildAnnouncement();
+            BidEntity agreed = new BidEntity();
+            setId(agreed, UUID.randomUUID());
+            agreed.setStatus(BidStatus.AWAITING_PAYMENT);
+            agreed.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.STRIPE);
+            agreed.setParcelKind(ParcelKind.SHOPPING);
+            agreed.setNegotiatedGrossEur(new BigDecimal("56.00"));
+
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            when(bidRepository.findBySenderIdAndAnnouncementIdAndStatus(
+                    SENDER_ID, ANNOUNCEMENT_ID, BidStatus.AWAITING_PAYMENT))
+                    .thenReturn(Optional.of(agreed));
+
+            assertThatThrownBy(() -> bidService.createBid(
+                    ANNOUNCEMENT_ID, SENDER_UID, buildRequest(BigDecimal.valueOf(5)), httpRequest))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo("shopping-agreement-pending");
+                        assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT);
+                    });
+            verify(paymentService, never()).cancelPaymentIntent(any());
+            assertThat(agreed.getDeletedAt()).isNull();
+            verify(bidRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("prédicat « commande accordée » : SHOPPING + prix d'accord ; sans accord ou colis ordinaire négocié : non")
+        void isAgreedShoppingBid() {
+            BidEntity shoppingAgreed = new BidEntity();
+            shoppingAgreed.setParcelKind(ParcelKind.SHOPPING);
+            shoppingAgreed.setNegotiatedGrossEur(BigDecimal.TEN);
+            BidEntity shoppingUnpaid = new BidEntity();
+            shoppingUnpaid.setParcelKind(ParcelKind.SHOPPING);
+            BidEntity standardNegotiated = new BidEntity();
+            standardNegotiated.setNegotiatedGrossEur(BigDecimal.TEN);
+
+            assertThat(BidService.isAgreedShoppingBid(shoppingAgreed)).isTrue();
+            assertThat(BidService.isAgreedShoppingBid(shoppingUnpaid)).isFalse();
+            assertThat(BidService.isAgreedShoppingBid(standardNegotiated)).isFalse();
+        }
+
+        @Test
         @DisplayName("PaymentIntent de la demande carte non annulable (déjà autorisé) → 409 already-bid, demande conservée")
         void createBid_unpaidCardBidWhoseIntentCannotBeCancelled_throwsConflictAndKeepsIt() throws Exception {
             UserEntity sender = buildSender();

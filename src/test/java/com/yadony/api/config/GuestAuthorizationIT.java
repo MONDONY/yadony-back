@@ -109,7 +109,7 @@ class GuestAuthorizationIT {
     void guestCanReadShoppingMerchants() throws Exception {
         mockMvc.perform(get("/config/shopping-merchants").with(authentication(guest())))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.merchants.length()").value(6));
+                .andExpect(jsonPath("$.merchants.length()").value(8));
     }
 
     /**

@@ -356,6 +356,11 @@ yadony:
     min-days-before-departure: ${YADONY_SHOPPING_MIN_DAYS:2}
     deferral-max-days: 60
     stray-pickup-days: 30
+    # Fourchette de livraison (en jours) d'un site hors vitrine (« Autre site ») : prudente, délai inconnu.
+    unknown-merchant-days-min: 10
+    unknown-merchant-days-max: 25
+    # Bloc shopping encore accepté par le formulaire classique (anciens builds de recette) ; false = 422.
+    classic-path-enabled: ${YADONY_SHOPPING_CLASSIC_PATH_ENABLED:true}
     # Rattrapage horaire du report d'un achat au départ du trajet (ShoppingDeferralCatchUpJob) ; « - » = jamais.
     catch-up-cron: "0 35 * * * *"
     # Rappels J-2 / J-1 avant le départ (ShoppingScheduler), toutes les heures ; « - » = jamais.
@@ -785,6 +790,10 @@ yadony:
     negotiation:
       max-rounds: ${YADONY_MATCHING_NEGOTIATION_MAX_ROUNDS:5}
       inactivity-hours: ${YADONY_MATCHING_NEGOTIATION_INACTIVITY_HOURS:72}
+      # Fil d'une commande en ligne (shopping) : tours illimités, fermé après 7 jours sans message, au départ du
+      # trajet ou à la date limite de remise ; au plus 20 messages par heure et par auteur (429 au-delà).
+      shopping-inactivity-hours: ${YADONY_MATCHING_NEGOTIATION_SHOPPING_INACTIVITY_HOURS:168}
+      shopping-max-messages-per-hour: ${YADONY_MATCHING_NEGOTIATION_SHOPPING_MAX_MESSAGES_PER_HOUR:20}
       awaiting-payment-hours: ${YADONY_MATCHING_NEGOTIATION_AWAITING_PAYMENT_HOURS:24}
       expire-check-cron: ${YADONY_MATCHING_NEGOTIATION_EXPIRE_CRON:0 */15 * * * *}
     # FLUTTER-GA : annulation des demandes non engagées à la date limite de dépôt du trajet.

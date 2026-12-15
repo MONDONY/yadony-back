@@ -249,6 +249,23 @@ public record AnnouncementSearchResponse(
                 likeCount, likedByMe, carrier, carrierState, otherDates);
     }
 
+    /**
+     * Copie sans adresse (point de remise ni d'arrivée), pour les trajets compatibles avec une commande en ligne : le
+     * lieu de remise se convient dans la discussion, jamais dans une liste.
+     */
+    public AnnouncementSearchResponse withoutAddresses() {
+        return new AnnouncementSearchResponse(
+                id, travelerId, departureCity, arrivalCity, departureDate, departureTime, arrivalTime, arrivalDate,
+                null, null, availableKg, totalKg, pricePerKg, pricePerKgDisplay,
+                transportMode, stopsCount, status, bidsCount, traveler, description, acceptedContentTypes, refusedTypes,
+                acceptedPaymentMethods, capacityUnit, createdAt, updatedAt, pricingMode, priceGridItems,
+                handoverDeadline, isFavorite, urgent, currency, negotiable, availablePaymentMethods,
+                convertedPricePerKg, convertedCurrency, pricePerKgDisplayConverted, uniqueViewerCount,
+                departureTimezone, maxItemSize, maxParcelWeightKg,
+                arrivalDateMax, volumeCapacityM3, availableVolumeM3, pricePerM3, pricePerM3Display,
+                likeCount, likedByMe, carrier, carrierState, otherDates);
+    }
+
     /** Copie portant le porteur et l'état d'un trajet de société, posés par {@code AnnouncementSearchMapper}. */
     public AnnouncementSearchResponse withCarrier(com.yadony.api.company.dto.CarrierView carrier,
                                                   String carrierState) {

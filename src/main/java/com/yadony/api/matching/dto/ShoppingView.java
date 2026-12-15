@@ -32,6 +32,8 @@ import java.util.UUID;
  * @param items            articles de la sélection joints à la demande, dans leur ordre : servis aux deux parties à tout
  *                         statut, dans une liste comme au détail (aucune donnée personnelle) ; vide sans article et pour
  *                         tout autre lecteur
+ * @param purchaser        qui passe la commande chez le marchand ({@code SENDER}, seul mode construit) ; servi à tout
+ *                         lecteur (aucune donnée personnelle)
  */
 public record ShoppingView(
         String state,
@@ -47,8 +49,18 @@ public record ShoppingView(
         boolean strayDeclarable,
         String cartUrl,
         String cartCaptureUrl,
-        List<ItemView> items
+        List<ItemView> items,
+        String purchaser
 ) {
+
+    /** Arité d'avant {@code purchaser} (lot 3) : l'expéditeur commande. */
+    public ShoppingView(String state, String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
+                        boolean consentGiven, ReceptionAddress receptionAddress, List<OrderView> orders,
+                        ReceptionView reception, LocalDateTime deferredAt, LocalDateTime strayArrivalAt,
+                        boolean strayDeclarable, String cartUrl, String cartCaptureUrl, List<ItemView> items) {
+        this(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress, orders, reception,
+                deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items, "SENDER");
+    }
 
     /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */
     public record ReceptionAddress(String label, String street, String extra, String postalCode, String city,
@@ -65,15 +77,28 @@ public record ShoppingView(
      * {@code productUrl} est la page de l'article chez le marchand, que le voyageur ouvre dans son navigateur ;
      * {@code quantity} le nombre d'exemplaires voulus (1 à 99, 1 pour un article envoyé sans quantité) ; {@code options}
      * la taille, la couleur ou le détail voulus, null sans précisions (absent du JSON). Lot 2c : les deux champs sont
-     * ajoutés en fin, un ancien client les ignore.
+     * ajoutés en fin, un ancien client les ignore. {@code merchantCode} (lot 3) est la boutique de la vitrine d'où vient
+     * l'article, null pour un « Autre site » ou un ancien build.
      */
     public record ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
-                           String productUrl, String imageUrl, int quantity, String options) {
+                           String productUrl, String imageUrl, int quantity, String options, String merchantCode) {
 
-        /** Arité d'avant la quantité et les précisions (lot 2c) : quantité 1, aucune précision. */
+        /** Arité d'avant la quantité et les précisions (lot 2c) : quantité 1, aucune précision, boutique inconnue. */
         public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
                         String productUrl, String imageUrl) {
-            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, 1, null);
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, 1, null, null);
+        }
+
+        /** Arité du lot 2c (quantité et précisions), sans boutique. */
+        public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
+                        String productUrl, String imageUrl, int quantity, String options) {
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, quantity, options, null);
+        }
+
+        /** Arité du lot 3 (boutique), sans quantité ni précisions. */
+        public ItemView(UUID id, int position, String name, BigDecimal priceAmount, String priceCurrency,
+                        String productUrl, String imageUrl, String merchantCode) {
+            this(id, position, name, priceAmount, priceCurrency, productUrl, imageUrl, 1, null, merchantCode);
         }
     }
 

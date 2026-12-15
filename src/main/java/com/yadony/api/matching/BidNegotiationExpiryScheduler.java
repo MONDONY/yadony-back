@@ -47,9 +47,11 @@ public class BidNegotiationExpiryScheduler {
     }
 
     void expireStale() {
-        LocalDateTime threshold =
-                LocalDateTime.now(ZoneOffset.UTC).minusHours(config.inactivityHours());
-        for (BidEntity bid : bidRepository.findStaleNegotiations(threshold)) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        // Commande en ligne : 7 jours sans message (tours illimités) ; colis ordinaire : 72 h. Le départ du trajet
+        // (expireOnDepartedTrips) et la date limite de remise ferment les deux, inchangés.
+        for (BidEntity bid : bidRepository.findStaleNegotiations(now.minusHours(config.inactivityHours()),
+                now.minusHours(config.shoppingInactivityHours()))) {
             safely(bid.getId(), "INACTIVE");
         }
     }

@@ -27,7 +27,7 @@ class ShoppingStrayMediaRetentionHoldTest {
 
     private ShoppingStrayMediaRetentionHold hold() {
         ShoppingStrayMediaRetentionHold hold = new ShoppingStrayMediaRetentionHold(parcels,
-                new ShoppingProperties(true, 2, 60, 30));
+                new ShoppingProperties(true, 2, 60, 30, 10, 25, true));
         return hold;
     }
 

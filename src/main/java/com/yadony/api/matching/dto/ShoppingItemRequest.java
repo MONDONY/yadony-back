@@ -24,6 +24,8 @@ import java.math.BigDecimal;
  * @param imageKey      clé de la photo de l'article, téléversée par {@code POST /bids/photos}, facultative
  * @param quantity      nombre d'exemplaires voulus, de 1 à 99 ; absent = 1
  * @param options       taille, couleur ou détail voulus, 120 caractères au plus ; absent ou vide = aucune précision
+ * @param merchantCode  code de la boutique de la vitrine d'où vient l'article (lot 3), facultatif ; un code hors vitrine
+ *                      (« Autre site ») est accepté et enregistré nul
  */
 public record ShoppingItemRequest(
         @NotBlank @Size(max = 200) String name,
@@ -32,13 +34,26 @@ public record ShoppingItemRequest(
         @NotBlank @Size(max = 500) String productUrl,
         @Size(max = 300) String imageKey,
         Integer quantity,
-        String options
+        String options,
+        @Size(max = 40) String merchantCode
 ) {
 
-    /** Arité d'avant la quantité et les précisions (lot 2c) : quantité 1, aucune précision. */
+    /** Arité d'avant la quantité, les précisions (lot 2c) et la boutique (lot 3) : quantité 1, rien d'autre. */
     public ShoppingItemRequest(String name, BigDecimal priceAmount, String priceCurrency, String productUrl,
                                String imageKey) {
-        this(name, priceAmount, priceCurrency, productUrl, imageKey, null, null);
+        this(name, priceAmount, priceCurrency, productUrl, imageKey, null, null, null);
+    }
+
+    /** Arité du lot 2c (quantité et précisions), sans boutique. */
+    public ShoppingItemRequest(String name, BigDecimal priceAmount, String priceCurrency, String productUrl,
+                               String imageKey, Integer quantity, String options) {
+        this(name, priceAmount, priceCurrency, productUrl, imageKey, quantity, options, null);
+    }
+
+    /** Arité du lot 3 (boutique), sans quantité ni précisions. */
+    public ShoppingItemRequest(String name, BigDecimal priceAmount, String priceCurrency, String productUrl,
+                               String imageKey, String merchantCode) {
+        this(name, priceAmount, priceCurrency, productUrl, imageKey, null, null, merchantCode);
     }
 
     /** Ni nom, ni lien, ni précisions : ils ne doivent jamais finir dans un journal. */

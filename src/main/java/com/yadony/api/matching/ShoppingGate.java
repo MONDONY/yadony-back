@@ -1,9 +1,12 @@
 package com.yadony.api.matching;
 
+import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingView;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,14 +25,26 @@ public interface ShoppingGate {
      * ({@code shopping-invalid-item}), lien HTTPS public ({@code shopping-invalid-item-url}), photo de l'expéditeur
      * ({@code invalid-photo-key}) ; lien du panier HTTPS s'il est fourni ({@code shopping-invalid-cart-url}), capture
      * de l'expéditeur sous {@code bids/{senderId}/} ({@code invalid-photo-key}) ; preuve : au moins un article OU une
-     * capture ({@code shopping-cart-proof-required}), un lien du panier seul ne suffit plus (lot 2b) (422 sinon). Le
-     * moyen de paiement du transport n'est pas contrôlé ici : il suit les règles de tout colis (carte acceptée par le
-     * trajet, devise, Mobile Money en XOF ou XAF).
+     * capture ({@code shopping-cart-proof-required}), un lien du panier seul ne suffit plus (lot 2b) (422 sinon).
+     * Lot 3 : seul l'expéditeur commande ({@code purchaser} absent ou {@code SENDER}, sinon
+     * {@code shopping-purchaser-not-supported}) ; jamais d'espèces ({@code shopping-cash-not-allowed}) ; date de
+     * livraison dans la fenêtre des boutiques ({@link #deliveryWindow}, {@link #checkDeliveryDate}). Le moyen de
+     * paiement, déjà résolu, suit pour le reste les règles de tout colis (carte acceptée par le trajet, devise, Mobile
+     * Money en XOF ou XAF).
      *
-     * @param senderId expéditeur de la demande : seules ses images (capture du panier, photos d'articles) sont acceptées
+     * @param senderId      expéditeur de la demande : seules ses images (capture du panier, photos d'articles) sont
+     *                      acceptées
+     * @param paymentMethod moyen de paiement du transport résolu par l'appelant (carte pour {@code /bids/checkout})
      */
     void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details, BigDecimal parcelValue,
-                          UUID senderId);
+                          UUID senderId, com.yadony.api.payments.cash.PaymentMethod paymentMethod);
+
+    /**
+     * Le formulaire classique ({@code POST /announcements/{id}/bids}, {@code POST /bids/checkout}) accepte-t-il encore un
+     * bloc {@code shopping} ({@code yadony.shopping.classic-path-enabled}) ? Faux : 422
+     * {@code shopping-classic-path-closed}, la commande passe par la discussion de prix.
+     */
+    boolean classicPathEnabled();
 
     /**
      * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}, avec la
@@ -89,4 +104,30 @@ public interface ShoppingGate {
      * fiabilité. Faux pour un colis ordinaire ou une fiche absente.
      */
     boolean hasProblemReported(java.util.UUID bidId);
+
+    /**
+     * Fenêtre de livraison chez le voyageur d'une commande passée sur ces boutiques (codes de la vitrine), calculée à
+     * partir de {@code today} : plancher = plus grand minimum, fin = plus grand maximum des fourchettes ; lente si une
+     * fin atteint 15 jours ; pays de livraison et code de la boutique la plus lente (à égalité, la première dans la
+     * vitrine). Un code inconnu, une liste vide ou nulle comptent avec la fourchette « Autre site »
+     * ({@code yadony.shopping.unknown-merchant-days-min/max}). Sans écriture ni contrôle du drapeau.
+     */
+    ShoppingDeliveryWindow deliveryWindow(Collection<String> merchantCodes, LocalDate today);
+
+    /**
+     * Date de livraison retenue dans cette fenêtre : nulle → fin de fourchette ; avant le plancher → 422
+     * {@code shopping-delivery-too-early} ; boutique lente et date antérieure à la fin → 422
+     * {@code shopping-delivery-fixed} ; égale ou après la fin → acceptée telle quelle (plus tard est sûr). Un jour de
+     * tolérance couvre le changement de jour UTC entre la vue des trajets et l'envoi de la proposition.
+     */
+    LocalDate checkDeliveryDate(ShoppingDeliveryWindow window, LocalDate requested);
+
+    /** Drapeau du shopping : 404 {@code feature-disabled} s'il est éteint ({@code ShoppingProperties.requireEnabled}). */
+    void requireEnabled();
+
+    /**
+     * Marge (en jours) entre la livraison chez le voyageur et le départ du trajet
+     * ({@code yadony.shopping.min-days-before-departure}) : même valeur que le contrôle de la création.
+     */
+    int minDaysBeforeDeparture();
 }

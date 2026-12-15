@@ -6,9 +6,11 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingItemRequest;
 import com.yadony.api.matching.dto.ShoppingView;
+import com.yadony.api.payments.cash.PaymentMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -17,6 +19,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Currency;
 import java.util.List;
 import java.util.Optional;
@@ -64,21 +67,61 @@ public class ShoppingGateAdapter implements ShoppingGate {
     private final ShoppingParcelRepository parcels;
     private final ShoppingParcelItemRepository items;
     private final ShoppingViewService viewService;
+    private final ShoppingMerchantCatalog merchantCatalog;
 
     ShoppingGateAdapter(ShoppingProperties properties, ShoppingParcelRepository parcels,
-                        ShoppingParcelItemRepository items, ShoppingViewService viewService) {
+                        ShoppingParcelItemRepository items, ShoppingViewService viewService,
+                        ShoppingMerchantCatalog merchantCatalog) {
         this.properties = properties;
         this.parcels = parcels;
         this.items = items;
         this.viewService = viewService;
+        this.merchantCatalog = merchantCatalog;
+    }
+
+    @Override
+    public ShoppingDeliveryWindow deliveryWindow(Collection<String> merchantCodes, LocalDate today) {
+        return ShoppingDeliveryWindows.window(merchantCodes, merchantCatalog::byCode,
+                properties.unknownMerchantDaysMin(), properties.unknownMerchantDaysMax(), today);
+    }
+
+    @Override
+    public LocalDate checkDeliveryDate(ShoppingDeliveryWindow window, LocalDate requested) {
+        return ShoppingDeliveryWindows.check(window, requested);
+    }
+
+    @Override
+    public void requireEnabled() {
+        properties.requireEnabled();
+    }
+
+    @Override
+    public int minDaysBeforeDeparture() {
+        return properties.minDaysBeforeDeparture();
+    }
+
+    @Override
+    public boolean classicPathEnabled() {
+        return properties.classicPathEnabled();
     }
 
     @Override
     public void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details,
-                                 BigDecimal parcelValue, UUID senderId) {
+                                 BigDecimal parcelValue, UUID senderId, PaymentMethod paymentMethod) {
         properties.requireEnabled();
         if (announcement.getTransportMode() != TransportMode.PLANE) {
             throw unprocessable("shopping-air-only");
+        }
+        // Lot 3 : l'expéditeur commande et fait livrer chez le voyageur ; « le voyageur achète » n'est pas construit
+        // (contrat ouvert, refusé ici).
+        // Vide = absent ; casse indifférente (« sender » vaut SENDER).
+        String purchaser = blankToNull(details.purchaser());
+        if (purchaser != null && !ShoppingParcelEntity.PURCHASER_SENDER.equalsIgnoreCase(purchaser.strip())) {
+            throw unprocessable("shopping-purchaser-not-supported");
+        }
+        // Les espèces se règlent à la remise du colis : l'expéditeur aurait déjà acheté sans aucun engagement payé.
+        if (paymentMethod == PaymentMethod.CASH) {
+            throw unprocessable("shopping-cash-not-allowed");
         }
         // Trajet de société avec un magasin de départ : la remise y est prévue au magasin, et la réception d'un achat en
         // magasin n'existe pas encore (conception, non-objectifs). L'achat serait livré chez le voyageur à tort.
@@ -89,9 +132,13 @@ public class ShoppingGateAdapter implements ShoppingGate {
             throw unprocessable("shopping-value-required");
         }
         LocalDate expected = details.expectedDeliveryDate();
-        if (expected.isBefore(LocalDate.now(ZoneOffset.UTC))) {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        if (expected.isBefore(today)) {
             throw unprocessable("shopping-delivery-in-past");
         }
+        // Plancher (et date figée d'une boutique lente) de la fenêtre des boutiques de la commande, sur tous les chemins
+        // de création : le back recalcule toujours, la date de l'app n'est jamais crue sur parole.
+        checkDeliveryDate(deliveryWindow(merchantCodes(details), today), expected);
         LocalDate departure = announcement.getDepartureDate();
         if (departure != null && expected.isAfter(departure.minusDays(properties.minDaysBeforeDeparture()))) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-late",
@@ -140,6 +187,8 @@ public class ShoppingGateAdapter implements ShoppingGate {
         ShoppingParcelEntity parcel = existing.orElseGet(() ->
                 new ShoppingParcelEntity(bidId, details.merchantName(), details.expectedDeliveryDate()));
         parcel.setMerchantCode(blankToNull(details.merchantCode()));
+        // Contrôlé par validateCreation (SENDER ou absent) : seul mode construit.
+        parcel.setPurchaser(ShoppingParcelEntity.PURCHASER_SENDER);
         parcel.setMerchantName(details.merchantName().strip());
         parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
         // Clés déjà contrôlées par validateCreation, dans la même transaction : seulement nettoyées ici.
@@ -162,6 +211,9 @@ public class ShoppingGateAdapter implements ShoppingGate {
             row.setImageKey(item.imageKey());
             row.setQuantity(item.quantity());
             row.setOptions(item.options());
+            // Code hors vitrine (« Autre site ») : accepté, enregistré nul.
+            row.setMerchantCode(item.merchantCode() == null ? null
+                    : merchantCatalog.byCode(item.merchantCode()).map(m -> m.code()).orElse(null));
             items.save(row);
         }
     }
@@ -207,7 +259,34 @@ public class ShoppingGateAdapter implements ShoppingGate {
 
     /** Article contrôlé et nettoyé, prêt à écrire. Jamais journalisé (nom, lien et précisions). */
     private record Item(String name, BigDecimal priceAmount, String priceCurrency, String productUrl,
-                        String imageKey, int quantity, String options) {
+                        String imageKey, int quantity, String options, String merchantCode) {
+    }
+
+    /**
+     * Codes de boutique de la commande, pour la fenêtre de livraison : celui du bloc et ceux des articles ; une entrée
+     * nulle compte comme « Autre site » (fourchette prudente, date figée si lente).
+     *
+     * <p>Requête d'un build du lot 3 (marqueur : champ {@code purchaser} présent, ou au moins un article avec son
+     * {@code merchantCode} ; un ancien build n'envoie ni l'un ni l'autre) : un bloc sans code et chaque article sans
+     * code comptent comme « Autre site », la saisie libre reste toujours prudente. Ancien build (jusqu'au 1188) : seuls
+     * les codes renseignés comptent (ses articles n'ont jamais de code) ; aucun code du tout = « Autre site ».
+     */
+    private static List<String> merchantCodes(ShoppingDetailsRequest details) {
+        List<ShoppingItemRequest> selection = details.items() == null ? List.of() : details.items();
+        boolean lot3Build = blankToNull(details.purchaser()) != null || selection.stream()
+                .anyMatch(item -> item != null && blankToNull(item.merchantCode()) != null);
+        List<String> codes = new ArrayList<>();
+        String code = blankToNull(details.merchantCode());
+        if (code != null || lot3Build) {
+            codes.add(code);
+        }
+        for (ShoppingItemRequest item : selection) {
+            String itemCode = item == null ? null : blankToNull(item.merchantCode());
+            if (itemCode == null ? lot3Build : !codes.contains(itemCode)) {
+                codes.add(itemCode);
+            }
+        }
+        return codes;
     }
 
     /**
@@ -239,7 +318,8 @@ public class ShoppingGateAdapter implements ShoppingGate {
             String options = itemOptions(item.options());
             String url = ShoppingInputs.publicHttpsUrl(item.productUrl(), ITEM_URL_MAX, "shopping-invalid-item-url");
             String imageKey = ShoppingInputs.ownedCaptureKeyOrNull(item.imageKey(), senderId, ITEM_IMAGE_KEY_MAX);
-            selection.add(new Item(name, price, currency, url, imageKey, quantity, options));
+            selection.add(new Item(name, price, currency, url, imageKey, quantity, options,
+                    blankToNull(item.merchantCode())));
         }
         return selection;
     }

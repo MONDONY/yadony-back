@@ -152,7 +152,9 @@ public class BidNegotiationService {
         AnnouncementEntity announcement = announcementRepository.findByIdForUpdate(announcementId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
 
-        if (!announcement.isNegotiable()) {
+        // Une commande en ligne se discute sur tout trajet en avion (lot 3), même à prix ferme : le voyageur doit
+        // pouvoir répondre avant tout paiement. Un colis ordinaire reste limité aux trajets négociables.
+        if (!announcement.isNegotiable() && request.shopping() == null) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "announcement-not-negotiable", "problem.announcement-not-negotiable");
         }
         assertTripNotDeparted(announcement);
@@ -202,9 +204,11 @@ public class BidNegotiationService {
                 bidService.resolvePaymentMethodFor(announcement, request.paymentMethod());
 
         // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint),
-        // avant tout fil. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus).
+        // avant tout fil. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus),
+        // espèces exclues (422 shopping-cash-not-allowed).
         if (request.shopping() != null) {
-            shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId());
+            shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId(),
+                    paymentMethod);
         }
 
         // Taux figé ICI et nulle part ailleurs — accept() relira ce snapshot.
@@ -301,7 +305,7 @@ public class BidNegotiationService {
     @Transactional
     public BidNegotiationResponse counter(UUID bidId, String firebaseUid,
                                           BidNegotiationCounterRequest request) {
-        Participant ctx = loadParticipant(bidId, firebaseUid);
+        Participant ctx = loadParticipantLocked(bidId, firebaseUid);
         assertThreadOpen(ctx);
         // FLUTTER-GA : passé la date limite de dépôt, plus de contre-offre ni d'accord —
         // le colis ne pourrait plus être remis. Le refus et le retrait restent possibles,
@@ -316,7 +320,11 @@ public class BidNegotiationService {
             shoppingGate.requireReceptionConsent(ctx.bid());
         }
 
-        if (ctx.bid().getNegotiationRound() >= config.maxRounds()) {
+        // Fil d'une commande en ligne : tours illimités (la discussion porte aussi sur l'achat), mais un auteur ne peut
+        // pas inonder le fil. Colis ordinaire : limite de tours inchangée.
+        if (isShopping(ctx.bid())) {
+            assertNotFlooding(ctx.bid(), ctx.userId());
+        } else if (ctx.bid().getNegotiationRound() >= config.maxRounds()) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "negotiation-round-limit-reached", "problem.negotiation-round-limit-reached");
         }
 
@@ -392,7 +400,7 @@ public class BidNegotiationService {
 
     @Transactional
     public BidNegotiationResponse accept(UUID bidId, String firebaseUid) {
-        Participant ctx = loadParticipant(bidId, firebaseUid);
+        Participant ctx = loadParticipantLocked(bidId, firebaseUid);
         assertThreadOpen(ctx);
         // FLUTTER-GA : passé la date limite de dépôt, plus de contre-offre ni d'accord —
         // le colis ne pourrait plus être remis. Le refus et le retrait restent possibles,
@@ -847,7 +855,25 @@ public class BidNegotiationService {
                                UUID userId, boolean viewerIsTraveler) {}
 
     private Participant loadParticipant(UUID bidId, String firebaseUid) {
+        return loadParticipant(bidId, firebaseUid, false);
+    }
+
+    /**
+     * Comme {@link #loadParticipant(UUID, String)}, le fil verrouillé jusqu'à la fin de la transaction
+     * ({@link BidRepository#lockForUpdate}, UPDATE neutre AVANT la lecture, qui voit alors le dernier statut commité).
+     * Accord et contre-offre : un double envoi du même auteur (accord + contre-offre, deux contre-offres) ne peut plus
+     * écrire deux messages, le second voit le fil déjà conclu ou le tour passé. Vaut pour tous les fils, d'autant plus
+     * utile que les fils d'une commande en ligne n'ont pas de limite de tours.
+     */
+    private Participant loadParticipantLocked(UUID bidId, String firebaseUid) {
+        return loadParticipant(bidId, firebaseUid, true);
+    }
+
+    private Participant loadParticipant(UUID bidId, String firebaseUid, boolean lock) {
         UserEntity user = findUser(firebaseUid);
+        if (lock) {
+            bidRepository.lockForUpdate(bidId);
+        }
         BidEntity bid = bidRepository.findById(bidId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found", "problem.bid-not-found"));
         AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId())
@@ -895,6 +921,32 @@ public class BidNegotiationService {
             return false;
         }
         return lastReadAt == null || last.getCreatedAt() == null || lastReadAt.isBefore(last.getCreatedAt());
+    }
+
+    private static boolean isShopping(BidEntity bid) {
+        return bid.getParcelKind() == ParcelKind.SHOPPING;
+    }
+
+    /** Fenêtre d'inactivité du fil : 168 h pour une commande en ligne, 72 h sinon (même critère que le scheduler). */
+    private int inactivityHoursFor(BidEntity bid) {
+        return isShopping(bid) ? config.shoppingInactivityHours() : config.inactivityHours();
+    }
+
+    /**
+     * Garde-fou d'un fil shopping sans limite de tours : au plus {@code shoppingMaxMessagesPerHour} messages de cet
+     * auteur sur ce fil dans l'heure, 429 {@code negotiation-rate-limited} au-delà. Contre-offre seulement : l'accord,
+     * le refus et le retrait n'y passent pas (on peut toujours conclure ou quitter un fil). Le compte porte sur tous les
+     * messages de l'auteur (proposition et accord compris) : avec l'alternance des tours, la limite ne joue qu'après une
+     * quarantaine d'échanges dans l'heure. Lecture et écriture sont sérialisées par le verrou du fil
+     * ({@link #loadParticipantLocked}) : pas de dépassement par course.
+     */
+    private void assertNotFlooding(BidEntity bid, UUID authorId) {
+        long lastHour = messageRepository.countByBidIdAndAuthorIdAndCreatedAtAfter(
+                bid.getId(), authorId, LocalDateTime.now(ZoneOffset.UTC).minusHours(1));
+        if (lastHour >= config.shoppingMaxMessagesPerHour()) {
+            throw YadonyBusinessException.localized(HttpStatus.TOO_MANY_REQUESTS, "negotiation-rate-limited",
+                    "problem.negotiation-rate-limited", config.shoppingMaxMessagesPerHour());
+        }
     }
 
     private BidNegotiationMessageEntity lastMessage(UUID bidId) {
@@ -1040,15 +1092,21 @@ public class BidNegotiationService {
                         ? shoppingGate.viewFor(bid, viewerIsSender, viewerIsTraveler, false).orElse(null)
                         : null;
 
+        // Fil shopping : tours illimités ; maxRounds reste toujours au-delà du tour courant pour les clients qui
+        // affichent une jauge, roundsLimited le dit aux nouveaux.
+        boolean roundsLimited = !isShopping(bid);
+        int maxRounds = roundsLimited ? config.maxRounds()
+                : Math.max(config.maxRounds(), bid.getNegotiationRound() + 1);
+
         return new BidNegotiationResponse(
                 bid.getId(),
                 announcement.getId(),
                 bid.getStatus().name(),
                 viewerIsTraveler ? "TRAVELER" : "SENDER",
                 bid.getNegotiationRound(),
-                config.maxRounds(),
+                maxRounds,
                 myTurn,
-                myTurn && bid.getNegotiationRound() < config.maxRounds(),
+                myTurn && (!roundsLimited || bid.getNegotiationRound() < config.maxRounds()),
                 bid.getCurrency(),
                 gross,
                 netEur,
@@ -1083,7 +1141,9 @@ public class BidNegotiationService {
                 shopping != null ? bid.getParcelValueCurrency() : null,
                 shopping != null ? shopping.cartUrl() : null,
                 shopping != null ? shopping.cartCaptureUrl() : null,
-                shopping != null ? shopping.items() : List.of());
+                shopping != null ? shopping.items() : List.of(),
+                roundsLimited,
+                shopping != null ? shopping.purchaser() : null);
     }
 
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */
@@ -1115,7 +1175,7 @@ public class BidNegotiationService {
         }
         LocalDateTime reference = last != null && last.getCreatedAt() != null
                 ? last.getCreatedAt() : bid.getUpdatedAt();
-        return reference != null ? reference.plusHours(config.inactivityHours()) : null;
+        return reference != null ? reference.plusHours(inactivityHoursFor(bid)) : null;
     }
 
     /**

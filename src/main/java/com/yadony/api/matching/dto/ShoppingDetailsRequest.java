@@ -28,6 +28,9 @@ import java.util.List;
  *                             {@code bids/{senderId}/} (422 {@code invalid-photo-key} sinon)
  * @param items                articles de la sélection, 20 au plus (422 {@code shopping-too-many-items} : le compte est
  *                             une règle métier, pas une contrainte du corps), absents ou vides pour les anciens builds
+ * @param purchaser            qui passe la commande chez le marchand (lot 3) : absent ou {@code SENDER} (l'expéditeur,
+ *                             seul mode construit) ; toute autre valeur, {@code TRAVELER} compris, répond 422
+ *                             {@code shopping-purchaser-not-supported}
  */
 public record ShoppingDetailsRequest(
         @Size(max = 40) String merchantCode,
@@ -35,12 +38,19 @@ public record ShoppingDetailsRequest(
         @NotNull LocalDate expectedDeliveryDate,
         @Size(max = 500) String cartUrl,
         @Size(max = 300) String cartCaptureKey,
-        @Valid List<ShoppingItemRequest> items
+        @Valid List<ShoppingItemRequest> items,
+        @Size(max = 16) String purchaser
 ) {
 
     /** Arité d'avant les articles de la sélection (lot 2b) : aucun article. */
     public ShoppingDetailsRequest(String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
                                   String cartUrl, String cartCaptureKey) {
-        this(merchantCode, merchantName, expectedDeliveryDate, cartUrl, cartCaptureKey, null);
+        this(merchantCode, merchantName, expectedDeliveryDate, cartUrl, cartCaptureKey, null, null);
+    }
+
+    /** Arité d'avant {@code purchaser} (lot 3) : l'expéditeur commande. */
+    public ShoppingDetailsRequest(String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
+                                  String cartUrl, String cartCaptureKey, List<ShoppingItemRequest> items) {
+        this(merchantCode, merchantName, expectedDeliveryDate, cartUrl, cartCaptureKey, items, null);
     }
 }

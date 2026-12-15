@@ -261,6 +261,82 @@ class ConversationMediaPolicyTest {
                 .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
     }
 
+    // ── Discussion d'une commande en ligne (shopping lot 3, C8) ─────────────
+
+    private static BidEntity bid(BidStatus status, com.yadony.api.matching.ParcelKind kind) {
+        BidEntity bid = new BidEntity();
+        bid.setStatus(status);
+        bid.setParcelKind(kind);
+        return bid;
+    }
+
+    @Test
+    void shoppingNegotiationOpensMedia() {
+        BidEntity shopping = bid(BidStatus.NEGOTIATING, com.yadony.api.matching.ParcelKind.SHOPPING);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(shopping));
+        assertThat(policy.check(conv, sender, shopping, null)).isEmpty();
+        assertThat(policy.check(conv, sender)).isEmpty();
+        assertThatCode(() -> policy.assertAllowed(conv, senderUser)).doesNotThrowAnyException();
+        assertThat(policy.check(conv, sender, BidStatus.NEGOTIATING, com.yadony.api.matching.ParcelKind.SHOPPING,
+                null, null)).isEmpty();
+    }
+
+    @Test
+    void ordinaryNegotiationKeepsMediaClosed() {
+        for (com.yadony.api.matching.ParcelKind kind
+                : new com.yadony.api.matching.ParcelKind[]{com.yadony.api.matching.ParcelKind.STANDARD, null}) {
+            assertThat(policy.check(conv, sender, bid(BidStatus.NEGOTIATING, kind), null))
+                    .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+            assertThat(policy.check(conv, sender, BidStatus.NEGOTIATING, kind, null, null))
+                    .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+        }
+        // L'ancienne surcharge (sans nature du colis) reste fermée en négociation.
+        assertThat(policy.check(conv, sender, BidStatus.NEGOTIATING, null, null))
+                .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+    }
+
+    @ParameterizedTest(name = "SHOPPING {0} → refusé")
+    @EnumSource(value = BidStatus.class, names = {"PENDING", "PAYMENT_ESCROWED", "AWAITING_PAYMENT", "REJECTED",
+            "EXPIRED", "NEGOTIATION_CLOSED", "CANCELLED"})
+    void shoppingOutsideNegotiationStaysClosed(BidStatus status) {
+        assertThat(policy.check(conv, sender, bid(status, com.yadony.api.matching.ParcelKind.SHOPPING), null))
+                .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+        assertThat(policy.check(conv, sender, status, com.yadony.api.matching.ParcelKind.SHOPPING, null, null))
+                .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+    }
+
+    @Test
+    void shoppingNegotiation_recipientConversationUnaffected() throws Exception {
+        UUID recipient = UUID.randomUUID();
+        when(userRepository.findById(recipient)).thenReturn(Optional.of(user(recipient)));
+        ConversationEntity rc = withId(ConversationEntity.forRecipient(bidId, recipient, traveler, "r_s_" + bidId));
+        BidEntity shopping = bid(BidStatus.NEGOTIATING, com.yadony.api.matching.ParcelKind.SHOPPING);
+        assertThat(policy.check(rc, recipient, shopping, null))
+                .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+        assertThat(policy.check(rc, traveler, shopping, null))
+                .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+    }
+
+    @Test
+    void shoppingNegotiation_blockedMutedClosedOrThirdPartyStillDenied() throws Exception {
+        BidEntity shopping = bid(BidStatus.NEGOTIATING, com.yadony.api.matching.ParcelKind.SHOPPING);
+        assertThat(policy.check(conv, UUID.randomUUID(), shopping, null))
+                .contains(ConversationMediaPolicy.Denial.CONVERSATION_UNAVAILABLE);
+
+        ConversationEntity closed = withId(new ConversationEntity(bidId, sender, traveler, "conv_c"));
+        closed.close(NOW_LDT);
+        assertThat(policy.check(closed, sender, shopping, null))
+                .contains(ConversationMediaPolicy.Denial.CONVERSATION_UNAVAILABLE);
+
+        when(blockVisibility.isHidden(traveler, sender)).thenReturn(true);
+        assertThat(policy.check(conv, sender, shopping, null)).contains(ConversationMediaPolicy.Denial.BLOCKED);
+        when(blockVisibility.isHidden(traveler, sender)).thenReturn(false);
+
+        senderUser.setMessagingMutedUntil(NOW.plusSeconds(3600));
+        assertThat(policy.check(conv, sender, shopping, null))
+                .contains(ConversationMediaPolicy.Denial.MESSAGING_MUTED);
+    }
+
     @Test
     void returnInProgress_doesNotOpenTheRecipientConversation() throws Exception {
         LocalDateTime now = LocalDateTime.ofInstant(NOW, ZoneOffset.UTC);

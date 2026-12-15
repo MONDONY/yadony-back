@@ -38,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.yadony.api.matching.dto.CorridorDto;
+import com.yadony.api.matching.dto.ShoppingTripsResponse;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -55,19 +56,22 @@ public class AnnouncementController {
     private final TripPositionService tripPositionService;
     private final ApplicationEventPublisher eventPublisher;
     private final TripCreationIdempotency tripCreationIdempotency;
+    private final ShoppingTripSearch shoppingTripSearch;
 
     public AnnouncementController(AnnouncementService announcementService,
                                   TripGroupService tripGroupService,
                                   TripSeriesService tripSeriesService,
                                   TripPositionService tripPositionService,
                                   ApplicationEventPublisher eventPublisher,
-                                  TripCreationIdempotency tripCreationIdempotency) {
+                                  TripCreationIdempotency tripCreationIdempotency,
+                                  ShoppingTripSearch shoppingTripSearch) {
         this.announcementService = announcementService;
         this.tripGroupService = tripGroupService;
         this.tripSeriesService = tripSeriesService;
         this.tripPositionService = tripPositionService;
         this.eventPublisher = eventPublisher;
         this.tripCreationIdempotency = tripCreationIdempotency;
+        this.shoppingTripSearch = shoppingTripSearch;
     }
 
     @GetMapping
@@ -109,6 +113,9 @@ public class AnnouncementController {
             @RequestParam(required = false) Double userLat,
             @RequestParam(required = false) Double userLng,
             @RequestParam(required = false) Double radiusKm,
+            // Pays de départ et d'arrivée (ISO alpha-2, casse ignorée) ; absent ou vide = aucun filtre.
+            @RequestParam(required = false) String departureCountry,
+            @RequestParam(required = false) String arrivalCountry,
             // score (défaut) : classement interne ; date, price : tri manuel dans chaque bloc.
             @RequestParam(defaultValue = "score") String sortBy,
             @RequestParam(defaultValue = "asc") String sortDir,
@@ -126,13 +133,32 @@ public class AnnouncementController {
                 sortBy, sortDir, pageable, firebaseUid, urgent,
                 new AnnouncementSearchExtras(maxStops, PaymentMethodFilter.parse(paymentMethods), includeFull,
                         false, ItemSize.parseOrNull(minItemSize), viaCity,
-                        minVolumeM3, maxPricePerM3, arrivalBefore));
+                        minVolumeM3, maxPricePerM3, arrivalBefore, departureCountry, arrivalCountry));
         // La page vient peut-être du cache (5 min) : l'état des j'aime est relu à chaque requête.
         var response = com.yadony.api.matching.dto.TripSearchPageResponse.from(
                 announcementService.withFreshLikes(page, firebaseUid));
         publishSearch(firebaseUid, departureCity, arrivalCity, departureDateFrom, departureDateTo,
                 pageable, response.bookableElements() != null ? response.bookableElements() : response.totalElements());
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Trajets compatibles avec une commande en ligne (lot 3 shopping) : boutiques de la commande ({@code merchantCodes},
+     * 0 à 10, aucune = « Autre site »), date de livraison choisie (facultative, fin de fourchette par défaut), pays
+     * d'arrivée (facultatif, pays du profil par défaut). Authentifié (règle finale de la sécurité, invités exclus) ;
+     * 404 {@code feature-disabled} drapeau éteint ; 422 {@code shopping-delivery-too-early},
+     * {@code shopping-delivery-fixed} ou {@code invalid-request} (plus de 10 boutiques). Voir {@link ShoppingTripSearch}.
+     */
+    @GetMapping("/shopping-trips")
+    public ResponseEntity<ShoppingTripsResponse> searchShoppingTrips(
+            @RequestParam(required = false) List<String> merchantCodes,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate deliveryDate,
+            @RequestParam(required = false) String arrivalCountry,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        String firebaseUid = requireFirebaseUid();
+        return ResponseEntity.ok(shoppingTripSearch.search(firebaseUid, merchantCodes, deliveryDate, arrivalCountry,
+                page, size));
     }
 
     /**

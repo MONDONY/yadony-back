@@ -131,6 +131,17 @@ class ShoppingAddressBeforeAcceptanceIT {
                 List.of(new SimpleGrantedAuthority("ROLE_SENDER"), new SimpleGrantedAuthority("ROLE_TRAVELER"))));
     }
 
+    /**
+     * Demande d'achat en ligne en espèces d'avant le lot 3 (les espèces sont refusées à la création depuis) : offre ferme
+     * créée par carte, puis passée en espèces en base, comme une demande déjà là au déploiement.
+     */
+    private UUID legacyCashShoppingBid() {
+        UUID bidId = bidService.createBid(trip.getId(), sender.uid(), firmOffer("STRIPE", shopping(3), VALUE),
+                new MockHttpServletRequest()).id();
+        jdbc.update("UPDATE bids SET payment_method = 'CASH' WHERE id = ?", bidId);
+        return bidId;
+    }
+
     private void consent(UUID bidId) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("label", "Chez moi");
@@ -194,8 +205,7 @@ class ShoppingAddressBeforeAcceptanceIT {
     @Test
     @DisplayName("espèces : adresse invisible tant que le voyageur n'a pas accepté, servie dès ACCEPTED, jamais le téléphone")
     void cashAddressAppearsOnlyOnceTheTravelerAccepted() throws Exception {
-        UUID bidId = bidService.createBid(trip.getId(), sender.uid(), firmOffer("CASH", shopping(3), VALUE),
-                new MockHttpServletRequest()).id();
+        UUID bidId = legacyCashShoppingBid();
         fundTravelerWallet();
 
         // Sans accord de réception, l'acceptation en espèces est refusée avant tout prélèvement.
@@ -232,8 +242,7 @@ class ShoppingAddressBeforeAcceptanceIT {
     @Test
     @DisplayName("demande refusée par le voyageur après son accord de réception : aucune adresse, au détail ni en liste")
     void rejectedRequestNeverExposesTheAddress() throws Exception {
-        UUID bidId = bidService.createBid(trip.getId(), sender.uid(), firmOffer("CASH", shopping(3), VALUE),
-                new MockHttpServletRequest()).id();
+        UUID bidId = legacyCashShoppingBid();
         consent(bidId);
 
         mockMvc.perform(put("/bids/{id}/reject", bidId).with(as(fx.travelerUid()))
@@ -252,7 +261,7 @@ class ShoppingAddressBeforeAcceptanceIT {
     @DisplayName("discussion refusée par le voyageur : ni adresse ni paiement, et l'expéditeur propose sur un autre trajet")
     void rejectedNegotiationNeverExposesTheAddress() throws Exception {
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("CASH", shopping(3), VALUE), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(3), VALUE), new MockHttpServletRequest()).bidId();
         consent(bidId);
 
         bidNegotiationService.reject(bidId, fx.travelerUid());

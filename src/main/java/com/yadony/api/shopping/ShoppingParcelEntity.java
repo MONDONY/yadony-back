@@ -127,6 +127,15 @@ public class ShoppingParcelEntity extends BaseEntity {
     @Column(name = "cart_capture_purged_at")
     private LocalDateTime cartCapturePurgedAt;
 
+    /**
+     * Qui passe la commande chez le marchand (V437) : {@link #PURCHASER_SENDER}, seul mode construit ; {@code TRAVELER}
+     * est réservé (contrainte de la base, refusé par l'API).
+     */
+    @Column(name = "purchaser", nullable = false, length = 16)
+    private String purchaser = PURCHASER_SENDER;
+
+    public static final String PURCHASER_SENDER = "SENDER";
+
     protected ShoppingParcelEntity() {
     }
 
@@ -170,6 +179,9 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     public String getMerchantCode() { return merchantCode; }
     public void setMerchantCode(String merchantCode) { this.merchantCode = merchantCode; }
+
+    public String getPurchaser() { return purchaser; }
+    public void setPurchaser(String purchaser) { this.purchaser = purchaser; }
 
     public String getReceptionLabel() { return receptionLabel; }
     public void setReceptionLabel(String receptionLabel) { this.receptionLabel = receptionLabel; }

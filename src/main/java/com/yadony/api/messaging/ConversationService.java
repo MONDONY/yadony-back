@@ -1024,14 +1024,18 @@ public class ConversationService {
 
     /**
      * Pré-filtre sans requête de l'appel et des photos : commande en cours, retour d'un colis
-     * annulé après sa remise (FLUTTER-FM) ou commande annulée depuis moins de 48 h (FLUTTER-P1),
-     * ces deux derniers pour l'expéditeur et le voyageur seulement. La règle complète
+     * annulé après sa remise (FLUTTER-FM), commande annulée depuis moins de 48 h (FLUTTER-P1)
+     * ou négociation d'un achat en ligne (et son accord en attente de règlement), ces trois derniers pour l'expéditeur et le voyageur seulement. La règle complète
      * reste à {@code calls/} et à {@link ConversationMediaPolicy}.
      */
     private static boolean isContactCandidate(ConversationEntity conv, BidEntity bid) {
         if (bid == null || bid.getStatus() == null) return false;
         if (CALL_CANDIDATE_STATUSES.contains(bid.getStatus())) return true;
         if (conv.isRecipientConversation()) return false;
+        // Négociation d'un achat en ligne (shopping lot 3) : photos, vocaux et appels in-app.
+        if (com.yadony.api.matching.ContactWindow.isShoppingNegotiation(bid)) return true;
+        // Accord de cette négociation en attente de règlement : la fenêtre ne se referme pas avant ACCEPTED.
+        if (com.yadony.api.matching.ContactWindow.isShoppingAgreementAwaitingPayment(bid)) return true;
         java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
         // Retour d'un colis annulé après remise (FLUTTER-FM), ou commande en cours annulée
         // depuis moins de 48 h (FLUTTER-P1).

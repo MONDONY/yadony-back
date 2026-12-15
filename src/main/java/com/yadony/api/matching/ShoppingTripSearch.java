@@ -1,0 +1,167 @@
+package com.yadony.api.matching;
+
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.matching.dto.AnnouncementSearchResponse;
+import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
+import com.yadony.api.matching.dto.ShoppingTripsResponse;
+import com.yadony.api.matching.dto.TripSearchPageResponse;
+import com.yadony.api.payments.cash.PaymentMethod;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Trajets compatibles avec une commande en ligne ({@code GET /announcements/shopping-trips}, lot 3 shopping) : ceux
+ * sur lesquels la proposition de l'expéditeur réussira, et seulement eux.
+ *
+ * <p>La date de livraison chez le voyageur vient du port {@link ShoppingGate} (fenêtre des boutiques, plancher, date
+ * figée d'une boutique lente) ; le premier départ accepté est cette date + la marge de la création
+ * ({@link ShoppingGate#minDaysBeforeDeparture()}) : un trajet qui part avant n'est jamais listé. Filtres : ouvert dans
+ * la recherche (réservable, visible, remise non close, pas encore parti), avion, sans magasin de départ, places
+ * restantes, parti du pays de livraison de la boutique la plus lente, arrivé dans le pays demandé (sinon le pays par
+ * défaut du lecteur, voir {@link #defaultArrivalCountry}), payable par carte ou mobile money (jamais espèces seules),
+ * ni bloqué ni le sien.
+ */
+@Service
+public class ShoppingTripSearch {
+
+    /** Boutiques d'une même commande : au plus. */
+    static final int MAX_MERCHANTS = 10;
+    /** Taille de page maximale. */
+    static final int MAX_PAGE_SIZE = 50;
+    /** Date de livraison choisie : au plus aujourd'hui + ce nombre de jours. */
+    static final int MAX_DELIVERY_DAYS = 365;
+    /**
+     * Demandes vivantes du lecteur : un trajet qui en porte une est écarté, une nouvelle demande y serait refusée en 409
+     * {@code already-bid} ({@code BidService.assertCanBidOn}, mêmes statuts, à faire évoluer ensemble). S'y ajoute
+     * {@code AWAITING_PAYMENT} payée par mobile money ({@code BidService.abandonUnpaidCardBid} la refuse aussi) ; une
+     * demande carte {@code AWAITING_PAYMENT} n'écarte pas le trajet : la nouvelle demande l'abandonne et la remplace, sauf
+     * une commande en ligne dont le voyageur a accepté le prix (409 {@code shopping-agreement-pending}, écartée).
+     */
+    static final List<BidStatus> LIVE_BID_STATUSES = List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED,
+            BidStatus.ACCEPTED, BidStatus.NEGOTIATING);
+
+    private final ShoppingGate shoppingGate;
+    private final AnnouncementRepository announcementRepository;
+    private final AnnouncementService announcementService;
+    private final UserRepository userRepository;
+    private Clock clock = Clock.systemUTC();
+
+    public ShoppingTripSearch(ShoppingGate shoppingGate, AnnouncementRepository announcementRepository,
+                              AnnouncementService announcementService, UserRepository userRepository) {
+        this.shoppingGate = shoppingGate;
+        this.announcementRepository = announcementRepository;
+        this.announcementService = announcementService;
+        this.userRepository = userRepository;
+    }
+
+    /** Horloge des tests ({@code today} figé). */
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /**
+     * Lecteur identifié par son compte Firebase : son id et son pays (destination par défaut). Drapeau d'abord (404
+     * {@code feature-disabled}), puis lecteur : un compte introuvable en base répond 401, jamais une recherche aux
+     * filtres du lecteur coupés (blocages, demandes en cours, ses propres trajets).
+     */
+    @Transactional(readOnly = true)
+    public ShoppingTripsResponse search(String viewerFirebaseUid, List<String> merchantCodes, LocalDate deliveryDate,
+                                        String arrivalCountry, int page, int size) {
+        shoppingGate.requireEnabled();
+        UserEntity viewer = viewerFirebaseUid == null ? null
+                : userRepository.findByFirebaseUid(viewerFirebaseUid).orElse(null);
+        if (viewer == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthorized",
+                    "problem.auth.token-required");
+        }
+        return search(viewer.getId(), viewer.getCountry(), viewer.getIntentDestinationCountry(), merchantCodes,
+                deliveryDate, arrivalCountry, PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)));
+    }
+
+    /** Recherche pour un lecteur connu ; page bornée (numéro ≥ 0, taille 1 à {@link #MAX_PAGE_SIZE}). */
+    @Transactional(readOnly = true)
+    ShoppingTripsResponse search(UUID viewerId, String viewerCountry, String viewerIntentDestination,
+                                 List<String> merchantCodes, LocalDate requested, String arrivalCountry,
+                                 Pageable pageable) {
+        shoppingGate.requireEnabled();
+        List<String> codes = merchantCodes == null ? List.of() : merchantCodes;
+        if (codes.size() > MAX_MERCHANTS) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-request",
+                    "problem.shopping-too-many-merchants", MAX_MERCHANTS);
+        }
+        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        // Date lointaine refusée avant tout calcul (une date géante ferait déborder date + marge en 500).
+        if (requested != null && requested.isAfter(today.plusDays(MAX_DELIVERY_DAYS))) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-far",
+                    "problem.shopping-delivery-too-far", MAX_DELIVERY_DAYS);
+        }
+        ShoppingDeliveryWindow window = shoppingGate.deliveryWindow(codes, today);
+        LocalDate date = shoppingGate.checkDeliveryDate(window, requested);
+        LocalDate earliestDeparture = date.plusDays(shoppingGate.minDaysBeforeDeparture());
+        String destination = blankToNull(arrivalCountry) != null ? arrivalCountry
+                : defaultArrivalCountry(window.deliveryCountry(), viewerCountry, viewerIntentDestination);
+
+        Specification<AnnouncementEntity> spec = AnnouncementSpecification
+                .openInSearch(today, LocalDateTime.now(clock.withZone(ZoneOffset.UTC)))
+                .and(AnnouncementSpecification.hasTransportMode(TransportMode.PLANE))
+                .and(AnnouncementSpecification.withoutDepartureStore())
+                .and(AnnouncementSpecification.hasKgLeft())
+                .and(AnnouncementSpecification.hasDepartureCountry(window.deliveryCountry()))
+                .and(AnnouncementSpecification.hasArrivalCountry(destination))
+                .and(AnnouncementSpecification.departureDateFrom(earliestDeparture))
+                .and(AnnouncementSpecification.offersAnyPaymentMethod(
+                        EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.MOBILE_MONEY)))
+                .and(AnnouncementSpecification.notBlockedBy(viewerId))
+                .and(AnnouncementSpecification.notTraveledBy(viewerId))
+                .and(AnnouncementSpecification.noBidFrom(viewerId, LIVE_BID_STATUSES))
+                .and(AnnouncementSpecification.noBidFrom(viewerId, BidStatus.AWAITING_PAYMENT,
+                        PaymentMethod.MOBILE_MONEY))
+                .and(AnnouncementSpecification.noAgreedShoppingBidFrom(viewerId));
+        Sort order = Sort.by(Sort.Direction.ASC, "departureDate")
+                .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
+                .and(Sort.by(Sort.Direction.ASC, "id"));
+        Page<AnnouncementEntity> trips = announcementRepository.findAll(spec,
+                PageRequest.of(Math.max(pageable.getPageNumber(), 0),
+                        Math.min(Math.max(pageable.getPageSize(), 1), MAX_PAGE_SIZE), order));
+        List<AnnouncementSearchResponse> cards =
+                announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
+        return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),
+                TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())));
+    }
+
+    /**
+     * Pays d'arrivée quand l'app n'en donne pas : le pays de résidence, sauf s'il est le pays de départ (un expéditeur
+     * de la diaspora vit en France, d'où partent les trajets : filtrer FR → FR viderait la liste) ; sinon la destination
+     * déclarée à l'inscription ({@code intentDestinationCountry}), sous la même condition ; sinon aucun filtre.
+     */
+    static String defaultArrivalCountry(String departureCountry, String residenceCountry, String intentDestination) {
+        for (String candidate : new String[] {residenceCountry, intentDestination}) {
+            String country = blankToNull(candidate);
+            if (country != null && !country.strip().equalsIgnoreCase(departureCountry)) {
+                return country;
+            }
+        }
+        return null;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+}

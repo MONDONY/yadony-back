@@ -8,6 +8,7 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.ContactWindow;
+import com.yadony.api.matching.ParcelKind;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -24,7 +25,11 @@ import java.util.UUID;
  *
  * <p>Même fenêtre que les appels ({@link ContactWindow}) : du bid accepté ET payé
  * (ACCEPTED, HANDED_OVER, IN_TRANSIT, ARRIVED) jusqu'à la livraison + {@code graceDays}
- * jours (COMPLETED), et pendant le retour d'un colis annulé après sa remise (FLUTTER-FM). Un bid AWAITING_PAYMENT est exclu par construction : le mobile money
+ * jours (COMPLETED), et pendant le retour d'un colis annulé après sa remise (FLUTTER-FM). La
+ * conversation expéditeur ↔ voyageur s'ouvre aussi pendant la négociation d'un achat en ligne
+ * ({@link ContactWindow#isChatOpen}, shopping lot 3), et le reste entre l'accord de cette négociation et ACCEPTED
+ * ({@link ContactWindow#isShoppingAgreementAwaitingPayment}). Hors achat en ligne négocié, un bid AWAITING_PAYMENT est
+ * exclu par construction : le mobile money
  * publie {@code BidAcceptedEvent} avant le paiement, seul le statut ACCEPTED atteste que
  * l'argent est pris, quel que soit le mode (carte, espèces avec commission, mobile money).
  *
@@ -91,7 +96,7 @@ public class ConversationMediaPolicy {
         // garde la fenêtre du seul statut.
         boolean open = conv != null && conv.isRecipientConversation()
                 ? bid != null && ContactWindow.isOpen(bid.getStatus(), bid.getDeliveredAt(), graceDays, now)
-                : ContactWindow.isOpen(bid, graceDays, now);
+                : ContactWindow.isChatOpen(bid, graceDays, now);
         return evaluate(conv, userId, open, user, visibilityChecked);
     }
 
@@ -104,8 +109,21 @@ public class ConversationMediaPolicy {
      */
     public Optional<Denial> check(ConversationEntity conv, UUID userId, BidStatus bidStatus,
                                   LocalDateTime deliveredAt, UserEntity user) {
+        return check(conv, userId, bidStatus, null, deliveredAt, user);
+    }
+
+    /**
+     * Même évaluation, avec la nature du colis : la négociation d'un achat en ligne ouvre la
+     * conversation expéditeur ↔ voyageur ({@link ContactWindow#isChatOpen}), jamais la
+     * conversation destinataire.
+     */
+    public Optional<Denial> check(ConversationEntity conv, UUID userId, BidStatus bidStatus, ParcelKind parcelKind,
+                                  LocalDateTime deliveredAt, UserEntity user) {
         LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
-        return evaluate(conv, userId, ContactWindow.isOpen(bidStatus, deliveredAt, graceDays, now), user, false);
+        boolean open = conv != null && conv.isRecipientConversation()
+                ? ContactWindow.isOpen(bidStatus, deliveredAt, graceDays, now)
+                : ContactWindow.isChatOpen(bidStatus, parcelKind, deliveredAt, graceDays, now);
+        return evaluate(conv, userId, open, user, false);
     }
 
     /**

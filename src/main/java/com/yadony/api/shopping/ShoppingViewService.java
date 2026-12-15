@@ -123,7 +123,8 @@ public class ShoppingViewService {
                 callerIsTraveler && ShoppingStrayRules.declarable(bid, parcel),
                 party ? parcel.getCartUrl() : null,
                 party ? cartCaptureUrl(parcel) : null,
-                party ? itemViews(bid.getId()) : List.of());
+                party ? itemViews(bid.getId()) : List.of(),
+                parcel.getPurchaser());
     }
 
     /**
@@ -134,7 +135,7 @@ public class ShoppingViewService {
         return items.findByBidIdOrderByPositionAsc(bidId).stream()
                 .map(item -> new ShoppingView.ItemView(item.getId(), item.getPosition(), item.getName(),
                         item.getPriceAmount(), item.getPriceCurrency(), item.getProductUrl(), itemImageUrl(item),
-                        item.getQuantity(), item.getOptions()))
+                        item.getQuantity(), item.getOptions(), item.getMerchantCode()))
                 .toList();
     }
 

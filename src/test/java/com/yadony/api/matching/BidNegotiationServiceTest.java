@@ -901,6 +901,75 @@ class BidNegotiationServiceTest {
                     });
         }
 
+        /** Fil d'une commande en ligne au tour {@code round}, dernier message de l'expéditeur. */
+        private BidEntity stubShoppingThreadForTravelerCounter(int round) {
+            BidEntity bid = buildNegotiatingBid();
+            bid.setParcelKind(ParcelKind.SHOPPING);
+            bid.setNegotiationRound(round);
+            service.setShoppingGate(org.mockito.Mockito.mock(ShoppingGate.class));
+            when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(buildTraveler()));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID))
+                    .thenReturn(Optional.of(buildAnnouncement()));
+            when(messageRepository.findFirstByBidIdOrderByCreatedAtDesc(BID_ID))
+                    .thenReturn(Optional.of(lastMessageFrom(SENDER_ID, "45.00")));
+            return bid;
+        }
+
+        @Test
+        @DisplayName("fil shopping au-delà du plafond de tours → contre-offre acceptée, jauge sans limite")
+        void shoppingCounterBeyondRoundLimitAllowed() {
+            BidEntity bid = stubShoppingThreadForTravelerCounter(7);
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(buildSender()));
+            stubSavedBid();
+
+            BidNegotiationResponse response = service.counter(BID_ID, TRAVELER_UID,
+                    new BidNegotiationCounterRequest(new BigDecimal("40.00"), null));
+
+            assertThat(bid.getNegotiationRound()).isEqualTo(8);
+            assertThat(response.roundsLimited()).isFalse();
+            assertThat(response.maxRounds()).isEqualTo(9);
+            assertThat(response.expiresAt()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("fil shopping : 20 messages de l'auteur dans l'heure → 429 negotiation-rate-limited, rien d'écrit")
+        void shoppingCounterRateLimited() {
+            stubShoppingThreadForTravelerCounter(2);
+            when(messageRepository.countByBidIdAndAuthorIdAndCreatedAtAfter(eq(BID_ID), eq(TRAVELER_ID),
+                    any(LocalDateTime.class))).thenReturn(20L);
+
+            assertThatThrownBy(() -> service.counter(BID_ID, TRAVELER_UID,
+                    new BidNegotiationCounterRequest(new BigDecimal("40.00"), null)))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                        assertThat(ex.getErrorCode()).isEqualTo("negotiation-rate-limited");
+                    });
+            verify(messageRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("fil ordinaire : jauge limitée, aucun comptage de messages")
+        void ordinaryCounterKeepsRoundsLimited() {
+            BidEntity bid = buildNegotiatingBid();
+            when(userRepository.findByFirebaseUid(TRAVELER_UID)).thenReturn(Optional.of(buildTraveler()));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID))
+                    .thenReturn(Optional.of(buildAnnouncement()));
+            when(messageRepository.findFirstByBidIdOrderByCreatedAtDesc(BID_ID))
+                    .thenReturn(Optional.of(lastMessageFrom(SENDER_ID, "45.00")));
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(buildSender()));
+            stubSavedBid();
+
+            BidNegotiationResponse response = service.counter(BID_ID, TRAVELER_UID,
+                    new BidNegotiationCounterRequest(new BigDecimal("40.00"), null));
+
+            assertThat(response.roundsLimited()).isTrue();
+            assertThat(response.maxRounds()).isEqualTo(3);
+            assertThat(response.shoppingPurchaser()).isNull();
+            verify(messageRepository, never()).countByBidIdAndAuthorIdAndCreatedAtAfter(any(), any(), any());
+        }
+
         @Test
         @DisplayName("un fil qui n'est plus en négociation → 409 negotiation-closed")
         void counter_onClosedThread_throws409() {
@@ -1141,6 +1210,28 @@ class BidNegotiationServiceTest {
     @Nested
     @DisplayName("accept")
     class Accept {
+
+        @Test
+        @DisplayName("accord et contre-offre : fil verrouillé (UPDATE neutre) AVANT sa lecture")
+        void acceptAndCounter_lockTheThreadBeforeReadingIt() {
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(buildSender()));
+            when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(buildNegotiatingBid()));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID))
+                    .thenReturn(Optional.of(buildAnnouncement()));
+            when(messageRepository.findFirstByBidIdOrderByCreatedAtDesc(BID_ID))
+                    .thenReturn(Optional.of(lastMessageFrom(SENDER_ID, "45.00")));
+
+            assertThatThrownBy(() -> service.accept(BID_ID, SENDER_UID)).isInstanceOf(YadonyBusinessException.class);
+            assertThatThrownBy(() -> service.counter(BID_ID, SENDER_UID,
+                    new BidNegotiationCounterRequest(new BigDecimal("40.00"), null)))
+                    .isInstanceOf(YadonyBusinessException.class);
+
+            InOrder order = org.mockito.Mockito.inOrder(bidRepository);
+            order.verify(bidRepository).lockForUpdate(BID_ID);
+            order.verify(bidRepository).findById(BID_ID);
+            order.verify(bidRepository).lockForUpdate(BID_ID);
+            order.verify(bidRepository).findById(BID_ID);
+        }
 
         @Test
         @DisplayName("accepter sa propre proposition → 409 not-your-turn")

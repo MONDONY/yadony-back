@@ -1,6 +1,8 @@
 package com.yadony.api.matching;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
  * Réglages du fil de négociation porté par un bid.
@@ -9,11 +11,28 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * {@code yadony.requests.*} : les deux flux de négociation doivent pouvoir
  * diverger sans qu'un package en pilote un autre. Les valeurs par défaut sont
  * alignées sur celles de la négociation de demande d'envoi.
+ *
+ * <p>Fil d'une commande en ligne (shopping, lot 3) : tours illimités, mais fermé après
+ * {@code shoppingInactivityHours} sans message (7 jours), et au plus
+ * {@code shoppingMaxMessagesPerHour} messages par auteur et par heure.
  */
 @ConfigurationProperties(prefix = "yadony.matching.negotiation")
 public record MatchingNegotiationConfig(
         int maxRounds,
         int inactivityHours,
         int awaitingPaymentHours,
-        String expireCheckCron
-) { }
+        String expireCheckCron,
+        @DefaultValue("168") int shoppingInactivityHours,
+        @DefaultValue("20") int shoppingMaxMessagesPerHour
+) {
+
+    @ConstructorBinding
+    public MatchingNegotiationConfig {
+    }
+
+    /** Arité d'avant le fil shopping (lot 3) : 168 h et 20 messages par heure. */
+    public MatchingNegotiationConfig(int maxRounds, int inactivityHours, int awaitingPaymentHours,
+                                     String expireCheckCron) {
+        this(maxRounds, inactivityHours, awaitingPaymentHours, expireCheckCron, 168, 20);
+    }
+}

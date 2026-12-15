@@ -219,4 +219,100 @@ class ContactWindowTest {
         assertThat(ContactWindow.isClosedBySenderNoShow(null)).isFalse();
         assertThat(ContactWindow.isOpen(accepted, 3, NOW)).isTrue();
     }
+
+    // ── Discussion d'une commande en ligne (shopping lot 3, C8) ─────────────
+
+    private static BidEntity bid(BidStatus status, ParcelKind kind) {
+        BidEntity bid = new BidEntity();
+        bid.setStatus(status);
+        bid.setParcelKind(kind);
+        return bid;
+    }
+
+    @Test
+    void shoppingNegotiationOpensChat() {
+        BidEntity shopping = bid(BidStatus.NEGOTIATING, ParcelKind.SHOPPING);
+        assertThat(ContactWindow.isShoppingNegotiation(shopping)).isTrue();
+        assertThat(ContactWindow.isChatOpen(shopping, 3, NOW)).isTrue();
+        assertThat(ContactWindow.isChatOpen(BidStatus.NEGOTIATING, ParcelKind.SHOPPING, null, 3, NOW)).isTrue();
+    }
+
+    @Test
+    void ordinaryNegotiationKeepsChatClosed() {
+        for (ParcelKind kind : new ParcelKind[]{ParcelKind.STANDARD, null}) {
+            BidEntity ordinary = bid(BidStatus.NEGOTIATING, kind);
+            assertThat(ContactWindow.isShoppingNegotiation(ordinary)).isFalse();
+            assertThat(ContactWindow.isChatOpen(ordinary, 3, NOW)).isFalse();
+            assertThat(ContactWindow.isChatOpen(BidStatus.NEGOTIATING, kind, null, 3, NOW)).isFalse();
+        }
+        assertThat(ContactWindow.isShoppingNegotiation(null)).isFalse();
+        assertThat(ContactWindow.isChatOpen(null, 3, NOW)).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidStatus.class, names = {"PENDING", "PAYMENT_ESCROWED", "AWAITING_PAYMENT", "REJECTED",
+            "EXPIRED", "NEGOTIATION_CLOSED", "CANCELLED", "NO_SHOW", "PARCEL_REFUSED"})
+    void shoppingOutsideNegotiationStaysClosed(BidStatus status) {
+        BidEntity shopping = bid(status, ParcelKind.SHOPPING);
+        assertThat(ContactWindow.isShoppingNegotiation(shopping)).isFalse();
+        assertThat(ContactWindow.isChatOpen(shopping, 3, NOW)).isFalse();
+        assertThat(ContactWindow.isChatOpen(status, ParcelKind.SHOPPING, null, 3, NOW)).isFalse();
+    }
+
+    @Test
+    void chatOpenKeepsTheExistingWindow() {
+        assertThat(ContactWindow.isChatOpen(bid(BidStatus.ACCEPTED, ParcelKind.STANDARD), 3, NOW)).isTrue();
+        assertThat(ContactWindow.isChatOpen(BidStatus.COMPLETED, ParcelKind.STANDARD, NOW.minusDays(2), 3, NOW)).isTrue();
+        assertThat(ContactWindow.isChatOpen(BidStatus.COMPLETED, ParcelKind.SHOPPING, NOW.minusDays(4), 3, NOW)).isFalse();
+        assertThat(ContactWindow.isChatOpen(null, null, null, 3, NOW)).isFalse();
+    }
+
+    private static BidEntity agreed(BidStatus status, ParcelKind kind) {
+        BidEntity bid = bid(status, kind);
+        bid.setNegotiatedGrossEur(new java.math.BigDecimal("45.00"));
+        return bid;
+    }
+
+    /** Après l'accord d'une négociation shopping (carte AWAITING_PAYMENT, mobile money PENDING puis AWAITING_PAYMENT). */
+    @ParameterizedTest
+    @EnumSource(value = BidStatus.class, names = {"AWAITING_PAYMENT", "PENDING"})
+    void shoppingAgreementAwaitingPaymentKeepsChatOpen_phoneHidden(BidStatus status) {
+        BidEntity shopping = agreed(status, ParcelKind.SHOPPING);
+        assertThat(ContactWindow.isShoppingAgreementAwaitingPayment(shopping)).isTrue();
+        assertThat(ContactWindow.isChatOpen(shopping, 3, NOW)).isTrue();
+        assertThat(ContactWindow.phoneVisible(shopping, NOW)).isFalse();
+        assertThat(ContactWindow.isOpen(shopping, 3, NOW)).isFalse();
+    }
+
+    /** Colis ordinaire, même négocié et en attente de paiement : jamais ouvert avant ACCEPTED. */
+    @ParameterizedTest
+    @EnumSource(value = BidStatus.class, names = {"AWAITING_PAYMENT", "PENDING"})
+    void ordinaryAgreementAwaitingPaymentStaysClosed(BidStatus status) {
+        for (ParcelKind kind : new ParcelKind[]{ParcelKind.STANDARD, null}) {
+            BidEntity ordinary = agreed(status, kind);
+            assertThat(ContactWindow.isShoppingAgreementAwaitingPayment(ordinary)).isFalse();
+            assertThat(ContactWindow.isChatOpen(ordinary, 3, NOW)).isFalse();
+        }
+    }
+
+    /** Achat en ligne PENDING créé hors négociation (pas de prix d'accord) : fermé jusqu'à ACCEPTED. */
+    @Test
+    void shoppingPendingOutsideNegotiationStaysClosed() {
+        BidEntity direct = bid(BidStatus.PENDING, ParcelKind.SHOPPING);
+        assertThat(ContactWindow.isShoppingAgreementAwaitingPayment(direct)).isFalse();
+        assertThat(ContactWindow.isChatOpen(direct, 3, NOW)).isFalse();
+        assertThat(ContactWindow.isShoppingAgreementAwaitingPayment(null)).isFalse();
+        // Accord tombé (fil fermé, expiré, annulé) : fermé même avec un prix d'accord.
+        for (BidStatus status : new BidStatus[]{BidStatus.NEGOTIATION_CLOSED, BidStatus.EXPIRED, BidStatus.CANCELLED}) {
+            assertThat(ContactWindow.isChatOpen(agreed(status, ParcelKind.SHOPPING), 3, NOW)).as(status.name()).isFalse();
+        }
+    }
+
+    @Test
+    void phoneStaysHiddenDuringShoppingNegotiation() {
+        BidEntity shopping = bid(BidStatus.NEGOTIATING, ParcelKind.SHOPPING);
+        assertThat(ContactWindow.phoneVisible(shopping, NOW)).isFalse();
+        // BidService.contactWindowOpen lit isOpen : bouton téléphone fermé.
+        assertThat(ContactWindow.isOpen(shopping, 3, NOW)).isFalse();
+    }
 }

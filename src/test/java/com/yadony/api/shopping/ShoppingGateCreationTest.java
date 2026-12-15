@@ -4,11 +4,13 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -45,7 +47,8 @@ class ShoppingGateCreationTest {
     private final ShoppingParcelItemRepository items = mock(ShoppingParcelItemRepository.class);
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
-            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels, items, viewService);
+            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true), parcels, items, viewService,
+                    new ShoppingMerchantCatalog(new DefaultResourceLoader()));
 
     /** Capture du panier de l'expéditeur : depuis le lot 2b, la preuve qui accompagne un lien (un lien seul ne suffit plus). */
     private static final String OWN_CAPTURE = "bids/" + SENDER + "/1700000000_cart.jpg";
@@ -74,7 +77,7 @@ class ShoppingGateCreationTest {
     }
 
     private void validate(ShoppingDetailsRequest details) {
-        gate.validateCreation(planeTrip(), details, VALUE, SENDER);
+        gate.validateCreation(planeTrip(), details, VALUE, SENDER, PaymentMethod.STRIPE);
     }
 
     @Test
@@ -83,7 +86,8 @@ class ShoppingGateCreationTest {
         AnnouncementEntity trip = planeTrip();
         trip.setDepartureStoreId(UUID.randomUUID());
 
-        assertRefusal(() -> gate.validateCreation(trip, details(), VALUE, SENDER),
+        assertRefusal(() -> gate.validateCreation(trip, details(), VALUE, SENDER,
+                PaymentMethod.STRIPE),
                 HttpStatus.UNPROCESSABLE_ENTITY, "shopping-store-trip-not-supported");
         verifyNoInteractions(parcels, items, viewService);
     }
@@ -94,7 +98,8 @@ class ShoppingGateCreationTest {
         AnnouncementEntity trip = planeTrip();
         trip.setArrivalStoreId(UUID.randomUUID());
 
-        assertThatCode(() -> gate.validateCreation(trip, details(), VALUE, SENDER)).doesNotThrowAnyException();
+        assertThatCode(() -> gate.validateCreation(trip, details(), VALUE, SENDER, PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
     }
 
     // ── Preuve du panier ─────────────────────────────────────────────────────

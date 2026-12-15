@@ -4,6 +4,7 @@ import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingItemRequest;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -55,7 +57,8 @@ class ShoppingGateAdapterItemsTest {
     private final ShoppingParcelItemRepository items = mock(ShoppingParcelItemRepository.class);
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
-            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30), parcels, items, viewService);
+            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true), parcels, items, viewService,
+                    new ShoppingMerchantCatalog(new DefaultResourceLoader()));
 
     // ── Décor ────────────────────────────────────────────────────────────────
 
@@ -92,7 +95,7 @@ class ShoppingGateAdapterItemsTest {
     }
 
     private void validate(ShoppingDetailsRequest details) {
-        gate.validateCreation(planeTrip(), details, VALUE, SENDER);
+        gate.validateCreation(planeTrip(), details, VALUE, SENDER, PaymentMethod.STRIPE);
     }
 
     private static BidEntity savedBid() {

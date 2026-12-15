@@ -90,7 +90,7 @@ class BidNegotiationRepositoryTest {
         em.persistAndFlush(bid);
 
         List<BidEntity> stale = bidRepository.findStaleNegotiations(
-                LocalDateTime.now(ZoneOffset.UTC).minusHours(1));
+                LocalDateTime.now(ZoneOffset.UTC).minusHours(1), LocalDateTime.now(ZoneOffset.UTC).minusHours(168));
 
         assertThat(stale).extracting(BidEntity::getId).containsExactly(bidId);
     }
@@ -104,7 +104,7 @@ class BidNegotiationRepositoryTest {
         newMessage(bidId, senderId);
 
         List<BidEntity> stale = bidRepository.findStaleNegotiations(
-                LocalDateTime.now(ZoneOffset.UTC).minusHours(1));
+                LocalDateTime.now(ZoneOffset.UTC).minusHours(1), LocalDateTime.now(ZoneOffset.UTC).minusHours(168));
 
         assertThat(stale).extracting(BidEntity::getId).doesNotContain(bidId);
     }
@@ -154,7 +154,7 @@ class BidNegotiationRepositoryTest {
         em.persistAndFlush(bid);
 
         assertThat(bidRepository.findStaleNegotiations(
-                LocalDateTime.now(ZoneOffset.UTC).minusHours(1))).isEmpty();
+                LocalDateTime.now(ZoneOffset.UTC).minusHours(1), LocalDateTime.now(ZoneOffset.UTC).minusHours(168))).isEmpty();
         assertThat(bidRepository.findNegotiationsOnDepartedTrips(LocalDate.now())).isEmpty();
         assertThat(bidRepository.findNegotiationsForUser(senderId)).isEmpty();
     }
@@ -421,5 +421,47 @@ class BidNegotiationRepositoryTest {
 
         bidRepository.updateNegotiationSenderArchivedAt(bidId, null);
         assertThat(bidRepository.findById(bidId).orElseThrow().isNegotiationArchivedBy(false)).isFalse();
+    }
+
+    // ── Fil d'une commande en ligne (shopping, lot 3) : 168 h au lieu de 72 h ─
+
+    private UUID newShoppingThreadSilentFor(UUID announcementId, int hours) {
+        UUID senderId = UUID.randomUUID();
+        UUID bidId = newNegotiatingBid(announcementId, senderId);
+        BidEntity bid = em.find(BidEntity.class, bidId);
+        bid.setParcelKind(ParcelKind.SHOPPING);
+        em.persistAndFlush(bid);
+        newMessage(bidId, senderId);
+        backdateMessages(bidId, LocalDateTime.now(ZoneOffset.UTC).minusHours(hours));
+        return bidId;
+    }
+
+    private List<UUID> staleAtProductionThresholds() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        return bidRepository.findStaleNegotiations(now.minusHours(72), now.minusHours(168))
+                .stream().map(BidEntity::getId).toList();
+    }
+
+    @Test
+    @DisplayName("un fil shopping reste ouvert à 167 h sans message et expire à 169 h")
+    void shoppingThreadExpiresAfterSevenDaysWithoutMessage() {
+        UUID announcementId = newAnnouncement(UUID.randomUUID(), LocalDate.now().plusDays(30));
+        UUID open = newShoppingThreadSilentFor(announcementId, 167);
+        UUID expired = newShoppingThreadSilentFor(announcementId, 169);
+
+        assertThat(staleAtProductionThresholds()).contains(expired).doesNotContain(open);
+    }
+
+    @Test
+    @DisplayName("un fil ordinaire expire toujours à 72 h, un fil shopping du même âge non")
+    void ordinaryThreadStillExpiresAtSeventyTwoHours() {
+        UUID announcementId = newAnnouncement(UUID.randomUUID(), LocalDate.now().plusDays(30));
+        UUID senderId = UUID.randomUUID();
+        UUID ordinary = newNegotiatingBid(announcementId, senderId);
+        newMessage(ordinary, senderId);
+        backdateMessages(ordinary, LocalDateTime.now(ZoneOffset.UTC).minusHours(73));
+        UUID shopping = newShoppingThreadSilentFor(announcementId, 73);
+
+        assertThat(staleAtProductionThresholds()).contains(ordinary).doesNotContain(shopping);
     }
 }
