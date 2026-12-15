@@ -553,6 +553,11 @@ public class AnnouncementService {
                     maxPricePerM3ByCurrency(filters.maxPricePerM3(), viewerCurrency)));
         if (filters.arrivalBefore() != null)
             strict = strict.and(AnnouncementSpecification.arrivalNotAfter(filters.arrivalBefore()));
+        // Pays de départ et d'arrivée (codes ISO) : stricts, comme les villes.
+        if (filters.departureCountry() != null)
+            strict = strict.and(AnnouncementSpecification.hasDepartureCountry(filters.departureCountry()));
+        if (filters.arrivalCountry() != null)
+            strict = strict.and(AnnouncementSpecification.hasArrivalCountry(filters.arrivalCountry()));
 
         // ── Critères souples : filtres SQL du bloc 1, écarts expliqués au bloc 2 ──
         Specification<AnnouncementEntity> exact = strict;
@@ -1019,6 +1024,32 @@ public class AnnouncementService {
             result.add(priced.withUniqueViewerCount(ownViewCounts.get(a.getId())));
         }
         return result;
+    }
+
+    /**
+     * Cartes de recherche de ces trajets, dans leur ordre, pour ce lecteur : même mappeur que {@code GET /announcements}
+     * (prix affiché et converti dans sa devise, places, voyageur, moyens de paiement, favoris, j'aime frais), sans
+     * aucune adresse (point de remise ni d'arrivée). Sert aux trajets compatibles avec une commande en ligne
+     * ({@link ShoppingTripSearch}), où le lieu se convient ensuite dans la discussion.
+     */
+    @Transactional(readOnly = true)
+    public List<AnnouncementSearchResponse> searchCardsWithoutAddresses(List<AnnouncementEntity> entities,
+                                                                        UUID viewerId) {
+        if (entities.isEmpty()) {
+            return List.of();
+        }
+        String viewerCurrency = activeCurrencyResolver.resolveDisplay(viewerId);
+        Set<UUID> favIds = viewerId == null ? Set.of()
+                : new HashSet<>(favoriteRepository.findTargetIds(viewerId, FavoriteTargetType.TRIP));
+        Map<UUID, UserEntity> travelers = new HashMap<>();
+        lookupTravelers(entities.stream().map(RankingRow::of).toList(), travelers, new HashSet<>());
+        List<UUID> ids = entities.stream().map(AnnouncementEntity::getId).toList();
+        Map<UUID, Long> likes = tripLikeService.countsFor(ids);
+        Set<UUID> liked = viewerId == null ? Set.of() : tripLikeService.likedBy(viewerId, ids);
+        return mapAnnouncements(entities, favIds, viewerCurrency, true, viewerId, travelers).stream()
+                .map(card -> card.withLikes(likes.getOrDefault(card.id(), 0L), liked.contains(card.id()))
+                        .withoutAddresses())
+                .toList();
     }
 
     /**

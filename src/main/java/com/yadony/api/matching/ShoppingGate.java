@@ -108,4 +108,13 @@ public interface ShoppingGate {
      * {@code shopping-delivery-fixed} ; après la fin → acceptée telle quelle (plus tard est sûr).
      */
     LocalDate checkDeliveryDate(ShoppingDeliveryWindow window, LocalDate requested);
+
+    /** Drapeau du shopping : 404 {@code feature-disabled} s'il est éteint ({@code ShoppingProperties.requireEnabled}). */
+    void requireEnabled();
+
+    /**
+     * Marge (en jours) entre la livraison chez le voyageur et le départ du trajet
+     * ({@code yadony.shopping.min-days-before-departure}) : même valeur que le contrôle de la création.
+     */
+    int minDaysBeforeDeparture();
 }

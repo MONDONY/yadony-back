@@ -102,6 +102,26 @@ public class AnnouncementSpecification {
         return (root, query, cb) -> cb.equal(cb.lower(root.get("arrivalCity")), city.toLowerCase());
     }
 
+    /**
+     * Trajets qui partent de ce pays (code ISO alpha-2 {@code departure_country_code}), casse ignorée. Nul ou vide :
+     * aucun filtre. Un trajet sans code pays n'y passe jamais.
+     */
+    public static Specification<AnnouncementEntity> hasDepartureCountry(String iso2) {
+        return countryEquals("departureCountryCode", iso2);
+    }
+
+    /** Pendant de {@link #hasDepartureCountry} pour le pays d'arrivée ({@code arrival_country_code}). */
+    public static Specification<AnnouncementEntity> hasArrivalCountry(String iso2) {
+        return countryEquals("arrivalCountryCode", iso2);
+    }
+
+    private static Specification<AnnouncementEntity> countryEquals(String attribute, String iso2) {
+        String wanted = iso2 == null ? "" : iso2.strip().toUpperCase(Locale.ROOT);
+        return (root, query, cb) -> wanted.isEmpty()
+                ? cb.conjunction()
+                : cb.equal(cb.upper(root.get(attribute)), wanted);
+    }
+
     public static Specification<AnnouncementEntity> departureDateFrom(LocalDate from) {
         return (root, query, cb) -> cb.greaterThanOrEqualTo(root.get("departureDate"), from);
     }
@@ -454,6 +474,28 @@ public class AnnouncementSpecification {
                 .and(publicOrOpenSurplus())
                 .and(handoverDeadlineNotPassed(nowUtc))
                 .and(departureDateFrom(today));
+    }
+
+    /**
+     * Trajets au kilo qui ont encore de la place : kilos restants strictement positifs, ou kilo libre
+     * ({@link CapacityUnit#KG_FREE}, capacité non bornée, même règle que {@link #minAvailableKg}).
+     */
+    public static Specification<AnnouncementEntity> hasKgLeft() {
+        return (root, query, cb) -> cb.or(
+                cb.equal(root.get("capacityUnit"), CapacityUnit.KG_FREE),
+                cb.greaterThan(root.get("availableKg"), BigDecimal.ZERO));
+    }
+
+    /** Trajets sans magasin de départ ({@code departure_store_id} nul) : remise ailleurs qu'en magasin de société. */
+    public static Specification<AnnouncementEntity> withoutDepartureStore() {
+        return (root, query, cb) -> cb.isNull(root.get("departureStoreId"));
+    }
+
+    /** Trajets publiés par un autre que ce voyageur ; {@code travelerId} nul : aucun filtre. */
+    public static Specification<AnnouncementEntity> notTraveledBy(UUID travelerId) {
+        return (root, query, cb) -> travelerId == null
+                ? cb.conjunction()
+                : cb.notEqual(root.get("travelerId"), travelerId);
     }
 
     /** Trajets de ces voyageurs ; une collection vide ne matche rien. */

@@ -35,10 +35,14 @@ import java.util.stream.Collectors;
  * @param arrivalBefore  arrivée estimée au plus tard à cette date : fin de fourchette
  *                       ({@code arrival_date_max}) si elle existe, sinon {@code arrival_date}. Strict :
  *                       un trajet sans date d'arrivée n'y apparaît pas. {@code null} = pas de filtre.
+ * @param departureCountry pays de départ (ISO alpha-2, {@code departure_country_code}) : filtre strict. Normalisé en
+ *                       majuscules ; vide = {@code null} = pas de filtre.
+ * @param arrivalCountry pays d'arrivée ({@code arrival_country_code}), même règle.
  */
 public record AnnouncementSearchExtras(Integer maxStops, Set<PaymentMethod> paymentMethods, boolean includeFull,
                                        boolean publicView, ItemSize minItemSize, String viaCity,
-                                       BigDecimal minVolumeM3, BigDecimal maxPricePerM3, LocalDate arrivalBefore) {
+                                       BigDecimal minVolumeM3, BigDecimal maxPricePerM3, LocalDate arrivalBefore,
+                                       String departureCountry, String arrivalCountry) {
 
     public static final AnnouncementSearchExtras NONE = new AnnouncementSearchExtras(null, Set.of(), false);
 
@@ -49,12 +53,22 @@ public record AnnouncementSearchExtras(Integer maxStops, Set<PaymentMethod> paym
         paymentMethods = paymentMethods == null ? Set.of() : Set.copyOf(paymentMethods);
         String city = viaCity == null ? "" : viaCity.strip().replaceAll("\\s+", " ");
         viaCity = city.isEmpty() ? null : city.toLowerCase(Locale.ROOT);
+        departureCountry = country(departureCountry);
+        arrivalCountry = country(arrivalCountry);
         // Bornés AVANT tout calcul (exposant géant, négatif, décimales en trop : 400 invalid-search,
         // comme en recherche publique) puis sans zéros de queue : 1.0 et 1 donnent la même clé de cache.
         minVolumeM3 = PublicAnnouncementQuery.boundedDecimal(minVolumeM3, "minVolumeM3",
                 PublicAnnouncementQuery.MAX_MIN_VOLUME_M3);
         maxPricePerM3 = PublicAnnouncementQuery.boundedDecimal(maxPricePerM3, "maxPricePerM3",
                 PublicAnnouncementQuery.MAX_PRICE_PER_M3);
+    }
+
+    /** Sans filtre de pays : les appels existants. */
+    public AnnouncementSearchExtras(Integer maxStops, Set<PaymentMethod> paymentMethods, boolean includeFull,
+                                    boolean publicView, ItemSize minItemSize, String viaCity,
+                                    BigDecimal minVolumeM3, BigDecimal maxPricePerM3, LocalDate arrivalBefore) {
+        this(maxStops, paymentMethods, includeFull, publicView, minItemSize, viaCity, minVolumeM3, maxPricePerM3,
+                arrivalBefore, null, null);
     }
 
     /** Sans filtre bateau (volume, prix au m³, arrivée) : les appels existants. */
@@ -83,7 +97,13 @@ public record AnnouncementSearchExtras(Integer maxStops, Set<PaymentMethod> paym
         String methods = paymentMethods.stream().map(Enum::name).sorted().collect(Collectors.joining(","));
         return "stops=" + TripStops.searchBound(maxStops) + "_pm=" + methods + "_full=" + includeFull
                 + "_public=" + publicView + "_size=" + minItemSize + "_via=" + viaCity
-                + "_vol=" + plain(minVolumeM3) + "_m3=" + plain(maxPricePerM3) + "_arr=" + arrivalBefore;
+                + "_vol=" + plain(minVolumeM3) + "_m3=" + plain(maxPricePerM3) + "_arr=" + arrivalBefore
+                + "_from=" + departureCountry + "_to=" + arrivalCountry;
+    }
+
+    private static String country(String code) {
+        String trimmed = code == null ? "" : code.strip();
+        return trimmed.isEmpty() ? null : trimmed.toUpperCase(Locale.ROOT);
     }
 
     /** {@code toString} (notation scientifique) : jamais de chaîne géante, même pour un exposant élevé. */

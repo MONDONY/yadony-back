@@ -43,13 +43,14 @@ class AnnouncementControllerSearchEventTest {
     private AnnouncementController controller(Page<AnnouncementSearchResponse> page) {
         AnnouncementService service = mock(AnnouncementService.class, invocation -> page);
         return new AnnouncementController(service, mock(TripGroupService.class), mock(TripSeriesService.class),
-                mock(TripPositionService.class), publisher, mock(TripCreationIdempotency.class));
+                mock(TripPositionService.class), publisher, mock(TripCreationIdempotency.class),
+                mock(ShoppingTripSearch.class));
     }
 
     private void search(AnnouncementController c, String dep, String arr, Pageable pageable) {
         c.searchAnnouncements(dep, arr, LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 30),
                 null, null, null, null, null, null, null, null, null, null, null, null, null,
-                false, null, null, null, null, null, null, null, null, "score", "asc", pageable);
+                false, null, null, null, null, null, null, null, null, null, null, "score", "asc", pageable);
     }
 
     private static Page<AnnouncementSearchResponse> emptyPage(Pageable pageable, Long bookable) {

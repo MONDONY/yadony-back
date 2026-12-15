@@ -87,6 +87,16 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     @Override
+    public void requireEnabled() {
+        properties.requireEnabled();
+    }
+
+    @Override
+    public int minDaysBeforeDeparture() {
+        return properties.minDaysBeforeDeparture();
+    }
+
+    @Override
     public void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details,
                                  BigDecimal parcelValue, UUID senderId) {
         properties.requireEnabled();
