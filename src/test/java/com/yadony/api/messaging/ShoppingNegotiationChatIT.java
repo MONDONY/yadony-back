@@ -1,6 +1,7 @@
 package com.yadony.api.messaging;
 
 import com.yadony.api.auth.KycStatus;
+import com.yadony.api.calls.StreamClient;
 import com.yadony.api.auth.Role;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
@@ -22,6 +23,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -43,14 +45,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Shopping lot 3 (C8) : pendant la négociation d'un achat en ligne ({@code NEGOTIATING} +
  * {@code SHOPPING}), expéditeur et voyageur ont photos, vocaux et appels dans la conversation
  * du bid ; le numéro reste caché. Un bid ordinaire en négociation reste fermé, et la fenêtre
- * se referme quand la négociation se termine. Appels configurés, Firestore simulé.
+ * se referme quand la négociation se termine. Configuration (propriétés et simulacre) identique à
+ * {@code CallControllerIntegrationTest} : même contexte Spring en cache, pas un de plus en CI.
  */
-@SpringBootTest(properties = {
-        "yadony.calls.enabled=true",
-        "yadony.calls.api-key=test-key",
-        "yadony.calls.api-secret=test-secret"})
+@SpringBootTest
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
+@TestPropertySource(properties = {
+        "yadony.calls.enabled=true",
+        "yadony.calls.api-key=key",
+        "yadony.calls.api-secret=s3cr3t-de-test-assez-long-pour-hs256-0123456789"})
 @DisplayName("Discussion d'une commande en ligne pendant la négociation")
 class ShoppingNegotiationChatIT {
 
@@ -59,7 +63,7 @@ class ShoppingNegotiationChatIT {
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
     @Autowired ConversationRepository conversationRepository;
-    @MockitoBean FirestoreService firestoreService;
+    @MockitoBean StreamClient streamClient;
 
     private UserEntity sender;
     private UserEntity traveler;
@@ -96,6 +100,7 @@ class ShoppingNegotiationChatIT {
                 .andExpect(jsonPath("$.callAvailable").value(false));
     }
 
+    /** Achat en ligne PENDING créé hors négociation (aucun prix d'accord) : fermé jusqu'à ACCEPTED, comme un colis ordinaire. */
     @Test
     void pendingShoppingStaysClosed() throws Exception {
         ConversationEntity conv = conversationFor(persistBid(BidStatus.PENDING, ParcelKind.SHOPPING));
@@ -104,6 +109,39 @@ class ShoppingNegotiationChatIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mediaAllowed").value(false))
                 .andExpect(jsonPath("$.callAvailable").value(false));
+    }
+
+    /**
+     * Après l'accord (prix figé, AWAITING_PAYMENT carte ou mobile money, PENDING transitoire) : photos, vocaux et appels
+     * restent ouverts jusqu'à ACCEPTED, numéro toujours caché ; un colis ordinaire dans le même état reste fermé.
+     */
+    @Test
+    void shoppingAgreementAwaitingPaymentStaysOpen_ordinaryClosed() throws Exception {
+        for (BidStatus status : List.of(BidStatus.AWAITING_PAYMENT, BidStatus.PENDING)) {
+            BidEntity shopping = agreed(persistBid(status, ParcelKind.SHOPPING));
+            ConversationEntity conv = conversationFor(shopping);
+            for (UserEntity viewer : List.of(sender, traveler)) {
+                mockMvc.perform(get("/conversations/{id}", conv.getId()).with(authentication(as(viewer))))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.mediaAllowed").value(true))
+                        .andExpect(jsonPath("$.callAvailable").value(true))
+                        .andExpect(jsonPath("$.otherParticipant.phoneAvailable").value(false));
+                mockMvc.perform(get("/bids/{id}/contact", shopping.getId()).with(authentication(as(viewer))))
+                        .andExpect(status().isForbidden());
+            }
+
+            ConversationEntity ordinary = conversationFor(agreed(persistBid(status, ParcelKind.STANDARD)));
+            mockMvc.perform(get("/conversations/{id}", ordinary.getId()).with(authentication(as(sender))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.mediaAllowed").value(false))
+                    .andExpect(jsonPath("$.callAvailable").value(false));
+        }
+    }
+
+    private BidEntity agreed(BidEntity bid) {
+        bid.setNegotiatedGrossEur(new BigDecimal("45.00"));
+        bid.setNegotiatedNetEur(new BigDecimal("40.00"));
+        return bidRepository.saveAndFlush(bid);
     }
 
     @Test

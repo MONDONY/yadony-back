@@ -113,6 +113,35 @@ class ShoppingDeliveryWindowsTest {
         assertThat(ShoppingDeliveryWindows.check(w, w.max())).isEqualTo(w.max());
     }
 
+    /** Boutique lente, date sous le plancher : « date fixe » (contrôlé avant « trop tôt »), jamais « plus lointaine ». */
+    @Test
+    void slowMerchantBelowFloorAnswersFixedNotTooEarly() {
+        ShoppingDeliveryWindow w = window(List.of("temu"));
+
+        assertThat(w.slow()).isTrue();
+        assertRefused(() -> ShoppingDeliveryWindows.check(w, w.min().minusDays(1)), "shopping-delivery-fixed");
+        assertRefused(() -> ShoppingDeliveryWindows.check(w, TODAY), "shopping-delivery-fixed");
+        // après la fin aussi : la date d'une boutique lente est figée
+        assertRefused(() -> ShoppingDeliveryWindows.check(w, w.max().plusDays(1)), "shopping-delivery-fixed");
+    }
+
+    /** Seuil de lenteur : fin de fourchette à 14 jours = non lente, à 15 jours = lente. */
+    @Test
+    void slowThresholdIsFifteenDays() {
+        ShoppingDeliveryWindow fourteen = ShoppingDeliveryWindows.window(List.of("autre"), CATALOG::byCode, 7, 14, TODAY);
+        ShoppingDeliveryWindow fifteen = ShoppingDeliveryWindows.window(List.of("autre"), CATALOG::byCode, 7, 15, TODAY);
+
+        assertThat(ShoppingMerchantCatalog.SLOW_DELIVERY_DAYS).isEqualTo(15);
+        assertThat(fourteen.slow()).isFalse();
+        assertThat(ShoppingDeliveryWindows.check(fourteen, fourteen.max().minusDays(1)))
+                .isEqualTo(fourteen.max().minusDays(1));
+        assertThat(fifteen.slow()).isTrue();
+        assertRefused(() -> ShoppingDeliveryWindows.check(fifteen, fifteen.max().minusDays(1)),
+                "shopping-delivery-fixed");
+        assertRefused(() -> ShoppingDeliveryWindows.check(fifteen, fifteen.min().minusDays(1)),
+                "shopping-delivery-fixed");
+    }
+
     /** L'adaptateur du port délègue, avec la fourchette « Autre site » des réglages. */
     @Test
     void gateAdapterDelegatesWithConfiguredUnknownRange() {

@@ -295,6 +295,21 @@ class ShoppingTripSearchIT {
                 .doesNotContain(negotiating, pending);
     }
 
+    /**
+     * Même règle que {@code BidService.assertCanBidOn} : une demande mobile money en attente de dépôt bloque (409
+     * already-bid), le trajet est écarté ; une demande carte impayée est abandonnée par la nouvelle, le trajet reste.
+     */
+    @Test
+    void awaitingMobileMoneyBidExcludedButUnpaidCardKept() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID awaitingMobileMoney = planeTrip(d);
+        UUID awaitingCard = planeTrip(d);
+        bid(awaitingMobileMoney, readerId, BidStatus.AWAITING_PAYMENT, PaymentMethod.MOBILE_MONEY);
+        bid(awaitingCard, readerId, BidStatus.AWAITING_PAYMENT, PaymentMethod.STRIPE);
+
+        assertThat(ids(ok(request("shein")))).contains(awaitingCard).doesNotContain(awaitingMobileMoney);
+    }
+
     @Test
     void unknownReaderIs401() throws Exception {
         mockMvc.perform(get("/announcements/shopping-trips").param("merchantCodes", "shein")
@@ -387,7 +402,12 @@ class ShoppingTripSearchIT {
     }
 
     private void bid(UUID announcementId, UUID senderId, BidStatus status) {
+        bid(announcementId, senderId, status, PaymentMethod.STRIPE);
+    }
+
+    private void bid(UUID announcementId, UUID senderId, BidStatus status, PaymentMethod paymentMethod) {
         BidEntity bid = new BidEntity();
+        bid.setPaymentMethod(paymentMethod);
         bid.setAnnouncementId(announcementId);
         bid.setSenderId(senderId);
         bid.setStatus(status);

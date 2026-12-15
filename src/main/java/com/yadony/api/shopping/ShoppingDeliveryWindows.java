@@ -63,23 +63,24 @@ final class ShoppingDeliveryWindows {
     }
 
     /**
-     * Date de livraison retenue pour une date demandée : nulle → fin de fourchette ; avant le plancher → 422
-     * {@code shopping-delivery-too-early} ; boutique lente et date différente de la fin → 422
-     * {@code shopping-delivery-fixed} ; après la fin → acceptée (plus tard est sûr).
+     * Date de livraison retenue pour une date demandée : nulle → fin de fourchette ; boutique lente et date différente
+     * de la fin → 422 {@code shopping-delivery-fixed}, contrôlé EN PREMIER (sous le plancher d'une boutique lente, le
+     * seul conseil juste est « date fixe », pas « choisissez une date plus lointaine ») ; avant le plancher → 422
+     * {@code shopping-delivery-too-early} ; boutique non lente après la fin → acceptée (plus tard est sûr).
      */
     static LocalDate check(ShoppingDeliveryWindow window, LocalDate requested) {
         if (requested == null) {
             return window.max();
         }
-        if (requested.isBefore(window.min())) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-early",
-                    "problem.shopping-delivery-too-early",
-                    Map.of("earliestDeliveryDate", window.min().toString()), window.min().toString());
-        }
         if (window.slow() && !requested.equals(window.max())) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-fixed",
                     "problem.shopping-delivery-fixed",
                     Map.of("deliveryDate", window.max().toString()), window.max().toString());
+        }
+        if (requested.isBefore(window.min())) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-early",
+                    "problem.shopping-delivery-too-early",
+                    Map.of("earliestDeliveryDate", window.min().toString()), window.min().toString());
         }
         return requested;
     }

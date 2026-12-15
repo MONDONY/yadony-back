@@ -508,6 +508,25 @@ public class AnnouncementSpecification {
         };
     }
 
+    /**
+     * Trajets où cet expéditeur n'a aucune demande dans ce statut ET payée par ce moyen. Sert à écarter une demande
+     * {@code AWAITING_PAYMENT} mobile money (déjà acceptée, refusée en 409 {@code already-bid}), sans écarter une
+     * demande carte impayée, que la nouvelle demande abandonne et remplace. {@code senderId} nul : aucun filtre.
+     */
+    public static Specification<AnnouncementEntity> noBidFrom(UUID senderId, BidStatus status,
+                                                              PaymentMethod paymentMethod) {
+        return (root, query, cb) -> {
+            if (senderId == null) return cb.conjunction();
+            Subquery<UUID> bids = query.subquery(UUID.class);
+            Root<BidEntity> bid = bids.from(BidEntity.class);
+            bids.select(bid.<UUID>get("announcementId")).where(
+                    cb.equal(bid.get("senderId"), senderId),
+                    cb.equal(bid.get("status"), status),
+                    cb.equal(bid.get("paymentMethod"), paymentMethod));
+            return cb.not(root.get("id").in(bids));
+        };
+    }
+
     /** Trajets publiés par un autre que ce voyageur ; {@code travelerId} nul : aucun filtre. */
     public static Specification<AnnouncementEntity> notTraveledBy(UUID travelerId) {
         return (root, query, cb) -> travelerId == null

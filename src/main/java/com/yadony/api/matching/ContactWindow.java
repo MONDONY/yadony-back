@@ -66,17 +66,37 @@ public final class ContactWindow {
     }
 
     /**
-     * Fenêtre de la conversation expéditeur ↔ voyageur (photos, vocaux, appels in-app) : la fenêtre
-     * de contact ({@link #isOpen(BidEntity, int, LocalDateTime)}), plus la négociation d'un achat
-     * en ligne ({@link #isShoppingNegotiation(BidEntity)}). Ne révèle AUCUN numéro :
-     * {@link #phoneVisible} et {@link #isOpen} (bouton téléphone) restent inchangés. Jamais lue
-     * pour la conversation destinataire.
+     * Accord d'une négociation d'achat en ligne en attente de règlement (shopping lot 3) : bid
+     * {@link ParcelKind#SHOPPING} en {@code AWAITING_PAYMENT} (carte, ou mobile money après
+     * {@code acceptBid}) ou {@code PENDING} (mobile money, transitoire), portant un prix d'accord
+     * ({@code negotiatedGrossEur}, posé par {@code BidNegotiationService} à l'accord seulement). Une
+     * demande shopping {@code PENDING} créée hors négociation (chemin classique, offre directe) n'a
+     * pas de prix d'accord : elle reste fermée, comme un colis ordinaire, jusqu'à ACCEPTED.
      */
-    public static boolean isChatOpen(BidEntity bid, int graceDays, LocalDateTime nowUtc) {
-        return isOpen(bid, graceDays, nowUtc) || isShoppingNegotiation(bid);
+    public static boolean isShoppingAgreementAwaitingPayment(BidEntity bid) {
+        return bid != null
+                && bid.getParcelKind() == ParcelKind.SHOPPING
+                && (bid.getStatus() == BidStatus.AWAITING_PAYMENT || bid.getStatus() == BidStatus.PENDING)
+                && bid.getNegotiatedGrossEur() != null;
     }
 
-    /** Variante par statut ({@link #isOpen(BidStatus, LocalDateTime, int, LocalDateTime)} + négociation shopping). */
+    /**
+     * Fenêtre de la conversation expéditeur ↔ voyageur (photos, vocaux, appels in-app) : la fenêtre
+     * de contact ({@link #isOpen(BidEntity, int, LocalDateTime)}), plus la négociation d'un achat
+     * en ligne ({@link #isShoppingNegotiation(BidEntity)}) et son accord en attente de règlement
+     * ({@link #isShoppingAgreementAwaitingPayment(BidEntity)}), sans trou jusqu'à ACCEPTED. Ne révèle
+     * AUCUN numéro : {@link #phoneVisible} et {@link #isOpen} (bouton téléphone) restent inchangés.
+     * Jamais lue pour la conversation destinataire.
+     */
+    public static boolean isChatOpen(BidEntity bid, int graceDays, LocalDateTime nowUtc) {
+        return isOpen(bid, graceDays, nowUtc) || isShoppingNegotiation(bid)
+                || isShoppingAgreementAwaitingPayment(bid);
+    }
+
+    /**
+     * Variante par statut ({@link #isOpen(BidStatus, LocalDateTime, int, LocalDateTime)} + négociation shopping).
+     * Sans le bid, l'accord en attente de règlement n'est pas reconnaissable : fermé ici.
+     */
     public static boolean isChatOpen(BidStatus status, ParcelKind parcelKind, LocalDateTime deliveredAt,
                                      int graceDays, LocalDateTime nowUtc) {
         return isOpen(status, deliveredAt, graceDays, nowUtc) || isShoppingNegotiation(status, parcelKind);

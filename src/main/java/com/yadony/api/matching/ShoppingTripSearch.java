@@ -48,7 +48,9 @@ public class ShoppingTripSearch {
     static final int MAX_DELIVERY_DAYS = 365;
     /**
      * Demandes vivantes du lecteur : un trajet qui en porte une est écarté, une nouvelle demande y serait refusée en 409
-     * {@code already-bid} ({@code BidService.assertCanBidOn}, mêmes statuts, à faire évoluer ensemble).
+     * {@code already-bid} ({@code BidService.assertCanBidOn}, mêmes statuts, à faire évoluer ensemble). S'y ajoute
+     * {@code AWAITING_PAYMENT} payée par mobile money ({@code BidService.abandonUnpaidCardBid} la refuse aussi) ; une
+     * demande carte {@code AWAITING_PAYMENT} n'écarte pas le trajet : la nouvelle demande l'abandonne et la remplace.
      */
     static final List<BidStatus> LIVE_BID_STATUSES = List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED,
             BidStatus.ACCEPTED, BidStatus.NEGOTIATING);
@@ -124,7 +126,9 @@ public class ShoppingTripSearch {
                         EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.MOBILE_MONEY)))
                 .and(AnnouncementSpecification.notBlockedBy(viewerId))
                 .and(AnnouncementSpecification.notTraveledBy(viewerId))
-                .and(AnnouncementSpecification.noBidFrom(viewerId, LIVE_BID_STATUSES));
+                .and(AnnouncementSpecification.noBidFrom(viewerId, LIVE_BID_STATUSES))
+                .and(AnnouncementSpecification.noBidFrom(viewerId, BidStatus.AWAITING_PAYMENT,
+                        PaymentMethod.MOBILE_MONEY));
         Sort order = Sort.by(Sort.Direction.ASC, "departureDate")
                 .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
                 .and(Sort.by(Sort.Direction.ASC, "id"));

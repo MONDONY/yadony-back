@@ -27,7 +27,9 @@ import java.util.UUID;
  * (ACCEPTED, HANDED_OVER, IN_TRANSIT, ARRIVED) jusqu'à la livraison + {@code graceDays}
  * jours (COMPLETED), et pendant le retour d'un colis annulé après sa remise (FLUTTER-FM). La
  * conversation expéditeur ↔ voyageur s'ouvre aussi pendant la négociation d'un achat en ligne
- * ({@link ContactWindow#isChatOpen}, shopping lot 3). Un bid AWAITING_PAYMENT est exclu par construction : le mobile money
+ * ({@link ContactWindow#isChatOpen}, shopping lot 3), et le reste entre l'accord de cette négociation et ACCEPTED
+ * ({@link ContactWindow#isShoppingAgreementAwaitingPayment}). Hors achat en ligne négocié, un bid AWAITING_PAYMENT est
+ * exclu par construction : le mobile money
  * publie {@code BidAcceptedEvent} avant le paiement, seul le statut ACCEPTED atteste que
  * l'argent est pris, quel que soit le mode (carte, espèces avec commission, mobile money).
  *
