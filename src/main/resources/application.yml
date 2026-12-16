@@ -361,6 +361,10 @@ yadony:
     unknown-merchant-days-max: 25
     # Bloc shopping encore accepté par le formulaire classique (anciens builds de recette) ; false = 422.
     classic-path-enabled: ${YADONY_SHOPPING_CLASSIC_PATH_ENABLED:true}
+    # Transport d'une commande en ligne payable en espèces à la livraison (lot 4), annoncé à l'app
+    # (GET /config/shopping-enabled, cashAllowed). false = 422 shopping-cash-not-allowed à la proposition et trajets
+    # espèces seules absents de /announcements/shopping-trips. Création seulement : un accord en cours continue.
+    cash-allowed: ${YADONY_SHOPPING_CASH_ALLOWED:true}
     # Rattrapage horaire du report d'un achat au départ du trajet (ShoppingDeferralCatchUpJob) ; « - » = jamais.
     catch-up-cron: "0 35 * * * *"
     # Rappels J-2 / J-1 avant le départ (ShoppingScheduler), toutes les heures ; « - » = jamais.

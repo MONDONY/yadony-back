@@ -183,7 +183,7 @@ class ShoppingDeliveryWindowsTest {
     /** L'adaptateur du port délègue, avec la fourchette « Autre site » des réglages. */
     @Test
     void gateAdapterDelegatesWithConfiguredUnknownRange() {
-        ShoppingGateAdapter gate = new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 7, 14, true),
+        ShoppingGateAdapter gate = new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 7, 14, true, true),
                 null, null, null, CATALOG);
 
         ShoppingDeliveryWindow unknown = gate.deliveryWindow(List.of("autre"), TODAY);

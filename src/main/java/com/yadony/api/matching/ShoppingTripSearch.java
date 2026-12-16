@@ -35,8 +35,12 @@ import java.util.UUID;
  * ({@link ShoppingGate#minDaysBeforeDeparture()}) : un trajet qui part avant n'est jamais listé. Filtres : ouvert dans
  * la recherche (réservable, visible, remise non close, pas encore parti), avion, sans magasin de départ, places
  * restantes, parti du pays de livraison de la boutique la plus lente, arrivé dans le pays demandé (sinon le pays par
- * défaut du lecteur, voir {@link #defaultArrivalCountry}), payable par carte ou mobile money (jamais espèces seules),
- * ni bloqué ni le sien.
+ * défaut du lecteur, voir {@link #defaultArrivalCountry}), payable par carte ou mobile money, ni bloqué ni le sien.
+ *
+ * <p>Espèces seules (lot 4, espèces à la livraison) : listées seulement si l'app le demande ({@code includeCash}, la
+ * nouvelle app qui sait les proposer) ET si l'interrupteur {@link ShoppingGate#cashAllowed()} l'autorise, et jamais vers
+ * un magasin d'arrivée (la proposition y serait refusée, 422 {@code shopping-cash-not-allowed}). Sans {@code includeCash}
+ * (app 1190 et avant), la liste reste celle du lot 3 : un trajet espèces seules n'y figure pas.
  */
 @Service
 public class ShoppingTripSearch {
@@ -83,7 +87,7 @@ public class ShoppingTripSearch {
      */
     @Transactional(readOnly = true)
     public ShoppingTripsResponse search(String viewerFirebaseUid, List<String> merchantCodes, LocalDate deliveryDate,
-                                        String arrivalCountry, int page, int size) {
+                                        String arrivalCountry, int page, int size, boolean includeCash) {
         shoppingGate.requireEnabled();
         UserEntity viewer = viewerFirebaseUid == null ? null
                 : userRepository.findByFirebaseUid(viewerFirebaseUid).orElse(null);
@@ -92,14 +96,15 @@ public class ShoppingTripSearch {
                     "problem.auth.token-required");
         }
         return search(viewer.getId(), viewer.getCountry(), viewer.getIntentDestinationCountry(), merchantCodes,
-                deliveryDate, arrivalCountry, PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)));
+                deliveryDate, arrivalCountry, PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)),
+                includeCash);
     }
 
     /** Recherche pour un lecteur connu ; page bornée (numéro ≥ 0, taille 1 à {@link #MAX_PAGE_SIZE}). */
     @Transactional(readOnly = true)
     ShoppingTripsResponse search(UUID viewerId, String viewerCountry, String viewerIntentDestination,
                                  List<String> merchantCodes, LocalDate requested, String arrivalCountry,
-                                 Pageable pageable) {
+                                 Pageable pageable, boolean includeCash) {
         shoppingGate.requireEnabled();
         List<String> codes = merchantCodes == null ? List.of() : merchantCodes;
         if (codes.size() > MAX_MERCHANTS) {
@@ -126,8 +131,7 @@ public class ShoppingTripSearch {
                 .and(AnnouncementSpecification.hasDepartureCountry(window.deliveryCountry()))
                 .and(AnnouncementSpecification.hasArrivalCountry(destination))
                 .and(AnnouncementSpecification.departureDateFrom(earliestDeparture))
-                .and(AnnouncementSpecification.offersAnyPaymentMethod(
-                        EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.MOBILE_MONEY)))
+                .and(payable(includeCash && shoppingGate.cashAllowed()))
                 .and(AnnouncementSpecification.notBlockedBy(viewerId))
                 .and(AnnouncementSpecification.notTraveledBy(viewerId))
                 .and(AnnouncementSpecification.noBidFrom(viewerId, LIVE_BID_STATUSES))
@@ -144,6 +148,20 @@ public class ShoppingTripSearch {
                 announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
         return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),
                 TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())));
+    }
+
+    /**
+     * Moyens de paiement sur lesquels la proposition réussira : carte ou mobile money offerts ; avec {@code withCash},
+     * aussi les espèces, hors trajet avec magasin d'arrivée (même règle que {@code ShoppingGate#validateCreation}).
+     */
+    private static Specification<AnnouncementEntity> payable(boolean withCash) {
+        Specification<AnnouncementEntity> online = AnnouncementSpecification.offersAnyPaymentMethod(
+                EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.MOBILE_MONEY));
+        if (!withCash) {
+            return online;
+        }
+        return online.or(AnnouncementSpecification.offersAnyPaymentMethod(EnumSet.of(PaymentMethod.CASH))
+                .and(AnnouncementSpecification.withoutArrivalStore()));
     }
 
     /**

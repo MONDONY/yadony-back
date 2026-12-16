@@ -431,14 +431,20 @@ public class BidService {
         PaymentMethod pm = resolvePaymentMethodFor(announcement, request.paymentMethod());
 
         // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint), AVANT
-        // toute écriture. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus), espèces
-        // exclues. Lot 3 : la commande passe par la discussion de prix ; le formulaire classique ne l'accepte plus une
-        // fois yadony.shopping.classic-path-enabled éteint (422 shopping-classic-path-closed).
+        // toute écriture. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus). Lot 3 :
+        // la commande passe par la discussion de prix ; le formulaire classique ne l'accepte plus une fois
+        // yadony.shopping.classic-path-enabled éteint (422 shopping-classic-path-closed). Lot 4 : les espèces à la
+        // livraison passent par la discussion seulement, jamais par l'offre ferme (422 shopping-cash-not-allowed) : un
+        // colis SHOPPING + CASH + PENDING vient donc toujours d'un accord de prix (le voyageur règle la commission).
         if (request.shopping() != null) {
             shoppingGate.requireEnabled(); // drapeau éteint : 404 d'abord, jamais un 422 qui trahirait la fonction
             if (!shoppingGate.classicPathEnabled()) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
                         "shopping-classic-path-closed", "problem.shopping-classic-path-closed");
+            }
+            if (pm == PaymentMethod.CASH) {
+                throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "shopping-cash-not-allowed", "problem.shopping-cash-not-allowed");
             }
             shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId(), pm);
         }

@@ -32,9 +32,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Règles de création ajoutées au lot 3 : seul l'expéditeur commande ({@code purchaser}), jamais d'espèces, date de
- * livraison dans la fenêtre des boutiques (plancher, date figée d'une boutique lente ou d'un « Autre site »), et boutique
- * de chaque article enregistrée (nulle hors vitrine).
+ * Règles de création ajoutées au lot 3 : seul l'expéditeur commande ({@code purchaser}), date de livraison dans la
+ * fenêtre des boutiques (plancher, date figée d'une boutique lente ou d'un « Autre site »), et boutique de chaque article
+ * enregistrée (nulle hors vitrine). Lot 4 : espèces à la livraison acceptées, sauf interrupteur éteint ou trajet avec
+ * magasin d'arrivée.
  */
 @DisplayName("Création d'un achat en ligne, lot 3 : acheteur, espèces, plancher de date, boutique des articles")
 class ShoppingGateAdapterValidationTest {
@@ -46,7 +47,7 @@ class ShoppingGateAdapterValidationTest {
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
     private final ShoppingParcelItemRepository items = mock(ShoppingParcelItemRepository.class);
     private final ShoppingGateAdapter gate = new ShoppingGateAdapter(
-            new ShoppingProperties(true, 2, 60, 30, 10, 25, false), parcels, items, mock(ShoppingViewService.class),
+            new ShoppingProperties(true, 2, 60, 30, 10, 25, false, true), parcels, items, mock(ShoppingViewService.class),
             new ShoppingMerchantCatalog(new DefaultResourceLoader()));
 
     private static LocalDate today() {
@@ -111,12 +112,42 @@ class ShoppingGateAdapterValidationTest {
                 .doesNotThrowAnyException();
     }
 
+    private ShoppingGateAdapter gate(boolean cashAllowed) {
+        return new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, false, cashAllowed), parcels,
+                items, mock(ShoppingViewService.class), new ShoppingMerchantCatalog(new DefaultResourceLoader()));
+    }
+
     @Test
-    @DisplayName("espèces : 422 shopping-cash-not-allowed ; carte et Mobile Money acceptés")
-    void cashIsRefused() {
-        assertRefusal(() -> validate(zara(5), PaymentMethod.CASH), "shopping-cash-not-allowed");
-        assertThatCode(() -> validate(zara(5), PaymentMethod.STRIPE)).doesNotThrowAnyException();
-        assertThatCode(() -> validate(zara(5), PaymentMethod.MOBILE_MONEY)).doesNotThrowAnyException();
+    @DisplayName("espèces à la livraison autorisées (lot 4) : acceptées comme la carte et le Mobile Money")
+    void cashIsAcceptedWhenAllowed() {
+        assertThatCode(() -> validate(zara(7), PaymentMethod.CASH)).doesNotThrowAnyException();
+        assertThatCode(() -> validate(zara(7), PaymentMethod.STRIPE)).doesNotThrowAnyException();
+        assertThatCode(() -> validate(zara(7), PaymentMethod.MOBILE_MONEY)).doesNotThrowAnyException();
+        assertThat(gate.cashAllowed()).isTrue();
+    }
+
+    @Test
+    @DisplayName("interrupteur cash-allowed éteint : espèces refusées (422 shopping-cash-not-allowed), carte acceptée")
+    void cashIsRefusedWhenSwitchedOff() {
+        ShoppingGateAdapter off = gate(false);
+
+        assertThat(off.cashAllowed()).isFalse();
+        assertRefusal(() -> off.validateCreation(planeTrip(40), zara(7), VALUE, SENDER, PaymentMethod.CASH),
+                "shopping-cash-not-allowed");
+        assertThatCode(() -> off.validateCreation(planeTrip(40), zara(7), VALUE, SENDER, PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("trajet avec magasin d'arrivée : espèces refusées (un magasinier remettrait le colis), carte acceptée")
+    void cashIsRefusedOnAnArrivalStoreTrip() {
+        AnnouncementEntity storeTrip = planeTrip(40);
+        storeTrip.setArrivalStoreId(UUID.randomUUID());
+
+        assertRefusal(() -> gate.validateCreation(storeTrip, zara(7), VALUE, SENDER, PaymentMethod.CASH),
+                "shopping-cash-not-allowed");
+        assertThatCode(() -> gate.validateCreation(storeTrip, zara(7), VALUE, SENDER, PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -181,7 +212,7 @@ class ShoppingGateAdapterValidationTest {
     @DisplayName("formulaire classique : le réglage classic-path-enabled est lu par le port")
     void classicPathFlagIsExposed() {
         assertThat(gate.classicPathEnabled()).isFalse();
-        assertThat(new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true), parcels, items,
+        assertThat(new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true), parcels, items,
                 mock(ShoppingViewService.class), new ShoppingMerchantCatalog(new DefaultResourceLoader()))
                 .classicPathEnabled()).isTrue();
         verify(parcels, org.mockito.Mockito.never()).save(any());

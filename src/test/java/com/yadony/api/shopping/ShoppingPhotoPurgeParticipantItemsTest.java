@@ -62,7 +62,7 @@ class ShoppingPhotoPurgeParticipantItemsTest {
     @BeforeEach
     void setUp() {
         participant = new ShoppingPhotoPurgeParticipant(parcels, orders, items, bids, storage, audit, List.of(hold),
-                txm, new ShoppingProperties(true, 2, 60, 30, 10, 25, true));
+                txm, new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true));
         lenient().when(parcels.findBidIdsWithLivePhotos()).thenReturn(List.of());
         lenient().when(orders.findBidIdsWithLiveCaptures()).thenReturn(List.of());
         lenient().when(items.findBidIdsWithLiveImages()).thenReturn(List.of(bidId));

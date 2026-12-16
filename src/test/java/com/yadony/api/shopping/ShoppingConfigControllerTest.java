@@ -15,7 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * {@code GET /config/shopping-enabled} : public (sans authentification), éteint par défaut, avec les réglages que l'app
- * affiche (délai minimal avant le départ, report maximal, délai de retrait d'un carton).
+ * affiche (délai minimal avant le départ, report maximal, délai de retrait d'un carton) et l'interrupteur des espèces à
+ * la livraison ({@code cashAllowed}, lot 4).
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -29,7 +30,15 @@ class ShoppingConfigControllerTest {
         mockMvc.perform(get("/config/shopping-enabled"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false))
-                .andExpect(jsonPath("$.length()").value(4));
+                .andExpect(jsonPath("$.length()").value(5));
+    }
+
+    /** Lot 4 : l'app ne propose « Espèces à la livraison » que si le back l'annonce (absent = faux côté app). */
+    @Test
+    void cashAllowedIsServed() throws Exception {
+        mockMvc.perform(get("/config/shopping-enabled"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cashAllowed").value(true));
     }
 
     /** L'app lit les réglages pour ses textes et son choix de date : jamais de valeur en dur côté client. */

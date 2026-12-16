@@ -200,19 +200,33 @@ class ShoppingBidCreationIT {
     // ── Refus avant toute écriture ───────────────────────────────────────────
 
     @Test
-    @DisplayName("espèces : 422 shopping-cash-not-allowed sur la proposition et l'offre ferme, rien d'écrit (lot 3)")
-    void cashIsRefusedForAShoppingParcel() {
+    @DisplayName("espèces, offre ferme : toujours 422 shopping-cash-not-allowed, rien d'écrit (le prix passe par la discussion)")
+    void cashFirmOfferIsRefusedForAShoppingParcel() {
         AnnouncementEntity trip = fx.planeTrip(10);
 
-        assertRefused(() -> bidNegotiationService.propose(trip.getId(), fx.sender().uid(),
-                proposal("CASH", shopping(3), VALUE), new MockHttpServletRequest()),
-                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-cash-not-allowed");
         assertRefused(() -> bidService.createBid(trip.getId(), fx.sender().uid(),
                 firmOffer("CASH", shopping(3), VALUE), new MockHttpServletRequest()),
                 HttpStatus.UNPROCESSABLE_ENTITY, "shopping-cash-not-allowed");
 
         assertThat(fx.bids(trip.getId())).isZero();
         assertThat(fx.shoppingRowsOnTrip(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("espèces à la livraison, proposition (lot 4) : fil NEGOTIATING en espèces, SHOPPING, fiche AWAITING_CONSENT")
+    void cashProposalIsAcceptedForAShoppingParcel() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        BidNegotiationResponse thread = bidNegotiationService.propose(trip.getId(), fx.sender().uid(),
+                proposal("CASH", shopping(3), VALUE), new MockHttpServletRequest());
+
+        Map<String, Object> bid = fx.bidRow(thread.bidId());
+        assertThat(bid.get("status")).isEqualTo("NEGOTIATING");
+        assertThat(bid.get("parcel_kind")).isEqualTo("SHOPPING");
+        assertThat(thread.paymentMethod()).isEqualTo("CASH");
+        assertThat(fx.shoppingRows(thread.bidId())).singleElement()
+                .satisfies(row -> assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT"));
+        verify(stripeGateway, never()).createPaymentIntent(any());
     }
 
     // ── Preuve du panier ─────────────────────────────────────────────────────

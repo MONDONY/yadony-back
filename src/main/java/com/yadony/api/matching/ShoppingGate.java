@@ -27,10 +27,13 @@ public interface ShoppingGate {
      * de l'expéditeur sous {@code bids/{senderId}/} ({@code invalid-photo-key}) ; preuve : au moins un article OU une
      * capture ({@code shopping-cart-proof-required}), un lien du panier seul ne suffit plus (lot 2b) (422 sinon).
      * Lot 3 : seul l'expéditeur commande ({@code purchaser} absent ou {@code SENDER}, sinon
-     * {@code shopping-purchaser-not-supported}) ; jamais d'espèces ({@code shopping-cash-not-allowed}) ; date de
-     * livraison dans la fenêtre des boutiques ({@link #deliveryWindow}, {@link #checkDeliveryDate}). Le moyen de
-     * paiement, déjà résolu, suit pour le reste les règles de tout colis (carte acceptée par le trajet, devise, Mobile
-     * Money en XOF ou XAF).
+     * {@code shopping-purchaser-not-supported}) ; date de livraison dans la fenêtre des boutiques
+     * ({@link #deliveryWindow}, {@link #checkDeliveryDate}). Lot 4 : transport payable en espèces à la livraison,
+     * refusé ({@code shopping-cash-not-allowed}) seulement si l'interrupteur est éteint ({@link #cashAllowed()}) ou si
+     * le trajet a un magasin d'arrivée (un magasinier remettrait le colis, rien ne dit qu'il encaisse). L'offre ferme
+     * du formulaire classique refuse les espèces avant cet appel ({@code BidService.createBid}). Le moyen de paiement,
+     * déjà résolu, suit pour le reste les règles de tout colis (moyen accepté par le trajet, devise, Mobile Money en XOF
+     * ou XAF).
      *
      * @param senderId      expéditeur de la demande : seules ses images (capture du panier, photos d'articles) sont
      *                      acceptées
@@ -45,6 +48,14 @@ public interface ShoppingGate {
      * {@code shopping-classic-path-closed}, la commande passe par la discussion de prix.
      */
     boolean classicPathEnabled();
+
+    /**
+     * Une commande en ligne peut-elle se proposer avec le transport payé en espèces à la livraison
+     * ({@code yadony.shopping.cash-allowed}, lot 4) ? Ne compte qu'à la création ({@link #validateCreation}) et dans la
+     * liste des trajets ({@code ShoppingTripSearch}, {@code includeCash}) : une commande en espèces déjà ouverte continue
+     * de vivre interrupteur éteint.
+     */
+    boolean cashAllowed();
 
     /**
      * Enregistre la fiche achat en ligne du colis qui vient d'être sauvegardé, en {@code AWAITING_CONSENT}, avec la

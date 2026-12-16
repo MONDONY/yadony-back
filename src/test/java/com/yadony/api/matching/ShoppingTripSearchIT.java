@@ -40,6 +40,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -49,8 +50,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * {@code GET /announcements/shopping-trips} (lot 3 shopping, A2) : seuls les trajets sur lesquels la proposition
  * réussira (avion, sans magasin de départ, ouverts, carte ou mobile money, pas le sien, pas bloqué), partis du pays de
- * livraison de la boutique vers le pays du lecteur, et jamais avant la date de livraison + 2 jours. Aujourd'hui figé au
- * 15/12/2026 (UTC).
+ * livraison de la boutique vers le pays du lecteur, et jamais avant la date de livraison + 2 jours. Lot 4 : espèces
+ * seules listées avec {@code includeCash=true} si l'interrupteur l'autorise, jamais vers un magasin d'arrivée. Aujourd'hui
+ * figé au 15/12/2026 (UTC).
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -233,6 +235,43 @@ class ShoppingTripSearchIT {
         UUID cashOnly = trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "5", EnumSet.of(PaymentMethod.CASH), null);
 
         assertThat(ids(ok(request("shein")))).containsExactly(card).doesNotContain(cashOnly);
+    }
+
+    /** Lot 4 : la nouvelle app, qui sait proposer en espèces à la livraison, demande aussi les trajets espèces seules. */
+    @Test
+    void cashOnlyTripListedWithIncludeCash() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID card = planeTrip(d);
+        UUID cashOnly = trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "6", EnumSet.of(PaymentMethod.CASH), null);
+
+        assertThat(ids(ok(request("shein").param("includeCash", "true")))).containsExactly(card, cashOnly);
+        assertThat(ids(ok(request("shein").param("includeCash", "false")))).containsExactly(card);
+    }
+
+    @Test
+    void includeCashIgnoredWhenSwitchedOff() throws Exception {
+        doReturn(false).when(shoppingGate).cashAllowed();
+        LocalDate d = TODAY.plusDays(20);
+        UUID card = planeTrip(d);
+        UUID cashOnly = trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "6", EnumSet.of(PaymentMethod.CASH), null);
+
+        assertThat(ids(ok(request("shein").param("includeCash", "true")))).containsExactly(card)
+                .doesNotContain(cashOnly);
+    }
+
+    /** Magasin d'arrivée : un magasinier remettrait le colis, les espèces y sont refusées (422), le trajet reste écarté. */
+    @Test
+    void cashOnlyTripWithAnArrivalStoreStaysExcluded() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID card = planeTrip(d);
+        AnnouncementEntity storeTrip = announcementRepository.findById(
+                trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "6", EnumSet.of(PaymentMethod.CASH), null))
+                .orElseThrow();
+        storeTrip.setArrivalStoreId(UUID.randomUUID());
+        announcementRepository.save(storeTrip);
+
+        assertThat(ids(ok(request("shein").param("includeCash", "true")))).containsExactly(card)
+                .doesNotContain(storeTrip.getId());
     }
 
     @Test
@@ -466,7 +505,7 @@ class ShoppingTripSearchIT {
             new com.yadony.api.shopping.ShoppingProperties(false, shoppingProperties.minDaysBeforeDeparture(),
                     shoppingProperties.deferralMaxDays(), shoppingProperties.strayPickupDays(),
                     shoppingProperties.unknownMerchantDaysMin(), shoppingProperties.unknownMerchantDaysMax(),
-                    shoppingProperties.classicPathEnabled()).requireEnabled();
+                    shoppingProperties.classicPathEnabled(), shoppingProperties.cashAllowed()).requireEnabled();
             return null;
         }).when(shoppingGate).requireEnabled();
         String[] eleven = new String[11];

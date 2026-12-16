@@ -204,8 +204,9 @@ public class BidNegotiationService {
                 bidService.resolvePaymentMethodFor(announcement, request.paymentMethod());
 
         // Colis achat en ligne : avion, valeur, délai et preuve du panier contrôlés (404 si le drapeau est éteint),
-        // avant tout fil. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus),
-        // espèces exclues (422 shopping-cash-not-allowed).
+        // avant tout fil. Le moyen de paiement suit les règles de tout colis (resolvePaymentMethodFor ci-dessus). Lot 4 :
+        // espèces à la livraison permises, sauf interrupteur éteint ou trajet avec magasin d'arrivée (422
+        // shopping-cash-not-allowed).
         if (request.shopping() != null) {
             shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId(),
                     paymentMethod);
@@ -413,6 +414,15 @@ public class BidNegotiationService {
         if (ctx.viewerIsTraveler() && ctx.bid().getParcelKind() == ParcelKind.SHOPPING) {
             shoppingGate.requireReceptionConsent(ctx.bid());
         }
+        // Commande en ligne en espèces à la livraison (lot 4) dont le trajet n'accepte plus les espèces (le voyageur peut
+        // les retirer tant qu'aucun colis n'est accepté) : refus tout de suite, avant tout changement d'état, plutôt qu'un
+        // accord que le voyageur ne pourrait pas régler (accept-with-commission le refuserait) et qui expirerait à 24 h.
+        // Colis ordinaires inchangés.
+        if (ctx.bid().getParcelKind() == ParcelKind.SHOPPING && ctx.bid().getPaymentMethod() == PaymentMethod.CASH
+                && !ctx.announcement().getAcceptedPaymentMethods().contains(PaymentMethod.CASH)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "cash-not-accepted",
+                    "problem.cash-not-accepted");
+        }
 
         BigDecimal gross = last != null ? last.getProposedGrossEur() : null;
         if (gross == null) {
@@ -484,11 +494,13 @@ public class BidNegotiationService {
         BidNegotiationMessageEntity message = postMessage(ctx.bid(), ctx.userId(),
                 BidNegotiationMessageKind.ACCEPT, split.grossEur(), null);
 
+        // paymentMethod : trace d'un accord donné en connaissance du moyen (espèces à la livraison, lot 4).
         auditService.log("BID", bidId, "BID_NEGOTIATION_ACCEPTED", ctx.userId(),
                 Map.of("grossEur", split.grossEur().toPlainString(),
                         "netEur", split.netEur().toPlainString(),
                         "commissionEur", split.commissionEur().toPlainString(),
-                        "round", String.valueOf(ctx.bid().getNegotiationRound())));
+                        "round", String.valueOf(ctx.bid().getNegotiationRound()),
+                        "paymentMethod", String.valueOf(ctx.bid().getPaymentMethod())));
 
         publishPosted(ctx.bid(), ctx.announcement(), ctx.userId(),
                 BidNegotiationMessageKind.ACCEPT, split.grossEur());

@@ -12,7 +12,7 @@ class ShoppingPropertiesTest {
 
     @Test
     void requireEnabled_off_throws404FeatureDisabled() {
-        var properties = new ShoppingProperties(false, 2, 60, 30, 10, 25, true);
+        var properties = new ShoppingProperties(false, 2, 60, 30, 10, 25, true, true);
 
         assertThatThrownBy(properties::requireEnabled)
                 .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
@@ -23,18 +23,18 @@ class ShoppingPropertiesTest {
 
     @Test
     void requireEnabled_on_passes() {
-        assertThatCode(() -> new ShoppingProperties(true, 2, 60, 30, 10, 25, true).requireEnabled())
+        assertThatCode(() -> new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true).requireEnabled())
                 .doesNotThrowAnyException();
     }
 
     /** Fourchette « Autre site » mal réglée : démarrage refusé plutôt qu'une fenêtre de livraison fausse. */
     @Test
     void unknownMerchantRange_outOfBoundsOrInverted_refused() {
-        assertThatThrownBy(() -> new ShoppingProperties(true, 2, 60, 30, 0, 25, true))
+        assertThatThrownBy(() -> new ShoppingProperties(true, 2, 60, 30, 0, 25, true, true))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> new ShoppingProperties(true, 2, 60, 30, 10, 61, true))
+        assertThatThrownBy(() -> new ShoppingProperties(true, 2, 60, 30, 10, 61, true, true))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> new ShoppingProperties(true, 2, 60, 30, 20, 10, true))
+        assertThatThrownBy(() -> new ShoppingProperties(true, 2, 60, 30, 20, 10, true, true))
                 .isInstanceOf(IllegalStateException.class);
     }
 }

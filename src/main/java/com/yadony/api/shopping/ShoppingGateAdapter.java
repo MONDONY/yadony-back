@@ -106,6 +106,11 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     @Override
+    public boolean cashAllowed() {
+        return properties.cashAllowed();
+    }
+
+    @Override
     public void validateCreation(AnnouncementEntity announcement, ShoppingDetailsRequest details,
                                  BigDecimal parcelValue, UUID senderId, PaymentMethod paymentMethod) {
         properties.requireEnabled();
@@ -119,8 +124,11 @@ public class ShoppingGateAdapter implements ShoppingGate {
         if (purchaser != null && !ShoppingParcelEntity.PURCHASER_SENDER.equalsIgnoreCase(purchaser.strip())) {
             throw unprocessable("shopping-purchaser-not-supported");
         }
-        // Les espèces se règlent à la remise du colis : l'expéditeur aurait déjà acheté sans aucun engagement payé.
-        if (paymentMethod == PaymentMethod.CASH) {
+        // Lot 4 : espèces à la livraison (le destinataire paie le voyageur, qui garde le colis tant qu'il n'est pas payé).
+        // L'expéditeur ne commande rien avant ACCEPTED, donc avant que le voyageur ait réglé la commission. Refusées
+        // interrupteur éteint, ou vers un magasin d'arrivée : c'est un magasinier qui remettrait le colis, et rien ne dit
+        // qu'il encaisse. cashAllowed() et non properties : le port reste la seule source (bouchonnable en test).
+        if (paymentMethod == PaymentMethod.CASH && (!cashAllowed() || announcement.getArrivalStoreId() != null)) {
             throw unprocessable("shopping-cash-not-allowed");
         }
         // Trajet de société avec un magasin de départ : la remise y est prévue au magasin, et la réception d'un achat en
