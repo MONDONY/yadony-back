@@ -190,6 +190,11 @@ class NotificationTextsTest {
         map.put("bidNegotiationProposal", NotificationTexts.bidNegotiationProposal(m, "1250.50"));
         map.put("bidNegotiationCounter", NotificationTexts.bidNegotiationCounter(m, "1250.50", 3));
         map.put("bidNegotiationAccepted", NotificationTexts.bidNegotiationAccepted(m, "1250.50"));
+        // Espèces à la livraison (shopping lot 4) : montant en F CFA à sept chiffres, le plus long réaliste.
+        String cashAmount = NotificationTexts.amount(new BigDecimal("1250000"), "XOF");
+        map.put("bidNegotiationProposal espèces", NotificationTexts.bidNegotiationProposal(m, cashAmount, true));
+        map.put("bidNegotiationCounter espèces", NotificationTexts.bidNegotiationCounter(m, cashAmount, 12, true));
+        map.put("bidNegotiationAccepted espèces", NotificationTexts.bidNegotiationAccepted(m, cashAmount, true));
         map.put("bidNegotiationCommissionDue", NotificationTexts.bidNegotiationCommissionDue(m, NOM, 24));
         map.put("bidNegotiationCommissionDue sans nom", NotificationTexts.bidNegotiationCommissionDue(m, null, 24));
         map.put("bidNegotiationPaymentReceived", NotificationTexts.bidNegotiationPaymentReceived(m));

@@ -583,18 +583,40 @@ public final class NotificationTexts {
     // ── Colis : négociation de prix sur une offre ────────────────────────────
 
     public static NotificationText bidNegotiationProposal(Messages m, String grossEur) {
+        return bidNegotiationProposal(m, grossEur, false);
+    }
+
+    /**
+     * {@code cash} : commande en ligne payée en espèces à la livraison (shopping lot 4). Le moyen vient juste après
+     * le montant, en tête du corps : un push est coupé à {@link NotificationCaps#BODY_MAX} caractères, et le voyageur
+     * doit le lire avant de répondre.
+     */
+    public static NotificationText bidNegotiationProposal(Messages m, String grossEur, boolean cash) {
         return new NotificationText(m.get("notification.bid-negotiation-proposal.title"),
-                m.get("notification.bid-negotiation-proposal.body", grossEur));
+                m.get(cash ? "notification.bid-negotiation-proposal.cash-body"
+                        : "notification.bid-negotiation-proposal.body", grossEur));
     }
 
     public static NotificationText bidNegotiationCounter(Messages m, String grossEur, int round) {
+        return bidNegotiationCounter(m, grossEur, round, false);
+    }
+
+    /** {@code cash} : voir {@link #bidNegotiationProposal(Messages, String, boolean)}. */
+    public static NotificationText bidNegotiationCounter(Messages m, String grossEur, int round, boolean cash) {
         return new NotificationText(m.get("notification.counter-offer.title"),
-                m.get("notification.bid-negotiation-counter.body", grossEur, round));
+                m.get(cash ? "notification.bid-negotiation-counter.cash-body"
+                        : "notification.bid-negotiation-counter.body", grossEur, round));
     }
 
     public static NotificationText bidNegotiationAccepted(Messages m, String grossEur) {
+        return bidNegotiationAccepted(m, grossEur, false);
+    }
+
+    /** {@code cash} : voir {@link #bidNegotiationProposal(Messages, String, boolean)}. */
+    public static NotificationText bidNegotiationAccepted(Messages m, String grossEur, boolean cash) {
         return new NotificationText(m.get("notification.bid-negotiation-accepted.title"),
-                m.get("notification.bid-negotiation-accepted.body", grossEur));
+                m.get(cash ? "notification.bid-negotiation-accepted.cash-body"
+                        : "notification.bid-negotiation-accepted.body", grossEur));
     }
 
     /**

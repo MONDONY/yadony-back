@@ -7,7 +7,9 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.CashOnDelivery;
 import com.yadony.api.matching.RevokedTrackingTokenRepository;
+import com.yadony.api.notifications.NotificationTexts;
 import com.yadony.api.tracking.dto.TravelerTrackingView;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.EncodeHintType;
@@ -199,6 +201,10 @@ public class RecipientController {
         model.addAttribute("invalid", false);
         model.addAttribute("trackingToken", trackingToken);
         model.addAttribute("isDelivered", bid.getStatus() == BidStatus.COMPLETED);
+        // Commande en ligne payée en espèces à la livraison (shopping lot 4) : le destinataire, souvent sans l'app, sait
+        // combien remettre au voyageur. Absent sans montant dû (paiement en ligne, colis ordinaire, colis livré).
+        CashOnDelivery.due(bid).ifPresent(due ->
+                model.addAttribute("cashDue", NotificationTexts.amount(due.amount(), due.currency())));
         addAppInvitation(model, bid, userAgent);
         addTravelerTracking(model, bid);
 

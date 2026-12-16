@@ -50,5 +50,13 @@ public record ReceptionResponse(
          * Mode de transport du trajet (nom de {@code TransportMode}), lu sur l'annonce. Null si
          * l'annonce est introuvable. Absent chez un ancien back : l'app retombe sur l'avion.
          */
-        String transportMode
+        String transportMode,
+        /**
+         * Commande en ligne payée en espèces à la livraison (shopping lot 4) : montant que le destinataire remet au
+         * voyageur (prix accordé, frais de service compris), lien confirmé seulement, tant que le colis n'est pas livré.
+         * Null sinon, et chez un ancien back.
+         */
+        BigDecimal cashDueAmount,
+        /** Devise du trajet de {@code cashDueAmount}, jamais convertie. Null sans montant. */
+        String cashDueCurrency
 ) {}

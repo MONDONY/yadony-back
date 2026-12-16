@@ -987,7 +987,7 @@ public class BidNegotiationService {
         eventPublisher.publishEvent(new BidNegotiationMessagePostedEvent(
                 bid.getId(), announcement.getId(), authorId, recipientId,
                 kind, proposedGrossEur, bid.getNegotiationRound(),
-                bid.getCurrency(), amountForRecipient));
+                bid.getCurrency(), amountForRecipient, CashOnDelivery.applies(bid)));
     }
 
     private void persistGridItems(BidEntity bid, AnnouncementEntity announcement,

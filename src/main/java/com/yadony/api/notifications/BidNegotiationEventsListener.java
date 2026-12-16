@@ -86,10 +86,13 @@ public class BidNegotiationEventsListener {
         }
         BigDecimal shown = e.amountForRecipient() != null ? e.amountForRecipient() : e.proposedGrossEur();
         String gross = NotificationTexts.amount(shown, e.currency());
+        // Commande en ligne payée en espèces à la livraison : le moyen en tête, à la proposition, à la contre-offre et à
+        // l'accord (le voyageur le sait avant de répondre).
+        boolean cash = e.cashOnDelivery();
         return switch (e.kind()) {
-            case PROPOSAL -> NotificationTexts.bidNegotiationProposal(m, gross);
-            case COUNTER -> NotificationTexts.bidNegotiationCounter(m, gross, e.round());
-            case ACCEPT -> NotificationTexts.bidNegotiationAccepted(m, gross);
+            case PROPOSAL -> NotificationTexts.bidNegotiationProposal(m, gross, cash);
+            case COUNTER -> NotificationTexts.bidNegotiationCounter(m, gross, e.round(), cash);
+            case ACCEPT -> NotificationTexts.bidNegotiationAccepted(m, gross, cash);
             case REJECT -> NotificationTexts.bidNegotiationClosed(m);
         };
     }

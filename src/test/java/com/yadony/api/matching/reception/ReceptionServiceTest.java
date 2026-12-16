@@ -11,7 +11,9 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.reception.dto.ReceptionResponse;
+import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.ratings.RatingEntity;
 import com.yadony.api.ratings.RatingRepository;
@@ -201,6 +203,48 @@ class ReceptionServiceTest {
 
         assertThat(r.confirmationCode()).isNull();
         assertThat(r.trackingNumber()).isEqualTo("DON-ABCDEFGH");
+    }
+
+    // ── Espèces à la livraison (shopping lot 4) ─────────────────────────────
+
+    private BidEntity cashOnDeliveryBid(BidStatus status) {
+        BidEntity b = bid(status, NOW_LDT);
+        b.setParcelKind(ParcelKind.SHOPPING);
+        b.setPaymentMethod(PaymentMethod.CASH);
+        b.setCurrency("EUR");
+        b.setNegotiatedGrossEur(new BigDecimal("44.80"));
+        return b;
+    }
+
+    @Test
+    void confirmedRecipientSeesTheCashDue() {
+        BidEntity b = cashOnDeliveryBid(BidStatus.IN_TRANSIT);
+
+        ReceptionResponse r = service.toResponse(link(b, ReceptionLinkStatus.CONFIRMED), b);
+
+        assertThat(r.cashDueAmount()).isEqualByComparingTo("44.80");
+        assertThat(r.cashDueCurrency()).isEqualTo("EUR");
+    }
+
+    @Test
+    void pendingRecipientSeesNoAmount() {
+        BidEntity b = cashOnDeliveryBid(BidStatus.IN_TRANSIT);
+
+        ReceptionResponse r = service.toResponse(link(b, ReceptionLinkStatus.PENDING), b);
+
+        assertThat(r.cashDueAmount()).isNull();
+        assertThat(r.cashDueCurrency()).isNull();
+    }
+
+    @Test
+    void deliveredOrCardParcel_noCashDue() {
+        BidEntity delivered = cashOnDeliveryBid(BidStatus.COMPLETED);
+        BidEntity card = cashOnDeliveryBid(BidStatus.IN_TRANSIT);
+        card.setPaymentMethod(PaymentMethod.STRIPE);
+
+        assertThat(service.toResponse(link(delivered, ReceptionLinkStatus.CONFIRMED), delivered).cashDueAmount())
+                .isNull();
+        assertThat(service.toResponse(link(card, ReceptionLinkStatus.CONFIRMED), card).cashDueAmount()).isNull();
     }
 
     @Test

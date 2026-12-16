@@ -29,8 +29,22 @@ public record BidNegotiationMessagePostedEvent(
          * son net pour le voyageur (le net ne descend jamais vers l'expéditeur, et le brut
          * n'est pas ce que le voyageur touche).
          */
-        BigDecimal amountForRecipient
+        BigDecimal amountForRecipient,
+        /**
+         * Commande en ligne payée en espèces à la livraison (shopping lot 4, {@code CashOnDelivery.applies}) : le push
+         * le dit en tête, pour que le voyageur le sache avant de répondre.
+         */
+        boolean cashOnDelivery
 ) {
+    /** Sans le moyen de paiement : texte habituel (paiement en ligne ou colis ordinaire). */
+    public BidNegotiationMessagePostedEvent(UUID bidId, UUID announcementId, UUID authorId,
+                                            UUID recipientId, BidNegotiationMessageKind kind,
+                                            BigDecimal proposedGrossEur, int round, String currency,
+                                            BigDecimal amountForRecipient) {
+        this(bidId, announcementId, authorId, recipientId, kind, proposedGrossEur, round, currency,
+                amountForRecipient, false);
+    }
+
     /** Sans devise : euros, brut affiché tel quel (anciens appelants de test). */
     public BidNegotiationMessagePostedEvent(UUID bidId, UUID announcementId, UUID authorId,
                                             UUID recipientId, BidNegotiationMessageKind kind,
