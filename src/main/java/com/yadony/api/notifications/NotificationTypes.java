@@ -18,8 +18,8 @@ import java.util.Set;
  * côté serveur sans être accusé côté client.
  *
  * <p>Tient aussi le <b>type effectif</b> d'une notification ({@link #effectiveType}) : le type
- * selon lequel le serveur applique ses règles (réglages, heures calmes, plafonds, e-mail),
- * quand il diffère du type porté par le push et le feed.
+ * selon lequel le serveur applique ses règles (réglages, heures calmes, plafonds, délais de
+ * calme, e-mail), quand il diffère du type porté par le push et le feed.
  */
 public final class NotificationTypes {
 
@@ -59,14 +59,36 @@ public final class NotificationTypes {
     static final String KYC_ACTION_REQUIRED = "KYC_ACTION_REQUIRED";
     static final String REMINDER_FLAG = "reminder";
 
+    /** Type des notifications du fil de négociation d'un trajet ({@code bids/{id}/negotiation}). */
+    static final String BID_NEGOTIATION_MESSAGE = "bid_negotiation_message";
+    /** Champ {@code event} d'un {@link #BID_NEGOTIATION_MESSAGE} qui n'est pas un message du fil. */
+    static final String EVENT_KEY = "event";
+    /** Valeur de {@link #EVENT_KEY} : l'expéditeur a payé le transport par carte. */
+    static final String PAYMENT_RECEIVED_EVENT = "PAYMENT_RECEIVED";
+
+    /**
+     * « Transport payé » du voyageur, prix convenu dans le fil d'un trajet. Jamais émis tel quel : le push et le
+     * feed gardent {@code bid_negotiation_message} (l'app ouvre le fil et le relit), avec {@code event=PAYMENT_RECEIVED}.
+     * Seules les règles du serveur suivent ce type : argent, donc toujours actif (ni réglage ni plafond du jour),
+     * et jamais retenu par le délai de calme des messages du fil, qui l'aurait avalé quand l'accord vient d'y être
+     * conclu.
+     */
+    public static final String BID_NEGOTIATION_PAYMENT_RECEIVED = "BID_NEGOTIATION_PAYMENT_RECEIVED";
+
     /**
      * Type selon lequel appliquer les règles d'envoi. {@code KYC_ACTION_REQUIRED} avec
      * {@code reminder=true} est une relance ({@link #KYC_VERIFICATION_REMINDER}) ; sans le
      * drapeau, c'est une décision et le type reste inchangé, comme tout autre type.
+     * {@code bid_negotiation_message} avec {@code event=PAYMENT_RECEIVED} est un paiement
+     * ({@link #BID_NEGOTIATION_PAYMENT_RECEIVED}), pas un message du fil.
      */
     public static String effectiveType(String type, Map<String, String> data) {
         if (KYC_ACTION_REQUIRED.equals(type) && data != null && "true".equals(data.get(REMINDER_FLAG))) {
             return KYC_VERIFICATION_REMINDER;
+        }
+        if (BID_NEGOTIATION_MESSAGE.equals(type) && data != null
+                && PAYMENT_RECEIVED_EVENT.equals(data.get(EVENT_KEY))) {
+            return BID_NEGOTIATION_PAYMENT_RECEIVED;
         }
         return type;
     }

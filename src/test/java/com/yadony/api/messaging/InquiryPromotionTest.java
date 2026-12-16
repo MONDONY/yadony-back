@@ -244,7 +244,7 @@ class InquiryPromotionTest {
     @Test
     void bidCreatedEvent_promotesWithTheEventSenderAndAnnouncement() {
         listener.onBidCreated(new BidCreatedEvent(bidId, announcementId, ownerId, askerId, "Fatou",
-                BigDecimal.ONE, "Paris → Dakar"));
+                BigDecimal.ONE, "Paris → Dakar", false));
 
         verify(conversationRepository, org.mockito.Mockito.atLeastOnce())
                 .promoteInquiryGuarded(eq(inquiry.getId()), eq(bidId), any());
@@ -304,7 +304,7 @@ class InquiryPromotionTest {
     void listenerNeverThrowsToTheEventBus() {
         when(conversationRepository.findByAskerAndAnnouncement(any(), any())).thenThrow(new RuntimeException("db"));
 
-        listener.onBidCreated(new BidCreatedEvent(bidId, announcementId, ownerId, askerId, "F", BigDecimal.ONE, "c"));
+        listener.onBidCreated(new BidCreatedEvent(bidId, announcementId, ownerId, askerId, "F", BigDecimal.ONE, "c", false));
         listener.onCashBidCreated(new CashBidCreatedEvent(bidId, announcementId, ownerId, askerId, "F",
                 BigDecimal.ONE, "c"));
         when(bidRepository.findById(bidId)).thenThrow(new RuntimeException("db"));

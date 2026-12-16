@@ -647,6 +647,8 @@ class PaymentServiceTest {
 
             assertThat(service.confirmBidPayment(bidId)).isTrue();
         }
+        // Le webhook a déjà publié : la confirmation ne republie rien (une seule push « Transport payé »).
+        verify(eventPublisher, never()).publishEvent(any(com.yadony.api.matching.events.BidCreatedEvent.class));
     }
 
     // ── Ordre des verrous colis → paiement (YADONY-BACK-STAGING-18, PROD_CHECKLIST 9.25) ──
@@ -1086,7 +1088,45 @@ class PaymentServiceTest {
             var eventCaptor = org.mockito.ArgumentCaptor.forClass(com.yadony.api.matching.events.BidCreatedEvent.class);
             verify(eventPublisher).publishEvent(eventCaptor.capture());
             assertThat(eventCaptor.getValue().getSenderFirstName()).isNull();
+            // Demande à prix ferme : « Nouvelle demande d'envoi », pas « Transport payé ».
+            assertThat(eventCaptor.getValue().isNegotiated()).isFalse();
         }
+    }
+
+    /**
+     * Recette staging du 15/12 : prix convenu dans le fil du trajet (colis ordinaire ou achat en ligne), payé par
+     * carte puis confirmé par l'app. L'événement de la promotion le dit, pour que le voyageur reçoive « Paiement
+     * reçu ». C'est le seul signal de ce chemin : confirm-payment ne publie pas PaymentEscrowReadyEvent.
+     */
+    @Test
+    void confirmBidPayment_negotiatedPrice_eventMarkedNegotiated_andNoEscrowReadyEvent() {
+        BidEntity bid = buildBid(BidStatus.AWAITING_PAYMENT);
+        bid.setPaymentIntentId("pi_nego");
+        bid.setNegotiatedGrossEur(new BigDecimal("45.00"));
+        bid.setNegotiatedNetEur(new BigDecimal("40.00"));
+        AnnouncementEntity ann = buildAnnouncement();
+        ann.setDepartureCity("Paris");
+        ann.setArrivalCity("Dakar");
+
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(bidRepository.findByPaymentIntentId("pi_nego")).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findById(senderId)).thenReturn(Optional.of(buildUser(senderId, "uid-sender")));
+
+        try (MockedStatic<PaymentIntent> piStatic = mockStatic(PaymentIntent.class)) {
+            PaymentIntent pi = mock(PaymentIntent.class);
+            when(pi.getStatus()).thenReturn("requires_capture");
+            piStatic.when(() -> PaymentIntent.retrieve("pi_nego")).thenReturn(pi);
+
+            assertThat(service.confirmBidPayment(bidId)).isTrue();
+        }
+
+        var eventCaptor = org.mockito.ArgumentCaptor.forClass(com.yadony.api.matching.events.BidCreatedEvent.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().isNegotiated()).isTrue();
+        assertThat(eventCaptor.getValue().getTravelerId()).isEqualTo(travelerId);
+        assertThat(eventCaptor.getValue().getBidId()).isEqualTo(bidId);
+        verify(eventPublisher, never()).publishEvent(any(PaymentEscrowReadyEvent.class));
     }
 
     @Test

@@ -105,6 +105,20 @@ class NotificationPrefsClassificationTest {
         assertThat(NotificationPrefsService.isAlwaysOn("KYC_ACTION_REQUIRED")).isTrue();
     }
 
+    /**
+     * « Transport payé » du fil d'un trajet : type effectif jamais écrit dans un {@code Map.of} (le push garde
+     * {@code bid_negotiation_message}), d'où ce test dédié. Argent : toujours actif, hors réglage des négociations et
+     * hors plafond du jour, à la différence des messages du fil.
+     */
+    @Test
+    void paiementRecuDuFil_estToujoursActif_etLesMessagesDuFilRestentReglables() {
+        assertThat(NotificationPrefsService.isAlwaysOn(NotificationTypes.BID_NEGOTIATION_PAYMENT_RECEIVED)).isTrue();
+        assertThat(NotificationPrefsService.TYPE_TO_PREF)
+                .doesNotContainKey(NotificationTypes.BID_NEGOTIATION_PAYMENT_RECEIVED)
+                .containsEntry("bid_negotiation_message", "pushActivityNegotiations");
+        assertThat(NotificationPrefsService.isFeedOnly(NotificationTypes.BID_NEGOTIATION_PAYMENT_RECEIVED)).isFalse();
+    }
+
     @Test
     void scanFindsTheKnownEmitters() throws IOException {
         // Garde-fou du test lui-même : si le motif cessait de capter quoi que ce soit,

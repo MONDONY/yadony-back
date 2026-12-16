@@ -248,6 +248,9 @@ public class NotificationPrefsService {
             // Paiements et portefeuille
             "CARD_EXPIRING", "wallet_topup_confirmed", "wallet_topup_failed", "WALLET_ADJUSTED",
             "STRIPE_ONBOARDING_INCOMPLETE",
+            // Transport payé par carte après un accord dans le fil du trajet (type effectif d'un
+            // bid_negotiation_message portant event=PAYMENT_RECEIVED, voir NotificationTypes.effectiveType)
+            NotificationTypes.BID_NEGOTIATION_PAYMENT_RECEIVED,
             // Virement Stripe vers la banque du voyageur (arrivé, échoué)
             "BANK_PAYOUT_PAID", "BANK_PAYOUT_FAILED",
             // Frais d'annulation : argent retenu à l'expéditeur, dédommagement versé au voyageur

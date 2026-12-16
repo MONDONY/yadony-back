@@ -55,6 +55,9 @@ public final class NotificationDeeplink {
             // Accord en espèces conclu dans le fil d'un trajet (FLUTTER-H7) : le fil porte
             // le bouton « Régler la commission ».
             case "BID_NEGOTIATION_COMMISSION_DUE" -> bidId.map(id -> "bids/" + id + "/negotiation");
+            // Fil de négociation d'un trajet : proposition, contre-offre, accord, fil clos, « Transport payé »
+            // (event=PAYMENT_RECEIVED), expiration. Même route que le résolveur de l'app.
+            case "bid_negotiation_message", "bid_negotiation_expired" -> bidId.map(id -> "bids/" + id + "/negotiation");
 
             // Demande du voyageur (FLUTTER-G2) : le colis s'ouvre directement sur la
             // régénération du code. Une app antérieure qui ignore la query ouvre le colis.

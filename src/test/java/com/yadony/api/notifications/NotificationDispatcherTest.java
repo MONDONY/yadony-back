@@ -123,7 +123,7 @@ class NotificationDispatcherTest {
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         dispatcher.onBidCreated(new BidCreatedEvent(
-                bidId, annId, travelerId, senderId, null, BigDecimal.valueOf(3.5), "Paris → Dakar"));
+                bidId, annId, travelerId, senderId, null, BigDecimal.valueOf(3.5), "Paris → Dakar", false));
 
         verify(fcmService).sendToUser(eq(travelerId), any(), contains("Un expéditeur, "), any());
     }
@@ -135,7 +135,7 @@ class NotificationDispatcherTest {
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         englishDispatcher.onBidCreated(new BidCreatedEvent(
-                bidId, annId, travelerId, senderId, null, BigDecimal.valueOf(3.5), "Paris → Dakar"));
+                bidId, annId, travelerId, senderId, null, BigDecimal.valueOf(3.5), "Paris → Dakar", false));
 
         verify(fcmService).sendToUser(eq(travelerId), any(), contains("A sender, "), any());
     }
@@ -143,7 +143,7 @@ class NotificationDispatcherTest {
     @Test
     void onBidCreated_notifiesTraveler() {
         BidCreatedEvent event = new BidCreatedEvent(
-                bidId, annId, travelerId, senderId, "Mariama", BigDecimal.valueOf(3.5), "Paris → Dakar");
+                bidId, annId, travelerId, senderId, "Mariama", BigDecimal.valueOf(3.5), "Paris → Dakar", false);
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         dispatcher.onBidCreated(event);
@@ -151,6 +151,18 @@ class NotificationDispatcherTest {
         var dataCaptor = ArgumentCaptor.forClass(Map.class);
         verify(fcmService).sendToUser(eq(travelerId), eq("Nouvelle demande d'envoi"), contains("Mariama"), dataCaptor.capture());
         assertThat(dataCaptor.getValue()).containsEntry("type", "BID_CREATED");
+    }
+
+    /**
+     * Prix convenu dans le fil du trajet, payé par carte : pas de « Nouvelle demande d'envoi », le voyageur reçoit
+     * « Transport payé » de BidNegotiationPaymentNotificationListener. Une seule push pour un paiement.
+     */
+    @Test
+    void onBidCreated_negotiatedPrice_noNewBidNotification() {
+        dispatcher.onBidCreated(new BidCreatedEvent(
+                bidId, annId, travelerId, senderId, "Mariama", BigDecimal.valueOf(3.5), "Paris → Dakar", true));
+
+        verifyNoInteractions(fcmService, notificationService, blockVisibility);
     }
 
     @Test
@@ -1419,7 +1431,7 @@ class NotificationDispatcherTest {
         when(blockVisibility.isHidden(travelerId, senderId)).thenReturn(true);
 
         dispatcher.onBidCreated(new BidCreatedEvent(
-                bidId, annId, travelerId, senderId, "Mariama", BigDecimal.valueOf(3.5), "Paris → Dakar"));
+                bidId, annId, travelerId, senderId, "Mariama", BigDecimal.valueOf(3.5), "Paris → Dakar", false));
 
         verifyNoInteractions(notificationService);
         verifyNoInteractions(fcmService);

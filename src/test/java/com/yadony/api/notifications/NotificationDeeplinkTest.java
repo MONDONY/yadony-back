@@ -313,4 +313,19 @@ class NotificationDeeplinkTest {
         assertThat(NotificationDeeplink.of("BID_CREATED", Map.of("bidId", bidId)))
                 .contains("yadony://demandes?bid=" + bidId);
     }
+
+    /** Fil d'un trajet (messages, « Transport payé », expiration) : même route que le résolveur de l'app. */
+    @Test
+    void bidNegotiationNotificationsOpenTheBidThread() {
+        assertThat(NotificationDeeplink.of("bid_negotiation_message",
+                Map.of("bidId", bidId, "announcementId", annId, "kind", "ACCEPT")))
+                .contains("yadony://bids/" + bidId + "/negotiation");
+        assertThat(NotificationDeeplink.of("bid_negotiation_message",
+                Map.of("type", "bid_negotiation_message", "bidId", bidId, "event", "PAYMENT_RECEIVED")))
+                .contains("yadony://bids/" + bidId + "/negotiation");
+        assertThat(NotificationDeeplink.of("bid_negotiation_expired", Map.of("bidId", bidId, "announcementId", annId)))
+                .contains("yadony://bids/" + bidId + "/negotiation");
+        assertThat(NotificationDeeplink.of("bid_negotiation_message", Map.of("bidId", "../admin"))).isEmpty();
+        assertThat(NotificationDeeplink.of("bid_negotiation_expired", Map.of())).isEmpty();
+    }
 }

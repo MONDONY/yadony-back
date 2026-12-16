@@ -456,7 +456,7 @@ class ShoppingConsentIT {
     /** Publie l'événement de la promotion dans une transaction : l'écouteur AFTER_COMMIT part au commit. */
     private void publishBidCreated(UUID bidId) {
         transactionTemplate.executeWithoutResult(tx -> eventPublisher.publishEvent(new BidCreatedEvent(
-                bidId, trip.getId(), fx.travelerId, sender.id(), "Awa", new BigDecimal("5"), "Paris → Dakar")));
+                bidId, trip.getId(), fx.travelerId, sender.id(), "Awa", new BigDecimal("5"), "Paris → Dakar", false)));
     }
 
     @Test

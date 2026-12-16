@@ -43,7 +43,7 @@ class BusinessMetricsListenerTest {
     void onBidCreated_incrementsCounterWithCorridorTag() {
         listener.onBidCreated(new BidCreatedEvent(
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                "Awa", new BigDecimal("5.0"), "PAR-DKR"));
+                "Awa", new BigDecimal("5.0"), "PAR-DKR", false));
         assertThat(registry.counter("yadony.bids.created", "corridor", "PAR-DKR").count())
                 .isEqualTo(1.0);
     }
@@ -52,7 +52,7 @@ class BusinessMetricsListenerTest {
     void onBidCreated_nullCorridor_usesUnknownTag() {
         listener.onBidCreated(new BidCreatedEvent(
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                "Awa", new BigDecimal("5.0"), null));
+                "Awa", new BigDecimal("5.0"), null, false));
         assertThat(registry.counter("yadony.bids.created", "corridor", "unknown").count())
                 .isEqualTo(1.0);
     }
