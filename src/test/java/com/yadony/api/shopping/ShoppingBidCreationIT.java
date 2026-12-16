@@ -58,7 +58,7 @@ import static org.mockito.Mockito.when;
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
-@TestPropertySource(properties = "yadony.shopping.enabled=true")
+@TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
 @DisplayName("Création d'un colis achat en ligne, trois chemins (Postgres)")
 class ShoppingBidCreationIT {
 

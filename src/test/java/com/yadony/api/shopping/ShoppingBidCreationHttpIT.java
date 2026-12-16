@@ -53,7 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @ActiveProfiles("e2e")
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "yadony.shopping.enabled=true")
+@TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
 @DisplayName("Création d'un colis achat en ligne par HTTP (Postgres)")
 class ShoppingBidCreationHttpIT {
 

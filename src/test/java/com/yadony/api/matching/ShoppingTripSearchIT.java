@@ -57,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "yadony.shopping.enabled=true")
+@TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
 class ShoppingTripSearchIT {
 
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 15);

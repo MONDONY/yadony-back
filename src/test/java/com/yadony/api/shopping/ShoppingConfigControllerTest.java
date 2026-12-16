@@ -33,12 +33,15 @@ class ShoppingConfigControllerTest {
                 .andExpect(jsonPath("$.length()").value(5));
     }
 
-    /** Lot 4 : l'app ne propose « Espèces à la livraison » que si le back l'annonce (absent = faux côté app). */
+    /**
+     * Lot 4 : l'app ne propose « Espèces à la livraison » que si le back l'annonce (absent = faux côté app). Fermé par
+     * défaut : un déploiement sans {@code YADONY_SHOPPING_CASH_ALLOWED} ne montre jamais les espèces.
+     */
     @Test
-    void cashAllowedIsServed() throws Exception {
+    void cashAllowedIsServed_offByDefault() throws Exception {
         mockMvc.perform(get("/config/shopping-enabled"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.cashAllowed").value(true));
+                .andExpect(jsonPath("$.cashAllowed").value(false));
     }
 
     /** L'app lit les réglages pour ses textes et son choix de date : jamais de valeur en dur côté client. */
@@ -52,7 +55,7 @@ class ShoppingConfigControllerTest {
     }
 
     @Nested
-    @TestPropertySource(properties = "yadony.shopping.enabled=true")
+    @TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
     class Enabled {
 
         // MockMvc propre au contexte de la classe imbriquée (celui de la classe englobante a le drapeau éteint).
@@ -64,6 +67,13 @@ class ShoppingConfigControllerTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.enabled").value(true))
                     .andExpect(jsonPath("$.strayPickupDays").value(30));
+        }
+
+        @Test
+        void cashAllowedIsServed_whenPropertyIsTrue() throws Exception {
+            enabledMockMvc.perform(get("/config/shopping-enabled"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.cashAllowed").value(true));
         }
     }
 }

@@ -2,7 +2,11 @@ package com.yadony.api.shopping;
 
 import com.yadony.api.common.YadonyBusinessException;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.http.HttpStatus;
+
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -25,6 +29,17 @@ class ShoppingPropertiesTest {
     void requireEnabled_on_passes() {
         assertThatCode(() -> new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true).requireEnabled())
                 .doesNotThrowAnyException();
+    }
+
+    /** Espèces à la livraison fermées sans réglage (lot 4), formulaire classique ouvert : défauts du record. */
+    @Test
+    void defaults_cashClosed_classicPathOpen() {
+        ShoppingProperties properties = new Binder(new MapConfigurationPropertySource(
+                Map.of("yadony.shopping.enabled", "true")))
+                .bind("yadony.shopping", ShoppingProperties.class).get();
+
+        assertThat(properties.cashAllowed()).isFalse();
+        assertThat(properties.classicPathEnabled()).isTrue();
     }
 
     /** Fourchette « Autre site » mal réglée : démarrage refusé plutôt qu'une fenêtre de livraison fausse. */

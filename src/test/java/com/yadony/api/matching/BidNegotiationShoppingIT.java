@@ -116,6 +116,8 @@ class BidNegotiationShoppingIT {
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.flyway.enabled", () -> true);
         registry.add("yadony.shopping.enabled", () -> true);
+        // Espèces à la livraison ouvertes (fermées par défaut, lot 4).
+        registry.add("yadony.shopping.cash-allowed", () -> true);
         // Rail Mobile Money ouvert (accord payé en Mobile Money), sans tâche planifiée.
         registry.add("yadony.pawapay.enabled", () -> true);
         registry.add("yadony.pawapay.poll-cron", () -> "-");
@@ -413,6 +415,21 @@ class BidNegotiationShoppingIT {
                 + "AND action = 'BID_NEGOTIATION_ACCEPTED'", String.class, bidId)).isEqualTo("CASH");
         assertThat(payments(bidId)).isZero();
         verify(stripeGateway, never()).createPaymentIntent(any());
+    }
+
+    @Test
+    @DisplayName("interrupteur éteint pendant la discussion : l'accord en espèces passe quand même (création seulement)")
+    void cashAgreementSurvivesTheSwitchTurnedOff() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        UUID bidId = proposeShopping(sender(), trip, "CASH");
+        consent(bidId);
+        doReturn(false).when(shoppingGate).cashAllowed();
+
+        BidNegotiationResponse agreed = negotiationService.accept(bidId, travelerUid());
+
+        assertThat(agreed.status()).isEqualTo("PENDING");
+        assertThat(agreed.commissionDueBy()).isNotNull();
+        assertThat(bidStatus(bidId)).isEqualTo("PENDING");
     }
 
     @Test
