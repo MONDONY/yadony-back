@@ -7,6 +7,7 @@ import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidSupplementSummaryPort;
 import com.yadony.api.matching.BidSupplementView;
+import com.yadony.api.matching.CashOnDelivery;
 import com.yadony.api.payments.amendment.BidAmendmentRepository;
 import com.yadony.api.payments.amendment.BidAmendmentStatus;
 import org.springframework.stereotype.Component;
@@ -117,6 +118,7 @@ public class BidSupplementSummaryAdapter implements BidSupplementSummaryPort {
                 && all.stream().filter(s -> !neverProposed(s)).count() < properties.getMaxPerBid()
                 && all.stream().noneMatch(s -> BidSupplementStatus.ACTIVE.contains(s.getStatus()))
                 && window.isOpen(bid, announcement)
+                && !CashOnDelivery.applies(bid)
                 && railPayable(bid, announcement)
                 && !amendmentOpen(bid.getId(), prefetch);
     }

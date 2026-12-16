@@ -11,6 +11,7 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.CashOnDelivery;
 import com.yadony.api.matching.dto.BidSupplementResponse;
 import com.yadony.api.payments.amendment.BidAmendmentRepository;
 import com.yadony.api.payments.amendment.BidAmendmentStatus;
@@ -157,9 +158,23 @@ public class BidSupplementService {
         BidEntity bid = bid(bidId);
         AnnouncementEntity announcement = announcement(bid);
         requireTraveler(traveler, announcement);
+        requireNotCashOnDelivery(bid);
         SupportedCurrency currency = currency(bid);
         BidSupplementQuote q = pricing.quote(bid, announcement, requireAmountInRange(netAmount, currency));
         return new SupplementQuoteResponse(q.net(), q.commission(), q.gross(), currency.name());
+    }
+
+    /**
+     * Commande en ligne payée en espèces à la livraison (shopping lot 4, {@code CashOnDelivery}) : jamais de
+     * supplément. L'expéditeur ne voit jamais le voyageur, et la personne qui reçoit le colis ne paie que le prix
+     * accordé ; un complément en espèces resterait impayé, commission du voyageur comprise. 422
+     * {@code supplement-rail-unsupported}.
+     */
+    private static void requireNotCashOnDelivery(BidEntity bid) {
+        if (CashOnDelivery.applies(bid)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "supplement-rail-unsupported",
+                    "problem.supplement-rail-unsupported.cash-on-delivery");
+        }
     }
 
     @Transactional
@@ -170,6 +185,7 @@ public class BidSupplementService {
         BidEntity bid = bid(bidId);
         AnnouncementEntity announcement = announcement(bid);
         requireTraveler(traveler, announcement);
+        requireNotCashOnDelivery(bid);
         java.time.LocalDateTime expiresAt = window.requireOpen(bid, announcement);
 
         BidSupplementRail rail = BidSupplementRail.from(bid.getPaymentMethod());

@@ -243,6 +243,29 @@ class BidSupplementServiceTest {
         assertThat((BigDecimal) e.getProperties().get("max")).isEqualByComparingTo("196787");
     }
 
+    /** Shopping lot 4 : commande en ligne payée en espèces à la livraison, jamais de supplément (ni devis). */
+    @Test
+    void create_commandeEnLigneEnEspecesALaLivraison_422() {
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        bid.setPaymentMethod(PaymentMethod.CASH);
+
+        assertError(() -> service(cardRail).create(bid.getId(), "uid-traveler", requestFor("20")),
+                HttpStatus.UNPROCESSABLE_ENTITY, "supplement-rail-unsupported");
+        assertError(() -> service(cardRail).quote(bid.getId(), "uid-traveler", new BigDecimal("20")),
+                HttpStatus.UNPROCESSABLE_ENTITY, "supplement-rail-unsupported");
+        verify(supplements, never()).saveAndFlush(any());
+    }
+
+    /** Une commande en ligne payée par carte garde ses suppléments (rail carte). */
+    @Test
+    void create_commandeEnLigneParCarte_autorisee() {
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+
+        service(cardRail).create(bid.getId(), "uid-traveler", requestFor("20"));
+
+        verify(supplements).saveAndFlush(any());
+    }
+
     @Test
     void create_railHerite_422() {
         bid.setPaymentMethod(PaymentMethod.WAVE);

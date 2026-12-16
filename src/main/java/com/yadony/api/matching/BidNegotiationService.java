@@ -421,7 +421,7 @@ public class BidNegotiationService {
         if (ctx.bid().getParcelKind() == ParcelKind.SHOPPING && ctx.bid().getPaymentMethod() == PaymentMethod.CASH
                 && !ctx.announcement().getAcceptedPaymentMethods().contains(PaymentMethod.CASH)) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "cash-not-accepted",
-                    "problem.cash-not-accepted");
+                    "problem.cash-not-accepted.shopping");
         }
 
         BigDecimal gross = last != null ? last.getProposedGrossEur() : null;

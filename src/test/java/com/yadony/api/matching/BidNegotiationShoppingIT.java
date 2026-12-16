@@ -405,7 +405,8 @@ class BidNegotiationShoppingIT {
     @DisplayName("accord en espèces : PENDING avec échéance de la commission, audit paymentMethod CASH, jamais AWAITING_PAYMENT")
     void cashAgreementWaitsForTheCommission() throws Exception {
         AnnouncementEntity trip = trip(false);
-        UUID bidId = proposeShopping(sender(), trip, "CASH");
+        Sender sender = sender();
+        UUID bidId = proposeShopping(sender, trip, "CASH");
         consent(bidId);
 
         BidNegotiationResponse agreed = negotiationService.accept(bidId, travelerUid());
@@ -419,6 +420,12 @@ class BidNegotiationShoppingIT {
                 + "AND action = 'BID_NEGOTIATION_ACCEPTED'", String.class, bidId)).isEqualTo("CASH");
         assertThat(payments(bidId)).isZero();
         verify(stripeGateway, never()).createPaymentIntent(any());
+        // Aucun paiement en ligne possible pour un accord en espèces : le passage en caisse de l'accord est refusé.
+        mockMvc.perform(post("/bids/{id}/negotiation/checkout", bidId).with(as(sender.uid())))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        verify(stripeGateway, never()).createPaymentIntent(any());
+        assertThat(bidStatus(bidId)).isEqualTo("PENDING");
     }
 
     @Test
@@ -511,7 +518,10 @@ class BidNegotiationShoppingIT {
                         .header("Accept-Language", "fr"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("cash-not-accepted"));
+                .andExpect(jsonPath("$.code").value("cash-not-accepted"))
+                .andExpect(jsonPath("$.title").value("Espèces non acceptées"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(
+                        "retirez la proposition et refaites-la par carte ou Mobile Money")));
 
         assertThat(bidStatus(bidId)).isEqualTo("NEGOTIATING");
         assertThat(jdbc.queryForObject("SELECT negotiated_gross_eur FROM bids WHERE id = ?", BigDecimal.class,

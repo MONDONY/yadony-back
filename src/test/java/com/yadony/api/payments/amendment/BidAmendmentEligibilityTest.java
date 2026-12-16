@@ -216,6 +216,28 @@ class BidAmendmentEligibilityTest {
         assertThat(eligibility.blockingReason(bid, announcement, traveler, SENDER)).isEmpty();
     }
 
+    /**
+     * Shopping lot 4 : commande en ligne payée en espèces à la livraison, jamais de complément en espèces ; la carte
+     * reste proposée. Seules les espèces sur le trajet : plus aucun moyen, bouton masqué. Colis ordinaire inchangé.
+     */
+    @Test
+    void offerableRails_cashOnDeliveryOrder_excludesCashOnly() {
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        bid.setPaymentMethod(PaymentMethod.CASH);
+
+        assertThat(eligibility.offerableRails(bid, announcement, traveler)).containsExactly(PaymentMethod.STRIPE);
+        announcement.setAcceptedPaymentMethods(EnumSet.of(PaymentMethod.CASH));
+        assertThat(eligibility.offerableRails(bid, announcement, traveler)).isEmpty();
+        assertThat(eligibility.blockingReason(bid, announcement, traveler, SENDER))
+                .contains("amendment-rail-unavailable");
+
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.STANDARD);
+        assertThat(eligibility.offerableRails(bid, announcement, traveler)).containsExactly(PaymentMethod.CASH);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        bid.setPaymentMethod(PaymentMethod.STRIPE);
+        assertThat(eligibility.offerableRails(bid, announcement, traveler)).containsExactly(PaymentMethod.CASH);
+    }
+
     @Test
     void offerableRails_xofTrip_excludesCard() {
         bid.setCurrency("XOF");

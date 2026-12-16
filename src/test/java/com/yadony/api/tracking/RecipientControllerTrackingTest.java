@@ -208,6 +208,11 @@ class RecipientControllerTrackingTest {
                 .andExpect(content().string(containsString("To hand to the traveler")))
                 .andExpect(content().string(containsString("44,80 € in cash")))
                 .andExpect(content().string(containsString("Check the parcel, hand over the money, then give your code.")));
+        // Le JSON d'état rafraîchi par la page ne porte pas le montant (seule la page le montre, au chargement).
+        mockMvc.perform(get("/tracking/public/{t}/status", token))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("44.8"))))
+                .andExpect(content().string(not(containsString("cash"))));
     }
 
     @Test

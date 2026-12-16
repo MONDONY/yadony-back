@@ -411,6 +411,23 @@ class BidAmendmentServiceIT {
     }
 
     @Test
+    @DisplayName("commande en ligne payée en espèces à la livraison : complément en espèces refusé (422), rien retiré")
+    void create_cashOnDeliveryOrder_cashRefused() {
+        UUID annId = persistAnnouncement("6.00", false);
+        UUID bidId = persistAcceptedBid(annId, sender.getId());
+        jdbc.update("UPDATE bids SET parcel_kind = 'SHOPPING' WHERE id = ?", bidId);
+
+        assertThatThrownBy(() -> service.create(bidId, sender.getFirebaseUid(), kg("3")))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("amendment-rail-unavailable");
+                    assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY);
+                });
+        assertThat(availableKg(annId)).isEqualByComparingTo("6.00");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_amendments WHERE bid_id = ?", Long.class, bidId))
+                .isZero();
+    }
+
+    @Test
     @DisplayName("article répété dans une demande : 422 amendment-item-duplicate")
     void create_duplicateItem_422() {
         UUID annId = persistAnnouncement("6.00", true);
