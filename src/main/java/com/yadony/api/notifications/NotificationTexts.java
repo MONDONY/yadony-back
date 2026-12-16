@@ -489,7 +489,8 @@ public final class NotificationTexts {
 
     /**
      * {@code cashOnDelivery} : commande en ligne payée en espèces à la livraison (shopping lot 4). Rien n'est versé :
-     * jamais « paiement libéré » ; ses frais de service lui sont rendus.
+     * jamais « paiement libéré ». Le texte n'annonce pas le remboursement des frais de service : il part après commit,
+     * peut échouer puis être rattrapé ({@code CommissionRefundRecoveryJob}) ; le voyageur le voit dans son solde.
      */
     public static NotificationText parcelUnclaimedForTraveler(Messages m, boolean cashOnDelivery) {
         return new NotificationText(m.get("notification.parcel-unclaimed.title"),

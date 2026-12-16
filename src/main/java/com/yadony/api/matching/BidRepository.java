@@ -730,6 +730,26 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
                                                  @Param("after") LocalDateTime after,
                                                  org.springframework.data.domain.Pageable page);
 
+    /**
+     * Commandes en ligne payées en espèces à la livraison (shopping lot 4), passées « non réclamées »
+     * ({@code cancellations.unclaimed_at}) entre {@code after} et {@code before}, pas livrées depuis (rien encaissé), dont
+     * la commission est restée CHARGED : le recrédit après commit
+     * ({@code BidCancelledCommissionRefundListener.onParcelUnclaimed}) a échoué sans reprise. Rattrapées par
+     * {@code CommissionRefundRecoveryJob}.
+     */
+    @Query("SELECT b.id FROM BidEntity b WHERE b.paymentMethod = :cash AND b.parcelKind = :shopping "
+            + "AND b.commissionStatus = :charged AND b.status IN :statuses "
+            + "AND EXISTS (SELECT 1 FROM CancellationEntity c WHERE c.bidId = b.id AND c.unclaimedAt IS NOT NULL "
+            + "AND c.unclaimedAt < :before AND c.unclaimedAt >= :after) ORDER BY b.updatedAt")
+    List<UUID> findChargedCommissionOnUnclaimedCashOnDelivery(
+            @Param("cash") com.yadony.api.payments.cash.PaymentMethod cash,
+            @Param("shopping") ParcelKind shopping,
+            @Param("charged") com.yadony.api.payments.cash.CommissionStatus charged,
+            @Param("statuses") java.util.Collection<BidStatus> statuses,
+            @Param("before") java.time.OffsetDateTime before,
+            @Param("after") java.time.OffsetDateTime after,
+            org.springframework.data.domain.Pageable page);
+
     @Query("SELECT b.commissionStatus FROM BidEntity b WHERE b.id = :id")
     Optional<com.yadony.api.payments.cash.CommissionStatus> findCommissionStatusById(@Param("id") UUID id);
 

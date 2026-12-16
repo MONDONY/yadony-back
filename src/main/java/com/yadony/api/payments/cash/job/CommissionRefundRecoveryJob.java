@@ -3,6 +3,7 @@ package com.yadony.api.payments.cash.job;
 import com.yadony.api.common.stripe.AdminAlertService;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.payments.cash.BidCancelledCommissionRefundListener;
 import com.yadony.api.payments.cash.CommissionStatus;
 import com.yadony.api.payments.cash.PaymentMethod;
@@ -16,6 +17,8 @@ import org.springframework.stereotype.Component;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -36,6 +39,10 @@ import java.util.UUID;
  * (absence et colis refusé gardaient alors la commission) : ceux-là ne sont que signalés par
  * INV-10. Le recrédit verrouille le colis et relit son statut : un écouteur qui aboutit en même
  * temps ne provoque jamais de second recrédit.
+ *
+ * <p>Shopping lot 4 : aussi les commandes en ligne payées en espèces à la livraison passées « non réclamées » depuis
+ * plus d'une heure et moins de {@link #WINDOW}, pas livrées depuis, commission encore CHARGED (même clé idempotente
+ * que le déclencheur, {@code BidCancelledCommissionRefundListener#recoverUnclaimed}).
  */
 @Component
 public class CommissionRefundRecoveryJob {
@@ -91,6 +98,21 @@ public class CommissionRefundRecoveryJob {
                 }
             } catch (RuntimeException e) {
                 log.error("Rattrapage du recrédit de commission en échec pour le colis {}", bidId, e);
+            }
+        }
+        // Commandes en ligne payées en espèces à la livraison, non réclamées (shopping lot 4) : le colis reste chez le
+        // voyageur (pas clos), la fenêtre se lit sur la date du passage « non réclamé ».
+        OffsetDateTime nowUtc = OffsetDateTime.now(clock).withOffsetSameInstant(ZoneOffset.UTC);
+        List<UUID> unclaimed = bidRepository.findChargedCommissionOnUnclaimedCashOnDelivery(
+                PaymentMethod.CASH, ParcelKind.SHOPPING, CommissionStatus.CHARGED, BidStatus.EN_ROUTE,
+                nowUtc.minus(GRACE), nowUtc.minus(WINDOW), PageRequest.of(0, BATCH));
+        for (UUID bidId : unclaimed) {
+            try {
+                if (refunder.recoverUnclaimed(bidId)) {
+                    recovered.add(bidId.toString());
+                }
+            } catch (RuntimeException e) {
+                log.error("Rattrapage du recrédit de commission (colis non réclamé) en échec pour le colis {}", bidId, e);
             }
         }
         if (!recovered.isEmpty()) {

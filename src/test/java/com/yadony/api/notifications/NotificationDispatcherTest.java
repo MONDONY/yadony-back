@@ -112,8 +112,8 @@ class NotificationDispatcherTest {
         ArgumentCaptor<String> toTraveler = ArgumentCaptor.forClass(String.class);
         verify(fcmService).sendToUser(eq(travelerId), any(), toTraveler.capture(), any());
         assertThat(toTraveler.getValue())
-                .isEqualTo("Garde terminée, sans paiement. Vos frais de service vous sont rendus.")
-                .doesNotContain("libéré");
+                .isEqualTo("Garde terminée, colis non payé. Gardez-le pour un retrait éventuel.")
+                .doesNotContain("libéré").doesNotContain("rendu");
     }
 
     @Test

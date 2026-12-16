@@ -303,6 +303,29 @@ class BidCancelledCommissionRefundListenerTest {
         verifyNoInteractions(cashCommissionService);
     }
 
+    /** Rattrapage d'un recrédit « non réclamé » en échec : même clé que le déclencheur, jamais un second recrédit. */
+    @Test
+    void recoverUnclaimedRefundsWithTheTriggerKey() {
+        BidEntity bid = cashBid(CommissionChargedVia.WALLET);
+        bid.setParcelKind(ParcelKind.SHOPPING);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(announcement()));
+
+        assertThat(listener.recoverUnclaimed(bidId)).isTrue();
+
+        verify(cashCommissionService).refundCommissionToWallet(eq(bid), eq(travelerId),
+                eq("wallet-refund-unclaimed-" + bidId));
+    }
+
+    @Test
+    void recoverUnclaimedIgnoresAnOrdinaryCashParcel() {
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(cashBid(CommissionChargedVia.WALLET)));
+
+        assertThat(listener.recoverUnclaimed(bidId)).isFalse();
+
+        verifyNoInteractions(cashCommissionService);
+    }
+
     // --- helpers ---
 
     private BidEntity cashBid(CommissionChargedVia via) {

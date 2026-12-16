@@ -126,6 +126,23 @@ public class BidCancelledCommissionRefundListener {
         return refund(bidId, "wallet-refund-recovered-", "recovery");
     }
 
+    /**
+     * Rattrapage du recrédit d'une commande en ligne payée en espèces à la livraison jamais réclamée
+     * ({@link #onParcelUnclaimed} en échec après commit). Même garde (colis relu, {@code CashOnDelivery}) et même clé
+     * {@code wallet-refund-unclaimed-{bidId}} que le déclencheur : avec le verrou et la relecture du statut dans
+     * {@link CashCommissionService}, jamais de second recrédit.
+     *
+     * @return {@code true} si un remboursement a été demandé pour ce colis
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean recoverUnclaimed(UUID bidId) {
+        BidEntity bid = bidRepository.findById(bidId).orElse(null);
+        if (!CashOnDelivery.applies(bid)) {
+            return false;
+        }
+        return refund(bid.getId(), "wallet-refund-unclaimed-", "unclaimed-recovery");
+    }
+
     private boolean refund(UUID bidId, String walletKeyPrefix, String trigger) {
         BidEntity bid = bidRepository.findById(bidId).orElse(null);
         if (bid == null) return false;
