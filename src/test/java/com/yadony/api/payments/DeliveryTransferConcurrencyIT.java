@@ -125,7 +125,19 @@ class DeliveryTransferConcurrencyIT {
     }
 
     /** Un versement complet sur ce thread, Stripe simulé localement (les mocks statiques sont par thread). */
-    private EscrowReleaseOutcome releaseOnThisThread() {
+    private EscrowReleaseOutcome releaseOnThisThread() throws InterruptedException {
+        return releaseOnThisThread(null, null);
+    }
+
+    /**
+     * Comme {@link #releaseOnThisThread()}, le versement ne partant qu'au signal {@code start}, une fois les mocks
+     * statiques posés ({@code ready}). La première instrumentation de {@code PaymentIntent} et {@code Transfer} dans la
+     * JVM coûte cher : faite après le départ, elle pouvait laisser un thread verser avant que l'autre n'ait lu le
+     * paiement (échecs CI du 13/12 et du 15/12, perdant en NOT_IN_ESCROW). Sur un runner chargé, l'écart reste
+     * possible : le test accepte les deux issues du perdant.
+     */
+    private EscrowReleaseOutcome releaseOnThisThread(CountDownLatch ready, CountDownLatch start)
+            throws InterruptedException {
         PaymentIntent pi = mock(PaymentIntent.class);
         when(pi.getStatus()).thenReturn("succeeded");
         when(pi.getLatestCharge()).thenReturn("ch_concurrency");
@@ -140,27 +152,35 @@ class DeliveryTransferConcurrencyIT {
                         when(t.getId()).thenReturn("tr_" + transfers.size());
                         return t;
                     });
+            if (ready != null) {
+                ready.countDown();
+                start.await();
+            }
             return listener.releaseAfterLateEscrow(bid.getId(), bid.getSenderId(), travelerId, "concurrency");
         }
     }
 
     @Test
     void deuxVersementsSimultanes_unSeulTransfer() throws Exception {
-        // Le claim ESCROW → RELEASED est commité avant la recherche Stripe : le perdant voit
-        // RELEASED et n'émet rien, un seul Transfer.
+        // Le claim ESCROW → RELEASED est commité avant la recherche Stripe : le perdant n'émet rien, un seul Transfer.
+        // Selon l'ordonnancement, le perdant lit le paiement avant le commit du gagnant et perd le claim conditionnel
+        // (ALREADY_RELEASED), ou le lit après et le trouve déjà RELEASED (NOT_IN_ESCROW) : deux issues sans versement.
         when(lookup.findExistingTransfer(any(), anyString(), any())).thenReturn(Optional.empty());
+        CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             List<Future<EscrowReleaseOutcome>> results = List.of(
-                    pool.submit(() -> { start.await(); return releaseOnThisThread(); }),
-                    pool.submit(() -> { start.await(); return releaseOnThisThread(); }));
+                    pool.submit(() -> releaseOnThisThread(ready, start)),
+                    pool.submit(() -> releaseOnThisThread(ready, start)));
+            assertThat(ready.await(30, TimeUnit.SECONDS)).as("mocks statiques posés dans les deux threads").isTrue();
             start.countDown();
             List<EscrowReleaseOutcome> outcomes = List.of(results.get(0).get(30, TimeUnit.SECONDS),
                     results.get(1).get(30, TimeUnit.SECONDS));
 
-            assertThat(outcomes).containsExactlyInAnyOrder(EscrowReleaseOutcome.RELEASED,
-                    EscrowReleaseOutcome.ALREADY_RELEASED);
+            assertThat(outcomes).filteredOn(o -> o == EscrowReleaseOutcome.RELEASED).hasSize(1);
+            assertThat(outcomes).filteredOn(o -> o != EscrowReleaseOutcome.RELEASED).singleElement()
+                    .isIn(EscrowReleaseOutcome.ALREADY_RELEASED, EscrowReleaseOutcome.NOT_IN_ESCROW);
         } finally {
             pool.shutdownNow();
         }
