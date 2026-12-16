@@ -908,11 +908,13 @@ class KnowledgeBaseFichesTest {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("« Ajouter à ma sélection »", "avant de répondre",
-                        "N'achetez rien tant qu'il n'a pas accepté", "par carte, Mobile Money ou en espèces à la livraison",
+                        "N'achetez rien tant qu'il n'a pas accepté",
+                        "par carte ou Mobile Money, ou en espèces à la livraison si l'app vous le propose",
                         "Dès qu'il a accepté", "son adresse s'affiche", "2 jours avant le départ", "reporté",
                         "sans frais", "60 jours", "jamais « absent »"),
                 "en", List.of("\"Add to my selection\"", "before answering",
-                        "Do not buy anything until they have accepted", "by card, Mobile Money or cash on delivery",
+                        "Do not buy anything until they have accepted",
+                        "by card or Mobile Money, or cash on delivery when the app offers it",
                         "As soon as they have accepted", "their address appears", "2 days before departure",
                         "postponed", "free of charge", "60 days", "never be reported"));
         Map<String, String> labels = Map.of("fr", "Mes colis", "en", "My parcels");
@@ -975,13 +977,13 @@ class KnowledgeBaseFichesTest {
                 "fr", List.of("Sur la page de chaque article, touchez « Ajouter à ma sélection »",
                         "Le voyageur voit la photo, le nom, le prix et le lien de chaque article avant de répondre",
                         "Vous pouvez aussi joindre une capture de votre panier.",
-                        "Le transport se paie après l'accord sur le prix, par carte, Mobile Money ou en espèces à la "
-                                + "livraison, selon ce que le trajet accepte."),
+                        "Le transport se paie après l'accord sur le prix, par carte ou Mobile Money, ou en espèces à "
+                                + "la livraison si l'app vous le propose."),
                 "en", List.of("On each item's page, tap \"Add to my selection\"",
                         "The traveler sees the photo, name, price and link of each item before answering",
                         "You can also attach a screenshot of your cart.",
-                        "Transport is paid after the price is agreed, by card, Mobile Money or cash on delivery, "
-                                + "depending on what the trip accepts."));
+                        "Transport is paid after the price is agreed, by card or Mobile Money, or cash on delivery "
+                                + "when the app offers it."));
         Map<String, List<String>> keywords = Map.of("fr", List.of("sélection", "article"),
                 "en", List.of("selection", "item"));
         for (String locale : List.of("fr", "en")) {
@@ -1184,6 +1186,37 @@ class KnowledgeBaseFichesTest {
         assertThat(body("en", "selection-shopping")).contains("if the phone closes the app, it is gone");
         assertThat(body("fr", "achat-en-ligne")).contains("« Reprendre chez … »").contains("« Commander chez … »");
         assertThat(body("en", "achat-en-ligne")).contains("\"Resume at …\"").contains("\"Order from …\"");
+    }
+
+    /**
+     * Revue finale du lot 4 : les espèces ne sont annoncées que « si l'app vous le propose » (interrupteur fermé par
+     * défaut, trajets espèces seules listés à la demande de l'app) ; pour une commande en ligne payée à la livraison, ni
+     * supplément ni modification en espèces après l'accord ; la commission remboursée par la personne qui reçoit le
+     * colis, à la livraison.
+     */
+    @Test
+    void shoppingCashIsConditionalAndThePriceNeverChangesInCash() {
+        for (String id : List.of("voyageurs-commande", "achat-en-ligne", "discussion-commande")) {
+            assertThat(body("fr", id)).as("fr/" + id).contains("si l'app vous le propose");
+            assertThat(body("en", id)).as("en/" + id).contains("when the app offers it");
+        }
+        assertThat(body("fr", "paiement-especes")).contains("Ni supplément ni modification en espèces après l'accord")
+                .contains("annulez et refaites une proposition");
+        assertThat(body("en", "paiement-especes")).contains("No extra charge or change in cash after the agreement")
+                .contains("cancel and make a new offer");
+        assertThat(body("fr", "discussion-commande")).contains("ni supplément ni modification en espèces");
+        assertThat(body("en", "discussion-commande")).contains("no extra charge or change in cash");
+        assertThat(body("fr", "supplement-prix"))
+                .contains("Pas de supplément pour un achat en ligne payé en espèces à la livraison");
+        assertThat(body("en", "supplement-prix"))
+                .contains("No extra charge for an online purchase paid in cash on delivery");
+        assertThat(body("fr", "negocier-prix")).contains("la personne qui reçoit le colis, à la livraison");
+        assertThat(body("en", "negocier-prix")).contains("the person receiving the parcel, on delivery");
+        for (String id : List.of("paiement-especes", "supplement-prix", "discussion-commande", "negocier-prix")) {
+            for (String locale : List.of("fr", "en")) {
+                assertThat(body(locale, id).length()).as(locale + "/" + id).isLessThan(2000);
+            }
+        }
     }
 
     @Test

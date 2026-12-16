@@ -7,7 +7,7 @@ routes:
     label: Carte des frais de service
 ---
 En espèces, l'expéditeur remet au voyageur le total en main propre à la remise du colis : prix du voyageur + frais de service Yadony.
-Achat en ligne (Shopping) : le transport se paie à la livraison, pas à la remise. La personne qui reçoit le colis le vérifie, paie le voyageur, puis donne son code ; le voyageur garde le colis tant qu'il n'est pas payé. S'il n'est jamais réclamé, les frais de service avancés sont rendus au voyageur.
+Achat en ligne (Shopping) : le transport se paie à la livraison, pas à la remise. La personne qui reçoit le colis le vérifie, paie le voyageur, puis donne son code ; le voyageur garde le colis tant qu'il n'est pas payé. S'il n'est jamais réclamé, les frais de service avancés sont rendus au voyageur. Ni supplément ni modification en espèces après l'accord : si le prix doit changer, annulez et refaites une proposition.
 Il n'y a pas de séquestre : Yadony ne garde pas les fonds et ne peut pas rembourser automatiquement en cas de litige.
 Les frais de service (la commission) sont toujours payés par l'expéditeur, mais en espèces c'est le voyageur qui les avance : ils sont prélevés à l'acceptation, en priorité sur le solde de ses portefeuilles, dans n'importe quelle devise (celle du colis d'abord, puis les autres, converties au taux du jour ; c'est à cela que sert le solde) ; à défaut, il recharge ou enregistre une carte valide dans Moi › Argent › Carte des frais de service en espèces. L'expéditeur les lui rembourse dans le paiement en espèces.
 Si la carte a expiré, il doit la remplacer.

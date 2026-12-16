@@ -22,6 +22,10 @@ Une commande en ligne (Shopping) peut se proposer avec le transport payé **en e
   - 422 `shopping-cash-not-allowed` si l'interrupteur est fermé, ou si le trajet a un magasin d'arrivée (un magasinier remettrait le colis, rien ne dit qu'il encaisse).
 - Offre ferme (`POST /announcements/{id}/bids`) d'une commande en ligne en espèces : toujours 422 `shopping-cash-not-allowed`. Un colis `SHOPPING` + `CASH` + `PENDING` vient donc toujours d'un accord de prix.
 - `POST /bids/{id}/negotiation/accept` : 422 `cash-not-accepted` si le trajet n'accepte plus les espèces, refusé avant tout changement d'état. Accord accepté : `PENDING`, `commissionDueBy` renseigné, jamais `AWAITING_PAYMENT`. Le voyageur règle les frais de service par le chemin existant `POST /bids/{id}/accept-with-commission` : `ACCEPTED`, ou 409 si le solde est insuffisant.
+- Supplément de prix et modification du colis sur une commande en ligne payée en espèces à la livraison (revue finale, I1) :
+  - supplément refusé en 422 `supplement-rail-unsupported`, détail `problem.supplement-rail-unsupported.cash-on-delivery`, sur la création comme sur le devis ; `supplementRequestAllowed` est faux ;
+  - modification : les espèces sont retirées des moyens proposables (`BidAmendmentEligibility.offerableRails`). La carte ou Mobile Money restent possibles si le trajet les accepte. Une création en espèces reçoit 422 `amendment-rail-unavailable`.
+  - Raison : l'expéditeur ne voit jamais le voyageur, et la personne qui reçoit le colis ne paie que le prix accordé.
 - `GET /receptions` et `GET /receptions/{bidId}` (`ReceptionResponse`) : `cashDueAmount`, `cashDueCurrency`, renseignés pour un lien confirmé et un colis `ACCEPTED` à `ARRIVED` ; nuls sinon et chez un ancien back.
 - Date de livraison : une date antérieure à la fin du délai (moins un jour de tolérance UTC) reçoit 422 `shopping-delivery-fixed`, quelle que soit la boutique, avec la propriété `deliveryDate` = la fin. `shopping-delivery-too-early` n'est plus émis. `deliveryDateMin` reste servi, pour l'affichage seulement.
 
@@ -67,14 +71,15 @@ Avant ce lot, `YADONY_SHOPPING_CLASSIC_PATH_ENABLED` n'était relayé par aucun 
 - **Espèces** : exiger une version minimale de l'app qui dit « espèces à la livraison » au voyageur, OU laisser `YADONY_SHOPPING_CASH_ALLOWED=false` (le défaut).
 - **Formulaire classique** : `YADONY_SHOPPING_CLASSIC_PATH_ENABLED` est à `false` par défaut en prod (workflow).
 - **CGU** : faire relire la mention du paiement en espèces à l'étranger, payé par un tiers à la livraison.
-- La commission est rendue au voyageur si le colis n'est pas réclamé ; Yadony ne la récupère pas si le colis est retiré plus tard.
-- La page de suivi publique montre le montant à préparer à quiconque a le lien.
+- La commission est rendue au voyageur si le colis n'est pas réclamé ; Yadony ne la récupère pas si le colis est retiré plus tard. Dans ce cas, le fichier DAC7 de l'année signale une anomalie `COMMISSION_UNKNOWN` sur l'opération (commission `REFUNDED`, donc nulle dans `Dac7ReportReadModel`) : effet de bord connu et accepté.
+- La page de suivi publique montre le montant à préparer à quiconque a le lien, même si le destinataire n'a pas confirmé dans l'app.
 
 ## Pièges et points d'attention
 - Un trajet carte + espèces avec magasin d'arrivée reste listé (par la carte) et sa fiche annonce les espèces, mais une proposition en espèces y reçoit 422 : l'app affiche un message (B5).
 - Le push au voyageur montre son net, alors qu'il encaissera le brut (frais compris, qu'il a avancés) : c'est le fil de l'app (B6) qui montre le montant à encaisser.
 - Les gabarits Thymeleaf : un commentaire HTML `<!-- -->` reste dans la page rendue. Utiliser `<!--/* */-->`.
 - DAC7 : une commande payée à la livraison sans `delivered_at` est datée de sa dernière mise à jour et signalée « date estimée » (accepté).
+- Commande en ligne payée par carte : une modification en espèces reste proposable si le trajet accepte les espèces. Pourtant, l'expéditeur ne voit jamais le voyageur. C'est antérieur à ce lot et hors de l'arbitrage I1, qui ne vise que SHOPPING + CASH : à trancher.
 
 ## Critères d'acceptation couverts
 - [x] Proposition en espèces acceptée interrupteur ouvert, refusée fermé ou vers un magasin d'arrivée.
