@@ -79,7 +79,7 @@ class ShoppingGateAdapterItemsTest {
 
     private static ShoppingDetailsRequest details(String cartUrl, String cartCaptureKey,
                                                   List<ShoppingItemRequest> items) {
-        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(3), cartUrl,
+        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(7), cartUrl,
                 cartCaptureKey, items);
     }
 
@@ -143,7 +143,7 @@ class ShoppingGateAdapterItemsTest {
     void legacyCaptureAndLinkStillAccepted() {
         String capture = "bids/" + SENDER + "/1700000000_cart.jpg";
         ShoppingDetailsRequest legacy = new ShoppingDetailsRequest("zara", "Zara",
-                LocalDate.now(ZoneOffset.UTC).plusDays(3), CART_URL, capture);
+                LocalDate.now(ZoneOffset.UTC).plusDays(7), CART_URL, capture);
         assertThat(legacy.items()).isNull();
 
         assertThatCode(() -> validate(legacy)).doesNotThrowAnyException();

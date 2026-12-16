@@ -149,7 +149,7 @@ class ShoppingItemsCreationIT {
         ObjectNode shopping = body.putObject("shopping");
         shopping.put("merchantCode", "zara");
         shopping.put("merchantName", "Zara");
-        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(7).toString());
         return body;
     }
 

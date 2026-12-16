@@ -33,11 +33,11 @@ import static org.mockito.Mockito.when;
 
 /**
  * Règles de création ajoutées au lot 3 : seul l'expéditeur commande ({@code purchaser}), date de livraison dans la
- * fenêtre des boutiques (plancher, date figée d'une boutique lente ou d'un « Autre site »), et boutique de chaque article
+ * fenêtre des boutiques (lot 4 : jamais avant la fin du délai, quelle que soit la boutique), et boutique de chaque article
  * enregistrée (nulle hors vitrine). Lot 4 : espèces à la livraison acceptées, sauf interrupteur éteint ou trajet avec
  * magasin d'arrivée.
  */
-@DisplayName("Création d'un achat en ligne, lot 3 : acheteur, espèces, plancher de date, boutique des articles")
+@DisplayName("Création d'un achat en ligne, lots 3 et 4 : acheteur, espèces, fin du délai, boutique des articles")
 class ShoppingGateAdapterValidationTest {
 
     private static final UUID SENDER = UUID.randomUUID();
@@ -89,26 +89,26 @@ class ShoppingGateAdapterValidationTest {
     @Test
     @DisplayName("acheteur absent, vide ou SENDER (casse indifférente) : accepté ; TRAVELER ou toute autre valeur : 422 shopping-purchaser-not-supported")
     void onlyTheSenderCanPurchase() {
-        assertThatCode(() -> validate(details("zara", 5, null, List.of(item(null))), PaymentMethod.STRIPE))
+        assertThatCode(() -> validate(details("zara", 7, null, List.of(item(null))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
-        assertThatCode(() -> validate(details("zara", 5, "SENDER", List.of(item("zara"))), PaymentMethod.STRIPE))
+        assertThatCode(() -> validate(details("zara", 7, "SENDER", List.of(item("zara"))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
-        assertRefusal(() -> validate(details("zara", 5, "TRAVELER", List.of(item("zara"))), PaymentMethod.STRIPE),
+        assertRefusal(() -> validate(details("zara", 7, "TRAVELER", List.of(item("zara"))), PaymentMethod.STRIPE),
                 "shopping-purchaser-not-supported");
-        assertThatCode(() -> validate(details("zara", 5, "sender", List.of(item("zara"))), PaymentMethod.STRIPE))
+        assertThatCode(() -> validate(details("zara", 7, "sender", List.of(item("zara"))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
-        assertThatCode(() -> validate(details("zara", 5, "", List.of(item("zara"))), PaymentMethod.STRIPE))
+        assertThatCode(() -> validate(details("zara", 7, "", List.of(item("zara"))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
-        assertRefusal(() -> validate(details("zara", 5, "traveler", List.of(item("zara"))), PaymentMethod.STRIPE),
+        assertRefusal(() -> validate(details("zara", 7, "traveler", List.of(item("zara"))), PaymentMethod.STRIPE),
                 "shopping-purchaser-not-supported");
-        assertRefusal(() -> validate(details("zara", 5, "OTHER", List.of(item("zara"))), PaymentMethod.STRIPE),
+        assertRefusal(() -> validate(details("zara", 7, "OTHER", List.of(item("zara"))), PaymentMethod.STRIPE),
                 "shopping-purchaser-not-supported");
     }
 
     @Test
-    @DisplayName("acheteur vide : n'est pas le marqueur d'un build du lot 3, Zara à J+5 sans code d'article reste accepté")
+    @DisplayName("acheteur vide : n'est pas le marqueur d'un build du lot 3, Zara à J+7 sans code d'article reste accepté")
     void blankPurchaserIsNotALot3Marker() {
-        assertThatCode(() -> validate(details("zara", 5, "  ", List.of(item(null))), PaymentMethod.STRIPE))
+        assertThatCode(() -> validate(details("zara", 7, "  ", List.of(item(null))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
     }
 
@@ -151,19 +151,23 @@ class ShoppingGateAdapterValidationTest {
     }
 
     @Test
-    @DisplayName("plancher : Shein (7-14) à J+3 refusée (shopping-delivery-too-early), à J+7 acceptée")
-    void deliveryBelowTheFloorIsRefused() {
+    @DisplayName("lot 4, fin du délai : Shein (7-14) à J+3 et J+7 refusées (shopping-delivery-fixed), à J+14 acceptée")
+    void deliveryBeforeTheEndIsRefused() {
         assertRefusal(() -> validate(details("shein", 3, null, List.of(item(null))), PaymentMethod.STRIPE),
-                "shopping-delivery-too-early");
-        assertThatCode(() -> validate(details("shein", 7, null, List.of(item(null))), PaymentMethod.STRIPE))
+                "shopping-delivery-fixed");
+        assertRefusal(() -> validate(details("shein", 7, null, List.of(item(null))), PaymentMethod.STRIPE),
+                "shopping-delivery-fixed");
+        assertThatCode(() -> validate(details("shein", 14, null, List.of(item(null))), PaymentMethod.STRIPE))
                 .doesNotThrowAnyException();
     }
 
     @Test
-    @DisplayName("la boutique d'un article compte : Zara + article Shein à J+5 refusé, la plus lente l'emporte")
+    @DisplayName("la boutique d'un article compte : Zara + article Shein à J+7 refusé, la plus lente (fin J+14) l'emporte")
     void itemMerchantCodesCount() {
-        assertRefusal(() -> validate(details("zara", 5, null, List.of(item("shein"))), PaymentMethod.STRIPE),
-                "shopping-delivery-too-early");
+        assertRefusal(() -> validate(details("zara", 7, null, List.of(item("shein"))), PaymentMethod.STRIPE),
+                "shopping-delivery-fixed");
+        assertThatCode(() -> validate(details("zara", 14, null, List.of(item("shein"))), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -221,7 +225,7 @@ class ShoppingGateAdapterValidationTest {
     // ── Saisie libre toujours prudente pour un build du lot 3 (fix round 1) ─
 
     @Test
-    @DisplayName("build du lot 3 (purchaser présent), bloc sans code : « Autre site » 10-25 (lent), J+5 et J+12 refusés en date fixe (même sous le plancher), J+25 accepté")
+    @DisplayName("build du lot 3 (purchaser présent), bloc sans code : « Autre site » 10-25 (lent), J+5 et J+12 refusés en date fixe, J+25 accepté")
     void lot3BlockWithoutCodeIsAnUnknownSite() {
         assertRefusal(() -> validate(details(null, 5, "SENDER", List.of(item(null))), PaymentMethod.STRIPE),
                 "shopping-delivery-fixed");
@@ -243,9 +247,9 @@ class ShoppingGateAdapterValidationTest {
     }
 
     @Test
-    @DisplayName("ancien corps (build 1188 : ni purchaser ni code d'article) : Zara à J+5 toujours accepté")
+    @DisplayName("ancien corps (build 1188 : ni purchaser ni code d'article) : Zara à la fin du délai (J+7) toujours accepté")
     void legacyBodyKeepsTheBlockMerchantOnly() {
-        assertThatCode(() -> validate(details("zara", 5, null, List.of(item(null), item(null))),
+        assertThatCode(() -> validate(details("zara", 7, null, List.of(item(null), item(null))),
                 PaymentMethod.STRIPE)).doesNotThrowAnyException();
     }
 }

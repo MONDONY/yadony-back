@@ -65,7 +65,7 @@ class ShoppingGateCreationTest {
     }
 
     private static ShoppingDetailsRequest details(String cartUrl, String cartCaptureKey) {
-        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(3), cartUrl,
+        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(7), cartUrl,
                 cartCaptureKey);
     }
 

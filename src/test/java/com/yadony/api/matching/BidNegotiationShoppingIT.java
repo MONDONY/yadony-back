@@ -77,7 +77,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Lot 3, discussion d'une commande en ligne (PostgreSQL embarqué, HTTP et services réels) : la proposition s'ouvre sur
- * tout trajet en avion, même à prix ferme, sans aucun paiement avant l'accord ; plancher de date et acheteur
+ * tout trajet en avion, même à prix ferme, sans aucun paiement avant l'accord ; fin du délai (lot 4) et acheteur
  * contrôlés ; tours illimités mais 20 messages par heure et par auteur ; après l'accord, carte et Mobile Money suivent
  * les chemins habituels. Lot 4 : espèces à la livraison, accord en {@code PENDING} jusqu'au règlement de la commission
  * par le voyageur (chemin existant), adresse cachée jusque-là, refus si le trajet n'accepte plus les espèces. Les colis
@@ -236,7 +236,7 @@ class BidNegotiationShoppingIT {
     }
 
     private static ShoppingDetailsRequest zara() {
-        return shopping("zara", 5, null);
+        return shopping("zara", 7, null);
     }
 
     private static BidNegotiationStartRequest proposal(String paymentMethod, ShoppingDetailsRequest shopping,
@@ -354,16 +354,20 @@ class BidNegotiationShoppingIT {
     }
 
     @Test
-    @DisplayName("Shein (7-14) livrée à J+3 : 422 shopping-delivery-too-early en problem+json, rien d'écrit")
-    void proposalBelowFloorRefused() throws Exception {
+    @DisplayName("lot 4 : Shein (7-14) livrée à J+7, avant la fin du délai : 422 shopping-delivery-fixed, rien d'écrit ; "
+            + "à J+14 : 201")
+    void proposalBeforeTheEndRefused() throws Exception {
         AnnouncementEntity trip = trip(false);
 
-        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("shein", 3, null), new BigDecimal("50")))
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("shein", 7, null), new BigDecimal("50")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("shopping-delivery-too-early"))
-                .andExpect(jsonPath("$.type").value(endsWith("/shopping-delivery-too-early")));
+                .andExpect(jsonPath("$.code").value("shopping-delivery-fixed"))
+                .andExpect(jsonPath("$.type").value(endsWith("/shopping-delivery-fixed")));
         assertThat(bidsOn(trip.getId())).isZero();
+
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("shein", 14, null), new BigDecimal("50")))
+                .andExpect(status().isCreated());
     }
 
     // ── Espèces à la livraison (lot 4) ───────────────────────────────────────
@@ -538,14 +542,14 @@ class BidNegotiationShoppingIT {
         AnnouncementEntity trip = trip(true);
 
         propose(sender().uid(), trip.getId(),
-                proposal("STRIPE", shopping("zara", 5, "TRAVELER"), new BigDecimal("50")))
+                proposal("STRIPE", shopping("zara", 7, "TRAVELER"), new BigDecimal("50")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("shopping-purchaser-not-supported"));
         assertThat(bidsOn(trip.getId())).isZero();
 
-        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 5, "SENDER"), new BigDecimal("50")))
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 7, "SENDER"), new BigDecimal("50")))
                 .andExpect(status().isCreated());
-        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 5, null), new BigDecimal("50")))
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 7, null), new BigDecimal("50")))
                 .andExpect(status().isCreated());
     }
 
@@ -814,7 +818,7 @@ class BidNegotiationShoppingIT {
         ObjectNode shopping = json.putObject("shopping");
         shopping.put("merchantCode", "zara");
         shopping.put("merchantName", "Zara");
-        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(7).toString());
         shopping.putArray("items").addObject().put("name", "Robe midi satinée").put("productUrl", ROBE_URL);
         return json;
     }

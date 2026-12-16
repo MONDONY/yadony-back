@@ -128,12 +128,12 @@ class ShoppingConsentIT {
     /** Fil de négociation shopping ouvert par l'expéditeur : {@code NEGOTIATING}, au tour du voyageur. */
     private UUID shoppingThread() {
         return bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3), VALUE), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(7), VALUE), new MockHttpServletRequest()).bidId();
     }
 
     /** Offre ferme shopping payée par carte, en attente de l'acceptation du voyageur. */
     private UUID firmEscrowedShoppingBid() {
-        UUID bidId = bidService.createBid(trip.getId(), sender.uid(), firmOffer("STRIPE", shopping(3), VALUE),
+        UUID bidId = bidService.createBid(trip.getId(), sender.uid(), firmOffer("STRIPE", shopping(7), VALUE),
                 new MockHttpServletRequest()).id();
         jdbc.update("UPDATE bids SET status = 'PAYMENT_ESCROWED', awaiting_payment_expires_at = NULL WHERE id = ?",
                 bidId);

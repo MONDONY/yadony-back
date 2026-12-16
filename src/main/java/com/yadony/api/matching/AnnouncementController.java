@@ -147,9 +147,9 @@ public class AnnouncementController {
      * 0 à 10, aucune = « Autre site »), date de livraison choisie (facultative, fin de fourchette par défaut), pays
      * d'arrivée (facultatif, pays du profil par défaut), trajets en espèces seules ({@code includeCash}, lot 4 : vrai
      * pour l'app qui sait proposer les espèces à la livraison ; absent = liste du lot 3). Authentifié (règle finale de
-     * la sécurité, invités exclus) ; 404 {@code feature-disabled} drapeau éteint ; 422
-     * {@code shopping-delivery-too-early}, {@code shopping-delivery-fixed} ou {@code invalid-request} (plus de 10
-     * boutiques). Voir {@link ShoppingTripSearch}.
+     * la sécurité, invités exclus) ; 404 {@code feature-disabled} drapeau éteint ; 422 {@code shopping-delivery-fixed}
+     * (date antérieure à la fin du délai, lot 4) ou {@code invalid-request} (plus de 10 boutiques). Voir
+     * {@link ShoppingTripSearch}.
      */
     @GetMapping("/shopping-trips")
     public ResponseEntity<ShoppingTripsResponse> searchShoppingTrips(

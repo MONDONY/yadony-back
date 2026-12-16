@@ -144,8 +144,8 @@ public class ShoppingGateAdapter implements ShoppingGate {
         if (expected.isBefore(today)) {
             throw unprocessable("shopping-delivery-in-past");
         }
-        // Plancher (et date figée d'une boutique lente) de la fenêtre des boutiques de la commande, sur tous les chemins
-        // de création : le back recalcule toujours, la date de l'app n'est jamais crue sur parole.
+        // Fin du délai des boutiques de la commande (lot 4 : jamais avant, quelle que soit la boutique), sur tous les
+        // chemins de création : le back recalcule toujours, la date de l'app n'est jamais crue sur parole.
         checkDeliveryDate(deliveryWindow(merchantCodes(details), today), expected);
         LocalDate departure = announcement.getDepartureDate();
         if (departure != null && expected.isAfter(departure.minusDays(properties.minDaysBeforeDeparture()))) {

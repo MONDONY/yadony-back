@@ -100,7 +100,7 @@ class ShoppingPhotoRetentionIT {
         AnnouncementEntity trip = fx.planeTrip(10);
         ShoppingBidFixtures.Sender sender = fx.sender();
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(7), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
         Files files = new Files(bidId, "tracking/" + bidId + "/1_a.jpg", "tracking/" + bidId + "/2_b.jpg",
                 "tracking/" + bidId + "/3_c.jpg", "bids/" + sender.id() + "/capture_" + bidId + ".jpg");
         jdbc.update("UPDATE shopping_parcels SET received_photo_keys = ?, stray_photo_keys = ? WHERE bid_id = ?",
@@ -195,7 +195,7 @@ class ShoppingPhotoRetentionIT {
         ShoppingBidFixtures.Sender sender = fx.sender();
         String cart = "bids/" + sender.id() + "/cart_" + UUID.randomUUID() + ".jpg";
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3, null, cart), new BigDecimal("40")), new MockHttpServletRequest())
+                proposal("STRIPE", shopping(7, null, cart), new BigDecimal("40")), new MockHttpServletRequest())
                 .bidId();
         // Paiement jamais fait : AwaitingPaymentCleanupScheduler supprime l'offre en douceur, la fiche reste.
         jdbc.update("UPDATE bids SET status = 'AWAITING_PAYMENT', deleted_at = now() - make_interval(days => 2) "

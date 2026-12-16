@@ -128,7 +128,7 @@ class ShoppingBidCreationHttpIT {
         ObjectNode shopping = body.putObject("shopping");
         shopping.put("merchantCode", "zara");
         shopping.put("merchantName", "Zara");
-        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(7).toString());
         if (cartUrl != null) {
             shopping.put("cartUrl", cartUrl);
         }
@@ -161,7 +161,7 @@ class ShoppingBidCreationHttpIT {
             assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT");
             assertThat(row.get("merchant_name")).isEqualTo("Zara");
             assertThat(row.get("expected_delivery_date"))
-                    .hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+                    .hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(7).toString());
         });
     }
 

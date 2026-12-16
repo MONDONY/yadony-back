@@ -30,8 +30,8 @@ import java.util.UUID;
  * Trajets compatibles avec une commande en ligne ({@code GET /announcements/shopping-trips}, lot 3 shopping) : ceux
  * sur lesquels la proposition de l'expéditeur réussira, et seulement eux.
  *
- * <p>La date de livraison chez le voyageur vient du port {@link ShoppingGate} (fenêtre des boutiques, plancher, date
- * figée d'une boutique lente) ; le premier départ accepté est cette date + la marge de la création
+ * <p>La date de livraison chez le voyageur vient du port {@link ShoppingGate} (fenêtre des boutiques, fin du délai
+ * retenue pour toutes, lot 4) ; le premier départ accepté est cette date + la marge de la création
  * ({@link ShoppingGate#minDaysBeforeDeparture()}) : un trajet qui part avant n'est jamais listé. Filtres : ouvert dans
  * la recherche (réservable, visible, remise non close, pas encore parti), avion, sans magasin de départ, places
  * restantes, parti du pays de livraison de la boutique la plus lente, arrivé dans le pays demandé (sinon le pays par

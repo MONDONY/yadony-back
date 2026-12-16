@@ -118,7 +118,7 @@ public interface ShoppingGate {
 
     /**
      * Fenêtre de livraison chez le voyageur d'une commande passée sur ces boutiques (codes de la vitrine), calculée à
-     * partir de {@code today} : plancher = plus grand minimum, fin = plus grand maximum des fourchettes ; lente si une
+     * partir de {@code today} : début = plus grand minimum, fin = plus grand maximum des fourchettes ; lente si une
      * fin atteint 15 jours ; pays de livraison et code de la boutique la plus lente (à égalité, la première dans la
      * vitrine). Un code inconnu, une liste vide ou nulle comptent avec la fourchette « Autre site »
      * ({@code yadony.shopping.unknown-merchant-days-min/max}). Sans écriture ni contrôle du drapeau.
@@ -126,10 +126,10 @@ public interface ShoppingGate {
     ShoppingDeliveryWindow deliveryWindow(Collection<String> merchantCodes, LocalDate today);
 
     /**
-     * Date de livraison retenue dans cette fenêtre : nulle → fin de fourchette ; avant le plancher → 422
-     * {@code shopping-delivery-too-early} ; boutique lente et date antérieure à la fin → 422
-     * {@code shopping-delivery-fixed} ; égale ou après la fin → acceptée telle quelle (plus tard est sûr). Un jour de
-     * tolérance couvre le changement de jour UTC entre la vue des trajets et l'envoi de la proposition.
+     * Date de livraison retenue dans cette fenêtre (lot 4 : la fin du délai pour toutes les boutiques) : nulle → fin
+     * de fourchette ; antérieure à la fin → 422 {@code shopping-delivery-fixed}, quelle que soit la boutique ; égale ou
+     * après la fin → acceptée telle quelle (plus tard est sûr). Un jour de tolérance couvre le changement de jour UTC
+     * entre la vue des trajets et l'envoi de la proposition.
      */
     LocalDate checkDeliveryDate(ShoppingDeliveryWindow window, LocalDate requested);
 

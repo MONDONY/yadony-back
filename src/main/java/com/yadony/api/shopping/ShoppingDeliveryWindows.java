@@ -15,8 +15,9 @@ import java.util.Optional;
 import java.util.function.Function;
 
 /**
- * Fenêtre de livraison d'une commande en ligne chez le voyageur (règle C2 du lot 3), logique pure : la boutique la plus
- * lente fixe tout. {@code plancher = aujourd'hui + max(deliveryDaysMin)}, {@code fin = aujourd'hui + max(deliveryDaysMax)},
+ * Fenêtre de livraison d'une commande en ligne chez le voyageur (règle C2 du lot 3, fin du délai retenue pour toutes
+ * les boutiques au lot 4), logique pure : la boutique la plus lente fixe tout.
+ * {@code début = aujourd'hui + max(deliveryDaysMin)} (affiché), {@code fin = aujourd'hui + max(deliveryDaysMax)},
  * lente si une fin de fourchette atteint {@link ShoppingMerchantCatalog#SLOW_DELIVERY_DAYS}. Un code hors vitrine (ou
  * une boutique sans fourchette, ou aucun code) compte avec la fourchette « Autre site » des réglages.
  */
@@ -70,25 +71,22 @@ final class ShoppingDeliveryWindows {
     static final int DAY_CHANGE_GRACE_DAYS = 1;
 
     /**
-     * Date de livraison retenue pour une date demandée : nulle → fin de fourchette ; boutique lente et date ANTÉRIEURE
-     * à la fin (moins la tolérance du changement de jour) → 422 {@code shopping-delivery-fixed}, contrôlé EN PREMIER
-     * (sous le plancher d'une boutique lente, le seul conseil juste est « cette date ou plus tard », pas le plancher) ;
-     * avant le plancher (moins la même tolérance) → 422 {@code shopping-delivery-too-early} ; égale ou plus tardive →
-     * acceptée telle quelle (plus tard est sûr).
+     * Date de livraison retenue pour une date demandée (lot 4 : la fin du délai pour TOUTES les boutiques) : nulle →
+     * fin de fourchette ; antérieure à la fin (moins la tolérance du changement de jour) → 422
+     * {@code shopping-delivery-fixed} (propriété {@code deliveryDate} = la fin), quelle que soit la boutique ; égale ou
+     * plus tardive → acceptée telle quelle (plus tard est sûr). Personne ne connaît la date réelle : c'est la boutique
+     * qui livre, et une date plus courte ferait manquer l'avion à l'achat (vue restée ouverte plusieurs jours). La
+     * lenteur ({@code slow}) ne sert plus qu'à l'affichage ; l'ancien refus « trop tôt » (sous le début de fourchette)
+     * n'existe plus.
      */
     static LocalDate check(ShoppingDeliveryWindow window, LocalDate requested) {
         if (requested == null) {
             return window.max();
         }
-        if (window.slow() && requested.isBefore(window.max().minusDays(DAY_CHANGE_GRACE_DAYS))) {
+        if (requested.isBefore(window.max().minusDays(DAY_CHANGE_GRACE_DAYS))) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-fixed",
                     "problem.shopping-delivery-fixed",
                     Map.of("deliveryDate", window.max().toString()), window.max().toString());
-        }
-        if (requested.isBefore(window.min().minusDays(DAY_CHANGE_GRACE_DAYS))) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-delivery-too-early",
-                    "problem.shopping-delivery-too-early",
-                    Map.of("earliestDeliveryDate", window.min().toString()), window.min().toString());
         }
         return requested;
     }

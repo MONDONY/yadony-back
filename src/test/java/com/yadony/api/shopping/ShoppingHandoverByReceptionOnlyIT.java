@@ -122,7 +122,7 @@ class ShoppingHandoverByReceptionOnlyIT {
         AnnouncementEntity trip = fx.planeTrip(10);
         ShoppingBidFixtures.Sender sender = fx.sender();
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                shoppingParcel ? proposal("STRIPE", shopping(3), new BigDecimal("40"))
+                shoppingParcel ? proposal("STRIPE", shopping(7), new BigDecimal("40"))
                         : proposal("STRIPE", null, null), new MockHttpServletRequest()).bidId();
         if (shoppingParcel) {
             jdbc.update("""

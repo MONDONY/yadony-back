@@ -128,21 +128,29 @@ class ShoppingTripSearchIT {
         assertThat(body.get("earliestDeparture").asText()).isEqualTo("2026-12-31");
     }
 
+    /** Lot 4 : boutique rapide (Amazon 2-5), une date avant la fin du délai est refusée comme pour une lente. */
     @Test
-    void userEarlierDateWidensResults() throws Exception {
-        // Amazon 2-5 : la date choisie 17/12 (plancher) ouvre les départs dès le 19/12.
-        UUID tooEarly = planeTrip(TODAY.plusDays(3));
-        UUID atMargin = planeTrip(TODAY.plusDays(4));
+    void earlierDateIsRefusedForAFastShop() throws Exception {
+        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-17"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type").value(endsWith("shopping-delivery-fixed")))
+                .andExpect(jsonPath("$.deliveryDate").value("2026-12-20"));
+        // La veille de la fin passe (changement de jour UTC).
+        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-19")).andExpect(status().isOk());
+    }
 
-        JsonNode body = ok(request("amazon").param("deliveryDate", "2026-12-17"));
+    /** Sans date : la fin du délai (20/12), départ au plus tôt le 22/12 ; « 2 à 5 jours » reste servi. */
+    @Test
+    void noDateUsesTheEndOfTheRange() throws Exception {
+        UUID tooEarly = planeTrip(TODAY.plusDays(6));
+        UUID atMargin = planeTrip(TODAY.plusDays(7));
+
+        JsonNode body = ok(request("amazon"));
 
         assertThat(ids(body)).containsExactly(atMargin).doesNotContain(tooEarly);
-        assertThat(body.get("deliveryDate").asText()).isEqualTo("2026-12-17");
-        assertThat(body.get("earliestDeparture").asText()).isEqualTo("2026-12-19");
-        // Sans date : fin de fourchette (20/12), départ au plus tôt le 22/12.
-        JsonNode byDefault = ok(request("amazon"));
-        assertThat(ids(byDefault)).isEmpty();
-        assertThat(byDefault.get("deliveryDate").asText()).isEqualTo("2026-12-20");
+        assertThat(body.get("deliveryDate").asText()).isEqualTo("2026-12-20");
+        assertThat(body.get("deliveryDateMin").asText()).isEqualTo("2026-12-17");
+        assertThat(body.get("earliestDeparture").asText()).isEqualTo("2026-12-22");
     }
 
     @Test
@@ -171,15 +179,6 @@ class ShoppingTripSearchIT {
         assertThat(ids(body)).containsExactly(first).doesNotContain(tooEarly);
         assertThat(body.get("slowDelivery").asBoolean()).isTrue();
         assertThat(body.get("earliestDeparture").asText()).isEqualTo("2027-01-11");
-    }
-
-    @Test
-    void belowFloorRefused() throws Exception {
-        // Plancher Amazon au 17/12 ; la veille (16/12) passe au titre du changement de jour UTC, le 15/12 non.
-        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-15"))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.type").value(endsWith("shopping-delivery-too-early")));
-        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-16")).andExpect(status().isOk());
     }
 
     /** Boutique lente (AliExpress, date fixe 19/01/2027) : une date plus tardive est acceptée, jamais un 422. */
