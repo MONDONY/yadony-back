@@ -63,13 +63,14 @@ class UnclaimedParcelSchedulerTest {
         when(cancellationRepository.findDueUnclaimedHolds(NOW_ODT)).thenReturn(List.of(hold));
     }
 
-    private void stubBid(BidStatus status) {
+    private BidEntity stubBid(BidStatus status) {
         BidEntity bid = new BidEntity();
         ReflectionTestUtils.setField(bid, "id", bidId);
         bid.setSenderId(senderId);
         bid.setAnnouncementId(annId);
         bid.setStatus(status);
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        return bid;
     }
 
     private void stubAnnouncement() {
@@ -89,6 +90,21 @@ class UnclaimedParcelSchedulerTest {
 
         verify(eventPublisher).publishEvent(new ParcelUnclaimedEvent(bidId, senderId, travelerId, hold.getId()));
         verify(auditService).log(eq("CANCELLATION"), eq(hold.getId()), eq("PARCEL_UNCLAIMED"), isNull(), any());
+    }
+
+    /** Shopping lot 4 : commande en ligne payée en espèces à la livraison, marquée pour ses textes et sa commission. */
+    @Test
+    void gardeEchue_commandeEnLigneEnEspeces_marqueeALaLivraison() {
+        BidEntity bid = stubBid(BidStatus.ARRIVED);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        bid.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        stubAnnouncement();
+        when(cancellationRepository.markUnclaimed(hold.getId(), NOW_ODT)).thenReturn(1);
+
+        scheduler.run();
+
+        verify(eventPublisher).publishEvent(
+                new ParcelUnclaimedEvent(bidId, senderId, travelerId, hold.getId(), true));
     }
 
     @Test

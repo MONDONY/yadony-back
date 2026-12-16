@@ -469,14 +469,32 @@ public final class NotificationTexts {
 
     /** FLUTTER-E2 : garde échue, colis « non réclamé » (vu de l'expéditeur). */
     public static NotificationText parcelUnclaimedForSender(Messages m) {
+        return parcelUnclaimedForSender(m, false);
+    }
+
+    /**
+     * {@code cashOnDelivery} : commande en ligne payée en espèces à la livraison (shopping lot 4). Personne n'a payé le
+     * voyageur : jamais « voyageur payé ».
+     */
+    public static NotificationText parcelUnclaimedForSender(Messages m, boolean cashOnDelivery) {
         return new NotificationText(m.get("notification.parcel-unclaimed.title"),
-                m.get("notification.parcel-unclaimed.sender.body"));
+                m.get(cashOnDelivery ? "notification.parcel-unclaimed.sender.cash-body"
+                        : "notification.parcel-unclaimed.sender.body"));
     }
 
     /** FLUTTER-E2 : garde échue, colis « non réclamé » (vu du voyageur). */
     public static NotificationText parcelUnclaimedForTraveler(Messages m) {
+        return parcelUnclaimedForTraveler(m, false);
+    }
+
+    /**
+     * {@code cashOnDelivery} : commande en ligne payée en espèces à la livraison (shopping lot 4). Rien n'est versé :
+     * jamais « paiement libéré » ; ses frais de service lui sont rendus.
+     */
+    public static NotificationText parcelUnclaimedForTraveler(Messages m, boolean cashOnDelivery) {
         return new NotificationText(m.get("notification.parcel-unclaimed.title"),
-                m.get("notification.parcel-unclaimed.traveler.body"));
+                m.get(cashOnDelivery ? "notification.parcel-unclaimed.traveler.cash-body"
+                        : "notification.parcel-unclaimed.traveler.body"));
     }
 
     // ── Colis : déclaration d'absence (no-show) et décision de l'administration ──

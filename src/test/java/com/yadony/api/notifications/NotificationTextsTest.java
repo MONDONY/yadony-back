@@ -166,6 +166,8 @@ class NotificationTextsTest {
         map.put("deliveryRetryAppointmentForTraveler", NotificationTexts.deliveryRetryAppointmentForTraveler(m));
         map.put("parcelUnclaimedForSender", NotificationTexts.parcelUnclaimedForSender(m));
         map.put("parcelUnclaimedForTraveler", NotificationTexts.parcelUnclaimedForTraveler(m));
+        map.put("parcelUnclaimedForSender espèces", NotificationTexts.parcelUnclaimedForSender(m, true));
+        map.put("parcelUnclaimedForTraveler espèces", NotificationTexts.parcelUnclaimedForTraveler(m, true));
         map.put("parcelReturnedForSender", NotificationTexts.parcelReturnedForSender(m));
         map.put("parcelReturnedForTraveler", NotificationTexts.parcelReturnedForTraveler(m));
         map.put("returnDeadlineWarningForSender", NotificationTexts.returnDeadlineWarningForSender(m));

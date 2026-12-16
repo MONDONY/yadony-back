@@ -668,6 +668,88 @@ class Dac7ReportPostgresIT {
                 .singleElement().satisfies(r -> assertThat(r.deductedAmount()).isEqualByComparingTo("19.00"));
     }
 
+    // ── Espèces à la livraison d'une commande en ligne (shopping lot 4), années 2029-2030 propres à ces essais ──
+
+    /** Colis espèces terminé, remis (scan DEPART) le 20/12/2029, livré le 05/01/2030. */
+    private static UUID cashHandedOverInDecemberDeliveredInJanuary(UUID traveler, String parcelKind) {
+        UUID bid = bid(trip(traveler, "EUR", "10.00"), "COMPLETED", "CASH", "EUR");
+        jdbc.update("UPDATE bids SET parcel_kind = ?, commission_status = 'CHARGED', "
+                + "cash_commission_charged_amount = 0.50, delivered_at = TIMESTAMP '2030-01-05 10:00:00' WHERE id = ?",
+                parcelKind, bid);
+        jdbc.update("INSERT INTO tracking_events (id, bid_id, event_type, scanned_at) VALUES "
+                + "(?, ?, 'DEPART', TIMESTAMPTZ '2029-12-20 10:00:00+00')", UUID.randomUUID(), bid);
+        return bid;
+    }
+
+    /** Anomalies de date (estimée, ou livraison en repli de la remise) levées sur ce colis. */
+    private static List<AnomalyType> dateAnomalies(Dac7Report report, UUID bid) {
+        return report.anomalies().stream().filter(a -> bid.equals(a.sourceId())).map(Dac7Report.Anomaly::type)
+                .filter(t -> t == AnomalyType.DELIVERY_DATE_ESTIMATED || t == AnomalyType.CASH_DATE_FROM_DELIVERY)
+                .toList();
+    }
+
+    private static int operations(Dac7Report report, UUID traveler, int quarter) {
+        return report.travelers().stream().filter(t -> t.travelerId().equals(traveler)).findFirst()
+                .map(t -> t.quarters().get(quarter).operations()).orElse(0);
+    }
+
+    @Test
+    @DisplayName("commande en ligne payée à la livraison : datée de la livraison (janvier), ni estimée ni repli")
+    void shoppingCashIsDatedFromDelivery() {
+        UUID traveler = UUID.randomUUID();
+        user(traveler, "FR");
+        UUID bid = cashHandedOverInDecemberDeliveredInJanuary(traveler, "SHOPPING");
+
+        Dac7Report r2029 = service().annualReport(2029);
+        Dac7Report r2030 = service().annualReport(2030);
+
+        assertThat(operations(r2029, traveler, 3)).isZero();
+        assertThat(operations(r2030, traveler, 0)).isEqualTo(1);
+        assertThat(r2030.travelers().stream().filter(t -> t.travelerId().equals(traveler)).findFirst()
+                .orElseThrow().quarters().get(0).net()).isEqualByComparingTo("10.00");
+        assertThat(dateAnomalies(r2029, bid)).isEmpty();
+        assertThat(dateAnomalies(r2030, bid)).isEmpty();
+        assertThat(r2030.anomalies()).noneMatch(a -> bid.equals(a.sourceId()));
+    }
+
+    @Test
+    @DisplayName("colis ordinaire en espèces : toujours daté de sa remise (décembre)")
+    void ordinaryCashKeepsTheHandoverDate() {
+        UUID traveler = UUID.randomUUID();
+        user(traveler, "FR");
+        UUID bid = cashHandedOverInDecemberDeliveredInJanuary(traveler, "STANDARD");
+
+        Dac7Report r2029 = service().annualReport(2029);
+        Dac7Report r2030 = service().annualReport(2030);
+
+        assertThat(operations(r2029, traveler, 3)).isEqualTo(1);
+        assertThat(operations(r2030, traveler, 0)).isZero();
+        assertThat(dateAnomalies(r2029, bid)).isEmpty();
+        assertThat(r2029.anomalies()).noneMatch(a -> bid.equals(a.sourceId()));
+    }
+
+    @Test
+    @DisplayName("commande en ligne payée à la livraison remise mais pas livrée : jamais signalée « en cours » sur l'année "
+            + "de la remise ; un colis ordinaire l'est")
+    void shoppingCashIsNeverListedInFlight() {
+        UUID traveler = UUID.randomUUID();
+        user(traveler, "FR");
+        UUID trip = trip(traveler, "EUR", "10.00");
+        UUID shopping = bid(trip, "IN_TRANSIT", "CASH", "EUR");
+        UUID ordinary = bid(trip, "IN_TRANSIT", "CASH", "EUR");
+        jdbc.update("UPDATE bids SET parcel_kind = 'SHOPPING' WHERE id = ?", shopping);
+        for (UUID bid : List.of(shopping, ordinary)) {
+            jdbc.update("INSERT INTO tracking_events (id, bid_id, event_type, scanned_at) VALUES "
+                    + "(?, ?, 'DEPART', TIMESTAMPTZ '2029-12-28 10:00:00+00')", UUID.randomUUID(), bid);
+        }
+
+        Dac7Report r2029 = service().annualReport(2029);
+
+        assertThat(r2029.anomalies()).filteredOn(a -> a.type() == AnomalyType.CASH_NOT_COMPLETED_YET)
+                .filteredOn(a -> traveler.equals(a.travelerId())).extracting(Dac7Report.Anomaly::sourceId)
+                .containsExactly(ordinary);
+    }
+
     @Test
     @DisplayName("devise flottante sans taux historique : jamais devinée ; seul le remboursement daté de 2027 y est listé")
     void deviseFlottanteSansTaux() {

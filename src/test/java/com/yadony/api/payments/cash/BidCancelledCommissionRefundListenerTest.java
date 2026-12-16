@@ -1,9 +1,11 @@
 package com.yadony.api.payments.cash;
 
+import com.yadony.api.cancellation.events.ParcelUnclaimedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.events.BidRejectedEvent;
 import com.yadony.api.matching.events.ParcelRefusedEvent;
 import com.yadony.api.matching.events.VoyageurNoShowEvent;
@@ -241,6 +243,62 @@ class BidCancelledCommissionRefundListenerTest {
         when(announcementRepository.findById(announcementId)).thenReturn(Optional.empty());
 
         listener.onHandoverExpired(expired());
+
+        verifyNoInteractions(cashCommissionService);
+    }
+
+    // --- Colis non réclamé (shopping lot 4) ---
+
+    private ParcelUnclaimedEvent unclaimed() {
+        return new ParcelUnclaimedEvent(bidId, senderId, travelerId, UUID.randomUUID(), true);
+    }
+
+    /** Commande en ligne payée en espèces à la livraison, jamais retirée : le voyageur n'a rien encaissé. */
+    @Test
+    void unclaimedShoppingCashRefundsTheCommission() {
+        BidEntity bid = cashBid(CommissionChargedVia.WALLET);
+        bid.setParcelKind(ParcelKind.SHOPPING);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(announcementId)).thenReturn(Optional.of(announcement()));
+
+        listener.onParcelUnclaimed(unclaimed());
+
+        verify(cashCommissionService).refundCommissionToWallet(eq(bid), eq(travelerId),
+                eq("wallet-refund-unclaimed-" + bidId));
+        verify(cashCommissionService, never()).refundCommission(any());
+    }
+
+    @Test
+    void unclaimedShoppingCashRefundsACardCommissionThroughStripe() {
+        BidEntity bid = cashBid(CommissionChargedVia.CARD);
+        bid.setParcelKind(ParcelKind.SHOPPING);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+
+        listener.onParcelUnclaimed(unclaimed());
+
+        verify(cashCommissionService).refundCommission(bid);
+        verify(cashCommissionService, never()).refundCommissionToWallet(any(), any(), any());
+    }
+
+    /** Colis ordinaire en espèces : payé à la remise, la commission reste acquise, quel que soit le marqueur reçu. */
+    @Test
+    void unclaimedOrdinaryCashKeepsTheCommission() {
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(cashBid(CommissionChargedVia.WALLET)));
+
+        listener.onParcelUnclaimed(unclaimed());
+
+        verifyNoInteractions(cashCommissionService);
+    }
+
+    @Test
+    void unclaimedShoppingParcelPaidOnlineOrMissingLeavesTheMoneyAlone() {
+        BidEntity card = cashBid(CommissionChargedVia.WALLET);
+        card.setParcelKind(ParcelKind.SHOPPING);
+        card.setPaymentMethod(PaymentMethod.STRIPE);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(card)).thenReturn(Optional.empty());
+
+        listener.onParcelUnclaimed(unclaimed());
+        listener.onParcelUnclaimed(unclaimed());
 
         verifyNoInteractions(cashCommissionService);
     }

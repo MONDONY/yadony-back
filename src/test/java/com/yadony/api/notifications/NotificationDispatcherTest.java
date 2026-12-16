@@ -95,6 +95,40 @@ class NotificationDispatcherTest {
         }
     }
 
+    // ── Colis non réclamé (FLUTTER-E2, shopping lot 4) ───────────────────────
+
+    /** Commande en ligne payée en espèces à la livraison : personne n'a payé, jamais « paiement libéré ». */
+    @Test
+    void unclaimedCashOnDeliveryNeverSaysThePayoutIsReleased() {
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onParcelUnclaimed(new com.yadony.api.cancellation.events.ParcelUnclaimedEvent(
+                bidId, senderId, travelerId, UUID.randomUUID(), true));
+
+        ArgumentCaptor<String> toSender = ArgumentCaptor.forClass(String.class);
+        verify(fcmService).sendToUser(eq(senderId), any(), toSender.capture(), any());
+        assertThat(toSender.getValue())
+                .isEqualTo("Garde terminée, colis non payé. Un mandataire peut encore retirer.");
+        ArgumentCaptor<String> toTraveler = ArgumentCaptor.forClass(String.class);
+        verify(fcmService).sendToUser(eq(travelerId), any(), toTraveler.capture(), any());
+        assertThat(toTraveler.getValue())
+                .isEqualTo("Garde terminée, sans paiement. Vos frais de service vous sont rendus.")
+                .doesNotContain("libéré");
+    }
+
+    @Test
+    void unclaimedParcelPaidOnlineKeepsItsTexts() {
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onParcelUnclaimed(new com.yadony.api.cancellation.events.ParcelUnclaimedEvent(
+                bidId, senderId, travelerId, UUID.randomUUID()));
+
+        verify(fcmService).sendToUser(eq(senderId), any(),
+                eq("Garde terminée, voyageur payé. Un mandataire peut encore retirer."), any());
+        verify(fcmService).sendToUser(eq(travelerId), any(),
+                eq("Garde terminée : votre paiement est libéré. Gardez le colis à retirer."), any());
+    }
+
     // ── BidCreatedEvent ───────────────────────────────────────────────────────
 
     @Test
