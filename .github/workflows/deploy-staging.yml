@@ -252,6 +252,11 @@ jobs:
           YADONY_EXTERNAL_PARCELS_ENABLED=${{ vars.YADONY_EXTERNAL_PARCELS_ENABLED || 'false' }}
           # Colis achat en ligne (shopping) : éteint par défaut.
           YADONY_SHOPPING_ENABLED=${{ vars.YADONY_SHOPPING_ENABLED || 'false' }}
+          # Shopping : formulaire classique (anciens builds de recette) et espèces à la livraison (lot 4). Sans ces
+          # lignes, la variable posée dans GitHub restait sans effet. La recette ouvre les deux par défaut (les espèces
+          # sont fermées par défaut dans application.yml).
+          YADONY_SHOPPING_CLASSIC_PATH_ENABLED=${{ vars.YADONY_SHOPPING_CLASSIC_PATH_ENABLED || 'true' }}
+          YADONY_SHOPPING_CASH_ALLOWED=${{ vars.YADONY_SHOPPING_CASH_ALLOWED || 'true' }}
           # Rail mobile money pawaPay : token API du dashboard SANDBOX (staging ne parle
           # jamais à la production pawaPay, PAWAPAY_BASE_URL garde son défaut sandbox).
           # Secret d environnement staging. Le rail reste fermé tant que PAWAPAY_ENABLED

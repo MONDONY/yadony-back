@@ -10,6 +10,7 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.CashOnDelivery;
 import com.yadony.api.matching.reception.dto.ParcelRoleResponse;
 import com.yadony.api.matching.reception.dto.ReceptionResponse;
 import com.yadony.api.notifications.NotificationDispatcher;
@@ -298,6 +299,8 @@ public class ReceptionService {
                 : null;
         boolean canRate = rateable && myRating == null
                 && !ratingRepository.recipientHasRated(bid.getId(), link.getRecipientUserId(), bid.getTrackingToken());
+        // Espèces à la livraison : le destinataire sait combien préparer, une fois le lien confirmé (comme le code).
+        CashOnDelivery.Due cashDue = confirmed ? CashOnDelivery.due(bid).orElse(null) : null;
         return new ReceptionResponse(
                 bid.getId(),
                 link.getStatus().name(),
@@ -321,7 +324,9 @@ public class ReceptionService {
                 canRate,
                 myRating,
                 announcement != null && announcement.getTransportMode() != null
-                        ? announcement.getTransportMode().name() : null);
+                        ? announcement.getTransportMode().name() : null,
+                cashDue != null ? cashDue.amount() : null,
+                cashDue != null ? cashDue.currency() : null);
     }
 
     /** Dernière modification visible : le colis avance, ou le destinataire a répondu. */

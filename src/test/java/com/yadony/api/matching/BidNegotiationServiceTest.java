@@ -901,6 +901,17 @@ class BidNegotiationServiceTest {
                     });
         }
 
+        /** Seul événement du fil publié par l'action, parmi tous ceux publiés. */
+        private BidNegotiationMessagePostedEvent postedEvent() {
+            ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
+            verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(events.capture());
+            return events.getAllValues().stream()
+                    .filter(BidNegotiationMessagePostedEvent.class::isInstance)
+                    .map(BidNegotiationMessagePostedEvent.class::cast)
+                    .reduce((a, b) -> { throw new AssertionError("plusieurs événements du fil"); })
+                    .orElseThrow(() -> new AssertionError("aucun événement du fil"));
+        }
+
         /** Fil d'une commande en ligne au tour {@code round}, dernier message de l'expéditeur. */
         private BidEntity stubShoppingThreadForTravelerCounter(int round) {
             BidEntity bid = buildNegotiatingBid();
@@ -946,6 +957,32 @@ class BidNegotiationServiceTest {
                         assertThat(ex.getErrorCode()).isEqualTo("negotiation-rate-limited");
                     });
             verify(messageRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("commande en ligne en espèces : l'événement du fil porte « espèces à la livraison » (push en tête)")
+        void shoppingCashCounterEventCarriesCashOnDelivery() {
+            BidEntity bid = stubShoppingThreadForTravelerCounter(2);
+            bid.setPaymentMethod(PaymentMethod.CASH);
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(buildSender()));
+            stubSavedBid();
+
+            service.counter(BID_ID, TRAVELER_UID, new BidNegotiationCounterRequest(new BigDecimal("40.00"), null));
+
+            assertThat(postedEvent().cashOnDelivery()).isTrue();
+        }
+
+        @Test
+        @DisplayName("commande en ligne payée par carte : l'événement du fil ne dit pas « espèces »")
+        void shoppingCardCounterEventIsNotCash() {
+            BidEntity bid = stubShoppingThreadForTravelerCounter(2);
+            bid.setPaymentMethod(PaymentMethod.STRIPE);
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(buildSender()));
+            stubSavedBid();
+
+            service.counter(BID_ID, TRAVELER_UID, new BidNegotiationCounterRequest(new BigDecimal("40.00"), null));
+
+            assertThat(postedEvent().cashOnDelivery()).isFalse();
         }
 
         @Test

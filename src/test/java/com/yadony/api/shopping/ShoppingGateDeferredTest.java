@@ -18,7 +18,7 @@ class ShoppingGateDeferredTest {
 
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
     private final ShoppingGateAdapter gate = new ShoppingGateAdapter(
-            new ShoppingProperties(true, 2, 60, 30, 10, 25, true), parcels, mock(ShoppingParcelItemRepository.class),
+            new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true), parcels, mock(ShoppingParcelItemRepository.class),
             mock(ShoppingViewService.class), mock(ShoppingMerchantCatalog.class));
     private final UUID bidId = UUID.randomUUID();
 

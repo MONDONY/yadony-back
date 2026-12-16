@@ -27,7 +27,7 @@ import static org.mockito.Mockito.when;
 class ShoppingStrayNotificationListenerTest {
 
     private final NotificationDispatcher dispatcher = mock(NotificationDispatcher.class);
-    private final ShoppingProperties properties = new ShoppingProperties(true, 2, 60, 30, 10, 25, true);
+    private final ShoppingProperties properties = new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true);
     private final ShoppingStrayNotificationListener listener =
             new ShoppingStrayNotificationListener(dispatcher, properties);
     private final UUID bidId = UUID.randomUUID();
@@ -104,7 +104,7 @@ class ShoppingStrayNotificationListenerTest {
     @Test
     void strayArrival_delayFollowsTheSetting() {
         ShoppingStrayNotificationListener other = new ShoppingStrayNotificationListener(dispatcher,
-                new ShoppingProperties(true, 2, 60, 15, 10, 25, true));
+                new ShoppingProperties(true, 2, 60, 15, 10, 25, true, true));
         when(dispatcher.messagesFor(senderId)).thenReturn(TestMessages.en());
 
         other.onStrayArrival(new ShoppingStrayArrivalEvent(bidId, senderId, travelerId));

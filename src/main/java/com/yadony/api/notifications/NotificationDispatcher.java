@@ -737,17 +737,22 @@ public class NotificationDispatcher {
                 Map.of("type", "DELIVERY_RETRY_APPOINTMENT", "bidId", event.bidId().toString()));
     }
 
-    /** FLUTTER-E2 : garde échue, colis « non réclamé » — les deux parties sont prévenues. */
+    /**
+     * FLUTTER-E2 : garde échue, colis « non réclamé » — les deux parties sont prévenues. Commande en ligne payée en
+     * espèces à la livraison (marqueur de l'événement, posé par {@code UnclaimedParcelScheduler} d'après le colis) :
+     * rien n'a été payé ni versé, textes dédiés.
+     */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Async
     public void onParcelUnclaimed(com.yadony.api.cancellation.events.ParcelUnclaimedEvent event) {
         Map<String, String> data = Map.of("type", "PARCEL_UNCLAIMED", "bidId", event.bidId().toString());
+        boolean cashOnDelivery = event.cashOnDelivery();
         if (event.senderId() != null) {
-            var text = NotificationTexts.parcelUnclaimedForSender(messagesFor(event.senderId()));
+            var text = NotificationTexts.parcelUnclaimedForSender(messagesFor(event.senderId()), cashOnDelivery);
             notifyUser(event.senderId(), text.title(), text.body(), data);
         }
         if (event.travelerId() != null) {
-            var text = NotificationTexts.parcelUnclaimedForTraveler(messagesFor(event.travelerId()));
+            var text = NotificationTexts.parcelUnclaimedForTraveler(messagesFor(event.travelerId()), cashOnDelivery);
             notifyUser(event.travelerId(), text.title(), text.body(), data);
         }
     }

@@ -136,7 +136,7 @@ class ShoppingAddressBeforeAcceptanceIT {
      * créée par carte, puis passée en espèces en base, comme une demande déjà là au déploiement.
      */
     private UUID legacyCashShoppingBid() {
-        UUID bidId = bidService.createBid(trip.getId(), sender.uid(), firmOffer("STRIPE", shopping(3), VALUE),
+        UUID bidId = bidService.createBid(trip.getId(), sender.uid(), firmOffer("STRIPE", shopping(7), VALUE),
                 new MockHttpServletRequest()).id();
         jdbc.update("UPDATE bids SET payment_method = 'CASH' WHERE id = ?", bidId);
         return bidId;
@@ -261,7 +261,7 @@ class ShoppingAddressBeforeAcceptanceIT {
     @DisplayName("discussion refusée par le voyageur : ni adresse ni paiement, et l'expéditeur propose sur un autre trajet")
     void rejectedNegotiationNeverExposesTheAddress() throws Exception {
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3), VALUE), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(7), VALUE), new MockHttpServletRequest()).bidId();
         consent(bidId);
 
         bidNegotiationService.reject(bidId, fx.travelerUid());
@@ -276,7 +276,7 @@ class ShoppingAddressBeforeAcceptanceIT {
 
         AnnouncementEntity other = fx.planeTrip(12);
         UUID retry = bidNegotiationService.propose(other.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3), VALUE), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(7), VALUE), new MockHttpServletRequest()).bidId();
         assertThat(bidStatus(retry)).isEqualTo("NEGOTIATING");
         assertThat(fx.bidRow(retry).get("parcel_kind")).isEqualTo("SHOPPING");
     }
@@ -288,7 +288,7 @@ class ShoppingAddressBeforeAcceptanceIT {
     void cartIsShownToBothPartiesFromTheRequest() throws Exception {
         String key = "bids/" + sender.id() + "/1700000000_cart.jpg";
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3, ShoppingBidFixtures.CART_URL, key), VALUE),
+                proposal("STRIPE", shopping(7, ShoppingBidFixtures.CART_URL, key), VALUE),
                 new MockHttpServletRequest()).bidId();
         consent(bidId);
 

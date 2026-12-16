@@ -1,9 +1,11 @@
 package com.yadony.api.payments.cash;
 
+import com.yadony.api.cancellation.events.ParcelUnclaimedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.CashOnDelivery;
 import com.yadony.api.matching.events.BidRejectedEvent;
 import com.yadony.api.matching.events.HandoverExpiredEvent;
 import com.yadony.api.matching.events.ParcelRefusedEvent;
@@ -43,6 +45,8 @@ import java.util.UUID;
  * absent au rendez-vous ({@link VoyageurNoShowEvent}, clé {@code wallet-refund-noshow-{bidId}})
  * rendent donc aussi la commission : le paiement de l'expéditeur était déjà remboursé sur ces
  * deux chemins, la commission prélevée au voyageur restait acquise.
+ * Commande en ligne payée en espèces à la livraison jamais réclamée ({@link ParcelUnclaimedEvent}, shopping lot 4,
+ * clé {@code wallet-refund-unclaimed-{bidId}}) : le voyageur n'a rien encaissé, sa commission lui est rendue.
  * Bid issu d'une négociation : la ligne COMMISSION_DEDUCTED porte l'id du fil (bid_id NULL),
  * {@link CashCommissionService#refundCommissionToWallet} la retrouve par
  * {@code linkedNegotiationThreadId}.
@@ -93,6 +97,23 @@ public class BidCancelledCommissionRefundListener {
     }
 
     /**
+     * Commande en ligne payée en espèces à la livraison (shopping lot 4), garde échue sans retrait : personne n'a payé
+     * le voyageur, qui avait avancé la commission. Elle lui est rendue (clé {@code wallet-refund-unclaimed-{bidId}}).
+     * Un colis ordinaire en espèces non réclamé garde sa commission (payé à la remise). Le colis est relu ici : la
+     * décision ne dépend pas du marqueur de l'événement. Publié une seule fois par colis ; un retrait ultérieur par un
+     * mandataire ne reprend pas la commission.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onParcelUnclaimed(ParcelUnclaimedEvent event) {
+        BidEntity bid = bidRepository.findById(event.bidId()).orElse(null);
+        if (!CashOnDelivery.applies(bid)) {
+            return;
+        }
+        refund(bid.getId(), "wallet-refund-unclaimed-", "parcel-unclaimed");
+    }
+
+    /**
      * Rattrapage d'un recrédit jamais fait ({@code CommissionRefundRecoveryJob}) : l'écouteur après
      * commit a échoué, Spring a seulement journalisé l'exception et la commission restait
      * CHARGED. Même chemin que les déclencheurs ; le verrou et la relecture du statut dans
@@ -103,6 +124,23 @@ public class BidCancelledCommissionRefundListener {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean recover(UUID bidId) {
         return refund(bidId, "wallet-refund-recovered-", "recovery");
+    }
+
+    /**
+     * Rattrapage du recrédit d'une commande en ligne payée en espèces à la livraison jamais réclamée
+     * ({@link #onParcelUnclaimed} en échec après commit). Même garde (colis relu, {@code CashOnDelivery}) et même clé
+     * {@code wallet-refund-unclaimed-{bidId}} que le déclencheur : avec le verrou et la relecture du statut dans
+     * {@link CashCommissionService}, jamais de second recrédit.
+     *
+     * @return {@code true} si un remboursement a été demandé pour ce colis
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean recoverUnclaimed(UUID bidId) {
+        BidEntity bid = bidRepository.findById(bidId).orElse(null);
+        if (!CashOnDelivery.applies(bid)) {
+            return false;
+        }
+        return refund(bid.getId(), "wallet-refund-unclaimed-", "unclaimed-recovery");
     }
 
     private boolean refund(UUID bidId, String walletKeyPrefix, String trigger) {

@@ -143,7 +143,7 @@ class ShoppingVisibilityIT {
         trip = fx.planeTrip(10);
         sender = fx.sender();
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(7), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
         jdbc.update("""
                 UPDATE shopping_parcels
                 SET state = 'CONSENTED', consent_at = now(), reception_label = 'Chez moi',
@@ -350,7 +350,7 @@ class ShoppingVisibilityIT {
     @DisplayName("un colis sans accord de réception n'a pas d'adresse à servir, même au voyageur")
     void noConsentNoAddress() throws Exception {
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(7), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
 
         JsonNode shopping = objectMapper.readTree(read(fx.travelerUid(), bidId)).path("shopping");
 

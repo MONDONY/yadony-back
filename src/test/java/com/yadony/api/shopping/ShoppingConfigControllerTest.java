@@ -15,7 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * {@code GET /config/shopping-enabled} : public (sans authentification), éteint par défaut, avec les réglages que l'app
- * affiche (délai minimal avant le départ, report maximal, délai de retrait d'un carton).
+ * affiche (délai minimal avant le départ, report maximal, délai de retrait d'un carton) et l'interrupteur des espèces à
+ * la livraison ({@code cashAllowed}, lot 4).
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -29,7 +30,18 @@ class ShoppingConfigControllerTest {
         mockMvc.perform(get("/config/shopping-enabled"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false))
-                .andExpect(jsonPath("$.length()").value(4));
+                .andExpect(jsonPath("$.length()").value(5));
+    }
+
+    /**
+     * Lot 4 : l'app ne propose « Espèces à la livraison » que si le back l'annonce (absent = faux côté app). Fermé par
+     * défaut : un déploiement sans {@code YADONY_SHOPPING_CASH_ALLOWED} ne montre jamais les espèces.
+     */
+    @Test
+    void cashAllowedIsServed_offByDefault() throws Exception {
+        mockMvc.perform(get("/config/shopping-enabled"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cashAllowed").value(false));
     }
 
     /** L'app lit les réglages pour ses textes et son choix de date : jamais de valeur en dur côté client. */
@@ -43,7 +55,7 @@ class ShoppingConfigControllerTest {
     }
 
     @Nested
-    @TestPropertySource(properties = "yadony.shopping.enabled=true")
+    @TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
     class Enabled {
 
         // MockMvc propre au contexte de la classe imbriquée (celui de la classe englobante a le drapeau éteint).
@@ -55,6 +67,13 @@ class ShoppingConfigControllerTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.enabled").value(true))
                     .andExpect(jsonPath("$.strayPickupDays").value(30));
+        }
+
+        @Test
+        void cashAllowedIsServed_whenPropertyIsTrue() throws Exception {
+            enabledMockMvc.perform(get("/config/shopping-enabled"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.cashAllowed").value(true));
         }
     }
 }

@@ -96,6 +96,14 @@
       <p class="muted" th:text="#{tracking.traveler.approximate}">Position approximative.</p>
     </section>
 
+    <!--/* Commande en ligne payée en espèces à la livraison : le destinataire sait combien remettre au voyageur,
+         avant de donner son code. Absent sans montant dû. Commentaire Thymeleaf, retiré de la page rendue. */-->
+    <section class="card section" id="cash-due-panel" th:if="${cashDue != null}">
+      <h2 class="section-title" th:text="#{tracking.cash.title}">À remettre au voyageur</h2>
+      <strong th:text="#{tracking.cash.amount(${cashDue})}">44,80 € en espèces</strong>
+      <p class="muted" th:text="#{tracking.cash.body}">Vérifiez le colis, remettez l'argent, puis donnez votre code.</p>
+    </section>
+
     <section id="public-code-panel"
              th:classappend="${publicConfirmationCode != null and !#strings.isEmpty(publicConfirmationCode)} ? ' is-visible'"
              class="card code-panel">

@@ -144,7 +144,7 @@ class ShoppingSchedulerIT {
     private Parcel shoppingBid(AnnouncementEntity trip, String status, boolean addressRevealed) {
         ShoppingBidFixtures.Sender sender = fx.sender();
         UUID bidId = bidNegotiationService.propose(trip.getId(), sender.uid(),
-                proposal("STRIPE", shopping(3), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
+                proposal("STRIPE", shopping(7), new BigDecimal("40")), new MockHttpServletRequest()).bidId();
         jdbc.update("""
                 UPDATE shopping_parcels
                 SET state = 'CONSENTED', consent_at = now(), reception_label = 'Chez moi',

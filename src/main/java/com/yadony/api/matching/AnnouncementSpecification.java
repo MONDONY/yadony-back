@@ -491,6 +491,11 @@ public class AnnouncementSpecification {
         return (root, query, cb) -> cb.isNull(root.get("departureStoreId"));
     }
 
+    /** Trajets sans magasin d'arrivée ({@code arrival_store_id} nul) : livraison ailleurs qu'en magasin de société. */
+    public static Specification<AnnouncementEntity> withoutArrivalStore() {
+        return (root, query, cb) -> cb.isNull(root.get("arrivalStoreId"));
+    }
+
     /**
      * Trajets où cet expéditeur n'a aucune demande dans ces statuts (demande vivante : une nouvelle y serait refusée
      * en 409 {@code already-bid}). {@code senderId} nul : aucun filtre. Les demandes supprimées en douceur ne comptent

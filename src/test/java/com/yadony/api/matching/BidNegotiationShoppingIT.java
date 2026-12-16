@@ -19,6 +19,8 @@ import com.yadony.api.matching.dto.ShoppingItemRequest;
 import com.yadony.api.payments.EscrowCaptureService;
 import com.yadony.api.payments.StripeGateway;
 import com.yadony.api.payments.cash.PaymentMethod;
+import com.yadony.api.payments.wallet.WalletAccountEntity;
+import com.yadony.api.payments.wallet.WalletAccountRepository;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
@@ -75,9 +77,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Lot 3, discussion d'une commande en ligne (PostgreSQL embarqué, HTTP et services réels) : la proposition s'ouvre sur
- * tout trajet en avion, même à prix ferme, sans aucun paiement avant l'accord ; plancher de date, espèces et acheteur
+ * tout trajet en avion, même à prix ferme, sans aucun paiement avant l'accord ; fin du délai (lot 4) et acheteur
  * contrôlés ; tours illimités mais 20 messages par heure et par auteur ; après l'accord, carte et Mobile Money suivent
- * les chemins habituels. Les colis ordinaires gardent leurs règles (trajet négociable, plafond de tours).
+ * les chemins habituels. Lot 4 : espèces à la livraison, accord en {@code PENDING} jusqu'au règlement de la commission
+ * par le voyageur (chemin existant), adresse cachée jusque-là, refus si le trajet n'accepte plus les espèces. Les colis
+ * ordinaires gardent leurs règles (trajet négociable, plafond de tours).
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
@@ -112,6 +116,8 @@ class BidNegotiationShoppingIT {
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.flyway.enabled", () -> true);
         registry.add("yadony.shopping.enabled", () -> true);
+        // Espèces à la livraison ouvertes (fermées par défaut, lot 4).
+        registry.add("yadony.shopping.cash-allowed", () -> true);
         // Rail Mobile Money ouvert (accord payé en Mobile Money), sans tâche planifiée.
         registry.add("yadony.pawapay.enabled", () -> true);
         registry.add("yadony.pawapay.poll-cron", () -> "-");
@@ -127,6 +133,7 @@ class BidNegotiationShoppingIT {
     @Autowired BidNegotiationService negotiationService;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository userRepository;
+    @Autowired WalletAccountRepository walletAccountRepository;
 
     @MockitoBean StripeGateway stripeGateway;
     /**
@@ -229,7 +236,7 @@ class BidNegotiationShoppingIT {
     }
 
     private static ShoppingDetailsRequest zara() {
-        return shopping("zara", 5, null);
+        return shopping("zara", 7, null);
     }
 
     private static BidNegotiationStartRequest proposal(String paymentMethod, ShoppingDetailsRequest shopping,
@@ -285,6 +292,26 @@ class BidNegotiationShoppingIT {
         return jdbc.queryForObject("SELECT count(*) FROM bids WHERE announcement_id = ?", Long.class, tripId);
     }
 
+    /** Portefeuille EUR du voyageur, qui règle la commission d'un accord en espèces. */
+    private void fundTravelerWallet(String balance) {
+        WalletAccountEntity wallet = new WalletAccountEntity();
+        wallet.setUserId(travelerId);
+        wallet.setCurrency("EUR");
+        wallet.setBalance(new BigDecimal(balance));
+        walletAccountRepository.saveAndFlush(wallet);
+    }
+
+    private BigDecimal walletBalance() {
+        return jdbc.queryForObject("SELECT balance FROM wallet_accounts WHERE user_id = ? AND currency = 'EUR'",
+                BigDecimal.class, travelerId);
+    }
+
+    private JsonNode readBid(String uid, UUID bidId) throws Exception {
+        return objectMapper.readTree(mockMvc.perform(get("/bids/{id}", bidId).with(as(uid)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+    }
+
     private static void assertRefused(ThrowingCallable call, HttpStatus status, String code) {
         assertThatThrownBy(call).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
             assertThat(e.getStatus()).isEqualTo(status);
@@ -327,27 +354,196 @@ class BidNegotiationShoppingIT {
     }
 
     @Test
-    @DisplayName("Shein (7-14) livrée à J+3 : 422 shopping-delivery-too-early en problem+json, rien d'écrit")
-    void proposalBelowFloorRefused() throws Exception {
+    @DisplayName("lot 4 : Shein (7-14) livrée à J+7, avant la fin du délai : 422 shopping-delivery-fixed, rien d'écrit ; "
+            + "à J+14 : 201")
+    void proposalBeforeTheEndRefused() throws Exception {
         AnnouncementEntity trip = trip(false);
 
-        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("shein", 3, null), new BigDecimal("50")))
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("shein", 7, null), new BigDecimal("50")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("shopping-delivery-too-early"))
-                .andExpect(jsonPath("$.type").value(endsWith("/shopping-delivery-too-early")));
+                .andExpect(jsonPath("$.code").value("shopping-delivery-fixed"))
+                .andExpect(jsonPath("$.type").value(endsWith("/shopping-delivery-fixed")));
         assertThat(bidsOn(trip.getId())).isZero();
+
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("shein", 14, null), new BigDecimal("50")))
+                .andExpect(status().isCreated());
+    }
+
+    // ── Espèces à la livraison (lot 4) ───────────────────────────────────────
+
+    @Test
+    @DisplayName("espèces à la livraison : 201, fil NEGOTIATING en espèces, aucun PaymentIntent ni paiement")
+    void cashProposalOpensTheThread() throws Exception {
+        AnnouncementEntity trip = trip(false);
+
+        UUID bidId = bidId(propose(sender().uid(), trip.getId(), proposal("CASH", zara(), new BigDecimal("50")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("NEGOTIATING"))
+                .andExpect(jsonPath("$.parcelKind").value("SHOPPING"))
+                .andExpect(jsonPath("$.paymentMethod").value("CASH")));
+
+        assertThat(bidStatus(bidId)).isEqualTo("NEGOTIATING");
+        assertThat(payments(bidId)).isZero();
+        verify(stripeGateway, never()).createPaymentIntent(any());
     }
 
     @Test
-    @DisplayName("espèces : 422 shopping-cash-not-allowed, rien d'écrit")
-    void cashRefusedForShopping() throws Exception {
+    @DisplayName("interrupteur cash-allowed éteint : proposition en espèces 422 shopping-cash-not-allowed, rien d'écrit")
+    void cashProposalRefusedWhenSwitchedOff() throws Exception {
+        doReturn(false).when(shoppingGate).cashAllowed();
         AnnouncementEntity trip = trip(false);
 
         propose(sender().uid(), trip.getId(), proposal("CASH", zara(), new BigDecimal("50")))
                 .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("shopping-cash-not-allowed"));
         assertThat(bidsOn(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("accord en espèces : PENDING avec échéance de la commission, audit paymentMethod CASH, jamais AWAITING_PAYMENT")
+    void cashAgreementWaitsForTheCommission() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        Sender sender = sender();
+        UUID bidId = proposeShopping(sender, trip, "CASH");
+        consent(bidId);
+
+        BidNegotiationResponse agreed = negotiationService.accept(bidId, travelerUid());
+
+        assertThat(agreed.status()).isEqualTo("PENDING");
+        assertThat(agreed.commissionDueBy()).isNotNull();
+        assertThat(bidStatus(bidId)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT pending_since IS NOT NULL FROM bids WHERE id = ?", Boolean.class,
+                bidId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT payload->>'paymentMethod' FROM audit_log WHERE entity_id = ? "
+                + "AND action = 'BID_NEGOTIATION_ACCEPTED'", String.class, bidId)).isEqualTo("CASH");
+        assertThat(payments(bidId)).isZero();
+        verify(stripeGateway, never()).createPaymentIntent(any());
+        // Aucun paiement en ligne possible pour un accord en espèces : le passage en caisse de l'accord est refusé.
+        mockMvc.perform(post("/bids/{id}/negotiation/checkout", bidId).with(as(sender.uid())))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        verify(stripeGateway, never()).createPaymentIntent(any());
+        assertThat(bidStatus(bidId)).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("interrupteur éteint pendant la discussion : l'accord en espèces passe quand même (création seulement)")
+    void cashAgreementSurvivesTheSwitchTurnedOff() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        UUID bidId = proposeShopping(sender(), trip, "CASH");
+        consent(bidId);
+        doReturn(false).when(shoppingGate).cashAllowed();
+
+        BidNegotiationResponse agreed = negotiationService.accept(bidId, travelerUid());
+
+        assertThat(agreed.status()).isEqualTo("PENDING");
+        assertThat(agreed.commissionDueBy()).isNotNull();
+        assertThat(bidStatus(bidId)).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("commission réglée au portefeuille : colis ACCEPTED, commission CHARGED")
+    void commissionSettledAcceptsTheParcel() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        UUID bidId = proposeShopping(sender(), trip, "CASH");
+        consent(bidId);
+        negotiationService.accept(bidId, travelerUid());
+        fundTravelerWallet("500");
+
+        mockMvc.perform(post("/bids/{id}/accept-with-commission", bidId).with(as(travelerUid())))
+                .andExpect(status().isOk());
+
+        assertThat(bidStatus(bidId)).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT commission_status FROM bids WHERE id = ?", String.class, bidId))
+                .isEqualTo("CHARGED");
+        assertThat(walletBalance()).isLessThan(new BigDecimal("500"));
+    }
+
+    @Test
+    @DisplayName("solde insuffisant : 409, l'accord reste PENDING, rien de débité")
+    void insufficientWalletKeepsTheAgreement() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        UUID bidId = proposeShopping(sender(), trip, "CASH");
+        consent(bidId);
+        negotiationService.accept(bidId, travelerUid());
+        fundTravelerWallet("0");
+
+        mockMvc.perform(post("/bids/{id}/accept-with-commission", bidId).with(as(travelerUid())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value("INSUFFICIENT_WALLET"));
+
+        assertThat(bidStatus(bidId)).isEqualTo("PENDING");
+        assertThat(walletBalance()).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT commission_status FROM bids WHERE id = ?", String.class, bidId))
+                .isNotEqualTo("CHARGED");
+    }
+
+    @Test
+    @DisplayName("adresse du voyageur cachée à l'expéditeur tant que la commission n'est pas réglée, servie en ACCEPTED")
+    void senderSeesNoAddressUntilCommissionIsSettled() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        Sender sender = sender();
+        UUID bidId = proposeShopping(sender, trip, "CASH");
+        consent(bidId);
+        negotiationService.accept(bidId, travelerUid());
+
+        JsonNode pending = readBid(sender.uid(), bidId);
+        assertThat(pending.path("status").asText()).isEqualTo("PENDING");
+        assertThat(pending.path("shopping").has("receptionAddress")).isFalse();
+        assertThat(pending.toString()).doesNotContain("12 rue des Lilas");
+
+        fundTravelerWallet("500");
+        mockMvc.perform(post("/bids/{id}/accept-with-commission", bidId).with(as(travelerUid())))
+                .andExpect(status().isOk());
+
+        JsonNode accepted = readBid(sender.uid(), bidId);
+        assertThat(accepted.path("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(accepted.path("shopping").path("receptionAddress").path("street").asText())
+                .isEqualTo("12 rue des Lilas");
+    }
+
+    @Test
+    @DisplayName("trajet passé à la carte seule pendant la discussion : accord en espèces 422 cash-not-accepted, fil inchangé")
+    void cashAgreementRefusedWhenTheTripStoppedAcceptingCash() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        UUID bidId = proposeShopping(sender(), trip, "CASH");
+        consent(bidId);
+        AnnouncementEntity reloaded = announcementRepository.findById(trip.getId()).orElseThrow();
+        reloaded.setAcceptedPaymentMethods(EnumSet.of(PaymentMethod.STRIPE));
+        announcementRepository.saveAndFlush(reloaded);
+
+        mockMvc.perform(post("/bids/{id}/negotiation/accept", bidId).with(as(travelerUid()))
+                        .header("Accept-Language", "fr"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("cash-not-accepted"))
+                .andExpect(jsonPath("$.title").value("Espèces non acceptées"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(
+                        "retirez la proposition et refaites-la par carte ou Mobile Money")));
+
+        assertThat(bidStatus(bidId)).isEqualTo("NEGOTIATING");
+        assertThat(jdbc.queryForObject("SELECT negotiated_gross_eur FROM bids WHERE id = ?", BigDecimal.class,
+                bidId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE entity_id = ? "
+                + "AND action = 'BID_NEGOTIATION_ACCEPTED'", Long.class, bidId)).isZero();
+    }
+
+    @Test
+    @DisplayName("colis ordinaire en espèces : l'accord ne relit pas le trajet (règles inchangées), PENDING")
+    void ordinaryCashAgreementUnchanged() throws Exception {
+        AnnouncementEntity trip = trip(true);
+        Sender sender = sender();
+        UUID bidId = negotiationService.propose(trip.getId(), sender.uid(),
+                proposal("CASH", null, new BigDecimal("50")), new MockHttpServletRequest()).bidId();
+        AnnouncementEntity reloaded = announcementRepository.findById(trip.getId()).orElseThrow();
+        reloaded.setAcceptedPaymentMethods(EnumSet.of(PaymentMethod.STRIPE));
+        announcementRepository.saveAndFlush(reloaded);
+
+        negotiationService.accept(bidId, travelerUid());
+
+        assertThat(bidStatus(bidId)).isEqualTo("PENDING");
     }
 
     @Test
@@ -356,14 +552,14 @@ class BidNegotiationShoppingIT {
         AnnouncementEntity trip = trip(true);
 
         propose(sender().uid(), trip.getId(),
-                proposal("STRIPE", shopping("zara", 5, "TRAVELER"), new BigDecimal("50")))
+                proposal("STRIPE", shopping("zara", 7, "TRAVELER"), new BigDecimal("50")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("shopping-purchaser-not-supported"));
         assertThat(bidsOn(trip.getId())).isZero();
 
-        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 5, "SENDER"), new BigDecimal("50")))
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 7, "SENDER"), new BigDecimal("50")))
                 .andExpect(status().isCreated());
-        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 5, null), new BigDecimal("50")))
+        propose(sender().uid(), trip.getId(), proposal("STRIPE", shopping("zara", 7, null), new BigDecimal("50")))
                 .andExpect(status().isCreated());
     }
 
@@ -632,7 +828,7 @@ class BidNegotiationShoppingIT {
         ObjectNode shopping = json.putObject("shopping");
         shopping.put("merchantCode", "zara");
         shopping.put("merchantName", "Zara");
-        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(7).toString());
         shopping.putArray("items").addObject().put("name", "Robe midi satinée").put("productUrl", ROBE_URL);
         return json;
     }

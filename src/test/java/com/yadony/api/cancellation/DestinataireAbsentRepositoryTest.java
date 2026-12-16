@@ -79,6 +79,53 @@ class DestinataireAbsentRepositoryTest {
         assertThat(cancellationRepository.findById(due.getId()).orElseThrow().getUnclaimedAt()).isNotNull();
     }
 
+    /**
+     * Rattrapage de la commission d'une commande en ligne payée en espèces à la livraison, non réclamée (shopping lot 4) :
+     * seulement SHOPPING + CASH, commission encore CHARGED, colis pas livré, passé « non réclamé » dans la fenêtre.
+     */
+    @Test
+    void rattrapageNonReclame_commandesEnEspecesALaLivraisonSeulement() {
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        BidEntity due = unclaimedCashBid(com.yadony.api.matching.ParcelKind.SHOPPING,
+                com.yadony.api.payments.cash.CommissionStatus.CHARGED, BidStatus.ARRIVED, now.minusHours(2));
+        unclaimedCashBid(com.yadony.api.matching.ParcelKind.STANDARD,
+                com.yadony.api.payments.cash.CommissionStatus.CHARGED, BidStatus.ARRIVED, now.minusHours(2));
+        unclaimedCashBid(com.yadony.api.matching.ParcelKind.SHOPPING,
+                com.yadony.api.payments.cash.CommissionStatus.REFUNDED, BidStatus.ARRIVED, now.minusHours(2));
+        unclaimedCashBid(com.yadony.api.matching.ParcelKind.SHOPPING,
+                com.yadony.api.payments.cash.CommissionStatus.CHARGED, BidStatus.COMPLETED, now.minusHours(2));
+        unclaimedCashBid(com.yadony.api.matching.ParcelKind.SHOPPING,
+                com.yadony.api.payments.cash.CommissionStatus.CHARGED, BidStatus.ARRIVED, now.minusMinutes(30));
+        unclaimedCashBid(com.yadony.api.matching.ParcelKind.SHOPPING,
+                com.yadony.api.payments.cash.CommissionStatus.CHARGED, BidStatus.ARRIVED, now.minusDays(8));
+        unclaimedCashBid(com.yadony.api.matching.ParcelKind.SHOPPING,
+                com.yadony.api.payments.cash.CommissionStatus.CHARGED, BidStatus.ARRIVED, null);
+        entityManager.clear();
+
+        assertThat(bidRepository.findChargedCommissionOnUnclaimedCashOnDelivery(
+                com.yadony.api.payments.cash.PaymentMethod.CASH, com.yadony.api.matching.ParcelKind.SHOPPING,
+                com.yadony.api.payments.cash.CommissionStatus.CHARGED, BidStatus.EN_ROUTE,
+                now.minusHours(1), now.minusDays(7), org.springframework.data.domain.PageRequest.of(0, 100)))
+                .containsExactly(due.getId());
+    }
+
+    /** Colis espèces arrivé, garde confirmée, passé « non réclamé » à {@code unclaimedAt} (nul : pas encore). */
+    private BidEntity unclaimedCashBid(com.yadony.api.matching.ParcelKind kind,
+                                       com.yadony.api.payments.cash.CommissionStatus commission, BidStatus status,
+                                       OffsetDateTime unclaimedAt) {
+        BidEntity bid = persistBid();
+        bid.setParcelKind(kind);
+        bid.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        bid.setCommissionStatus(commission);
+        bid.setStatus(status);
+        bid = bidRepository.saveAndFlush(bid);
+        CancellationEntity c = hold(bid.getId(), CancellationStatus.CONFIRMED, OffsetDateTime.now(ZoneOffset.UTC));
+        if (unclaimedAt != null) {
+            assertThat(cancellationRepository.markUnclaimed(c.getId(), unclaimedAt)).isEqualTo(1);
+        }
+        return bid;
+    }
+
     @Test
     void claimForSplit_sortDuSequestreUneSeuleFois() {
         PaymentEntity p = new PaymentEntity();

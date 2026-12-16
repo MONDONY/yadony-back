@@ -20,6 +20,11 @@ import org.springframework.http.HttpStatus;
  *                               au-delà de {@code ShoppingMerchantCatalog.SLOW_DELIVERY_DAYS}, la date est figée
  * @param classicPathEnabled     le formulaire classique ({@code /bids/checkout}, {@code /announcements/{id}/bids})
  *                               accepte encore un bloc {@code shopping} (anciens builds de recette)
+ * @param cashAllowed            une commande en ligne peut se proposer avec le transport payé en espèces à la livraison
+ *                               ({@code YADONY_SHOPPING_CASH_ALLOWED}, lot 4, fermé par défaut) ; annoncé à l'app par
+ *                               {@code GET /config/shopping-enabled}. Ne compte qu'à la création (proposition, liste des
+ *                               trajets) : une discussion ou un accord en espèces déjà ouvert continue de vivre
+ *                               interrupteur éteint
  */
 @ConfigurationProperties(prefix = "yadony.shopping")
 public record ShoppingProperties(@DefaultValue("false") boolean enabled,
@@ -28,7 +33,8 @@ public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                                  @DefaultValue("30") int strayPickupDays,
                                  @DefaultValue("10") int unknownMerchantDaysMin,
                                  @DefaultValue("25") int unknownMerchantDaysMax,
-                                 @DefaultValue("true") boolean classicPathEnabled) {
+                                 @DefaultValue("true") boolean classicPathEnabled,
+                                 @DefaultValue("false") boolean cashAllowed) {
 
     public ShoppingProperties {
         if (unknownMerchantDaysMin < 1 || unknownMerchantDaysMax > 60

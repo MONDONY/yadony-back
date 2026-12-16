@@ -44,10 +44,11 @@ public class Dac7ReportReadModel {
      * @param commission        commission retenue par Yadony ; {@code null} si elle est introuvable
      * @param paidAt            versement (carte, mobile money), fin du partage admin, ou livraison (espèces)
      * @param countsAsOperation vrai pour un colis payé (paiement ou espèces), faux pour un supplément ou une modification
-     * @param dateEstimated     vrai si ni la remise ni la livraison ne sont connues et que la dernière mise à jour du
-     *                          colis les remplace
-     * @param deliveryFallback  vrai pour un colis en espèces sans remise confirmée dans l'app (scan de départ) : la date
-     *                          de livraison la remplace (BOI-INT-AEA-30-40 : mise à disposition), choix à noter
+     * @param dateEstimated     vrai si la date retenue (remise, ou livraison pour une commande en ligne payée en espèces
+     *                          à la livraison) n'est pas connue et que la dernière mise à jour du colis la remplace
+     * @param deliveryFallback  vrai pour un colis ordinaire en espèces sans remise confirmée dans l'app (scan de départ) :
+     *                          la date de livraison la remplace (BOI-INT-AEA-30-40 : mise à disposition), choix à noter.
+     *                          Jamais pour une commande en ligne payée à la livraison, datée de la livraison par règle
      */
     public record OperationRow(Dac7Source source, UUID sourceId, UUID travelerId, String rail, String currency,
                                BigDecimal net, BigDecimal commission, Instant paidAt, boolean countsAsOperation,
@@ -181,10 +182,14 @@ public class Dac7ReportReadModel {
                        CASE WHEN b.commission_status = 'CHARGED'
                             THEN COALESCE(b.cash_commission_charged_amount, tc.commission,
                                           b.negotiated_gross_eur - b.negotiated_net_eur) END,
-                       COALESCE(h.at, b.delivered_at AT TIME ZONE 'UTC', b.updated_at),
+                       -- Commande en ligne payée en espèces à la livraison (shopping lot 4) : le scan DEPART est la
+                       -- réception du carton, avant tout paiement ; l'argent change de main à la livraison.
+                       CASE WHEN b.parcel_kind = 'SHOPPING'
+                            THEN COALESCE(b.delivered_at AT TIME ZONE 'UTC', b.updated_at)
+                            ELSE COALESCE(h.at, b.delivered_at AT TIME ZONE 'UTC', b.updated_at) END,
                        TRUE,
-                       h.at IS NULL AND b.delivered_at IS NULL,
-                       h.at IS NULL AND b.delivered_at IS NOT NULL
+                       (b.parcel_kind = 'SHOPPING' OR h.at IS NULL) AND b.delivered_at IS NULL,
+                       b.parcel_kind <> 'SHOPPING' AND h.at IS NULL AND b.delivered_at IS NOT NULL
                 FROM bids b
                 JOIN announcements a ON a.id = b.announcement_id
                 LEFT JOIN negotiation_threads nt ON nt.id = b.linked_negotiation_thread_id
@@ -314,7 +319,8 @@ public class Dac7ReportReadModel {
     /**
      * Colis en espèces dont la remise (scan DEPART) tombe dans la fenêtre mais qui ne sont pas encore livrés : ils
      * ne sont comptés qu'une fois COMPLETED, à la date de leur remise. Un colis remis en décembre et livré en janvier
-     * manque donc au fichier de l'année de la remise s'il est généré avant la livraison.
+     * manque donc au fichier de l'année de la remise s'il est généré avant la livraison. Jamais une commande en ligne
+     * payée en espèces à la livraison : datée de sa livraison, elle n'appartient pas encore à la fenêtre de sa remise.
      */
     private static final String CASH_IN_FLIGHT_SQL = """
             SELECT b.id, a.traveler_id, b.currency, h.at AS handed_over_at
@@ -325,6 +331,7 @@ public class Dac7ReportReadModel {
                 FROM tracking_events te
                 WHERE te.bid_id = b.id AND te.event_type = 'DEPART') h ON h.at IS NOT NULL
             WHERE b.payment_method = 'CASH' AND b.status IN ('HANDED_OVER', 'IN_TRANSIT', 'ARRIVED')
+              AND b.parcel_kind <> 'SHOPPING'
               AND h.at >= :from AND h.at < :to
             ORDER BY h.at, b.id
             """;

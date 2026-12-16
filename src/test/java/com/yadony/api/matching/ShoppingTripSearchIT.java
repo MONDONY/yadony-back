@@ -40,6 +40,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -49,13 +50,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * {@code GET /announcements/shopping-trips} (lot 3 shopping, A2) : seuls les trajets sur lesquels la proposition
  * réussira (avion, sans magasin de départ, ouverts, carte ou mobile money, pas le sien, pas bloqué), partis du pays de
- * livraison de la boutique vers le pays du lecteur, et jamais avant la date de livraison + 2 jours. Aujourd'hui figé au
- * 15/12/2026 (UTC).
+ * livraison de la boutique vers le pays du lecteur, et jamais avant la date de livraison + 2 jours. Lot 4 : espèces
+ * seules listées avec {@code includeCash=true} si l'interrupteur l'autorise, jamais vers un magasin d'arrivée. Aujourd'hui
+ * figé au 15/12/2026 (UTC).
  */
 @SpringBootTest
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "yadony.shopping.enabled=true")
+@TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
 class ShoppingTripSearchIT {
 
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 15);
@@ -126,21 +128,29 @@ class ShoppingTripSearchIT {
         assertThat(body.get("earliestDeparture").asText()).isEqualTo("2026-12-31");
     }
 
+    /** Lot 4 : boutique rapide (Amazon 2-5), une date avant la fin du délai est refusée comme pour une lente. */
     @Test
-    void userEarlierDateWidensResults() throws Exception {
-        // Amazon 2-5 : la date choisie 17/12 (plancher) ouvre les départs dès le 19/12.
-        UUID tooEarly = planeTrip(TODAY.plusDays(3));
-        UUID atMargin = planeTrip(TODAY.plusDays(4));
+    void earlierDateIsRefusedForAFastShop() throws Exception {
+        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-17"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type").value(endsWith("shopping-delivery-fixed")))
+                .andExpect(jsonPath("$.deliveryDate").value("2026-12-20"));
+        // La veille de la fin passe (changement de jour UTC).
+        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-19")).andExpect(status().isOk());
+    }
 
-        JsonNode body = ok(request("amazon").param("deliveryDate", "2026-12-17"));
+    /** Sans date : la fin du délai (20/12), départ au plus tôt le 22/12 ; « 2 à 5 jours » reste servi. */
+    @Test
+    void noDateUsesTheEndOfTheRange() throws Exception {
+        UUID tooEarly = planeTrip(TODAY.plusDays(6));
+        UUID atMargin = planeTrip(TODAY.plusDays(7));
+
+        JsonNode body = ok(request("amazon"));
 
         assertThat(ids(body)).containsExactly(atMargin).doesNotContain(tooEarly);
-        assertThat(body.get("deliveryDate").asText()).isEqualTo("2026-12-17");
-        assertThat(body.get("earliestDeparture").asText()).isEqualTo("2026-12-19");
-        // Sans date : fin de fourchette (20/12), départ au plus tôt le 22/12.
-        JsonNode byDefault = ok(request("amazon"));
-        assertThat(ids(byDefault)).isEmpty();
-        assertThat(byDefault.get("deliveryDate").asText()).isEqualTo("2026-12-20");
+        assertThat(body.get("deliveryDate").asText()).isEqualTo("2026-12-20");
+        assertThat(body.get("deliveryDateMin").asText()).isEqualTo("2026-12-17");
+        assertThat(body.get("earliestDeparture").asText()).isEqualTo("2026-12-22");
     }
 
     @Test
@@ -169,15 +179,6 @@ class ShoppingTripSearchIT {
         assertThat(ids(body)).containsExactly(first).doesNotContain(tooEarly);
         assertThat(body.get("slowDelivery").asBoolean()).isTrue();
         assertThat(body.get("earliestDeparture").asText()).isEqualTo("2027-01-11");
-    }
-
-    @Test
-    void belowFloorRefused() throws Exception {
-        // Plancher Amazon au 17/12 ; la veille (16/12) passe au titre du changement de jour UTC, le 15/12 non.
-        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-15"))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.type").value(endsWith("shopping-delivery-too-early")));
-        mockMvc.perform(request("amazon").param("deliveryDate", "2026-12-16")).andExpect(status().isOk());
     }
 
     /** Boutique lente (AliExpress, date fixe 19/01/2027) : une date plus tardive est acceptée, jamais un 422. */
@@ -233,6 +234,43 @@ class ShoppingTripSearchIT {
         UUID cashOnly = trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "5", EnumSet.of(PaymentMethod.CASH), null);
 
         assertThat(ids(ok(request("shein")))).containsExactly(card).doesNotContain(cashOnly);
+    }
+
+    /** Lot 4 : la nouvelle app, qui sait proposer en espèces à la livraison, demande aussi les trajets espèces seules. */
+    @Test
+    void cashOnlyTripListedWithIncludeCash() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID card = planeTrip(d);
+        UUID cashOnly = trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "6", EnumSet.of(PaymentMethod.CASH), null);
+
+        assertThat(ids(ok(request("shein").param("includeCash", "true")))).containsExactly(card, cashOnly);
+        assertThat(ids(ok(request("shein").param("includeCash", "false")))).containsExactly(card);
+    }
+
+    @Test
+    void includeCashIgnoredWhenSwitchedOff() throws Exception {
+        doReturn(false).when(shoppingGate).cashAllowed();
+        LocalDate d = TODAY.plusDays(20);
+        UUID card = planeTrip(d);
+        UUID cashOnly = trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "6", EnumSet.of(PaymentMethod.CASH), null);
+
+        assertThat(ids(ok(request("shein").param("includeCash", "true")))).containsExactly(card)
+                .doesNotContain(cashOnly);
+    }
+
+    /** Magasin d'arrivée : un magasinier remettrait le colis, les espèces y sont refusées (422), le trajet reste écarté. */
+    @Test
+    void cashOnlyTripWithAnArrivalStoreStaysExcluded() throws Exception {
+        LocalDate d = TODAY.plusDays(20);
+        UUID card = planeTrip(d);
+        AnnouncementEntity storeTrip = announcementRepository.findById(
+                trip(travelerId, "FR", "SN", d, TransportMode.PLANE, "6", EnumSet.of(PaymentMethod.CASH), null))
+                .orElseThrow();
+        storeTrip.setArrivalStoreId(UUID.randomUUID());
+        announcementRepository.save(storeTrip);
+
+        assertThat(ids(ok(request("shein").param("includeCash", "true")))).containsExactly(card)
+                .doesNotContain(storeTrip.getId());
     }
 
     @Test
@@ -466,7 +504,7 @@ class ShoppingTripSearchIT {
             new com.yadony.api.shopping.ShoppingProperties(false, shoppingProperties.minDaysBeforeDeparture(),
                     shoppingProperties.deferralMaxDays(), shoppingProperties.strayPickupDays(),
                     shoppingProperties.unknownMerchantDaysMin(), shoppingProperties.unknownMerchantDaysMax(),
-                    shoppingProperties.classicPathEnabled()).requireEnabled();
+                    shoppingProperties.classicPathEnabled(), shoppingProperties.cashAllowed()).requireEnabled();
             return null;
         }).when(shoppingGate).requireEnabled();
         String[] eleven = new String[11];

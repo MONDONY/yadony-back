@@ -103,6 +103,46 @@ class CommissionRefundRecoveryJobTest {
         verifyNoInteractions(adminAlertService);
     }
 
+    /** Shopping lot 4 : commandes en espèces à la livraison non réclamées, colis pas livré, fenêtre sur unclaimed_at. */
+    @Test
+    void cherche_aussiLesCommandesEnEspecesNonReclamees_entreUneHeureEtSeptJours() {
+        when(bidRepository.findChargedCommissionOnUnclaimedCashOnDelivery(any(), any(), any(), any(), any(), any(),
+                any())).thenReturn(List.of());
+
+        job.recoverMissedRefunds();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Collection<BidStatus>> statuses = ArgumentCaptor.forClass(Collection.class);
+        ArgumentCaptor<java.time.OffsetDateTime> before = ArgumentCaptor.forClass(java.time.OffsetDateTime.class);
+        ArgumentCaptor<java.time.OffsetDateTime> after = ArgumentCaptor.forClass(java.time.OffsetDateTime.class);
+        verify(bidRepository).findChargedCommissionOnUnclaimedCashOnDelivery(eq(PaymentMethod.CASH),
+                eq(com.yadony.api.matching.ParcelKind.SHOPPING), eq(CommissionStatus.CHARGED), statuses.capture(),
+                before.capture(), after.capture(), any());
+        assertThat(statuses.getValue()).containsExactlyInAnyOrder(
+                BidStatus.HANDED_OVER, BidStatus.IN_TRANSIT, BidStatus.ARRIVED);
+        assertThat(before.getValue().toInstant()).isEqualTo(Instant.parse("2026-10-28T11:00:00Z"));
+        assertThat(after.getValue().toInstant()).isEqualTo(Instant.parse("2026-10-21T12:00:00Z"));
+        verifyNoInteractions(refunder, adminAlertService);
+    }
+
+    @Test
+    void rejoueLesCommandesNonReclamees_parLeurRattrapageDedie_etAlerte() {
+        UUID unclaimed = UUID.randomUUID();
+        UUID alreadyRefunded = UUID.randomUUID();
+        when(bidRepository.findChargedCommissionOnUnclaimedCashOnDelivery(any(), any(), any(), any(), any(), any(),
+                any())).thenReturn(List.of(unclaimed, alreadyRefunded));
+        when(refunder.recoverUnclaimed(unclaimed)).thenReturn(true);
+        when(refunder.recoverUnclaimed(alreadyRefunded)).thenReturn(false);
+
+        job.recoverMissedRefunds();
+
+        verify(refunder, org.mockito.Mockito.never()).recover(any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> context = ArgumentCaptor.forClass(Map.class);
+        verify(adminAlertService).raise(eq("commission-refund-recovered"), anyString(), context.capture());
+        assertThat(context.getValue()).containsEntry("count", 1).containsEntry("bidIds", unclaimed.toString());
+    }
+
     /** Chaque colis dans sa transaction : une transaction englobante annulerait tout le lot. */
     @Test
     void planifie_etSansTransactionEnglobante() throws Exception {

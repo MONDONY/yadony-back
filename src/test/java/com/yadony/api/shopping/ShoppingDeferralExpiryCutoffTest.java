@@ -13,7 +13,7 @@ class ShoppingDeferralExpiryCutoffTest {
 
     private static ShoppingDeferralExpiryService serviceWith(int deferralMaxDays) {
         return new ShoppingDeferralExpiryService(null, null, null, null, null,
-                new ShoppingProperties(true, 2, deferralMaxDays, 30, 10, 25, true), null, null);
+                new ShoppingProperties(true, 2, deferralMaxDays, 30, 10, 25, true, true), null, null);
     }
 
     @Test

@@ -25,6 +25,7 @@ import static com.yadony.api.payments.supplement.BidSupplementPricingTest.setId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -270,6 +271,22 @@ class BidSupplementSummaryAdapterTest {
         assertThat(adapter(cash).view(bid, announcement, travelerId, null).requestAllowed())
                 .as("ni solde ni carte commission").isFalse();
         assertThat(adapter(cash).view(bid, announcement, travelerId, null).requestAllowed()).isTrue();
+    }
+
+    /** Shopping lot 4 : pas de bouton « Demander un supplément » sur une commande en ligne payée à la livraison. */
+    @Test
+    void commandeEnLigneEnEspecesALaLivraison_pasDeBouton_carteInchangee() {
+        BidSupplementRailHandler cash = mock(BidSupplementRailHandler.class);
+        when(cash.rail()).thenReturn(BidSupplementRail.CASH);
+        lenient().when(cash.canRequest(any(), any())).thenReturn(true);
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        bid.setPaymentMethod(PaymentMethod.CASH);
+        bid.setCurrency("EUR");
+
+        assertThat(adapter(cash).view(bid, announcement, travelerId, null).requestAllowed()).isFalse();
+
+        bid.setPaymentMethod(PaymentMethod.STRIPE);
+        assertThat(adapter(cardRail).view(bid, announcement, travelerId, null).requestAllowed()).isTrue();
     }
 
     @Test

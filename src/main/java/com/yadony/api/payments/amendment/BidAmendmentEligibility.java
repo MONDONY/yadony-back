@@ -7,6 +7,7 @@ import com.yadony.api.matching.AnnouncementPriceGridItemRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.CapacityUnit;
+import com.yadony.api.matching.CashOnDelivery;
 import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.payments.currency.CurrencyPaymentRails;
 import com.yadony.api.payments.supplement.BidSupplementRail;
@@ -55,7 +56,9 @@ public class BidAmendmentEligibility {
     /**
      * Moyens de paiement que l'expéditeur peut choisir : ceux de l'annonce, que la devise du colis autorise
      * et que le voyageur peut recevoir ({@link BidSupplementRail#payableBy}). Carte : compte Connect complet ;
-     * mobile money : compte de versement dans la devise ; espèces : toujours.
+     * mobile money : compte de versement dans la devise ; espèces : toujours, sauf pour une commande en ligne payée en
+     * espèces à la livraison (shopping lot 4, {@code CashOnDelivery}) : l'expéditeur ne voit jamais le voyageur et la
+     * personne qui reçoit le colis ne paie que le prix accordé, le prix ne change donc pas en espèces après l'accord.
      */
     public Set<PaymentMethod> offerableRails(BidEntity bid, AnnouncementEntity announcement, UserEntity traveler) {
         EnumSet<PaymentMethod> offered = EnumSet.noneOf(PaymentMethod.class);
@@ -64,6 +67,7 @@ public class BidAmendmentEligibility {
         }
         for (PaymentMethod method : announcement.getAcceptedPaymentMethods()) {
             if (SUPPORTED.contains(method)
+                    && !(method == PaymentMethod.CASH && CashOnDelivery.applies(bid))
                     && CurrencyPaymentRails.allowsCode(bid.getCurrency(), method)
                     && BidSupplementRail.from(method).payableBy(traveler, bid.getCurrency())) {
                 offered.add(method);

@@ -9,6 +9,7 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.CashOnDelivery;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -128,6 +129,7 @@ public class UnclaimedParcelScheduler {
                         "holdUntil", String.valueOf(c.getHoldUntil()),
                         "travelerId", announcement.getTravelerId().toString()));
         eventPublisher.publishEvent(new ParcelUnclaimedEvent(
-                bid.getId(), bid.getSenderId(), announcement.getTravelerId(), c.getId()));
+                bid.getId(), bid.getSenderId(), announcement.getTravelerId(), c.getId(),
+                CashOnDelivery.applies(bid)));
     }
 }

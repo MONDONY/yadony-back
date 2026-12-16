@@ -45,14 +45,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Création d'un colis achat en ligne par HTTP : le bloc {@code shopping} (date en ISO) de
  * {@code POST /announcements/{id}/bids/negotiation} crée un colis {@code SHOPPING}, drapeau éteint la même requête
- * répond 404 {@code feature-disabled}, un paiement en espèces est refusé (lot 3), la preuve du panier
+ * répond 404 {@code feature-disabled}, les espèces à la livraison passent par la proposition (lot 4) et jamais par
+ * l'offre ferme, la preuve du panier
  * (lien HTTPS ou capture) est obligatoire et servie dans la discussion. Les règles de fond sont
  * dans {@link ShoppingBidCreationIT}, ici seul le contrat HTTP est vérifié.
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "yadony.shopping.enabled=true")
+@TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
 @DisplayName("Création d'un colis achat en ligne par HTTP (Postgres)")
 class ShoppingBidCreationHttpIT {
 
@@ -112,12 +113,22 @@ class ShoppingBidCreationHttpIT {
     }
 
     private String proposalJson(String paymentMethod, String cartUrl, boolean withItem) throws Exception {
-        ObjectNode body = objectMapper.valueToTree(
-                ShoppingBidFixtures.proposal(paymentMethod, null, new BigDecimal("40")));
+        return withShopping(objectMapper.valueToTree(
+                ShoppingBidFixtures.proposal(paymentMethod, null, new BigDecimal("40"))), cartUrl, withItem);
+    }
+
+    /** Offre ferme JSON (formulaire classique), même bloc shopping que la proposition. */
+    private String firmOfferJson(String paymentMethod) throws Exception {
+        return withShopping(objectMapper.valueToTree(
+                ShoppingBidFixtures.firmOffer(paymentMethod, null, new BigDecimal("40"))),
+                ShoppingBidFixtures.CART_URL, true);
+    }
+
+    private String withShopping(ObjectNode body, String cartUrl, boolean withItem) throws Exception {
         ObjectNode shopping = body.putObject("shopping");
         shopping.put("merchantCode", "zara");
         shopping.put("merchantName", "Zara");
-        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+        shopping.put("expectedDeliveryDate", LocalDate.now(ZoneOffset.UTC).plusDays(7).toString());
         if (cartUrl != null) {
             shopping.put("cartUrl", cartUrl);
         }
@@ -150,29 +161,42 @@ class ShoppingBidCreationHttpIT {
             assertThat(row.get("state")).isEqualTo("AWAITING_CONSENT");
             assertThat(row.get("merchant_name")).isEqualTo("Zara");
             assertThat(row.get("expected_delivery_date"))
-                    .hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(3).toString());
+                    .hasToString(LocalDate.now(ZoneOffset.UTC).plusDays(7).toString());
         });
     }
 
     @Test
-    @DisplayName("paiement en espèces : 422 shopping-cash-not-allowed en problem+json (FR et EN), rien d'écrit (lot 3)")
-    void cashIsRefused() throws Exception {
+    @DisplayName("offre ferme en espèces : 422 shopping-cash-not-allowed en problem+json (FR et EN), rien d'écrit")
+    void cashFirmOfferIsRefused() throws Exception {
         AnnouncementEntity trip = fx.planeTrip(10);
 
-        mockMvc.perform(post("/announcements/{id}/bids/negotiation", trip.getId()).with(as(fx.sender().uid()))
+        mockMvc.perform(post("/announcements/{id}/bids", trip.getId()).with(as(fx.sender().uid()))
                         .header("Accept-Language", "fr")
-                        .contentType(MediaType.APPLICATION_JSON).content(proposalJson("CASH")))
+                        .contentType(MediaType.APPLICATION_JSON).content(firmOfferJson("CASH")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("shopping-cash-not-allowed"))
-                .andExpect(jsonPath("$.detail").value(containsString("espèces")));
-        mockMvc.perform(post("/announcements/{id}/bids/negotiation", trip.getId()).with(as(fx.sender().uid()))
+                .andExpect(jsonPath("$.detail").value(containsString("Les espèces ne sont pas disponibles")));
+        mockMvc.perform(post("/announcements/{id}/bids", trip.getId()).with(as(fx.sender().uid()))
                         .header("Accept-Language", "en")
-                        .contentType(MediaType.APPLICATION_JSON).content(proposalJson("CASH")))
+                        .contentType(MediaType.APPLICATION_JSON).content(firmOfferJson("CASH")))
                 .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.detail").value(containsString("cash")));
+                .andExpect(jsonPath("$.detail").value(containsString("Cash isn't available")));
 
         assertThat(fx.bids(trip.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("proposition en espèces à la livraison (lot 4) : 201, fil NEGOTIATING en espèces")
+    void cashProposalOpensTheThread() throws Exception {
+        AnnouncementEntity trip = fx.planeTrip(10);
+
+        propose(fx.sender().uid(), trip.getId(), proposalJson("CASH"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("NEGOTIATING"))
+                .andExpect(jsonPath("$.paymentMethod").value("CASH"));
+
+        assertThat(fx.bids(trip.getId())).isEqualTo(1);
     }
 
     @Test

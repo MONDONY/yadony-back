@@ -12,4 +12,4 @@ On a page you already added, the button becomes "Already in my selection": you c
 When your currency differs from the merchant's, prices are shown in yours, after "≈", with the merchant's price in brackets: it is an estimate, the merchant charges in their currency.
 In "My selection", "Keep shopping" lets you change shop without losing your selection. An offer covers a single shop: "Find a traveler" sends the items of that shop. If your selection has several, offer them shop by shop (see the "Find a traveler for my online order" article).
 The merchant's cart stays yours: pay for it only once the traveler has accepted. You pay nothing until a traveler has accepted.
-On the Shopping home, the "In progress" section gathers your picks by shop and your accepted parcels to order, with "Resume at …" or "Order from …" to reopen the merchant's site.
+On the Shopping home, the "In progress" section gathers your picks by shop and your accepted parcels to order, with "Resume at …" or "Order from …" to reopen the merchant's site. Your selection stays in the app while it is open: if the phone closes the app, it is gone.

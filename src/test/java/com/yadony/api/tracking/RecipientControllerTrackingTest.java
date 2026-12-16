@@ -6,7 +6,9 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.payments.cash.PaymentMethod;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -29,7 +32,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Suivi approximatif du voyageur sur la page publique du destinataire (dernière position, sans historique). */
+/**
+ * Suivi approximatif du voyageur sur la page publique du destinataire (dernière position, sans historique), et montant
+ * à remettre au voyageur d'une commande en ligne payée en espèces à la livraison (shopping lot 4).
+ */
 @SpringBootTest
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
@@ -171,6 +177,65 @@ class RecipientControllerTrackingTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("ne partage pas sa position pour le moment")))
                 .andExpect(content().string(not(containsString("Près de"))));
+    }
+
+    // ── Espèces à la livraison (shopping lot 4) ──────────────────────────────
+
+    private void cashOnDelivery() {
+        bid.setParcelKind(ParcelKind.SHOPPING);
+        bid.setPaymentMethod(PaymentMethod.CASH);
+        bid.setCurrency("EUR");
+        bid.setNegotiatedGrossEur(new BigDecimal("44.80"));
+        bidRepository.save(bid);
+    }
+
+    @Test
+    void pageShowsTheCashDueInFrenchAndEnglish() throws Exception {
+        cashOnDelivery();
+
+        String fr = mockMvc.perform(get("/tracking/public/{t}", token).header("Accept-Language", "fr"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("À remettre au voyageur")))
+                .andExpect(content().string(containsString("44,80 € en espèces")))
+                .andExpect(content().string(containsString("remettez l&#39;argent, puis donnez votre code")))
+                .andReturn().getResponse().getContentAsString();
+        // Au-dessus du code de retrait : on paie, puis on donne le code.
+        assertThat(fr.indexOf("id=\"cash-due-panel\"")).isPositive()
+                .isLessThan(fr.indexOf("id=\"public-code-panel\""));
+
+        mockMvc.perform(get("/tracking/public/{t}", token).header("Accept-Language", "en"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("To hand to the traveler")))
+                .andExpect(content().string(containsString("44,80 € in cash")))
+                .andExpect(content().string(containsString("Check the parcel, hand over the money, then give your code.")));
+        // Le JSON d'état rafraîchi par la page ne porte pas le montant (seule la page le montre, au chargement).
+        mockMvc.perform(get("/tracking/public/{t}/status", token))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("44.8"))))
+                .andExpect(content().string(not(containsString("cash"))));
+    }
+
+    @Test
+    void pageHasNoCashPanelForACardParcel() throws Exception {
+        cashOnDelivery();
+        bid.setPaymentMethod(PaymentMethod.STRIPE);
+        bidRepository.save(bid);
+
+        mockMvc.perform(get("/tracking/public/{t}", token).header("Accept-Language", "fr"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("cash-due-panel"))))
+                .andExpect(content().string(not(containsString("en espèces"))));
+    }
+
+    @Test
+    void cashPanelGoesOnceDelivered() throws Exception {
+        cashOnDelivery();
+        bid.setStatus(BidStatus.COMPLETED);
+        bidRepository.save(bid);
+
+        mockMvc.perform(get("/tracking/public/{t}", token).header("Accept-Language", "fr"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("cash-due-panel"))));
     }
 
     @Test

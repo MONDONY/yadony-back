@@ -908,11 +908,13 @@ class KnowledgeBaseFichesTest {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("« Ajouter à ma sélection »", "avant de répondre",
-                        "N'achetez rien tant qu'il n'a pas accepté", "par carte ou Mobile Money",
+                        "N'achetez rien tant qu'il n'a pas accepté",
+                        "par carte ou Mobile Money, ou en espèces à la livraison si l'app vous le propose",
                         "Dès qu'il a accepté", "son adresse s'affiche", "2 jours avant le départ", "reporté",
                         "sans frais", "60 jours", "jamais « absent »"),
                 "en", List.of("\"Add to my selection\"", "before answering",
-                        "Do not buy anything until they have accepted", "by card or Mobile Money",
+                        "Do not buy anything until they have accepted",
+                        "by card or Mobile Money, or cash on delivery when the app offers it",
                         "As soon as they have accepted", "their address appears", "2 days before departure",
                         "postponed", "free of charge", "60 days", "never be reported"));
         Map<String, String> labels = Map.of("fr", "Mes colis", "en", "My parcels");
@@ -965,29 +967,30 @@ class KnowledgeBaseFichesTest {
 
     /**
      * Shopping lot 2b : la sélection d'articles remplace « le lien du panier ou une capture » (un lien de panier mène à
-     * l'accueil du marchand), la capture reste possible ; et le transport d'un achat en ligne se paie par carte ou
-     * Mobile Money (l'app masque les espèces pour un achat en ligne). Routes inchangées.
+     * l'accueil du marchand), la capture reste possible. Lot 4 : le transport d'un achat en ligne se paie par carte,
+     * Mobile Money ou en espèces à la livraison, selon le trajet. Routes inchangées.
      */
     @Test
-    void achatEnLigne_laSelectionRemplaceLeLienDuPanier_etLeTransportSePaieParCarteOuMobileMoney() {
+    void achatEnLigne_laSelectionRemplaceLeLienDuPanier_etLeTransportSePaieAussiEnEspecesALaLivraison() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> selection = Map.of(
                 "fr", List.of("Sur la page de chaque article, touchez « Ajouter à ma sélection »",
                         "Le voyageur voit la photo, le nom, le prix et le lien de chaque article avant de répondre",
                         "Vous pouvez aussi joindre une capture de votre panier.",
-                        "Le transport se paie par carte ou Mobile Money, selon ce que le trajet accepte."),
+                        "Le transport se paie après l'accord sur le prix, par carte ou Mobile Money, ou en espèces à "
+                                + "la livraison si l'app vous le propose."),
                 "en", List.of("On each item's page, tap \"Add to my selection\"",
                         "The traveler sees the photo, name, price and link of each item before answering",
                         "You can also attach a screenshot of your cart.",
-                        "Transport is paid by card or Mobile Money, depending on what the trip accepts."));
+                        "Transport is paid after the price is agreed, by card or Mobile Money, or cash on delivery "
+                                + "when the app offers it."));
         Map<String, List<String>> keywords = Map.of("fr", List.of("sélection", "article"),
                 "en", List.of("selection", "item"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
             assertThat(fiche.body()).as(locale).contains(selection.get(locale))
-                    .doesNotContain("le lien du panier ou une capture", "the cart link or a screenshot",
-                            "espèces", "cash")
+                    .doesNotContain("le lien du panier ou une capture", "the cart link or a screenshot")
                     // Lot 2c : l'ajout réussit toujours (titre de la page à défaut), la capture n'est plus un repli.
                     .doesNotContain("Si vous ne pouvez pas ajouter vos articles", "If you cannot add your items");
             assertThat(fiche.keywords()).as(locale).containsAll(keywords.get(locale));
@@ -1062,7 +1065,8 @@ class KnowledgeBaseFichesTest {
 
     /**
      * Shopping lot 3 : trouver un voyageur (délais, livraison lente, une seule boutique) puis discuter de la commande
-     * (vocaux, appels, contre-offres sans limite, 7 jours, paiement après l'accord, espèces impossibles). Mêmes id et
+     * (vocaux, appels, contre-offres sans limite, 7 jours, paiement après l'accord ; lot 4 : espèces à la livraison
+     * annoncées au voyageur avant son accord). Mêmes id et
      * routes en FR et EN, corps sous la limite, routes dans la liste blanche des boutons « Y aller ».
      */
     @Test
@@ -1076,10 +1080,12 @@ class KnowledgeBaseFichesTest {
         Map<String, List<String>> discussion = Map.of(
                 "fr", List.of("sans rien débiter", "des vocaux", "vous appeler depuis l'app",
                         "reste caché jusqu'au paiement du transport", "sans limite de tours",
-                        "20 contre-offres par heure", "7 jours sans nouvelle proposition de prix", "Les espèces ne sont pas possibles"),
+                        "20 contre-offres par heure", "7 jours sans nouvelle proposition de prix",
+                        "le voyageur le sait avant d'accepter"),
                 "en", List.of("without charging anything", "voice messages", "call each other from the app",
                         "stays hidden until the transport is paid", "no limit on rounds",
-                        "20 counter-offers per hour", "7 days without a new price offer", "Cash is not possible"));
+                        "20 counter-offers per hour", "7 days without a new price offer",
+                        "the traveler knows before accepting"));
         for (String locale : List.of("fr", "en")) {
             KbArticle v = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("voyageurs-commande")).findFirst().orElseThrow();
@@ -1108,6 +1114,109 @@ class KnowledgeBaseFichesTest {
                 .extracting(h -> h.article().id()).contains("voyageurs-commande");
         assertThat(kb.search("en", "Can I call the traveler before they accept my order?", null, 4))
                 .extracting(h -> h.article().id()).contains("discussion-commande");
+    }
+
+    /** Fiches que le lot 4 shopping (espèces à la livraison, fin du délai) fait évoluer, en français et en anglais. */
+    private static final List<String> SHOPPING_LOT4_FICHES = List.of("voyageurs-commande", "discussion-commande",
+            "achat-en-ligne", "selection-shopping", "paiement-especes", "moyens-paiement", "quand-paye-voyageur",
+            "destinataire-absent", "recevoir-un-colis", "negocier-prix");
+
+    /**
+     * Shopping lot 4 : aucune fiche ne dit encore que les espèces sont impossibles pour un achat en ligne, ni ne propose
+     * de choisir une date de livraison (la fin du délai de la boutique est toujours retenue). Corps sous la limite.
+     */
+    @Test
+    void shoppingFichesNeverDenyCashNorOfferADateChoice() {
+        for (String id : SHOPPING_LOT4_FICHES) {
+            assertThat(body("fr", id)).as("fr/" + id)
+                    .doesNotContainIgnoringCase("espèces ne sont pas possibles")
+                    .doesNotContainIgnoringCase("pas en espèces")
+                    .doesNotContainIgnoringCase("choisir une date")
+                    .doesNotContainIgnoringCase("choisissez une date")
+                    .doesNotContainIgnoringCase("date plus proche")
+                    .doesNotContain("sans message");
+            assertThat(body("en", id)).as("en/" + id)
+                    .doesNotContainIgnoringCase("cash is not possible")
+                    .doesNotContainIgnoringCase("not in cash")
+                    .doesNotContainIgnoringCase("pick a date")
+                    .doesNotContainIgnoringCase("choose a date")
+                    .doesNotContainIgnoringCase("earlier date")
+                    .doesNotContain("without a message");
+            for (String locale : List.of("fr", "en")) {
+                assertThat(body(locale, id).length()).as(locale + "/" + id).isLessThanOrEqualTo(2000);
+            }
+        }
+        assertThat(body("fr", "voyageurs-commande")).contains("toujours la fin du délai de la boutique")
+                .contains("elle ne se choisit pas").contains("espèces à la livraison");
+        assertThat(body("en", "voyageurs-commande")).contains("always the end of the shop's delivery range")
+                .contains("it is not chosen").contains("cash on delivery");
+        assertThat(body("fr", "negocier-prix")).contains("7 jours sans nouvelle proposition");
+        assertThat(body("en", "negocier-prix")).contains("7 days without a new offer");
+    }
+
+    /**
+     * Shopping lot 4 : les fiches d'argent disent l'exception de l'achat en ligne (payé à la livraison par la personne
+     * qui reçoit le colis, qui vérifie, paie, puis donne son code ; colis gardé tant qu'il n'est pas payé), le
+     * voyageur prévenu avant d'accepter et sa confirmation sous 24 h, les frais rendus si le colis n'est pas réclamé, et
+     * le montant à préparer côté destinataire.
+     */
+    @Test
+    void cashFichesMentionDelivery() {
+        for (String id : List.of("paiement-especes", "moyens-paiement", "quand-paye-voyageur")) {
+            assertThat(body("fr", id)).as("fr/" + id).containsIgnoringCase("achat en ligne").contains("à la livraison")
+                    .contains("donne son code");
+            assertThat(body("en", id)).as("en/" + id).containsIgnoringCase("online purchase").contains("on delivery");
+        }
+        assertThat(body("fr", "paiement-especes")).contains("le voyageur garde le colis tant qu'il n'est pas payé");
+        assertThat(body("en", "paiement-especes")).contains("the traveler keeps the parcel until it is paid");
+        assertThat(body("fr", "discussion-commande")).contains("le voyageur le sait avant d'accepter")
+                .contains("sous 24 h").contains("Ne commandez rien avant")
+                .contains("le voyageur garde le colis tant qu'il n'est pas payé");
+        assertThat(body("en", "discussion-commande")).contains("the traveler knows before accepting")
+                .contains("within 24 h").contains("Do not order before")
+                .contains("the traveler keeps the parcel until it is paid");
+        assertThat(body("fr", "destinataire-absent")).contains("aucun paiement n'est libéré")
+                .contains("frais de service avancés par le voyageur lui sont rendus");
+        assertThat(body("en", "destinataire-absent")).contains("no payout is released")
+                .contains("the service fee the traveler advanced is given back");
+        assertThat(body("fr", "recevoir-un-colis")).contains("Si un montant en espèces est affiché")
+                .contains("préparez-le");
+        assertThat(body("en", "recevoir-un-colis")).contains("If a cash amount is shown").contains("have it ready");
+        assertThat(body("fr", "selection-shopping")).contains("si le téléphone ferme l'app, elle disparaît");
+        assertThat(body("en", "selection-shopping")).contains("if the phone closes the app, it is gone");
+        assertThat(body("fr", "achat-en-ligne")).contains("« Reprendre chez … »").contains("« Commander chez … »");
+        assertThat(body("en", "achat-en-ligne")).contains("\"Resume at …\"").contains("\"Order from …\"");
+    }
+
+    /**
+     * Revue finale du lot 4 : les espèces ne sont annoncées que « si l'app vous le propose » (interrupteur fermé par
+     * défaut, trajets espèces seules listés à la demande de l'app) ; pour une commande en ligne payée à la livraison, ni
+     * supplément ni modification en espèces après l'accord ; la commission remboursée par la personne qui reçoit le
+     * colis, à la livraison.
+     */
+    @Test
+    void shoppingCashIsConditionalAndThePriceNeverChangesInCash() {
+        for (String id : List.of("voyageurs-commande", "achat-en-ligne", "discussion-commande")) {
+            assertThat(body("fr", id)).as("fr/" + id).contains("si l'app vous le propose");
+            assertThat(body("en", id)).as("en/" + id).contains("when the app offers it");
+        }
+        assertThat(body("fr", "paiement-especes")).contains("Ni supplément ni modification en espèces après l'accord")
+                .contains("annulez et refaites une proposition");
+        assertThat(body("en", "paiement-especes")).contains("No extra charge or change in cash after the agreement")
+                .contains("cancel and make a new offer");
+        assertThat(body("fr", "discussion-commande")).contains("ni supplément ni modification en espèces");
+        assertThat(body("en", "discussion-commande")).contains("no extra charge or change in cash");
+        assertThat(body("fr", "supplement-prix"))
+                .contains("Pas de supplément pour un achat en ligne payé en espèces à la livraison");
+        assertThat(body("en", "supplement-prix"))
+                .contains("No extra charge for an online purchase paid in cash on delivery");
+        assertThat(body("fr", "negocier-prix")).contains("la personne qui reçoit le colis, à la livraison");
+        assertThat(body("en", "negocier-prix")).contains("the person receiving the parcel, on delivery");
+        for (String id : List.of("paiement-especes", "supplement-prix", "discussion-commande", "negocier-prix")) {
+            for (String locale : List.of("fr", "en")) {
+                assertThat(body(locale, id).length()).as(locale + "/" + id).isLessThan(2000);
+            }
+        }
     }
 
     @Test

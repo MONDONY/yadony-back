@@ -47,7 +47,7 @@ class ShoppingGateCreationTest {
     private final ShoppingParcelItemRepository items = mock(ShoppingParcelItemRepository.class);
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
-            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true), parcels, items, viewService,
+            new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true), parcels, items, viewService,
                     new ShoppingMerchantCatalog(new DefaultResourceLoader()));
 
     /** Capture du panier de l'expéditeur : depuis le lot 2b, la preuve qui accompagne un lien (un lien seul ne suffit plus). */
@@ -65,7 +65,7 @@ class ShoppingGateCreationTest {
     }
 
     private static ShoppingDetailsRequest details(String cartUrl, String cartCaptureKey) {
-        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(3), cartUrl,
+        return new ShoppingDetailsRequest("zara", "Zara", LocalDate.now(ZoneOffset.UTC).plusDays(7), cartUrl,
                 cartCaptureKey);
     }
 

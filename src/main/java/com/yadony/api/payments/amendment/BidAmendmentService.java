@@ -13,6 +13,7 @@ import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.CapacityUnit;
+import com.yadony.api.matching.CashOnDelivery;
 import com.yadony.api.matching.PriceGridService;
 import com.yadony.api.matching.dto.BidAmendmentResponse;
 import com.yadony.api.payments.amendment.dto.AmendmentAcceptRequest;
@@ -222,6 +223,12 @@ public class BidAmendmentService {
         requireEligible(bid, announcement, traveler, sender, addedKg, addedVolumeM3);
 
         PaymentMethod method = request.paymentMethod();
+        // Commande en ligne payée en espèces à la livraison (shopping lot 4) : pas de complément en espèces, avec un
+        // message clair plutôt que le refus générique du moyen non proposé (offerableRails l'écarte aussi).
+        if (method == PaymentMethod.CASH && CashOnDelivery.applies(bid)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "amendment-rail-unavailable",
+                    "problem.amendment-rail-unavailable.cash-on-delivery");
+        }
         BidAmendmentRailHandler handler = method == null
                 || !eligibility.offerableRails(bid, announcement, traveler).contains(method)
                 ? null : handler(BidSupplementRail.from(method)).orElse(null);
