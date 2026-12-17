@@ -869,6 +869,58 @@ class TrackingServiceTest {
         assertYadonyError(() -> service.confirmDelivery(bidId, req, "uid-traveler"), "code-not-generated");
     }
 
+    /**
+     * ESP-09 : un achat en ligne accepté n'a pas de code tant que le voyageur n'a pas confirmé la réception de l'achat,
+     * et le scan du départ lui est refusé (409 shopping-handover-by-reception-only) : le message le renvoie vers la
+     * réception, jamais vers ce scan. Un colis ordinaire garde son message.
+     */
+    @Test
+    void confirmDelivery_shoppingWithoutCode_pointsToTheReception_notToTheDepartureScan() {
+        AnnouncementEntity ann = buildDepartedAnnouncement();
+        UserEntity traveler = buildUser(travelerId, "uid-traveler");
+        when(announcementRepository.findById(annId)).thenReturn(Optional.of(ann));
+        when(userRepository.findByFirebaseUid("uid-traveler")).thenReturn(Optional.of(traveler));
+        com.yadony.api.common.i18n.Messages en = new com.yadony.api.common.i18n.Messages(
+                com.yadony.api.common.i18n.MessageSourceFactory.create(), com.yadony.api.common.i18n.AppLanguage.EN);
+
+        BidEntity shopping = buildBid(BidStatus.ACCEPTED, "qt");
+        shopping.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(shopping));
+        assertThat(catchThrowable(() -> service.confirmDelivery(bidId, new ConfirmDeliveryRequest("123456"),
+                "uid-traveler"))).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("code-not-generated");
+                    assertThat(e.getMessage()).contains("réception de l'achat").doesNotContainIgnoringCase("scann");
+                    assertThat(e.getDetail(en)).contains("receipt of the purchase").doesNotContainIgnoringCase("scan");
+                });
+
+        BidEntity standard = buildBid(BidStatus.ACCEPTED, "qt");
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(standard));
+        assertThat(catchThrowable(() -> service.confirmDelivery(bidId, new ConfirmDeliveryRequest("123456"),
+                "uid-traveler"))).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("code-not-generated");
+                    assertThat(e.getMessage()).contains("scannez d'abord le départ");
+                });
+    }
+
+    /** ESP-09, côté expéditeur : pour un achat en ligne, le code naît de la réception de l'achat par le voyageur. */
+    @Test
+    void refreshCode_shoppingAcceptedWithoutCode_pointsToTheReception() {
+        BidEntity bid = buildBid(BidStatus.ACCEPTED, "qt");
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        UserEntity sender = buildUser(senderId, "uid-sender");
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(userRepository.findByFirebaseUid("uid-sender")).thenReturn(Optional.of(sender));
+
+        for (ThrowableAssert.ThrowingCallable call : List.<ThrowableAssert.ThrowingCallable>of(
+                () -> service.refreshConfirmationCode(bidId, "uid-sender"),
+                () -> service.setConfirmationCodePublicVisible(bidId, "uid-sender", true))) {
+            assertThat(catchThrowable(call)).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                assertThat(e.getErrorCode()).isEqualTo("code-not-generated");
+                assertThat(e.getMessage()).contains("réception de l'achat").doesNotContainIgnoringCase("scann");
+            });
+        }
+    }
+
     @Test
     void confirmDelivery_wrongCode_incrementsAttempts() {
         BidEntity bid = buildBid(BidStatus.ACCEPTED, "qt");
