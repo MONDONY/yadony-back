@@ -86,6 +86,93 @@ class ConversationServiceTest {
         verify(conversationRepository, never()).save(any());
     }
 
+    // ── Conversation ouverte avant l'acceptation (le voyageur pose ses questions) ──
+
+    private void stubBidStatus(BidStatus status) {
+        BidEntity bid = mock(BidEntity.class);
+        when(bid.getStatus()).thenReturn(status);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        when(conversationRepository.findByBidId(bidId)).thenReturn(Optional.empty());
+        when(conversationRepository.save(any()))
+                .thenReturn(new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId));
+    }
+
+    private void stubQuestionsMessage() {
+        com.yadony.api.common.i18n.MessagesResolver resolver = mock(com.yadony.api.common.i18n.MessagesResolver.class);
+        com.yadony.api.common.i18n.Messages messages = mock(com.yadony.api.common.i18n.Messages.class);
+        when(resolver.forUser(senderId)).thenReturn(messages);
+        when(messages.get("conversation.questions-before-acceptance")).thenReturn("QUESTIONS-MSG");
+        service.setMessagesResolver(resolver);
+    }
+
+    @Test
+    void createConversation_pendingBid_postsQuestionsMessage() {
+        stubBidStatus(BidStatus.PENDING);
+        stubQuestionsMessage();
+
+        service.createConversationForBid(bidId, senderId, travelerId);
+
+        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
+        verify(firestoreService).createConversation(eq("conv_" + bidId),
+                argThat(data -> "QUESTIONS-MSG".equals(data.get("lastMessagePreview"))));
+    }
+
+    @Test
+    void createConversation_escrowedBid_postsQuestionsMessage() {
+        stubBidStatus(BidStatus.PAYMENT_ESCROWED);
+        stubQuestionsMessage();
+
+        service.createConversationForBid(bidId, senderId, travelerId);
+
+        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
+    }
+
+    @Test
+    void createConversation_acceptedBid_keepsConnectionMessage() {
+        stubBidStatus(BidStatus.ACCEPTED);
+
+        service.createConversationForBid(bidId, senderId, travelerId);
+
+        verify(firestoreService).addSystemMessage("conv_" + bidId,
+                "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
+    }
+
+    @Test
+    void createConversation_pendingBidWithoutResolver_fallsBackToFrenchText() {
+        stubBidStatus(BidStatus.PENDING);
+
+        service.createConversationForBid(bidId, senderId, travelerId);
+
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId),
+                contains("Vous pouvez poser vos questions"));
+    }
+
+    @Test
+    void getOrCreateByBidId_calledTwiceByTheTraveler_returnsTheSameConversation() {
+        ConversationEntity created = new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId);
+        when(conversationRepository.findByBidIdAndParticipant(bidId, travelerId))
+                .thenReturn(Optional.empty(), Optional.of(created));
+        when(conversationRepository.findByBidIdAndParticipantIgnoreDeleted(bidId, travelerId))
+                .thenReturn(Optional.empty());
+        BidEntity bid = mock(BidEntity.class);
+        when(bid.getSenderId()).thenReturn(senderId);
+        when(bid.getAnnouncementId()).thenReturn(UUID.randomUUID());
+        when(bid.getStatus()).thenReturn(BidStatus.PENDING);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        com.yadony.api.matching.AnnouncementEntity ann = mock(com.yadony.api.matching.AnnouncementEntity.class);
+        when(ann.getTravelerId()).thenReturn(travelerId);
+        when(announcementRepository.findById(any())).thenReturn(Optional.of(ann));
+        when(conversationRepository.findByBidId(bidId)).thenReturn(Optional.empty());
+        when(conversationRepository.save(any())).thenReturn(created);
+
+        ConversationEntity first = service.getOrCreateByBidId(bidId, travelerId);
+        ConversationEntity second = service.getOrCreateByBidId(bidId, travelerId);
+
+        assertThat(first).isSameAs(second);
+        verify(conversationRepository, times(1)).save(any());
+        verify(firestoreService, times(1)).createConversation(any(), anyMap());
+    }
+
     @Test
     void toResponse_marksPhoneAvailable_whenDealActive_andNotWhenNot() {
         UserEntity traveler = mock(UserEntity.class);

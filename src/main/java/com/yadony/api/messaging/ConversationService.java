@@ -52,6 +52,7 @@ public class ConversationService {
 
     /** Délai d'effacement des messages après livraison, exposé à l'app (cf. ConversationMessagePurgeService). */
     private int messagePurgeAfterDays = 3;
+    private com.yadony.api.common.i18n.MessagesResolver messagesResolver;
 
     /** Statuts où un appel peut être permis ; la fenêtre exacte (J+3 après livraison) reste à calls/. */
     private static final java.util.Set<BidStatus> CALL_CANDIDATE_STATUSES = java.util.EnumSet.of(
@@ -84,6 +85,15 @@ public class ConversationService {
     @org.springframework.beans.factory.annotation.Value("${yadony.messaging.purge-after-delivery-days:3}")
     void setMessagePurgeAfterDays(int days) {
         this.messagePurgeAfterDays = days;
+    }
+
+    /**
+     * Injection par setter et non par constructeur : huit classes de test construisent ce service
+     * à la main. Sans résolveur (tests), les messages système retombent sur le français.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMessagesResolver(com.yadony.api.common.i18n.MessagesResolver messagesResolver) {
+        this.messagesResolver = messagesResolver;
     }
 
     @Transactional
@@ -477,6 +487,14 @@ public class ConversationService {
 
             ConversationEntity entity = new ConversationEntity(bidId, senderId, travelerId, firestoreId);
             ConversationEntity saved  = conversationRepository.save(entity);
+            // Fil ouvert par le voyageur AVANT sa décision : l'accueil ne parle pas encore de remise.
+            boolean beforeAcceptance = bidRepository.findById(bidId)
+                .map(b -> b.getStatus() == BidStatus.PENDING || b.getStatus() == BidStatus.PAYMENT_ESCROWED)
+                .orElse(false);
+            String welcome = beforeAcceptance
+                ? questionsBeforeAcceptanceMessage(senderId)
+                : "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.";
+            String preview = beforeAcceptance ? welcome : "Connexion établie !";
 
             auditService.log("conversation", saved.getId(), "CONVERSATION_CREATED", senderId,
                 Map.of("bidId", bidId.toString(), "firestoreId", firestoreId));
@@ -491,17 +509,28 @@ public class ConversationService {
                     "travelerName",        fullName(traveler),
                     "createdAt",           now,
                     "lastMessageAt",       now,
-                    "lastMessagePreview",  "Connexion établie !"
+                    "lastMessagePreview",  preview
                 );
                 firestoreService.createConversation(firestoreId, data);
-                firestoreService.addSystemMessage(firestoreId,
-                    "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
+                firestoreService.addSystemMessage(firestoreId, welcome);
             } catch (Exception e) {
                 log.warn("Firestore conversation init failed for bid {}: {}", bidId, e.getMessage());
             }
 
             return saved;
         });
+    }
+
+    static final String QUESTIONS_BEFORE_ACCEPTANCE_KEY = "conversation.questions-before-acceptance";
+    private static final String QUESTIONS_BEFORE_ACCEPTANCE_FALLBACK =
+        "Vous pouvez poser vos questions avant de décider. Le numéro de téléphone reste masqué jusqu'à l'acceptation.";
+
+    /** Message d'accueil d'un fil ouvert avant l'acceptation, dans la langue de l'expéditeur. */
+    private String questionsBeforeAcceptanceMessage(UUID senderId) {
+        if (messagesResolver == null) {
+            return QUESTIONS_BEFORE_ACCEPTANCE_FALLBACK;
+        }
+        return messagesResolver.forUser(senderId).get(QUESTIONS_BEFORE_ACCEPTANCE_KEY);
     }
 
     /**
