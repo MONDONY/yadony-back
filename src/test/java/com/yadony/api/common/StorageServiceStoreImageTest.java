@@ -180,6 +180,68 @@ class StorageServiceStoreImageTest {
                         e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY));
     }
 
+    /** Partie multipart sans en-tête Content-Type : jamais de NullPointerException (500), toujours 422. */
+    @Test
+    void missingContentType_is422InvalidFileType() throws Exception {
+        MockMultipartFile noType = new MockMultipartFile("file", "p.jpg", null, jpeg(10, 10).getBytes());
+        assertThat(noType.getContentType()).isNull();
+
+        assertThatThrownBy(() -> storage.storeImage(noType,
+                StorageService.MediaUpload.of("bids/" + owner + "/", owner, MediaPurpose.BID)))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(e.getErrorCode()).isEqualTo("INVALID_FILE_TYPE");
+                });
+        assertThatThrownBy(() -> storage.validateImageUpload(noType))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("INVALID_FILE_TYPE"));
+        verifyNoInteractions(s3Client, uploads);
+    }
+
+    /**
+     * Chaque refus d'une photo est traduit (FR et EN, mêmes codes qu'avant) : plus aucun texte anglais en dur renvoyé
+     * à un utilisateur francophone.
+     */
+    @Test
+    void refusals_areLocalized_withUnchangedCodes() throws Exception {
+        com.yadony.api.common.i18n.Messages fr = new com.yadony.api.common.i18n.Messages(
+                com.yadony.api.common.i18n.MessageSourceFactory.create(), com.yadony.api.common.i18n.AppLanguage.FR);
+        com.yadony.api.common.i18n.Messages en = new com.yadony.api.common.i18n.Messages(
+                com.yadony.api.common.i18n.MessageSourceFactory.create(), com.yadony.api.common.i18n.AppLanguage.EN);
+        byte[] big = new byte[5 * 1024 * 1024 + 1];
+        big[0] = (byte) 0xFF; big[1] = (byte) 0xD8; big[2] = (byte) 0xFF;
+        Object[][] cases = {
+                {new MockMultipartFile("file", "p.jpg", "image/jpeg", new byte[0]), HttpStatus.BAD_REQUEST, "FILE_EMPTY"},
+                {new MockMultipartFile("file", "p.jpg", "image/jpeg", big), HttpStatus.UNPROCESSABLE_ENTITY,
+                        "FILE_TOO_LARGE"},
+                {new MockMultipartFile("file", "p.pdf", "application/pdf", "%PDF-1.7".getBytes()),
+                        HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_FILE_TYPE"},
+                {new MockMultipartFile("file", "p.jpg", "image/jpeg", new byte[]{1, 2}), HttpStatus.UNPROCESSABLE_ENTITY,
+                        "INVALID_FILE_TYPE"},
+                {new MockMultipartFile("file", "p.jpg", "image/jpeg", "%PDF-1.7 pas une image".getBytes()),
+                        HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_FILE_TYPE"},
+                {new MockMultipartFile("file", "p.webp", "image/webp", "RIFF....WAVE".getBytes()),
+                        HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_FILE_TYPE"},
+        };
+        for (Object[] c : cases) {
+            MockMultipartFile file = (MockMultipartFile) c[0];
+            assertThatThrownBy(() -> storage.validateImageUpload(file)).as(String.valueOf(c[2]))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(c[1]);
+                        assertThat(e.getErrorCode()).isEqualTo(c[2]);
+                        assertThat(e.isLocalized()).as("refus traduit").isTrue();
+                        assertThat(e.getDetail(fr)).isNotBlank().isNotEqualTo(e.getDetail(en));
+                        assertThat(e.getTitle(fr)).isNotBlank().isNotEqualTo(e.getTitle(en));
+                    });
+        }
+        assertThatThrownBy(() -> storage.storeImage(jpeg(10, 10),
+                StorageService.MediaUpload.of("ailleurs/" + owner + "/", owner, MediaPurpose.BID)))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("INVALID_PREFIX");
+                    assertThat(e.isLocalized()).isTrue();
+                });
+    }
+
     @Test
     void avatar_isCappedAt512() throws Exception {
         ArgumentCaptor<RequestBody> body = ArgumentCaptor.forClass(RequestBody.class);
