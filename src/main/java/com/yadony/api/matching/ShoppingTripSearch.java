@@ -49,6 +49,11 @@ public class ShoppingTripSearch {
     static final int MAX_MERCHANTS = 10;
     /** Taille de page maximale. */
     static final int MAX_PAGE_SIZE = 50;
+    /**
+     * Numéro de page maximal (le premier vaut 0) : au-delà, ramené ici. Un numéro énorme ferait un décalage SQL au-delà
+     * d'{@code Integer.MAX_VALUE}, que Spring Data refuse (500). 10 000 pages de 50 trajets suffisent largement.
+     */
+    static final int MAX_PAGE = 10_000;
     /** Date de livraison choisie : au plus aujourd'hui + ce nombre de jours. */
     static final int MAX_DELIVERY_DAYS = 365;
     /**
@@ -96,11 +101,13 @@ public class ShoppingTripSearch {
                     "problem.auth.token-required");
         }
         return search(viewer.getId(), viewer.getCountry(), viewer.getIntentDestinationCountry(), merchantCodes,
-                deliveryDate, arrivalCountry, PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)),
-                includeCash);
+                deliveryDate, arrivalCountry, PageRequest.of(boundedPage(page), boundedSize(size)), includeCash);
     }
 
-    /** Recherche pour un lecteur connu ; page bornée (numéro ≥ 0, taille 1 à {@link #MAX_PAGE_SIZE}). */
+    /**
+     * Recherche pour un lecteur connu ; page bornée (numéro de 0 à {@link #MAX_PAGE}, taille 1 à
+     * {@link #MAX_PAGE_SIZE}), jamais d'erreur pour une page hors bornes.
+     */
     @Transactional(readOnly = true)
     ShoppingTripsResponse search(UUID viewerId, String viewerCountry, String viewerIntentDestination,
                                  List<String> merchantCodes, LocalDate requested, String arrivalCountry,
@@ -142,12 +149,19 @@ public class ShoppingTripSearch {
                 .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
                 .and(Sort.by(Sort.Direction.ASC, "id"));
         Page<AnnouncementEntity> trips = announcementRepository.findAll(spec,
-                PageRequest.of(Math.max(pageable.getPageNumber(), 0),
-                        Math.min(Math.max(pageable.getPageSize(), 1), MAX_PAGE_SIZE), order));
+                PageRequest.of(boundedPage(pageable.getPageNumber()), boundedSize(pageable.getPageSize()), order));
         List<AnnouncementSearchResponse> cards =
                 announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
         return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),
                 TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())));
+    }
+
+    private static int boundedPage(int page) {
+        return Math.min(Math.max(page, 0), MAX_PAGE);
+    }
+
+    private static int boundedSize(int size) {
+        return Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
     }
 
     /**
