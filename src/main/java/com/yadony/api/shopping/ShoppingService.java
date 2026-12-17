@@ -36,6 +36,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
@@ -95,6 +97,13 @@ public class ShoppingService {
 
     private static final int STREET_MAX = 200;
 
+    /**
+     * Date de livraison d'une commande : au plus un an avant et deux ans après aujourd'hui (UTC). Au-delà, une faute de
+     * frappe ; une date hors de la plage d'une colonne {@code DATE} ({@code +999999999-12-31}) ferait un 500.
+     */
+    static final int ORDER_DATE_PAST_YEARS = 1;
+    static final int ORDER_DATE_FUTURE_YEARS = 2;
+
     private static final java.util.regex.Pattern CURRENCY_CODE = java.util.regex.Pattern.compile("[A-Z]{3}");
 
     private final ShoppingParcelRepository parcels;
@@ -107,6 +116,8 @@ public class ShoppingService {
     private final ApplicationEventPublisher events;
     private final ParcelTransitions parcelTransitions;
     private final TrackingEventRepository trackingEvents;
+    /** Horloge UTC, figée par les tests : date du jour des bornes d'une commande. */
+    private Clock clock = Clock.systemUTC();
 
     public ShoppingService(ShoppingParcelRepository parcels,
                            ShoppingOrderRepository orders, BidRepository bids,
@@ -124,6 +135,11 @@ public class ShoppingService {
         this.events = events;
         this.parcelTransitions = parcelTransitions;
         this.trackingEvents = trackingEvents;
+    }
+
+    /** Horloge des tests ({@code today} figé), comme {@code ShoppingTripSearch}. */
+    void setClock(Clock clock) {
+        this.clock = clock;
     }
 
     /**
@@ -153,13 +169,15 @@ public class ShoppingService {
                     "problem.shopping-consent-locked");
         }
 
+        // Nom écrit sur le colis et adresse saisie : montrés à l'expéditeur, contrôlés avant toute écriture.
+        String recipientName = requiredText(request.recipientName(), "recipientName");
         boolean fromAddressBook = request.pickupAddressId() != null;
         if (fromAddressBook) {
             copyFromAddressBook(parcel, userId, request.pickupAddressId());
         } else {
             copyFromRequest(parcel, request);
         }
-        parcel.setReceptionRecipientName(request.recipientName().strip());
+        parcel.setReceptionRecipientName(recipientName);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         parcel.setConsentAt(now);
         if (parcel.getState() == ShoppingParcelState.AWAITING_CONSENT) {
@@ -224,6 +242,7 @@ public class ShoppingService {
         List<String> photoKeys = validPhotoKeys(bid, request.photoKeys());
         boolean conform = Boolean.TRUE.equals(request.conform());
         String problemReason = conform ? null : validProblemReason(request.problemReason());
+        String problemComment = conform ? null : optionalText(request.problemComment(), "problemComment");
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         parcel.setReceivedAt(now);
@@ -236,7 +255,7 @@ public class ShoppingService {
         if (!conform) {
             parcel.setState(ShoppingParcelState.PROBLEM);
             parcel.setProblemReason(problemReason);
-            parcel.setProblemComment(blankToNull(request.problemComment()));
+            parcel.setProblemComment(problemComment);
             parcels.save(parcel);
             // Ni commentaire libre, ni adresse, ni nom dans l'audit : il est immuable.
             auditService.log("BID", bidId, "SHOPPING_PROBLEM_REPORTED", userId, Map.of(
@@ -398,8 +417,9 @@ public class ShoppingService {
     }
 
     /**
-     * Clés déjà stockées puis celles de cet envoi, sans doublon (première position gardée), dans l'ordre d'arrivée, au
-     * plus {@link #MAX_STORED_PHOTO_KEYS} : les plus récentes.
+     * Clés déjà stockées puis celles de cet envoi, sans doublon, au plus {@link #MAX_STORED_PHOTO_KEYS} : les plus
+     * récentes. Une clé renvoyée prend sa place dans cet envoi (retirée des anciennes, ajoutée à la fin) : la coupe des
+     * plus anciennes ne fait jamais tomber une photo de l'envoi courant, la dernière réception reste entière.
      */
     static List<String> mergedPhotoKeys(String stored, List<String> added) {
         LinkedHashSet<String> keys = new LinkedHashSet<>();
@@ -410,6 +430,7 @@ public class ShoppingService {
                 }
             }
         }
+        added.forEach(keys::remove);
         keys.addAll(added);
         List<String> all = List.copyOf(keys);
         return all.size() <= MAX_STORED_PHOTO_KEYS ? all : all.subList(all.size() - MAX_STORED_PHOTO_KEYS, all.size());
@@ -436,12 +457,15 @@ public class ShoppingService {
      * Enregistre une commande passée chez le marchand. Refus : 404 {@code user-not-found},
      * {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire) ; 403 (pas l'expéditeur du colis) ;
      * 409 {@code shopping-orders-locked} (colis pas accepté, ou déjà reçu) ; 422 {@code shopping-too-many-orders}
-     * (dix au plus), {@code shopping-invalid-tracking-url}, {@code invalid-photo-key}. La première commande du colis
-     * publie {@link ShoppingFirstOrderRecordedEvent} (push au voyageur après le commit).
+     * (dix au plus), {@code shopping-invalid-tracking-url}, {@code invalid-photo-key}, {@code validation} (numéro de
+     * commande porteur d'un caractère de contrôle ou fait d'invisibles, date de livraison hors bornes). La première
+     * commande du colis publie {@link ShoppingFirstOrderRecordedEvent} (push au voyageur après le commit).
      */
     @Transactional
     public void addOrder(UUID bidId, String firebaseUid, ShoppingOrderRequest request) {
         OrderContext ctx = lockForOrders(bidId, firebaseUid);
+        String orderNumber = requiredText(request.orderNumber(), "orderNumber");
+        LocalDate expectedDeliveryDate = validOrderDate(request.expectedDeliveryDate());
         String trackingUrl = validTrackingUrl(request.trackingUrl());
         String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
         long existing = orders.countByBidId(bidId);
@@ -450,9 +474,9 @@ public class ShoppingService {
                     "problem.shopping-too-many-orders", MAX_ORDERS);
         }
 
-        ShoppingOrderEntity order = new ShoppingOrderEntity(bidId, request.orderNumber().strip(),
-                request.amount(), normalizedCurrency(request.currency()));
-        order.setExpectedDeliveryDate(request.expectedDeliveryDate());
+        ShoppingOrderEntity order = new ShoppingOrderEntity(bidId, orderNumber, request.amount(),
+                normalizedCurrency(request.currency()));
+        order.setExpectedDeliveryDate(expectedDeliveryDate);
         order.setTrackingUrl(trackingUrl);
         order.setCaptureKey(captureKey);
         orders.save(order);
@@ -474,13 +498,16 @@ public class ShoppingService {
     public void updateOrder(UUID bidId, UUID orderId, String firebaseUid, ShoppingOrderRequest request) {
         OrderContext ctx = lockForOrders(bidId, firebaseUid);
         ShoppingOrderEntity order = findOrder(bidId, orderId);
+        String orderNumber = requiredText(request.orderNumber(), "orderNumber");
+        LocalDate expectedDeliveryDate = validOrderDate(request.expectedDeliveryDate());
         String trackingUrl = validTrackingUrl(request.trackingUrl());
         String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
+        String currency = normalizedCurrency(request.currency());
 
-        order.setOrderNumber(request.orderNumber().strip());
+        order.setOrderNumber(orderNumber);
         order.setAmount(request.amount());
-        order.setCurrency(normalizedCurrency(request.currency()));
-        order.setExpectedDeliveryDate(request.expectedDeliveryDate());
+        order.setCurrency(currency);
+        order.setExpectedDeliveryDate(expectedDeliveryDate);
         order.setTrackingUrl(trackingUrl);
         if (!java.util.Objects.equals(order.getCaptureKey(), captureKey)) {
             order.setCaptureKey(captureKey);
@@ -542,6 +569,26 @@ public class ShoppingService {
     }
 
     /**
+     * Date de livraison prévue d'une commande : absente = aucune ; sinon entre aujourd'hui moins
+     * {@link #ORDER_DATE_PAST_YEARS} an et aujourd'hui plus {@link #ORDER_DATE_FUTURE_YEARS} ans (UTC), bornes
+     * comprises. Refus : 422 {@code validation} ({@code violations.expectedDeliveryDate}), jamais un 500 de la base.
+     */
+    private LocalDate validOrderDate(LocalDate date) {
+        if (date == null) {
+            return null;
+        }
+        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        if (date.isBefore(today.minusYears(ORDER_DATE_PAST_YEARS))
+                || date.isAfter(today.plusYears(ORDER_DATE_FUTURE_YEARS))) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "validation",
+                    "problem.validation.shopping-order-date",
+                    Map.of("violations", Map.of("expectedDeliveryDate", "invalid")),
+                    ORDER_DATE_PAST_YEARS, ORDER_DATE_FUTURE_YEARS);
+        }
+        return date;
+    }
+
+    /**
      * Clé de la capture d'écran : produite par le serveur pour cet expéditeur, donc sous {@code bids/{senderId}/},
      * avant toute écriture ({@link ShoppingInputs#ownedCaptureKeyOrNull}).
      */
@@ -575,18 +622,55 @@ public class ShoppingService {
         parcel.setReceptionCountry(address.getCountry());
     }
 
+    /**
+     * Adresse saisie par le voyageur, montrée à l'expéditeur : chaque champ nettoyé comme le nom d'un article
+     * ({@link ShoppingInputs#visibleText}) et contrôlé avant toute écriture. Rue, code postal, ville ou pays vides une
+     * fois nettoyés : 422 {@code shopping-reception-address-required} ; caractère de contrôle : 422 {@code validation}
+     * sur ce champ.
+     */
     private void copyFromRequest(ShoppingParcelEntity parcel, ReceptionConsentRequest request) {
-        if (isBlank(request.street()) || isBlank(request.postalCode()) || isBlank(request.city())
-                || isBlank(request.country())) {
+        String label = optionalText(request.label(), "label");
+        String street = optionalText(request.street(), "street");
+        String extra = optionalText(request.extra(), "extra");
+        String postalCode = optionalText(request.postalCode(), "postalCode");
+        String city = optionalText(request.city(), "city");
+        if (street == null || postalCode == null || city == null || isBlank(request.country())) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
                     "shopping-reception-address-required", "problem.shopping-reception-address-required");
         }
-        parcel.setReceptionLabel(blankToNull(request.label()));
-        parcel.setReceptionStreet(request.street().strip());
-        parcel.setReceptionExtra(blankToNull(request.extra()));
-        parcel.setReceptionPostalCode(request.postalCode().strip());
-        parcel.setReceptionCity(request.city().strip());
+        parcel.setReceptionLabel(label);
+        parcel.setReceptionStreet(street);
+        parcel.setReceptionExtra(extra);
+        parcel.setReceptionPostalCode(postalCode);
+        parcel.setReceptionCity(city);
         parcel.setReceptionCountry(request.country().strip().toUpperCase(java.util.Locale.ROOT));
+    }
+
+    /**
+     * Texte libre facultatif montré à l'autre partie : nettoyé ({@link ShoppingInputs#visibleText}), vide = aucun ;
+     * caractère de contrôle (NUL refusé par la base, jamais montré) : 422 {@code validation} sur {@code field}.
+     */
+    private static String optionalText(String raw, String field) {
+        String text = ShoppingInputs.visibleText(raw);
+        if (ShoppingInputs.hasControlCharacter(text)) {
+            throw invalidField(field);
+        }
+        return text.isEmpty() ? null : text;
+    }
+
+    /** Texte libre obligatoire : comme {@link #optionalText}, et vide une fois nettoyé : 422 {@code validation}. */
+    private static String requiredText(String raw, String field) {
+        String text = optionalText(raw, field);
+        if (text == null) {
+            throw invalidField(field);
+        }
+        return text;
+    }
+
+    /** 422 {@code validation}, même forme que la validation du corps ({@code violations.<champ>}). */
+    private static YadonyBusinessException invalidField(String field) {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "validation", "problem.validation",
+                Map.of("violations", Map.of(field, "invalid")));
     }
 
     private static boolean isBlank(String value) {

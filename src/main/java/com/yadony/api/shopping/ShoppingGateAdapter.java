@@ -60,8 +60,6 @@ public class ShoppingGateAdapter implements ShoppingGate {
     /** Codes ISO 4217 connus du JDK : toutes les devises qu'un marchand peut afficher, celles du produit comprises. */
     private static final Set<String> ISO_CURRENCIES = Currency.getAvailableCurrencies().stream()
             .map(Currency::getCurrencyCode).collect(Collectors.toUnmodifiableSet());
-    /** Blancs Unicode (espaces insécables, retours à la ligne...) : regroupés en une espace dans un nom d'article. */
-    private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
     private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
@@ -157,6 +155,7 @@ public class ShoppingGateAdapter implements ShoppingGate {
         // n'achète rien avant cette acceptation. Preuve : au moins un article de la sélection, ou une capture du panier.
         // Le lien du panier mène le plus souvent à l'accueil du marchand : contrôlé s'il est fourni, plus suffisant
         // seul (lot 2b). Chaque saisie donnée est contrôlée, même si une autre suffirait.
+        merchantName(details);
         List<Item> selection = items(details, senderId);
         cartUrl(details);
         String cartCaptureKey = cartCaptureKey(details, senderId);
@@ -193,12 +192,13 @@ public class ShoppingGateAdapter implements ShoppingGate {
                 throw invalidPhotoKey();
             }
         }
+        String merchantName = merchantName(details);
         ShoppingParcelEntity parcel = existing.orElseGet(() ->
-                new ShoppingParcelEntity(bidId, details.merchantName(), details.expectedDeliveryDate()));
+                new ShoppingParcelEntity(bidId, merchantName, details.expectedDeliveryDate()));
         parcel.setMerchantCode(blankToNull(details.merchantCode()));
         // Contrôlé par validateCreation (SENDER ou absent) : seul mode construit.
         parcel.setPurchaser(ShoppingParcelEntity.PURCHASER_SENDER);
-        parcel.setMerchantName(details.merchantName().strip());
+        parcel.setMerchantName(merchantName);
         parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
         // Clés déjà contrôlées par validateCreation, dans la même transaction : seulement nettoyées ici.
         parcel.setCartUrl(blankToNull(details.cartUrl()));
@@ -356,14 +356,14 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Nom affiché au voyageur : caractères de format invisibles retirés (espaces de largeur nulle, marques et
-     * renversements de sens d'écriture, U+FEFF...), qui pourraient masquer ou retourner le nom affiché, puis blancs
-     * regroupés en une espace et rognés ; vide, trop long ou porteur d'un caractère de contrôle (refusé par la base,
-     * jamais montré) : 422 {@code shopping-invalid-item}.
+     * Nom affiché au voyageur ({@link ShoppingInputs#visibleText}) : caractères de format invisibles retirés (espaces
+     * de largeur nulle, marques et renversements de sens d'écriture, U+FEFF...), qui pourraient masquer ou retourner le
+     * nom affiché, puis blancs regroupés en une espace et rognés ; vide, trop long ou porteur d'un caractère de
+     * contrôle (refusé par la base, jamais montré) : 422 {@code shopping-invalid-item}.
      */
     private static String itemName(String raw) {
-        String name = visibleText(raw);
-        if (name.isEmpty() || name.length() > ITEM_NAME_MAX || hasControlCharacter(name)) {
+        String name = ShoppingInputs.visibleText(raw);
+        if (name.isEmpty() || name.length() > ITEM_NAME_MAX || ShoppingInputs.hasControlCharacter(name)) {
             throw unprocessable("shopping-invalid-item");
         }
         return name;
@@ -383,40 +383,20 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Précisions (taille, couleur, détail) montrées au voyageur : nettoyées comme le nom ({@link #visibleText}) ; vides
-     * une fois nettoyées = aucune (null) ; plus de 120 caractères ou porteuses d'un caractère de contrôle : 422
-     * {@code shopping-invalid-item}. Le texte n'est jamais repris dans le message d'erreur.
+     * Précisions (taille, couleur, détail) montrées au voyageur : nettoyées comme le nom
+     * ({@link ShoppingInputs#visibleText}) ; vides une fois nettoyées = aucune (null) ; plus de 120 caractères ou
+     * porteuses d'un caractère de contrôle : 422 {@code shopping-invalid-item}. Le texte n'est jamais repris dans le
+     * message d'erreur.
      */
     private static String itemOptions(String raw) {
-        String options = visibleText(raw);
+        String options = ShoppingInputs.visibleText(raw);
         if (options.isEmpty()) {
             return null;
         }
-        if (options.length() > ITEM_OPTIONS_MAX || hasControlCharacter(options)) {
+        if (options.length() > ITEM_OPTIONS_MAX || ShoppingInputs.hasControlCharacter(options)) {
             throw unprocessable("shopping-invalid-item");
         }
         return options;
-    }
-
-    /**
-     * Texte affiché tel que le voyageur le lira : caractères de format invisibles retirés ({@code Character.FORMAT} :
-     * largeur nulle, marques et renversements de sens d'écriture, U+FEFF...), blancs Unicode regroupés en une espace,
-     * puis rogné. Absent = vide.
-     */
-    private static String visibleText(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        String visible = raw.codePoints()
-                .filter(cp -> Character.getType(cp) != Character.FORMAT)
-                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                .toString();
-        return WHITESPACE.matcher(visible).replaceAll(" ").strip();
-    }
-
-    /** Caractère de contrôle ISO restant après le regroupement des blancs : jamais montré (NUL, la base le refuse). */
-    private static boolean hasControlCharacter(String text) {
-        return text.chars().anyMatch(Character::isISOControl);
     }
 
     /**
@@ -467,6 +447,21 @@ public class ShoppingGateAdapter implements ShoppingGate {
             old.retire();
             items.save(old);
         }
+    }
+
+    /**
+     * Nom de la boutique montré au voyageur, nettoyé comme le nom d'un article ({@link ShoppingInputs#visibleText}) :
+     * un renversement de sens d'écriture ou un caractère invisible pourrait usurper le nom affiché. Fait seulement
+     * d'invisibles, ou porteur d'un caractère de contrôle (NUL refusé par la base) : 422 {@code validation}
+     * ({@code violations.merchantName}), comme la validation du corps.
+     */
+    private static String merchantName(ShoppingDetailsRequest details) {
+        String name = ShoppingInputs.visibleText(details.merchantName());
+        if (name.isEmpty() || ShoppingInputs.hasControlCharacter(name)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "validation", "problem.validation",
+                    java.util.Map.of("violations", java.util.Map.of("merchantName", "invalid")));
+        }
+        return name;
     }
 
     // ── Preuve du panier ─────────────────────────────────────────────────────

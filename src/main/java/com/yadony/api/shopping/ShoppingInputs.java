@@ -5,6 +5,7 @@ import com.yadony.api.common.YadonyBusinessException;
 import org.springframework.http.HttpStatus;
 
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Contrôles partagés des saisies d'un achat en ligne : liens du marchand (panier, suivi, page d'un article), tous
@@ -18,6 +19,9 @@ final class ShoppingInputs {
     static final String CAPTURE_PREFIX = "bids/";
 
     private static final String HTTPS = "https://";
+
+    /** Blancs Unicode (espaces insécables, retours à la ligne...) : regroupés en une espace dans un texte affiché. */
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
     private ShoppingInputs() {
     }
@@ -141,5 +145,30 @@ final class ShoppingInputs {
 
     static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    /**
+     * Texte libre tel que l'autre partie le lira (nom d'un article, de la boutique, numéro de commande, adresse,
+     * commentaire) : caractères de format invisibles retirés ({@code Character.FORMAT} : largeur nulle, marques et
+     * renversements de sens d'écriture, U+FEFF...), qui pourraient masquer ou retourner le texte affiché, blancs
+     * Unicode regroupés en une espace, puis rogné. Absent = vide.
+     */
+    static String visibleText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String visible = raw.codePoints()
+                .filter(cp -> Character.getType(cp) != Character.FORMAT)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                .toString();
+        return WHITESPACE.matcher(visible).replaceAll(" ").strip();
+    }
+
+    /**
+     * Caractère de contrôle ISO restant après {@link #visibleText} (les retours à la ligne y sont déjà des espaces) :
+     * jamais montré, et NUL est refusé par la base (500).
+     */
+    static boolean hasControlCharacter(String text) {
+        return text.chars().anyMatch(Character::isISOControl);
     }
 }

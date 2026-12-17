@@ -257,6 +257,45 @@ class ShoppingGateAdapterValidationTest {
                 details("zara", 5, null, List.of(item(null, "https://www.nike.com/fr/t/air"))), 7);
     }
 
+    // ── Nom de la boutique montré au voyageur (D5) ───────────────────────────
+
+    private static ShoppingDetailsRequest named(String merchantName) {
+        return new ShoppingDetailsRequest("zara", merchantName, today().plusDays(7), null, null, List.of(item(null)),
+                null);
+    }
+
+    @Test
+    @DisplayName("D5 : nom de boutique porteur d'un caractère de contrôle ou fait d'invisibles : 422 validation (merchantName), rien d'écrit")
+    void merchantNameWithControlCharactersIsRefused() {
+        for (String name : List.of("Zara\u0000", "Za\u0007ra", "\u200B\u202E\uFEFF")) {
+            assertThatThrownBy(() -> validate(named(name), PaymentMethod.STRIPE)).as(name)
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("validation");
+                        assertThat(e.getProperties()).extractingByKey("violations")
+                                .isEqualTo(java.util.Map.of("merchantName", "invalid"));
+                    });
+        }
+        verify(parcels, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    @DisplayName("D5 : nom de boutique enregistré sans caractères de format (renversement de sens, largeur nulle), blancs regroupés")
+    void merchantNameIsStoredCleaned() {
+        assertThatCode(() -> validate(named("\u202EZa\u200Bra  Home\uFEFF"), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+        BidEntity bid = new BidEntity();
+        ReflectionTestUtils.setField(bid, "id", UUID.randomUUID());
+        bid.setSenderId(SENDER);
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+
+        gate.recordCreation(bid, named("\u202EZa\u200Bra  Home\uFEFF"));
+
+        ArgumentCaptor<ShoppingParcelEntity> parcel = ArgumentCaptor.forClass(ShoppingParcelEntity.class);
+        verify(parcels).save(parcel.capture());
+        assertThat(parcel.getValue().getMerchantName()).isEqualTo("Zara Home");
+    }
+
     @Test
     @DisplayName("« Autre site » (aucun code) : date figée à J+25, une autre date répond shopping-delivery-fixed")
     void unknownMerchantHasAFixedDate() {
