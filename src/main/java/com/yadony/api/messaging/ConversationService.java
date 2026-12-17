@@ -136,7 +136,11 @@ public class ConversationService {
         blockVisibility.assertVisible(requestingUserId,
             requestingUserId.equals(senderId) ? travelerId : senderId);
 
-        return createConversationForBid(bidId, senderId, travelerId);
+        // Le statut vient du bid déjà chargé ici : une demande encore en attente ouvre un fil de
+        // questions, sans promesse de remise.
+        boolean beforeAcceptance = bid.getStatus() == BidStatus.PENDING
+                || bid.getStatus() == BidStatus.PAYMENT_ESCROWED;
+        return createConversationForBid(bidId, senderId, travelerId, beforeAcceptance);
     }
 
     @Transactional
@@ -507,8 +511,20 @@ public class ConversationService {
         return conv;
     }
 
+    /** Conversation d'un colis accepté. Ne lit jamais le bid : voir la variante à quatre paramètres. */
     @Transactional
     public ConversationEntity createConversationForBid(UUID bidId, UUID senderId, UUID travelerId) {
+        return createConversationForBid(bidId, senderId, travelerId, false);
+    }
+
+    /**
+     * @param beforeAcceptance la demande attend encore la réponse du voyageur (fil ouvert pour ses
+     *     questions). Donné par l'appelant et non relu sur le bid : à l'acceptation, l'événement part
+     *     avant le commit, et une relecture y trouverait encore {@code PENDING}.
+     */
+    @Transactional
+    public ConversationEntity createConversationForBid(UUID bidId, UUID senderId, UUID travelerId,
+                                                       boolean beforeAcceptance) {
         // Le masquage étant symétrique, le sens de la vérification n'a pas d'importance :
         // si l'un des deux a bloqué l'autre et qu'aucune transaction ne les lie, aucun fil
         // ne doit naître. Sur le chemin « bid accepté », la transaction est active, donc
@@ -534,9 +550,6 @@ public class ConversationService {
             ConversationEntity entity = new ConversationEntity(bidId, senderId, travelerId, firestoreId);
             ConversationEntity saved  = conversationRepository.save(entity);
             // Fil ouvert par le voyageur AVANT sa décision : l'accueil ne parle pas encore de remise.
-            boolean beforeAcceptance = bidRepository.findById(bidId)
-                .map(b -> b.getStatus() == BidStatus.PENDING || b.getStatus() == BidStatus.PAYMENT_ESCROWED)
-                .orElse(false);
             String welcome = beforeAcceptance
                 ? questionsBeforeAcceptanceMessage(senderId)
                 : "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.";

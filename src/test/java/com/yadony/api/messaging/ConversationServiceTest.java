@@ -88,10 +88,7 @@ class ConversationServiceTest {
 
     // ── Conversation ouverte avant l'acceptation (le voyageur pose ses questions) ──
 
-    private void stubBidStatus(BidStatus status) {
-        BidEntity bid = mock(BidEntity.class);
-        when(bid.getStatus()).thenReturn(status);
-        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+    private void stubNewConversation() {
         when(conversationRepository.findByBidId(bidId)).thenReturn(Optional.empty());
         when(conversationRepository.save(any()))
                 .thenReturn(new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId));
@@ -106,11 +103,11 @@ class ConversationServiceTest {
     }
 
     @Test
-    void createConversation_pendingBid_postsQuestionsMessage() {
-        stubBidStatus(BidStatus.PENDING);
+    void createConversation_beforeAcceptance_postsQuestionsMessage() {
+        stubNewConversation();
         stubQuestionsMessage();
 
-        service.createConversationForBid(bidId, senderId, travelerId);
+        service.createConversationForBid(bidId, senderId, travelerId, true);
 
         verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
         verify(firestoreService).createConversation(eq("conv_" + bidId),
@@ -118,33 +115,81 @@ class ConversationServiceTest {
     }
 
     @Test
-    void createConversation_escrowedBid_postsQuestionsMessage() {
-        stubBidStatus(BidStatus.PAYMENT_ESCROWED);
-        stubQuestionsMessage();
+    void createConversation_afterAcceptance_keepsConnectionMessage() {
+        stubNewConversation();
 
-        service.createConversationForBid(bidId, senderId, travelerId);
-
-        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
-    }
-
-    @Test
-    void createConversation_acceptedBid_keepsConnectionMessage() {
-        stubBidStatus(BidStatus.ACCEPTED);
-
-        service.createConversationForBid(bidId, senderId, travelerId);
+        service.createConversationForBid(bidId, senderId, travelerId, false);
 
         verify(firestoreService).addSystemMessage("conv_" + bidId,
                 "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
     }
 
     @Test
-    void createConversation_pendingBidWithoutResolver_fallsBackToFrenchText() {
-        stubBidStatus(BidStatus.PENDING);
+    void createConversation_threeArgs_neverReadsTheBid_soAnAcceptanceRaceCannotChooseTheQuestionsMessage() {
+        // L'acceptation publie son événement avant le commit : relire le bid ici pourrait
+        // y lire encore PENDING. L'appelant dit lui-même s'il s'agit d'une demande en attente.
+        stubNewConversation();
 
         service.createConversationForBid(bidId, senderId, travelerId);
 
+        verifyNoInteractions(bidRepository);
+        verify(firestoreService).addSystemMessage("conv_" + bidId,
+                "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
+    }
+
+    @Test
+    void createConversation_beforeAcceptanceWithoutResolver_fallsBackToFrenchText() {
+        stubNewConversation();
+
+        service.createConversationForBid(bidId, senderId, travelerId, true);
+
         verify(firestoreService).addSystemMessage(eq("conv_" + bidId),
                 contains("Vous pouvez poser vos questions"));
+    }
+
+    @Test
+    void getOrCreateByBidId_acceptedBid_createsTheConversationWithTheConnectionMessage() {
+        stubTravelerOpensConversationOfBid(BidStatus.ACCEPTED);
+
+        service.getOrCreateByBidId(bidId, travelerId);
+
+        verify(firestoreService).addSystemMessage("conv_" + bidId,
+                "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
+    }
+
+    @Test
+    void getOrCreateByBidId_pendingBid_createsTheConversationWithTheQuestionsMessage() {
+        stubTravelerOpensConversationOfBid(BidStatus.PENDING);
+        stubQuestionsMessage();
+
+        service.getOrCreateByBidId(bidId, travelerId);
+
+        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
+    }
+
+    @Test
+    void getOrCreateByBidId_escrowedBid_createsTheConversationWithTheQuestionsMessage() {
+        stubTravelerOpensConversationOfBid(BidStatus.PAYMENT_ESCROWED);
+        stubQuestionsMessage();
+
+        service.getOrCreateByBidId(bidId, travelerId);
+
+        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
+    }
+
+    private void stubTravelerOpensConversationOfBid(BidStatus status) {
+        when(conversationRepository.findByBidIdAndParticipant(bidId, travelerId)).thenReturn(Optional.empty());
+        when(conversationRepository.findByBidIdAndParticipantIgnoreDeleted(bidId, travelerId))
+                .thenReturn(Optional.empty());
+        BidEntity bid = mock(BidEntity.class);
+        when(bid.getSenderId()).thenReturn(senderId);
+        when(bid.getAnnouncementId()).thenReturn(UUID.randomUUID());
+        when(bid.getStatus()).thenReturn(status);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        com.yadony.api.matching.AnnouncementEntity ann = mock(com.yadony.api.matching.AnnouncementEntity.class);
+        when(ann.getTravelerId()).thenReturn(travelerId);
+        when(announcementRepository.findById(any())).thenReturn(Optional.of(ann));
+        stubNewConversation();
     }
 
     @Test

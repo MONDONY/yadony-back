@@ -2,6 +2,7 @@ package com.yadony.api.messaging;
 
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
+import com.yadony.api.matching.events.BidCardAuthorizationExpiredEvent;
 import com.yadony.api.matching.events.BidExpiredOnDepartureEvent;
 import com.yadony.api.matching.events.BidRejectedEvent;
 import org.slf4j.Logger;
@@ -54,6 +55,12 @@ public class NeverAcceptedConversationListener {
     @Async
     public void onBidExpired(BidExpiredOnDepartureEvent event) {
         lock(event.getBidId());
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Async
+    public void onCardAuthorizationExpired(BidCardAuthorizationExpiredEvent event) {
+        lock(event.bidId());
     }
 
     private void lock(UUID bidId) {

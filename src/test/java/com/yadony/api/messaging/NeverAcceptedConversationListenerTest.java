@@ -3,6 +3,7 @@ package com.yadony.api.messaging;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.events.BidCardAuthorizationExpiredEvent;
 import com.yadony.api.matching.events.BidExpiredOnDepartureEvent;
 import com.yadony.api.matching.events.BidRejectedEvent;
 import org.junit.jupiter.api.BeforeEach;
@@ -118,6 +119,16 @@ class NeverAcceptedConversationListenerTest {
         bidIs(BidStatus.EXPIRED, null);
 
         listener.onBidExpired(new BidExpiredOnDepartureEvent(bidId, senderId, UUID.randomUUID(), travelerId));
+
+        verify(firestoreService).markReadOnly("conv_" + bidId, "BID_NOT_ACCEPTED");
+    }
+
+    @Test
+    void onCardAuthorizationExpired_marksConversationReadOnly() {
+        bidIs(BidStatus.EXPIRED, null);
+
+        listener.onCardAuthorizationExpired(
+                new BidCardAuthorizationExpiredEvent(bidId, UUID.randomUUID(), senderId, travelerId));
 
         verify(firestoreService).markReadOnly("conv_" + bidId, "BID_NOT_ACCEPTED");
     }
