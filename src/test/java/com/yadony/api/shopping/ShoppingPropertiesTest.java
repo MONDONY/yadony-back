@@ -42,6 +42,29 @@ class ShoppingPropertiesTest {
         assertThat(properties.classicPathEnabled()).isTrue();
     }
 
+    /**
+     * CFG-06 : marge avant le départ hors de [0 ; 365] refusée au démarrage. Négative, elle ferait lister des trajets
+     * qui partent avant la livraison et accepter une livraison après le départ.
+     */
+    @Test
+    void minDaysBeforeDeparture_outOfBounds_refusedAtStartup() {
+        for (int refused : new int[]{-1, -30, 366, Integer.MAX_VALUE}) {
+            assertThatThrownBy(() -> new ShoppingProperties(true, refused, 60, 30, 10, 25, true, true))
+                    .as(String.valueOf(refused))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("min-days-before-departure");
+        }
+        for (int accepted : new int[]{0, 2, 365}) {
+            assertThatCode(() -> new ShoppingProperties(true, accepted, 60, 30, 10, 25, true, true))
+                    .as(String.valueOf(accepted)).doesNotThrowAnyException();
+        }
+        // Par la liaison des réglages (YADONY_SHOPPING_MIN_DAYS=-3) : le démarrage échoue.
+        assertThatThrownBy(() -> new Binder(new MapConfigurationPropertySource(
+                Map.of("yadony.shopping.min-days-before-departure", "-3")))
+                .bind("yadony.shopping", ShoppingProperties.class).get())
+                .hasRootCauseInstanceOf(IllegalStateException.class);
+    }
+
     /** Fourchette « Autre site » mal réglée : démarrage refusé plutôt qu'une fenêtre de livraison fausse. */
     @Test
     void unknownMerchantRange_outOfBoundsOrInverted_refused() {

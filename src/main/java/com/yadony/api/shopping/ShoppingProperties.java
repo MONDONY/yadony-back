@@ -12,7 +12,8 @@ import org.springframework.http.HttpStatus;
  *                               en ligne répond 404 {@code feature-disabled}. Les routes qui agissent sur un achat déjà
  *                               créé (accord, commandes, réception, carton) et les tâches planifiées ne le lisent pas :
  *                               un achat accepté continue de vivre drapeau éteint
- * @param minDaysBeforeDeparture délai minimal (en jours) entre la commande et le départ du trajet
+ * @param minDaysBeforeDeparture délai minimal (en jours) entre la livraison chez le voyageur et le départ du trajet,
+ *                               de 0 à 365 (contrôlé au démarrage)
  * @param deferralMaxDays        report maximal (en jours) d'une livraison
  * @param strayPickupDays        délai (en jours) laissé pour retirer un colis égaré
  * @param unknownMerchantDaysMin début de la fourchette de livraison (en jours) d'un site hors vitrine (« Autre site »)
@@ -36,7 +37,16 @@ public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                                  @DefaultValue("true") boolean classicPathEnabled,
                                  @DefaultValue("false") boolean cashAllowed) {
 
+    /** Marge maximale (en jours) entre la livraison et le départ : au-delà, un réglage manifestement faux. */
+    static final int MAX_MIN_DAYS_BEFORE_DEPARTURE = 365;
+
     public ShoppingProperties {
+        // Négative, la marge ferait lister des trajets qui partent avant la livraison et accepter une livraison après
+        // le départ (CFG-06) : démarrage refusé, comme pour la fourchette « Autre site ».
+        if (minDaysBeforeDeparture < 0 || minDaysBeforeDeparture > MAX_MIN_DAYS_BEFORE_DEPARTURE) {
+            throw new IllegalStateException("yadony.shopping.min-days-before-departure : 0 <= jours <= "
+                    + MAX_MIN_DAYS_BEFORE_DEPARTURE);
+        }
         if (unknownMerchantDaysMin < 1 || unknownMerchantDaysMax > 60
                 || unknownMerchantDaysMin > unknownMerchantDaysMax) {
             throw new IllegalStateException("yadony.shopping.unknown-merchant-days-min/max : 1 <= min <= max <= 60");
