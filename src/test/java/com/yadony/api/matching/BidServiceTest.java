@@ -3042,6 +3042,29 @@ class BidServiceTest {
         }
 
         @Test
+        @Test
+        @DisplayName("D2 : colis refusé, absent, expiré ou négociation close → 409 invalid-status, statut inchangé, aucun événement")
+        void cancelBid_terminalRefusalStatuses_throwConflict_withoutSideEffects() {
+            UserEntity sender = buildSender();
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+            for (BidStatus terminal : List.of(BidStatus.PARCEL_REFUSED, BidStatus.NO_SHOW, BidStatus.EXPIRED,
+                    BidStatus.NEGOTIATION_CLOSED)) {
+                BidEntity bid = buildBid();
+                bid.setStatus(terminal);
+                when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+
+                assertThatThrownBy(() -> bidService.cancelBid(BID_ID, SENDER_UID)).as(terminal.name())
+                        .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                            assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                            assertThat(e.getErrorCode()).isEqualTo("invalid-status");
+                        });
+                assertThat(bid.getStatus()).isEqualTo(terminal);
+            }
+            verify(bidRepository, never()).save(any(BidEntity.class));
+            verify(eventPublisher, never()).publishEvent(any(Object.class));
+            verify(auditService, never()).log(anyString(), any(), anyString(), any(), any());
+        }
+
         @DisplayName("voyageur annule un bid ACCEPTED → event rematchEligible=true")
         void cancelBid_byTraveler_onAcceptedBid_publishesRematchEligibleEvent() {
             UserEntity traveler = buildTraveler();

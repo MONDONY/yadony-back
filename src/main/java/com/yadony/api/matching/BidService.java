@@ -1273,6 +1273,16 @@ public class BidService {
         return toResponse(bid, userRepository.findById(bid.getSenderId()).orElse(null), traveler.getId());
     }
 
+    /**
+     * Statuts qu'un participant (expéditeur ou voyageur) peut annuler par {@link #cancelBid} : demande en cours, à
+     * payer, en négociation, payée, acceptée ou remise (la remise reste soumise au verrou du départ). En transit : 409
+     * {@code cancel-locked} (verrou D3). Tout autre statut (annulé, refusé, terminé, arrivé, colis refusé, absent,
+     * expiré, négociation close) est terminé : 409 {@code invalid-status}, sans écriture ni événement.
+     */
+    static final Set<BidStatus> PARTICIPANT_CANCELLABLE_STATUSES = EnumSet.of(BidStatus.PENDING,
+            BidStatus.PAYMENT_ESCROWED, BidStatus.ACCEPTED, BidStatus.HANDED_OVER, BidStatus.AWAITING_PAYMENT,
+            BidStatus.NEGOTIATING);
+
     @Transactional
     @CacheEvict(value = {"announcements-search", "traveler-bids-me", "bids-me"}, allEntries = true)
     public BidResponse cancelBid(UUID bidId, String firebaseUid) {
@@ -1296,8 +1306,10 @@ public class BidService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.autorise-annuler");
         }
 
-        if (bid.getStatus() == BidStatus.CANCELLED || bid.getStatus() == BidStatus.REJECTED
-                || bid.getStatus() == BidStatus.COMPLETED || bid.getStatus() == BidStatus.ARRIVED) {
+        // Liste fermée des statuts annulables par un participant (D2) : un colis refusé, absent, expiré ou dont la
+        // négociation est close est terminé (409), il ne bascule jamais en CANCELLED en republiant ses événements.
+        // IN_TRANSIT passe : le verrou D3 (CancellationGuard) le refuse avec son propre code (cancel-locked).
+        if (!PARTICIPANT_CANCELLABLE_STATUSES.contains(bid.getStatus()) && bid.getStatus() != BidStatus.IN_TRANSIT) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "invalid-status", "problem.invalid-status.impossible-annuler-termine");
         }
 
