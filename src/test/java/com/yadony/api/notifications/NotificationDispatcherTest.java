@@ -219,44 +219,34 @@ class NotificationDispatcherTest {
         assertThat(listener.phase()).isEqualTo(TransactionPhase.AFTER_COMMIT);
     }
 
-    /** FLUTTER-H7 : accord de prix en espèces, la notification dit qu'il reste la commission. */
+    /** FLUTTER-H7 : accord de prix en espèces, la notification dit qu'il reste la commission, sans délai. */
     @Test
-    void onCashBidCreated_negotiated_sendsCommissionDueWithDeadline() {
+    void onCashBidCreated_negotiated_sendsCommissionDue() {
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         dispatcher.onCashBidCreated(new CashBidCreatedEvent(
                 bidId, annId, travelerId, senderId, "Mariama", BigDecimal.valueOf(3.5), "Paris → Dakar",
-                true, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusHours(5).plusMinutes(30)));
+                true, null));
 
         verify(notificationService).persist(eq(travelerId), eq("BID_NEGOTIATION_COMMISSION_DUE"),
-                eq("Réglez la commission Yadony"), eq("Prix accepté avec Mariama : réglez la commission sous 6 h."),
+                eq("Réglez la commission Yadony"), eq("Prix accepté avec Mariama : réglez la commission."),
                 any(), eq(false));
-        verify(fcmService).sendToUser(eq(travelerId), eq("Réglez la commission Yadony"), contains("sous 6 h"),
+        verify(fcmService).sendToUser(eq(travelerId), eq("Réglez la commission Yadony"),
+                eq("Prix accepté avec Mariama : réglez la commission."),
                 argThat(data -> "BID_NEGOTIATION_COMMISSION_DUE".equals(data.get("type"))
                         && bidId.toString().equals(data.get("bidId"))
                         && annId.toString().equals(data.get("announcementId"))));
     }
 
     @Test
-    void onCashBidCreated_negotiatedWithoutDeadline_announces24h() {
+    void onCashBidCreated_negotiatedWithoutSenderName_staysGeneric() {
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         dispatcher.onCashBidCreated(new CashBidCreatedEvent(
                 bidId, annId, travelerId, senderId, null, null, "Paris → Dakar", true, null));
 
         verify(fcmService).sendToUser(eq(travelerId), any(),
-                eq("Prix accepté. Réglez la commission sous 24 h pour confirmer ce colis."), any());
-    }
-
-    @Test
-    void onCashBidCreated_negotiatedDeadlinePassed_announcesAtLeastOneHour() {
-        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
-
-        dispatcher.onCashBidCreated(new CashBidCreatedEvent(
-                bidId, annId, travelerId, senderId, "Mariama", null, "Paris → Dakar", true,
-                java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(10)));
-
-        verify(fcmService).sendToUser(eq(travelerId), any(), contains("sous 1 h"), any());
+                eq("Prix accepté. Réglez la commission pour confirmer ce colis."), any());
     }
 
     @Test

@@ -2543,6 +2543,52 @@ public class AnnouncementService {
     }
 
     /**
+     * Augmente la capacité totale d'un trajet au kilo (le voyageur veut accepter une demande plus lourde que les
+     * kilos restants). Les kilos des colis déjà acceptés restent pris : seuls les kilos restants et le total
+     * montent du même écart, et un trajet {@code FULL} rouvre. Réservé au propriétaire d'un trajet {@code ACTIVE}
+     * ou {@code FULL}, au kilo (ni kilo libre, ni bateau vendu au m³). Jamais une baisse : 422
+     * {@code capacity-not-increased}.
+     */
+    @Transactional
+    @CacheEvict(value = "announcements-search", allEntries = true)
+    public AnnouncementDetailResponse increaseCapacity(UUID id, String firebaseUid, BigDecimal newTotalKg) {
+        UserEntity user = userRepository.findByFirebaseUid(firebaseUid)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found", "problem.user-not-found"));
+        AnnouncementEntity announcement = announcementRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
+        if (!announcement.getTravelerId().equals(user.getId())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.depublier-cette-annonce");
+        }
+        if ((announcement.getStatus() != AnnouncementStatus.ACTIVE && announcement.getStatus() != AnnouncementStatus.FULL)
+                || announcement.isPricedPerM3()
+                || announcement.getCapacityUnit() == CapacityUnit.KG_FREE
+                || announcement.getAvailableKg() == null) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "capacity-not-increasable",
+                    "problem.capacity-not-increasable");
+        }
+        BigDecimal currentTotal = announcement.getTotalKg() != null
+                ? announcement.getTotalKg() : announcement.getAvailableKg();
+        if (newTotalKg.compareTo(currentTotal) <= 0) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "capacity-not-increased",
+                    "problem.capacity-not-increased");
+        }
+        WeightLimits.assertTripCapacity(newTotalKg, announcement.getTransportMode());
+        BigDecimal added = newTotalKg.subtract(currentTotal);
+        announcement.setTotalKg(newTotalKg);
+        announcement.setAvailableKg(announcement.getAvailableKg().add(added));
+        if (announcement.getStatus() == AnnouncementStatus.FULL && announcement.getAvailableKg().signum() > 0) {
+            announcement.setStatus(AnnouncementStatus.ACTIVE);
+        }
+        announcementRepository.save(announcement);
+        eventPublisher.publishEvent(new TripActivityChangedEvent(announcement.getId(), announcement.getTravelerId()));
+        auditService.log("ANNOUNCEMENT", announcement.getId(), "ANNOUNCEMENT_CAPACITY_INCREASED", user.getId(),
+                Map.of("previousTotalKg", currentTotal.toPlainString(),
+                        "totalKg", newTotalKg.toPlainString(),
+                        "availableKg", announcement.getAvailableKg().toPlainString()));
+        return getAnnouncementDetail(announcement.getId(), firebaseUid);
+    }
+
+    /**
      * Statuts de bid exclus du calcul « colis actifs pris en charge » : jamais
      * pris en charge (REJECTED/CANCELLED/EXPIRED), abandonné (NO_SHOW/PARCEL_REFUSED),
      * déjà au bout du parcours (COMPLETED), ou pas encore réservé (NEGOTIATING).

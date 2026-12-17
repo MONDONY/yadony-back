@@ -52,8 +52,8 @@ public record BidNegotiationResponse(
         // ajouté en fin de contrat : un client qui l'ignore ne change pas.
         UUID counterpartyId,
         // FLUTTER-H7 : accord en espèces en attente du voyageur (PENDING + CASH), heure
-        // UTC à laquelle BidTimeoutScheduler l'annulera si la commission n'est pas réglée.
-        // Nulle dans tout autre état. Champ de fin de contrat : un client qui l'ignore ne
+        // UTC d'échéance de la commission. Toujours nulle depuis la fin de l'annulation automatique
+        // des demandes sans réponse (l'accord ne se ferme qu'au départ du trajet). Champ de fin de contrat : un client qui l'ignore ne
         // change pas.
         LocalDateTime commissionDueBy,
         // FLUTTER-NS : taux de commission figé du fil, servi au seul voyageur (null pour

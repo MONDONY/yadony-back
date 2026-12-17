@@ -123,8 +123,8 @@ class AnnouncementSearchIncludeFullIntegrationTest {
     }
 
     @Test
-    @DisplayName("une offre sur un trajet complet reste refusée (409 announcement-not-active)")
-    void bidOnFullTrip_isRefused() throws Exception {
+    @DisplayName("une offre sur un trajet complet n'est plus refusée pour son statut : la place se prend à l'acceptation")
+    void bidOnFullTrip_isNotRefusedForItsStatus() throws Exception {
         String body = """
                 {"weightKg": 2, "description": "Vêtements", "contentCategory": "OTHER",
                  "recipientName": "Awa", "recipientPhone": "+221771234567", "disclaimerSigned": true}
@@ -136,8 +136,8 @@ class AnnouncementSearchIncludeFullIntegrationTest {
                         .with(as("full-sender"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("announcement-not-active"));
+                // Le trajet de test n'accepte pas la carte : le refus vient du paiement, plus du statut FULL.
+                .andExpect(jsonPath("$.code").value(org.hamcrest.Matchers.not("announcement-not-active")));
     }
 
     private JsonNode search(Boolean includeFull, int page, int size) throws Exception {

@@ -11,9 +11,8 @@ import java.util.UUID;
  * cash déposée directement ({@code BidService.createBid}, notification « nouvelle demande »)
  * et un accord de prix conclu dans le fil de négociation d'un trajet
  * ({@code BidNegotiationService.accept}), où le voyageur n'a plus de demande à étudier
- * mais une commission à régler (FLUTTER-H7). {@code commissionDueBy} (UTC) est l'heure à
- * laquelle {@code BidTimeoutScheduler} annulera l'accord faute de règlement ; nulle hors
- * négociation.
+ * mais une commission à régler (FLUTTER-H7). {@code commissionDueBy} (UTC) est conservé pour les
+ * anciens consommateurs et vaut toujours {@code null} : plus aucune annulation automatique.
  */
 public record CashBidCreatedEvent(
         UUID bidId,

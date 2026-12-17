@@ -5004,6 +5004,107 @@ class AnnouncementServiceTest {
         }
     }
 
+    // ─── increaseCapacity ──────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("increaseCapacity()")
+    class IncreaseCapacityTests {
+
+        private AnnouncementEntity stubOwned(UserEntity user, AnnouncementStatus status) {
+            AnnouncementEntity a = buildAnnouncement(user);
+            a.setStatus(status);
+            a.setCapacityUnit(CapacityUnit.KG_EXACT);
+            a.setTransportMode(TransportMode.PLANE);
+            a.setTotalKg(new BigDecimal("10"));
+            a.setAvailableKg(new BigDecimal("0"));
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+            when(announcementRepository.findByIdForUpdate(a.getId())).thenReturn(Optional.of(a));
+            lenient().when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+            lenient().when(announcementRepository.findById(a.getId())).thenReturn(Optional.of(a));
+            lenient().when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            return a;
+        }
+
+        private YadonyBusinessException failure(UUID id, String total) {
+            return org.junit.jupiter.api.Assertions.assertThrows(YadonyBusinessException.class,
+                    () -> announcementService.increaseCapacity(id, FIREBASE_UID, new BigDecimal(total)));
+        }
+
+        @Test
+        @DisplayName("trajet FULL (10 kg pris) passé à 15 kg → 5 kg restants, total 15, rouvert ACTIVE, audité")
+        void increase_reopensFullTrip() {
+            UserEntity user = standardUser();
+            AnnouncementEntity a = stubOwned(user, AnnouncementStatus.FULL);
+
+            announcementService.increaseCapacity(a.getId(), FIREBASE_UID, new BigDecimal("15"));
+
+            assertThat(a.getTotalKg()).isEqualByComparingTo("15");
+            assertThat(a.getAvailableKg()).isEqualByComparingTo("5");
+            assertThat(a.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
+            verify(auditService).log(eq("ANNOUNCEMENT"), eq(a.getId()), eq("ANNOUNCEMENT_CAPACITY_INCREASED"),
+                    eq(user.getId()), anyMap());
+        }
+
+        @Test
+        @DisplayName("trajet ACTIVE avec des kilos restants : les kilos restants montent du même écart")
+        void increase_addsToRemainingKg() {
+            UserEntity user = standardUser();
+            AnnouncementEntity a = stubOwned(user, AnnouncementStatus.ACTIVE);
+            a.setAvailableKg(new BigDecimal("4"));
+
+            announcementService.increaseCapacity(a.getId(), FIREBASE_UID, new BigDecimal("12"));
+
+            assertThat(a.getAvailableKg()).isEqualByComparingTo("6");
+            assertThat(a.getTotalKg()).isEqualByComparingTo("12");
+            assertThat(a.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
+        }
+
+        @Test
+        @DisplayName("nouveau total ≤ total actuel → 422 capacity-not-increased, rien d'écrit")
+        void increase_notAnIncrease_throws422() {
+            UserEntity user = standardUser();
+            AnnouncementEntity a = stubOwned(user, AnnouncementStatus.FULL);
+
+            YadonyBusinessException ex = failure(a.getId(), "10");
+
+            assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+            assertThat(ex.getErrorCode()).isEqualTo("capacity-not-increased");
+            assertThat(a.getStatus()).isEqualTo(AnnouncementStatus.FULL);
+            verify(announcementRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("au-delà du plafond du mode → 422 trip-capacity-too-high")
+        void increase_aboveModeCeiling_throws422() {
+            UserEntity user = standardUser();
+            AnnouncementEntity a = stubOwned(user, AnnouncementStatus.FULL);
+
+            YadonyBusinessException ex = failure(a.getId(), "5000");
+
+            assertThat(ex.getErrorCode()).isEqualTo("trip-capacity-too-high");
+        }
+
+        @Test
+        @DisplayName("kilo libre, trajet hors marché ou autre voyageur → refusé")
+        void increase_notAllowed() {
+            UserEntity user = standardUser();
+            AnnouncementEntity free = stubOwned(user, AnnouncementStatus.ACTIVE);
+            free.setCapacityUnit(CapacityUnit.KG_FREE);
+            assertThat(failure(free.getId(), "20").getErrorCode()).isEqualTo("capacity-not-increasable");
+
+            free.setCapacityUnit(CapacityUnit.KG_EXACT);
+            free.setStatus(AnnouncementStatus.IN_PROGRESS);
+            YadonyBusinessException ex = failure(free.getId(), "20");
+            assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(ex.getErrorCode()).isEqualTo("capacity-not-increasable");
+
+            free.setStatus(AnnouncementStatus.FULL);
+            free.setTravelerId(UUID.randomUUID());
+            YadonyBusinessException other = failure(free.getId(), "20");
+            assertThat(other.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+    }
+
     // ─── hideAnnouncement / showAnnouncement ───────────────────────────────────
 
     @Nested

@@ -1527,14 +1527,12 @@ class BidNegotiationServiceTest {
                         assertThat(cash.bidId()).isEqualTo(BID_ID);
                         assertThat(cash.travelerId()).isEqualTo(TRAVELER_ID);
                         assertThat(cash.senderId()).isEqualTo(SENDER_ID);
-                        // FLUTTER-H7 : accord négocié, échéance = celle du scheduler.
+                        // FLUTTER-H7 : accord négocié, sans échéance (plus d'annulation automatique).
                         assertThat(cash.negotiated()).isTrue();
-                        assertThat(cash.commissionDueBy()).isEqualTo(BidTimeoutScheduler.deadlineFor(
-                                bid.getPendingSince(), buildAnnouncement().getDepartureDate()));
+                        assertThat(cash.commissionDueBy()).isNull();
                     });
-            // Le fil expose la même échéance, pour le compte à rebours de l'app.
-            assertThat(response.commissionDueBy()).isEqualTo(BidTimeoutScheduler.deadlineFor(
-                    bid.getPendingSince(), buildAnnouncement().getDepartureDate()));
+            // Le fil n'expose plus d'échéance : l'accord ne se ferme qu'au départ du trajet.
+            assertThat(response.commissionDueBy()).isNull();
         }
 
         @Test

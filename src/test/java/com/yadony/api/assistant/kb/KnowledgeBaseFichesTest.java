@@ -1169,7 +1169,7 @@ class KnowledgeBaseFichesTest {
     /**
      * Shopping lot 4 : les fiches d'argent disent l'exception de l'achat en ligne (payé à la livraison par la personne
      * qui reçoit le colis, qui vérifie, paie, puis donne son code ; colis gardé tant qu'il n'est pas payé), le
-     * voyageur prévenu avant d'accepter et sa confirmation sous 24 h, les frais rendus si le colis n'est pas réclamé, et
+     * voyageur prévenu avant d'accepter et sa confirmation sans délai autre que le départ, les frais rendus si le colis n'est pas réclamé, et
      * le montant à préparer côté destinataire.
      */
     @Test
@@ -1182,10 +1182,10 @@ class KnowledgeBaseFichesTest {
         assertThat(body("fr", "paiement-especes")).contains("le voyageur garde le colis tant qu'il n'est pas payé");
         assertThat(body("en", "paiement-especes")).contains("the traveler keeps the parcel until it is paid");
         assertThat(body("fr", "discussion-commande")).contains("le voyageur le sait avant d'accepter")
-                .contains("sous 24 h").contains("Ne commandez rien avant")
+                .contains("sans autre délai que le départ du trajet").contains("Ne commandez rien avant")
                 .contains("le voyageur garde le colis tant qu'il n'est pas payé");
         assertThat(body("en", "discussion-commande")).contains("the traveler knows before accepting")
-                .contains("within 24 h").contains("Do not order before")
+                .contains("no deadline other than the trip's departure").contains("Do not order before")
                 .contains("the traveler keeps the parcel until it is paid");
         assertThat(body("fr", "destinataire-absent")).contains("aucun paiement n'est libéré")
                 .contains("frais de service avancés par le voyageur lui sont rendus");
@@ -1248,5 +1248,14 @@ class KnowledgeBaseFichesTest {
         assertThat(body("fr", "trajets-repetes-recherche")).contains("une seule carte").contains("« +N »")
                 .contains("même parcours");
         assertThat(body("en", "trajets-repetes-recherche")).contains("single card").contains("\"+N\"");
+    }
+
+    /** Demandes sans annulation automatique : la fiche dit l'attente, la place prise à l'acceptation et la capacité. */
+    @Test
+    void demandeEnAttenteFicheDitPasDAnnulationAutomatiqueEtCapacite() {
+        assertThat(body("fr", "demande-en-attente")).contains("ne s'annule jamais").contains("départ du trajet")
+                .contains("augmenter la capacité").contains("ne prend aucune place");
+        assertThat(body("en", "demande-en-attente")).contains("never cancelled").contains("trip departs")
+                .contains("increase the trip's capacity").contains("takes no space");
     }
 }

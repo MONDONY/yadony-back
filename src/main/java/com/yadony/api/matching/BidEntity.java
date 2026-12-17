@@ -262,8 +262,8 @@ public class BidEntity extends BaseEntity {
 
     /**
      * Instant où le bid est entré dans la file d'attente du voyageur, c'est-à-dire
-     * où le compte à rebours « demande sans réponse » de {@link BidTimeoutScheduler}
-     * commence à courir.
+     * où l'accord de négociation est devenu une demande en attente (repère d'entrée,
+     * sans annulation automatique : une demande se ferme au départ du trajet).
      *
      * <p>{@code null} pour une demande ferme, qui naît PENDING : son horloge est
      * alors {@code createdAt}, et la requête les confond par un {@code COALESCE}.

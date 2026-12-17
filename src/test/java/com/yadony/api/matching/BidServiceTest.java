@@ -391,26 +391,28 @@ class BidServiceTest {
         }
 
         @Test
-        @DisplayName("poids dépasse la capacité → 422 UNPROCESSABLE_ENTITY")
-        void createBid_weightExceedsCapacity_throwsUnprocessable() {
+        @DisplayName("poids au-delà des kilos restants → demande créée, aucune place prise avant l'acceptation")
+        void createBid_weightExceedsCapacity_isStillCreated_withoutReservingCapacity() {
             UserEntity sender = buildSender();
             AnnouncementEntity announcement = buildAnnouncement(); // 20 kg available
-
             when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
             when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
             when(bidRepository.existsBySenderIdAndAnnouncementIdAndStatusIn(any(), any(), any()))
                     .thenReturn(false);
+            when(bidRepository.save(any(BidEntity.class))).thenAnswer(inv -> {
+                BidEntity bid = inv.getArgument(0);
+                setId(bid, BID_ID);
+                return bid;
+            });
 
-            assertThatThrownBy(() -> bidService.createBid(
-                    ANNOUNCEMENT_ID, SENDER_UID,
+            bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID,
                     buildRequest(BigDecimal.valueOf(25)), // 25 > 20
-                    httpRequest))
-                    .isInstanceOf(YadonyBusinessException.class)
-                    .satisfies(e -> {
-                        YadonyBusinessException ex = (YadonyBusinessException) e;
-                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
-                        assertThat(ex.getErrorCode()).isEqualTo("weight-exceeds-capacity");
-                    });
+                    httpRequest);
+
+            ArgumentCaptor<BidEntity> captor = ArgumentCaptor.forClass(BidEntity.class);
+            verify(bidRepository).save(captor.capture());
+            assertThat(captor.getValue().getWeightKg()).isEqualByComparingTo("25");
+            assertThat(announcement.getAvailableKg()).isEqualByComparingTo("20");
         }
 
         @Test
@@ -852,11 +854,32 @@ class BidServiceTest {
         }
 
         @Test
-        @DisplayName("annonce non ACTIVE → 409 CONFLICT")
-        void createBid_announcementNotActive_throwsConflict() {
+        @DisplayName("trajet complet (FULL) → demande créée : la place se prend à l'acceptation")
+        void createBid_announcementFull_isStillCreated() {
             UserEntity sender = buildSender();
             AnnouncementEntity announcement = buildAnnouncement();
             announcement.setStatus(AnnouncementStatus.FULL);
+            when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+            when(bidRepository.existsBySenderIdAndAnnouncementIdAndStatusIn(any(), any(), any()))
+                    .thenReturn(false);
+            when(bidRepository.save(any(BidEntity.class))).thenAnswer(inv -> {
+                BidEntity bid = inv.getArgument(0);
+                setId(bid, BID_ID);
+                return bid;
+            });
+
+            bidService.createBid(ANNOUNCEMENT_ID, SENDER_UID, buildRequest(BigDecimal.valueOf(5)), httpRequest);
+
+            verify(bidRepository).save(any(BidEntity.class));
+        }
+
+        @Test
+        @DisplayName("annonce annulée → 409 announcement-not-active")
+        void createBid_announcementCancelled_throwsConflict() {
+            UserEntity sender = buildSender();
+            AnnouncementEntity announcement = buildAnnouncement();
+            announcement.setStatus(AnnouncementStatus.CANCELLED);
 
             when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
             when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
