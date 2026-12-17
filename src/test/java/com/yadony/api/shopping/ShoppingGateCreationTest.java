@@ -145,7 +145,11 @@ class ShoppingGateCreationTest {
                 // Lien servi au voyageur : un identifiant dans l'autorité maquille l'hôte affiché (hôte réel
                 // evil.example), un fragment peut cacher la fin du lien.
                 "https://www.zara.com@evil.example/cart", "https://u:p@shop.test/cart", "https://@shop.test/cart",
-                "https://shop.test:8443/cart#top", "https://shop.test/cart#"}) {
+                "https://shop.test:8443/cart#top", "https://shop.test/cart#",
+                // Contre-oblique : lu comme « / » par le navigateur, qui verrait alors l'hôte evil.example.
+                "https://\\/www.dhl.com@evil.example/", "https://\\evil.example/", "https://shop.test\\@evil.example/",
+                // Caractères de format invisibles (renversement de sens, largeur nulle, BOM) : hôte affiché déguisé.
+                "https://shop.test/\u202Egpj.cart", "https://www.zara\u200B.com/cart", "https://\uFEFFshop.test/cart"}) {
             assertRefusal(() -> validate(details(url, OWN_CAPTURE)), HttpStatus.UNPROCESSABLE_ENTITY,
                     "shopping-invalid-cart-url");
         }

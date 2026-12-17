@@ -367,7 +367,10 @@ class ShoppingOrderIT {
         // Le voyageur ouvre ce lien : un identifiant dans l'autorité maquille l'hôte affiché (hôte réel evil.example).
         for (String url : List.of("http://suivi.test/colis", "javascript:alert(1)", "ftp://suivi.test/x",
                 "https://", "https:///chemin", "suivi.test/colis", "https://suivi.test/a b",
-                "https://www.dhl.com@evil.example/suivi", "https://u:p@evil.example/", "https://suivi.test/colis#x")) {
+                "https://www.dhl.com@evil.example/suivi", "https://u:p@evil.example/", "https://suivi.test/colis#x",
+                // Contre-oblique (lu comme « / » par le navigateur) et caractères de format invisibles.
+                "https://\\/www.dhl.com@evil.example/", "https://\\evil.example/", "https://suivi.test/\u202Egpj.suivi",
+                "https://www.dhl\u200B.com/suivi")) {
             Map<String, Object> body = order("ZA-1");
             body.put("trackingUrl", url);
 

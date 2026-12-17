@@ -23,11 +23,14 @@ final class ShoppingInputs {
     }
 
     /**
-     * Lien web du marchand : vide = aucun ; sinon un lien qui commence par {@code https://} (casse indifférente), avec un
-     * hôte non vide, sans espace ni caractère de contrôle, d'au plus {@code maxLength} caractères une fois nettoyé.
-     * Volontairement plus souple que {@code java.net.URI} : les liens réels des marchands portent des crochets ou
-     * accolades non encodés, des hôtes avec {@code _} ou des noms de domaine accentués. Le serveur n'ouvre jamais ce
-     * lien ; {@code javascript:}, {@code data:} et {@code http:} restent refusés. Refus : 422 {@code errorCode}.
+     * Lien web du marchand : vide = aucun ; sinon un lien qui commence par {@code https://} (casse indifférente), avec
+     * un hôte non vide, sans espace, caractère de contrôle, caractère de format invisible ni contre-oblique, d'au plus
+     * {@code maxLength} caractères une fois nettoyé. Volontairement plus souple que {@code java.net.URI} : les liens
+     * réels des marchands portent des crochets ou accolades non encodés, des hôtes avec {@code _} ou des noms de
+     * domaine accentués. Le serveur n'ouvre jamais ce lien ; {@code javascript:}, {@code data:} et {@code http:}
+     * restent refusés. Le contre-oblique est lu comme « / » par les navigateurs :
+     * {@code https://\/www.dhl.com@evil.example/} ouvre {@code evil.example} alors que ce contrôle lirait un autre
+     * hôte. Refus : 422 {@code errorCode}.
      */
     private static String httpsUrlOrNull(String raw, int maxLength, String errorCode) {
         if (isBlank(raw)) {
@@ -35,17 +38,17 @@ final class ShoppingInputs {
         }
         String url = raw.strip();
         if (url.length() > maxLength || !url.regionMatches(true, 0, HTTPS, 0, HTTPS.length())
-                || hasSpaceOrControl(url) || host(url.substring(HTTPS.length())).isEmpty()) {
+                || url.indexOf('\\') >= 0 || hasSpaceOrControl(url) || host(url.substring(HTTPS.length())).isEmpty()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
         }
         return url;
     }
 
     /**
-     * Lien public d'une page du marchand (article de la sélection), que le voyageur ouvre dans son navigateur : les règles
-     * de {@link #httpsUrlOrNull}, plus aucun identifiant dans l'autorité ({@code https://u:p@hôte}, qui peut aussi
-     * maquiller l'hôte affiché) et aucun fragment ({@code #}). Obligatoire : vide ou absent est refusé. Refus : 422
-     * {@code errorCode}.
+     * Lien public d'une page du marchand (article de la sélection), que le voyageur ouvre dans son navigateur : les
+     * règles de {@link #httpsUrlOrNull} (dont aucun contre-oblique ni caractère de format), plus aucun identifiant dans
+     * l'autorité ({@code https://u:p@hôte}, qui peut aussi maquiller l'hôte affiché) et aucun fragment ({@code #}).
+     * Obligatoire : vide ou absent est refusé. Refus : 422 {@code errorCode}.
      */
     static String publicHttpsUrl(String raw, int maxLength, String errorCode) {
         String url = publicHttpsUrlOrNull(raw, maxLength, errorCode);
@@ -69,14 +72,13 @@ final class ShoppingInputs {
         return url;
     }
 
+    /**
+     * Blanc, caractère de contrôle ou caractère de format invisible ({@code Character.FORMAT} : marques et
+     * renversements de sens d'écriture, largeur nulle, U+FEFF), qui peuvent déguiser l'hôte ou la fin du lien affichés.
+     */
     private static boolean hasSpaceOrControl(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c)) {
-                return true;
-            }
-        }
-        return false;
+        return value.codePoints().anyMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                || Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT);
     }
 
     /** Autorité du lien (après {@code https://}) : identifiants, hôte et port, sans chemin, requête ni fragment. */
