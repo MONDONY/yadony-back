@@ -171,7 +171,7 @@ class BidCheckoutServiceTest {
 
     @Test
     void rejects_inactive_announcement() {
-        announcement.setStatus(AnnouncementStatus.FULL);
+        announcement.setStatus(AnnouncementStatus.CANCELLED);
         assertThatThrownBy(() -> service.checkout("uid-sender", req, httpRequest))
             .isInstanceOf(YadonyBusinessException.class);
     }
@@ -249,11 +249,41 @@ class BidCheckoutServiceTest {
     }
 
     @Test
-    void rejects_weight_exceeding_capacity() {
+    void allows_weight_exceeding_capacity_and_reserves_nothing() {
+        // La place ne se prend qu'à l'acceptation : une demande de 2 kg sur 1 kg restant est créée,
+        // le voyageur augmentera la capacité (ou refusera) au moment d'accepter.
         announcement.setAvailableKg(new BigDecimal("1.00"));
         announcement.setTotalKg(new BigDecimal("1.00"));
-        assertThatThrownBy(() -> service.checkout("uid-sender", req, httpRequest))
-            .isInstanceOf(YadonyBusinessException.class);
+        ArgumentCaptor<BidEntity> savedBid = ArgumentCaptor.forClass(BidEntity.class);
+        when(bidRepository.save(savedBid.capture())).thenAnswer(inv -> {
+            BidEntity b = inv.getArgument(0);
+            if (b.getId() == null) ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+            return b;
+        });
+        when(paymentService.createEscrow(any(CreatePaymentRequest.class), eq("uid-sender")))
+            .thenReturn(stubPaymentResponse());
+
+        service.checkout("uid-sender", req, httpRequest);
+
+        assertThat(savedBid.getAllValues().get(0).getWeightKg()).isEqualByComparingTo("2.00");
+        assertThat(announcement.getAvailableKg()).isEqualByComparingTo("1.00");
+    }
+
+    @Test
+    void allows_checkout_on_full_trip() {
+        announcement.setStatus(AnnouncementStatus.FULL);
+        ArgumentCaptor<BidEntity> savedBid = ArgumentCaptor.forClass(BidEntity.class);
+        when(bidRepository.save(savedBid.capture())).thenAnswer(inv -> {
+            BidEntity b = inv.getArgument(0);
+            if (b.getId() == null) ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+            return b;
+        });
+        when(paymentService.createEscrow(any(CreatePaymentRequest.class), eq("uid-sender")))
+            .thenReturn(stubPaymentResponse());
+
+        service.checkout("uid-sender", req, httpRequest);
+
+        assertThat(savedBid.getAllValues().get(0).getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
     }
 
     @Test

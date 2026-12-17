@@ -386,7 +386,8 @@ public class BidService {
         String normalizedContentCategory =
                 assertCanBidOn(sender, announcement, request.contentCategory());
 
-        TripCapacity.assertWeightBookable(announcement, request.weightKg());
+        // Aucun plafond de poids à la demande : tout expéditeur peut demander, même au-delà des kilos restants.
+        // La place ne se prend qu'à l'acceptation (TripCapacity.assertAcceptable), où le voyageur peut l'augmenter.
 
         // Trajet vendu au m³ : volume calculé par le serveur depuis les dimensions (422
         // boat-dimensions-required sans elles), puis comparé au volume restant (422 insufficient-volume).
@@ -570,7 +571,9 @@ public class BidService {
      * @return la catégorie de contenu normalisée, que l'appelant doit persister
      */
     String assertCanBidOn(UserEntity sender, AnnouncementEntity announcement, String contentCategory) {
-        if (announcement.getStatus() != AnnouncementStatus.ACTIVE) {
+        // FULL reste ouvert aux demandes : la place ne se prend qu'à l'acceptation, le voyageur peut l'augmenter.
+        if (announcement.getStatus() != AnnouncementStatus.ACTIVE
+                && announcement.getStatus() != AnnouncementStatus.FULL) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "announcement-not-active", "problem.announcement-not-active");
         }
         // Trajet caché par son voyageur : plus aucune NOUVELLE demande, offre ni négociation (les

@@ -794,32 +794,6 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
             Pageable pageable);
 
     /**
-     * Demandes PENDING que le voyageur a laissées sans réponse au-delà du délai.
-     *
-     * <p>L'horloge est {@code COALESCE(pendingSince, createdAt)}, pas {@code createdAt} :
-     * un accord de négociation entre dans la file du voyageur à l'acceptation, très
-     * longtemps après la création du fil (jusqu'à 72 h d'échanges). Sur {@code createdAt}
-     * seul, le cas NOMINAL — un fil de plus de 24 h — voyait son accord détruit au tick
-     * suivant, avant même que le voyageur ait pu régler la commission.
-     * Cf. {@code BidEntity.pendingSince}.
-     */
-    @Query("""
-        SELECT b FROM BidEntity b, AnnouncementEntity a
-        WHERE b.announcementId = a.id
-          AND b.status = com.yadony.api.matching.BidStatus.PENDING
-          AND COALESCE(b.pendingSince, b.createdAt) < :minGraceThreshold
-          AND (
-                COALESCE(b.pendingSince, b.createdAt) < :twentyFourHoursAgo
-             OR a.departureDate <= :halfDayThresholdDate
-          )
-        """)
-    List<BidEntity> findPendingTimedOut(
-            @Param("twentyFourHoursAgo") LocalDateTime twentyFourHoursAgo,
-            @Param("halfDayThresholdDate") java.time.LocalDate halfDayThresholdDate,
-            @Param("minGraceThreshold") LocalDateTime minGraceThreshold
-    );
-
-    /**
      * Counts completed deliveries for a given sender.
      * Used by {@code DeliveryConfirmedReferralListener} to detect the first delivery.
      * Explicit deleted_at filter because custom @Query bypasses @Where in some Hibernate 6 versions.

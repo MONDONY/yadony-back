@@ -197,8 +197,8 @@ class NotificationTextsTest {
         map.put("bidNegotiationProposal espèces", NotificationTexts.bidNegotiationProposal(m, cashAmount, true));
         map.put("bidNegotiationCounter espèces", NotificationTexts.bidNegotiationCounter(m, cashAmount, 12, true));
         map.put("bidNegotiationAccepted espèces", NotificationTexts.bidNegotiationAccepted(m, cashAmount, true));
-        map.put("bidNegotiationCommissionDue", NotificationTexts.bidNegotiationCommissionDue(m, NOM, 24));
-        map.put("bidNegotiationCommissionDue sans nom", NotificationTexts.bidNegotiationCommissionDue(m, null, 24));
+        map.put("bidNegotiationCommissionDue", NotificationTexts.bidNegotiationCommissionDue(m, NOM));
+        map.put("bidNegotiationCommissionDue sans nom", NotificationTexts.bidNegotiationCommissionDue(m, null));
         map.put("bidNegotiationPaymentReceived", NotificationTexts.bidNegotiationPaymentReceived(m));
         map.put("bidNegotiationClosed", NotificationTexts.bidNegotiationClosed(m));
         map.put("bidNegotiationExpired", NotificationTexts.bidNegotiationExpired(m));
@@ -828,13 +828,13 @@ class NotificationTextsTest {
     }
 
     @Test
-    void bidNegotiationCommissionDue_namesSenderAndDeadline_inBothLanguages() {
-        NotificationText fr = NotificationTexts.bidNegotiationCommissionDue(TestMessages.fr(), "Mariama Diallo", 7);
+    void bidNegotiationCommissionDue_namesSender_inBothLanguages() {
+        NotificationText fr = NotificationTexts.bidNegotiationCommissionDue(TestMessages.fr(), "Mariama Diallo");
         assertThat(fr.title()).isEqualTo("Réglez la commission Yadony");
-        assertThat(fr.body()).isEqualTo("Prix accepté avec Mariama D. : réglez la commission sous 7 h.");
-        NotificationText en = NotificationTexts.bidNegotiationCommissionDue(TestMessages.en(), "Mariama", 7);
+        assertThat(fr.body()).isEqualTo("Prix accepté avec Mariama D. : réglez la commission.");
+        NotificationText en = NotificationTexts.bidNegotiationCommissionDue(TestMessages.en(), "Mariama");
         assertThat(en.title()).isEqualTo("Pay the Yadony service fee");
-        assertThat(en.body()).isEqualTo("Price agreed with Mariama: pay the service fee within 7 h.");
+        assertThat(en.body()).isEqualTo("Price agreed with Mariama: pay the service fee.");
     }
 
     /** Écran verrouillé : ni montant, ni nom, ni adresse ; même texte pour un colis ordinaire et un achat en ligne. */
@@ -847,12 +847,12 @@ class NotificationTextsTest {
     }
 
     @Test
-    void bidNegotiationCommissionDue_unknownSenderOrZeroHours_staysGenericAndAtLeastOneHour() {
+    void bidNegotiationCommissionDue_unknownSender_staysGeneric() {
         NotificationText sentinel = NotificationTexts.bidNegotiationCommissionDue(
-                TestMessages.fr(), com.yadony.api.auth.UserEntity.UNKNOWN_DISPLAY_NAME, 0);
-        assertThat(sentinel.body()).isEqualTo("Prix accepté. Réglez la commission sous 1 h pour confirmer ce colis.");
-        NotificationText blank = NotificationTexts.bidNegotiationCommissionDue(TestMessages.en(), " ", 3);
-        assertThat(blank.body()).isEqualTo("Price agreed. Pay the service fee within 3 h to confirm this parcel.");
+                TestMessages.fr(), com.yadony.api.auth.UserEntity.UNKNOWN_DISPLAY_NAME);
+        assertThat(sentinel.body()).isEqualTo("Prix accepté. Réglez la commission pour confirmer ce colis.");
+        NotificationText blank = NotificationTexts.bidNegotiationCommissionDue(TestMessages.en(), " ");
+        assertThat(blank.body()).isEqualTo("Price agreed. Pay the service fee to confirm this parcel.");
     }
 
     /** Relances de vérification d'identité : 12 libellés, au contenu défini par le produit (plus longs que les caps push). */

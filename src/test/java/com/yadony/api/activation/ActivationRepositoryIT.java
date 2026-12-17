@@ -253,6 +253,12 @@ class ActivationRepositoryIT {
         UUID iBlocked = verifiedUser();
         UUID blockedMe = verifiedUser();
         UUID neutral = verifiedUser();
+        LocalDate from = LocalDate.now();
+        LocalDate to = from.plusDays(15);
+        // Des trajets et demandes déjà committés par d'autres tests de la suite comptent aussi : on mesure
+        // l'écart apporté par les données de ce test, pas un total absolu.
+        long tripsBefore = repository.countTripsTowards("SN", from, to, me);
+        long packagesBefore = repository.countPackagesTowards("SN", from, to, me);
         data.block(me, iBlocked);
         data.block(blockedMe, me);
         data.city("Kaolack-test", "SN");
@@ -260,12 +266,10 @@ class ActivationRepositoryIT {
             data.announcement(owner, "Paris", "Dakar", "SN", LocalDate.now().plusDays(3), AnnouncementStatus.ACTIVE);
             data.packageRequest(owner, "Paris", "Kaolack-test", LocalDate.now().plusDays(3), PackageRequestStatus.OPEN);
         }
-        LocalDate from = LocalDate.now();
-        LocalDate to = from.plusDays(15);
 
-        assertThat(repository.countTripsTowards("SN", from, to, me)).isEqualTo(1);
-        assertThat(repository.findTripsTowards("SN", from, to, me, 3)).hasSize(1);
-        assertThat(repository.countPackagesTowards("SN", from, to, me)).isEqualTo(1);
-        assertThat(repository.findPackagesTowards("SN", from, to, me, 3)).hasSize(1);
+        assertThat(repository.countTripsTowards("SN", from, to, me)).isEqualTo(tripsBefore + 1);
+        assertThat(repository.findTripsTowards("SN", from, to, me, 100_000)).hasSize((int) tripsBefore + 1);
+        assertThat(repository.countPackagesTowards("SN", from, to, me)).isEqualTo(packagesBefore + 1);
+        assertThat(repository.findPackagesTowards("SN", from, to, me, 100_000)).hasSize((int) packagesBefore + 1);
     }
 }

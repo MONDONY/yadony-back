@@ -7,6 +7,7 @@ import com.yadony.api.matching.dto.AnnouncementRequest;
 import com.yadony.api.matching.dto.AnnouncementResponse;
 import com.yadony.api.matching.dto.AnnouncementSearchResponse;
 import com.yadony.api.matching.dto.ArrivalInstructionsRequest;
+import com.yadony.api.matching.dto.IncreaseCapacityRequest;
 import com.yadony.api.matching.dto.MarkArrivedRequest;
 import com.yadony.api.matching.events.TripSearchPerformedEvent;
 import org.springframework.context.ApplicationEventPublisher;
@@ -301,6 +302,14 @@ public class AnnouncementController {
     public ResponseEntity<AnnouncementDetailResponse> hideAnnouncement(@PathVariable UUID id) {
         String firebaseUid = requireFirebaseUid();
         return ResponseEntity.ok(announcementService.hideAnnouncement(id, firebaseUid));
+    }
+
+    /** Augmente la capacité totale du trajet (kilos) pour pouvoir accepter une demande plus lourde que les kilos restants. */
+    @PostMapping("/{id}/capacity")
+    public ResponseEntity<AnnouncementDetailResponse> increaseCapacity(
+            @PathVariable UUID id, @Valid @RequestBody IncreaseCapacityRequest request) {
+        String firebaseUid = requireFirebaseUid();
+        return ResponseEntity.ok(announcementService.increaseCapacity(id, firebaseUid, request.totalKg()));
     }
 
     /** Réaffiche un trajet caché. */

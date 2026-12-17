@@ -640,16 +640,15 @@ public final class NotificationTexts {
 
     /**
      * Accord en espèces conclu dans le fil d'un trajet (FLUTTER-H7) : le voyageur doit
-     * régler la commission Yadony sous {@code hoursLeft} heures, sinon l'accord est annulé.
+     * régler la commission Yadony pour confirmer le colis (aucun délai : l'accord ne se ferme qu'au départ du trajet).
      * {@code senderName} nul, vide ou sentinelle « Utilisateur » : texte sans nom.
      */
-    public static NotificationText bidNegotiationCommissionDue(Messages m, String senderName, long hoursLeft) {
-        String hours = String.valueOf(Math.max(1, hoursLeft));
+    public static NotificationText bidNegotiationCommissionDue(Messages m, String senderName) {
         boolean anonymous = senderName == null || senderName.isBlank()
                 || com.yadony.api.auth.UserEntity.UNKNOWN_DISPLAY_NAME.equals(senderName);
         String body = anonymous
-                ? m.get("notification.bid-negotiation-commission-due.anonymous-body", hours)
-                : m.get("notification.bid-negotiation-commission-due.body", shortDisplayName(senderName), hours);
+                ? m.get("notification.bid-negotiation-commission-due.anonymous-body")
+                : m.get("notification.bid-negotiation-commission-due.body", shortDisplayName(senderName));
         return new NotificationText(m.get("notification.bid-negotiation-commission-due.title"), body);
     }
 

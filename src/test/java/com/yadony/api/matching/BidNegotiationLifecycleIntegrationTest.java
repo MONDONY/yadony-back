@@ -39,7 +39,6 @@ class BidNegotiationLifecycleIntegrationTest {
 
     @Autowired private BidNegotiationService negotiationService;
     @Autowired private BidService bidService;
-    @Autowired private BidTimeoutScheduler bidTimeoutScheduler;
     @Autowired private BidRepository bidRepository;
     @Autowired private AnnouncementRepository announcementRepository;
     @Autowired private UserRepository userRepository;
@@ -55,11 +54,11 @@ class BidNegotiationLifecycleIntegrationTest {
         userRepository.deleteAll();
     }
 
-    // ── D1 : un accord en espèces ne doit pas être ramassé par le timeout ─────
+    // ── D1 : un accord en espèces reste en attente, sans annulation automatique ──
 
     @Test
-    @DisplayName("un accord en espèces conclu sur un fil de plus de 24 h survit au timeout des demandes sans réponse")
-    void cashAgreementOnAnOldThread_isNotAutoCancelledByTheTimeout() {
+    @DisplayName("un accord en espèces conclu sur un fil de plus de 24 h entre en attente, sans échéance de réponse")
+    void cashAgreementOnAnOldThread_staysPendingWithoutDeadline() {
         UserEntity sender = persistUser("uid-nego-sender-" + UUID.randomUUID());
         UserEntity traveler = persistUser("uid-nego-traveler-" + UUID.randomUUID());
         AnnouncementEntity announcement = persistNegotiableAnnouncement(traveler.getId());
@@ -71,39 +70,10 @@ class BidNegotiationLifecycleIntegrationTest {
         backdateBidCreation(thread.getId(), LocalDateTime.now(ZoneOffset.UTC).minusHours(30));
 
         negotiationService.accept(thread.getId(), traveler.getFirebaseUid());
-        assertThat(bidRepository.findById(thread.getId()).orElseThrow().getStatus())
-                .isEqualTo(BidStatus.PENDING);
-
-        bidTimeoutScheduler.autoCancelUnansweredBids();
 
         BidEntity after = bidRepository.findById(thread.getId()).orElseThrow();
-        assertThat(after.getStatus())
-                .describedAs("l'accord vient d'être conclu : le voyageur n'a pas encore eu "
-                        + "le temps de régler la commission, le timeout ne doit pas le détruire")
-                .isEqualTo(BidStatus.PENDING);
+        assertThat(after.getStatus()).isEqualTo(BidStatus.PENDING);
         assertThat(after.getRejectionReason()).isNull();
-    }
-
-    @Test
-    @DisplayName("une demande ferme restée sans réponse plus de 24 h est bien annulée")
-    void plainPendingBidOlderThan24h_isStillAutoCancelled() {
-        UserEntity sender = persistUser("uid-timeout-sender-" + UUID.randomUUID());
-        UserEntity traveler = persistUser("uid-timeout-traveler-" + UUID.randomUUID());
-        AnnouncementEntity announcement = persistNegotiableAnnouncement(traveler.getId());
-
-        BidEntity bid = new BidEntity();
-        bid.setAnnouncementId(announcement.getId());
-        bid.setSenderId(sender.getId());
-        bid.setWeightKg(new BigDecimal("5.00"));
-        bid.setStatus(BidStatus.PENDING);
-        BidEntity saved = bidRepository.save(bid);
-        backdateBidCreation(saved.getId(), LocalDateTime.now(ZoneOffset.UTC).minusHours(30));
-
-        bidTimeoutScheduler.autoCancelUnansweredBids();
-
-        BidEntity after = bidRepository.findById(saved.getId()).orElseThrow();
-        assertThat(after.getStatus()).isEqualTo(BidStatus.CANCELLED);
-        assertThat(after.getRejectionReason()).isEqualTo("TRAVELER_NO_RESPONSE");
     }
 
     // ── D2 : fermer un fil ne doit rien coûter au voyageur ────────────────────

@@ -111,7 +111,9 @@ public class BidCheckoutService {
         AnnouncementEntity announcement = announcementRepository.findByIdForUpdate(req.announcementId())
             .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
 
-        if (announcement.getStatus() != AnnouncementStatus.ACTIVE) {
+        // FULL reste ouvert aux demandes : la place ne se prend qu'à l'acceptation, le voyageur peut l'augmenter.
+        if (announcement.getStatus() != AnnouncementStatus.ACTIVE
+                && announcement.getStatus() != AnnouncementStatus.FULL) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "announcement-not-active", "problem.announcement-not-active");
         }
 
@@ -239,11 +241,8 @@ public class BidCheckoutService {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "already-bid", "problem.already-bid.demande-cours-trajet");
         }
 
-        // KG_FREE (« kilo libre ») : capacité non bornée — availableKg est une
-        // valeur stockée factice (>= 1) sans signification. On ne plafonne donc
-        // pas le poids dans ce cas, sinon le poids saisi librement (>= 5) serait
-        // rejeté à tort par le « weight-exceeds-capacity » 422.
-        TripCapacity.assertWeightBookable(announcement, req.weightKg());
+        // Aucun plafond de poids à la demande : tout expéditeur peut demander, même au-delà des kilos restants.
+        // La place ne se prend qu'à l'acceptation (TripCapacity.assertAcceptable), où le voyageur peut l'augmenter.
 
         // Trajet bateau vendu au m³ : volume calculé par le serveur depuis les dimensions (422
         // boat-dimensions-required sans elles), comparé au volume restant (422 insufficient-volume), et prix

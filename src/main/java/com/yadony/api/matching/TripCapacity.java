@@ -37,20 +37,8 @@ public final class TripCapacity {
     private TripCapacity() {}
 
     /**
-     * Réservation (offre, paiement carte, proposition de prix) : poids au-delà des kilos restants, 422
-     * {@code weight-exceeds-capacity}, comme avant. Kilo libre, poids absent et trajet sans kilos (bateau au m³,
-     * dont seul le volume compte) ne bloquent rien.
-     */
-    public static void assertWeightBookable(AnnouncementEntity trip, BigDecimal weightKg) {
-        if (exceedsRemainingKg(trip, weightKg)) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "weight-exceeds-capacity",
-                    "problem.weight-exceeds-capacity");
-        }
-    }
-
-    /**
-     * Même règle que {@link #assertWeightBookable} pour un colis hors Yadony (sans bid) : le refus porte en plus la
-     * propriété {@code remainingKg}, les kilos restants, pour que l'écran dise ce qui tient encore. La place se prend
+     * Colis hors Yadony (sans bid) : poids au-delà des kilos restants, 422 {@code weight-exceeds-capacity} ; le refus porte en plus
+     * la propriété {@code remainingKg}, les kilos restants, pour que l'écran dise ce qui tient encore. La place se prend
      * ensuite par {@link AnnouncementEntity#reserveCapacity} et se rend par {@link AnnouncementEntity#releaseCapacity}.
      */
     public static void assertWeightBookableExternal(AnnouncementEntity trip, BigDecimal weightKg) {
@@ -82,8 +70,13 @@ public final class TripCapacity {
         }
         if (trip.getCapacityUnit() != CapacityUnit.KG_FREE && bid.getWeightKg() != null
                 && trip.getAvailableKg() != null && bid.getWeightKg().compareTo(trip.getAvailableKg()) > 0) {
+            // Le voyageur peut augmenter la capacité (POST /announcements/{id}/capacity) : l'écran a besoin de ce qui
+            // reste, de ce que la demande réclame et du total actuel pour proposer le nouveau total.
+            BigDecimal total = trip.getTotalKg() != null ? trip.getTotalKg() : trip.getAvailableKg();
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "capacity-insufficient",
-                    "problem.capacity-insufficient");
+                    "problem.capacity-insufficient",
+                    Map.<String, Object>of("remainingKg", trip.getAvailableKg(),
+                            "requestedKg", bid.getWeightKg(), "totalKg", total));
         }
     }
 

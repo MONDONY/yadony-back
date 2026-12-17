@@ -194,13 +194,6 @@ class TripCapacityTest {
                         assertThat(ex.getErrorCode()).isEqualTo("insufficient-volume");
                     });
         }
-
-        @Test
-        @DisplayName("réservation : le poids d'un colis au m³ n'est pas comparé à des kilos (trajet sans kilos)")
-        void assertWeightBookable_perM3_ignoresWeight() {
-            assertThatCode(() -> TripCapacity.assertWeightBookable(boatPerM3("2.5", "2.5"), new BigDecimal("500")))
-                    .doesNotThrowAnyException();
-        }
     }
 
     @Nested
@@ -272,6 +265,10 @@ class TripCapacityTest {
                     .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
                         assertThat(ex.getStatus()).isEqualTo(HttpStatus.CONFLICT);
                         assertThat(ex.getErrorCode()).isEqualTo("capacity-insufficient");
+                        // De quoi proposer le nouveau total au voyageur (5 kg demandés, 4 restants, 20 au total).
+                        assertThat(ex.getProperties()).containsEntry("remainingKg", new BigDecimal("4"))
+                                .containsEntry("requestedKg", new BigDecimal("5"))
+                                .containsEntry("totalKg", new BigDecimal("20"));
                     });
             assertThatCode(() -> TripCapacity.assertAcceptable(plane("5"), parcel("5", null)))
                     .doesNotThrowAnyException();
@@ -280,23 +277,6 @@ class TripCapacityTest {
             AnnouncementEntity free = plane("1");
             free.setCapacityUnit(CapacityUnit.KG_FREE);
             assertThatCode(() -> TripCapacity.assertAcceptable(free, parcel("25", null))).doesNotThrowAnyException();
-        }
-
-        @Test
-        @DisplayName("réservation : poids au-delà des kilos restants → 422 weight-exceeds-capacity, comme avant")
-        void assertWeightBookable_kg() {
-            assertThatThrownBy(() -> TripCapacity.assertWeightBookable(plane("4"), new BigDecimal("5")))
-                    .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
-                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
-                        assertThat(ex.getErrorCode()).isEqualTo("weight-exceeds-capacity");
-                    });
-            assertThatCode(() -> TripCapacity.assertWeightBookable(plane("5"), new BigDecimal("5")))
-                    .doesNotThrowAnyException();
-            assertThatCode(() -> TripCapacity.assertWeightBookable(plane("5"), null)).doesNotThrowAnyException();
-            AnnouncementEntity free = plane("1");
-            free.setCapacityUnit(CapacityUnit.KG_FREE);
-            assertThatCode(() -> TripCapacity.assertWeightBookable(free, new BigDecimal("25")))
-                    .doesNotThrowAnyException();
         }
     }
 
@@ -309,6 +289,5 @@ class TripCapacityTest {
         assertThat(TripCapacity.release(null, parcel("5", null))).isFalse();
         assertThatCode(() -> TripCapacity.assertAcceptable(null, parcel("5", null))).doesNotThrowAnyException();
         assertThatCode(() -> TripCapacity.assertAcceptable(plane("5"), null)).doesNotThrowAnyException();
-        assertThatCode(() -> TripCapacity.assertWeightBookable(null, BigDecimal.TEN)).doesNotThrowAnyException();
     }
 }

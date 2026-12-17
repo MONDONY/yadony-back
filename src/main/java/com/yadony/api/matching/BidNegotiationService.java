@@ -194,7 +194,8 @@ public class BidNegotiationService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "bid-empty", "problem.bid-empty");
         }
 
-        TripCapacity.assertWeightBookable(announcement, request.weightKg());
+        // Aucun plafond de poids à la demande : tout expéditeur peut demander, même au-delà des kilos restants.
+        // La place ne se prend qu'à l'acceptation (TripCapacity.assertAcceptable), où le voyageur peut l'augmenter.
 
         // Taille et poids max par colis du trajet : même règle que l'offre ferme, avant tout fil.
         ItemSize itemSize = ItemSize.parseOrNull(request.itemSize());
@@ -474,12 +475,8 @@ public class BidNegotiationService {
         } else if (cash) {
             ctx.bid().setStatus(BidStatus.PENDING);
             ctx.bid().setAwaitingPaymentExpiresAt(null);
-            // L'accord entre MAINTENANT dans la file d'attente du voyageur : c'est
-            // d'ici que court le délai de BidTimeoutScheduler, et non de la création
-            // du fil. Sans ce repère, un fil de plus de 24 h — le cas nominal, la
-            // fenêtre d'inactivité étant de 72 h — voyait son accord annulé en
-            // TRAVELER_NO_RESPONSE au tick suivant, avant même que le voyageur ait
-            // pu régler la commission.
+            // L'accord entre MAINTENANT dans la file d'attente du voyageur (repère d'entrée,
+            // aucune annulation automatique n'en découle : il se ferme au départ du trajet).
             ctx.bid().setPendingSince(LocalDateTime.now(ZoneOffset.UTC));
         } else {
             ctx.bid().setStatus(BidStatus.AWAITING_PAYMENT);
@@ -508,8 +505,7 @@ public class BidNegotiationService {
         if (cash) {
             // Même événement que BidService.createBid pour une demande cash, marqué
             // « négocié » (FLUTTER-H7) : le voyageur n'a pas de demande à étudier mais la
-            // commission Yadony à régler, depuis le fil, avant que BidTimeoutScheduler
-            // n'annule l'accord. La notification le dit et ouvre le fil, où se trouve le
+            // commission Yadony à régler, depuis le fil. La notification le dit et ouvre le fil, où se trouve le
             // bouton de règlement ; « Nouvelle demande d'envoi » le laissait chercher.
             eventPublisher.publishEvent(new CashBidCreatedEvent(
                     ctx.bid().getId(), ctx.announcement().getId(), ctx.announcement().getTravelerId(),
@@ -517,8 +513,7 @@ public class BidNegotiationService {
                     ctx.bid().getWeightKg(),
                     ctx.announcement().getDepartureCity() + " → " + ctx.announcement().getArrivalCity(),
                     true,
-                    BidTimeoutScheduler.deadlineFor(ctx.bid().getPendingSince(),
-                            ctx.announcement().getDepartureDate())));
+                    null));
         }
 
         return buildResponse(saved != null ? saved : ctx.bid(), ctx.announcement(), ctx.userId(), message);
@@ -1138,7 +1133,7 @@ public class BidNegotiationService {
                 messages,
                 bid.getPaymentMethod() != null ? bid.getPaymentMethod().name() : null,
                 counterpartyId,
-                commissionDueBy(bid, announcement),
+                null, // plus d'échéance de règlement : l'accord ne se ferme qu'au départ du trajet
                 viewerIsTraveler ? rate : null,
                 counterparty.map(UserEntity::isGpPro).orElse(false),
                 bid.getCommissionGridId(),
@@ -1161,19 +1156,6 @@ public class BidNegotiationService {
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */
     private static BigDecimal travelerNet(BigDecimal gross, BigDecimal rate, GridPricing grid) {
         return gross == null || gross.signum() <= 0 ? null : split(gross, rate, grid).netEur();
-    }
-
-    /**
-     * Échéance du règlement de la commission d'un accord en espèces (FLUTTER-H7) : celle
-     * de {@link BidTimeoutScheduler}, seule à décider de l'annulation. Nulle hors de l'état
-     * PENDING + CASH, ou sans repère d'entrée dans la file du voyageur.
-     */
-    private static LocalDateTime commissionDueBy(BidEntity bid, AnnouncementEntity announcement) {
-        if (bid.getStatus() != BidStatus.PENDING || bid.getPaymentMethod() != PaymentMethod.CASH
-                || bid.getPendingSince() == null) {
-            return null;
-        }
-        return BidTimeoutScheduler.deadlineFor(bid.getPendingSince(), announcement.getDepartureDate());
     }
 
     /**
