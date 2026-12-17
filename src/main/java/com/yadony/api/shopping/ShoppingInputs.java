@@ -5,11 +5,13 @@ import com.yadony.api.common.YadonyBusinessException;
 import org.springframework.http.HttpStatus;
 
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
- * Contrôles partagés des saisies d'un achat en ligne : liens du marchand (panier, suivi, page d'un article) et images
- * téléversées par l'expéditeur (capture du panier, confirmation de commande, photo d'un article). Une seule règle pour
- * chaque sorte de saisie, avant toute écriture.
+ * Contrôles partagés des saisies d'un achat en ligne : liens du marchand (panier, suivi, page d'un article), tous
+ * servis à l'autre partie qui les ouvre, donc tous « publics » (ni identifiant ni fragment), et images téléversées par
+ * l'expéditeur (capture du panier, confirmation de commande, photo d'un article). Une seule règle pour chaque sorte de
+ * saisie, avant toute écriture.
  */
 final class ShoppingInputs {
 
@@ -18,50 +20,85 @@ final class ShoppingInputs {
 
     private static final String HTTPS = "https://";
 
+    /** Blancs Unicode (espaces insécables, retours à la ligne...) : regroupés en une espace dans un texte affiché. */
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
+
     private ShoppingInputs() {
     }
 
     /**
-     * Lien web du marchand : vide = aucun ; sinon un lien qui commence par {@code https://} (casse indifférente), avec un
-     * hôte non vide, sans espace ni caractère de contrôle, d'au plus {@code maxLength} caractères une fois nettoyé.
-     * Volontairement plus souple que {@code java.net.URI} : les liens réels des marchands portent des crochets ou
-     * accolades non encodés, des hôtes avec {@code _} ou des noms de domaine accentués. Le serveur n'ouvre jamais ce
-     * lien ; {@code javascript:}, {@code data:} et {@code http:} restent refusés. Refus : 422 {@code errorCode}.
+     * Lien web du marchand : vide = aucun ; sinon un lien qui commence par {@code https://} (casse indifférente), avec
+     * un hôte non vide, sans espace, caractère de contrôle, caractère de format invisible ni contre-oblique, d'au plus
+     * {@code maxLength} caractères une fois nettoyé. Volontairement plus souple que {@code java.net.URI} : les liens
+     * réels des marchands portent des crochets ou accolades non encodés, des hôtes avec {@code _} ou des noms de
+     * domaine accentués. Le serveur n'ouvre jamais ce lien ; {@code javascript:}, {@code data:} et {@code http:}
+     * restent refusés. Le contre-oblique est lu comme « / » par les navigateurs :
+     * {@code https://\/www.dhl.com@evil.example/} ouvre {@code evil.example} alors que ce contrôle lirait un autre
+     * hôte. Refus : 422 {@code errorCode}.
      */
-    static String httpsUrlOrNull(String raw, int maxLength, String errorCode) {
+    private static String httpsUrlOrNull(String raw, int maxLength, String errorCode) {
         if (isBlank(raw)) {
             return null;
         }
         String url = raw.strip();
         if (url.length() > maxLength || !url.regionMatches(true, 0, HTTPS, 0, HTTPS.length())
-                || hasSpaceOrControl(url) || host(url.substring(HTTPS.length())).isEmpty()) {
+                || url.indexOf('\\') >= 0 || hasSpaceOrControl(url) || host(url.substring(HTTPS.length())).isEmpty()) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
         }
         return url;
     }
 
     /**
-     * Lien public d'une page du marchand (article de la sélection), que le voyageur ouvre dans son navigateur : les règles
-     * de {@link #httpsUrlOrNull}, plus aucun identifiant dans l'autorité ({@code https://u:p@hôte}, qui peut aussi
-     * maquiller l'hôte affiché) et aucun fragment ({@code #}). Obligatoire : vide ou absent est refusé. Refus : 422
-     * {@code errorCode}.
+     * Lien public d'une page du marchand (article de la sélection), que le voyageur ouvre dans son navigateur : les
+     * règles de {@link #httpsUrlOrNull} (dont aucun contre-oblique ni caractère de format), plus aucun identifiant dans
+     * l'autorité ({@code https://u:p@hôte}, qui peut aussi maquiller l'hôte affiché) et aucun fragment ({@code #}).
+     * Obligatoire : vide ou absent est refusé. Refus : 422 {@code errorCode}.
      */
     static String publicHttpsUrl(String raw, int maxLength, String errorCode) {
-        String url = isBlank(raw) ? null : httpsUrlOrNull(raw, maxLength, errorCode);
-        if (url == null || url.indexOf('#') >= 0 || authority(url.substring(HTTPS.length())).indexOf('@') >= 0) {
+        String url = publicHttpsUrlOrNull(raw, maxLength, errorCode);
+        if (url == null) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
         }
         return url;
     }
 
-    private static boolean hasSpaceOrControl(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c)) {
-                return true;
-            }
+    /**
+     * Lien public facultatif (panier, suivi du transporteur), servi à l'autre partie qui l'ouvre dans son navigateur :
+     * vide = aucun ; sinon les règles de {@link #publicHttpsUrl} (ni identifiant dans l'autorité, ni fragment).
+     * {@code https://www.dhl.com@evil.example/} affiche un hôte de confiance et mène ailleurs. Refus : 422
+     * {@code errorCode}.
+     */
+    static String publicHttpsUrlOrNull(String raw, int maxLength, String errorCode) {
+        String url = httpsUrlOrNull(raw, maxLength, errorCode);
+        if (url != null && (url.indexOf('#') >= 0 || authority(url.substring(HTTPS.length())).indexOf('@') >= 0)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
         }
-        return false;
+        return url;
+    }
+
+    /**
+     * Hôte d'un lien {@code https://} tel que le navigateur l'ouvrirait (après d'éventuels identifiants, sans port),
+     * sans contrôle ni refus : vide si le lien est absent ou n'est pas en https. Sert à reconnaître la boutique d'un
+     * article avant le contrôle de son lien ({@link #publicHttpsUrl} refuse ensuite ce qui doit l'être).
+     */
+    static String httpsHost(String raw) {
+        if (isBlank(raw)) {
+            return "";
+        }
+        String url = raw.strip();
+        if (!url.regionMatches(true, 0, HTTPS, 0, HTTPS.length())) {
+            return "";
+        }
+        return host(url.substring(HTTPS.length()));
+    }
+
+    /**
+     * Blanc, caractère de contrôle ou caractère de format invisible ({@code Character.FORMAT} : marques et
+     * renversements de sens d'écriture, largeur nulle, U+FEFF), qui peuvent déguiser l'hôte ou la fin du lien affichés.
+     */
+    private static boolean hasSpaceOrControl(String value) {
+        return value.codePoints().anyMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                || Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT);
     }
 
     /** Autorité du lien (après {@code https://}) : identifiants, hôte et port, sans chemin, requête ni fragment. */
@@ -108,5 +145,30 @@ final class ShoppingInputs {
 
     static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    /**
+     * Texte libre tel que l'autre partie le lira (nom d'un article, de la boutique, numéro de commande, adresse,
+     * commentaire) : caractères de format invisibles retirés ({@code Character.FORMAT} : largeur nulle, marques et
+     * renversements de sens d'écriture, U+FEFF...), qui pourraient masquer ou retourner le texte affiché, blancs
+     * Unicode regroupés en une espace, puis rogné. Absent = vide.
+     */
+    static String visibleText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String visible = raw.codePoints()
+                .filter(cp -> Character.getType(cp) != Character.FORMAT)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                .toString();
+        return WHITESPACE.matcher(visible).replaceAll(" ").strip();
+    }
+
+    /**
+     * Caractère de contrôle ISO restant après {@link #visibleText} (les retours à la ligne y sont déjà des espaces) :
+     * jamais montré, et NUL est refusé par la base (500).
+     */
+    static boolean hasControlCharacter(String text) {
+        return text.chars().anyMatch(Character::isISOControl);
     }
 }

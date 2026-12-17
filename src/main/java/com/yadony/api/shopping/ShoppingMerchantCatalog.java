@@ -13,8 +13,10 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -48,6 +50,8 @@ public class ShoppingMerchantCatalog {
     private static final int MAX_DELIVERY_DAYS = 60;
 
     private final List<ShoppingMerchantResponse> active;
+    /** Hôte du {@code startUrl} de chaque boutique active (code → hôte), dans l'ordre de la vitrine. */
+    private final Map<String, String> siteHosts;
 
     @Autowired
     public ShoppingMerchantCatalog(ResourceLoader resourceLoader) {
@@ -60,6 +64,10 @@ public class ShoppingMerchantCatalog {
 
     private ShoppingMerchantCatalog(List<ShoppingMerchantResponse> active) {
         this.active = active;
+        Map<String, String> hosts = new LinkedHashMap<>();
+        // startUrl déjà validé à la lecture (https, hôte non vide) : URI le relit sans erreur.
+        active.forEach(m -> hosts.put(m.code(), URI.create(m.startUrl()).getHost()));
+        this.siteHosts = Collections.unmodifiableMap(hosts);
     }
 
     /** Boutiques actives, triées par {@code order} ; liste immuable. */
@@ -73,6 +81,24 @@ public class ShoppingMerchantCatalog {
             return Optional.empty();
         }
         return active.stream().filter(m -> m.code().equals(code)).findFirst();
+    }
+
+    /**
+     * Codes des boutiques actives dont le site couvre {@code host} : hôte de leur {@code startUrl}, domaine entier et
+     * sous-domaines, jamais un suffixe public ni un hébergeur partagé ({@link ShoppingSiteHosts#sameSite}, règle de
+     * l'app). Dans l'ordre de la vitrine ; vide pour un hôte nul, vide ou hors vitrine.
+     */
+    public List<String> codesForHost(String host) {
+        if (ShoppingSiteHosts.normalized(host).isEmpty()) {
+            return List.of();
+        }
+        List<String> codes = new ArrayList<>();
+        siteHosts.forEach((code, siteHost) -> {
+            if (ShoppingSiteHosts.sameSite(host, siteHost)) {
+                codes.add(code);
+            }
+        });
+        return codes;
     }
 
     /** Lit et valide un fichier ; {@code where} nomme la source dans les messages d'erreur. */

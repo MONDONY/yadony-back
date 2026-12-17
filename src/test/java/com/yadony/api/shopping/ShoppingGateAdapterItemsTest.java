@@ -178,7 +178,10 @@ class ShoppingGateAdapterItemsTest {
     void rejectsBadItemUrls() {
         for (String url : new String[]{"http://zara.com/a", "https://u:p@zara.com/a", "https://zara.com/a#x",
                 "javascript:alert(1)", "https:// zara.com", "https://", "", "  ", null,
-                "https://zara.com/" + "a".repeat(500)}) {
+                "https://zara.com/" + "a".repeat(500),
+                // Contre-oblique (lu comme « / » par le navigateur) et caractères de format invisibles.
+                "https://\\/www.zara.com@evil.example/", "https://\\evil.example/", "https://www.zara.com\\@evil.example/",
+                "https://www.zara.com/\u202Elmth.robe", "https://www.zara\u200B.com/robe"}) {
             assertRefusal(() -> validate(withItems(item("Robe", null, null, url, null))),
                     "shopping-invalid-item-url");
         }

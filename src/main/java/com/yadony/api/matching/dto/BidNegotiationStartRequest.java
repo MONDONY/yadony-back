@@ -35,8 +35,14 @@ public record BidNegotiationStartRequest(
         String contentCategory,
 
         // Nom + numéro, ou recipientUsername : la règle est vérifiée par le service (BidRecipientDesignation).
+        // Longueurs des colonnes bids.recipient_name et recipient_phone (V10) : au-delà, 422, jamais un 500.
+        @Size(max = 200, message = "{validation.bid.recipient-name.max}")
         String recipientName,
 
+        // Chiffres, espaces et + . - ( ) : la saisie locale (« 77 123 45 67 ») reste permise, l'app la met au format
+        // international ; des lettres ne joindraient jamais le destinataire.
+        @Size(max = 30, message = "{validation.bid.recipient-phone.max}")
+        @Pattern(regexp = "[0-9+ .()-]*", message = "{validation.bid.recipient-phone.format}")
         String recipientPhone,
 
         @NotNull(message = "{validation.bid.disclaimer.accepted}")

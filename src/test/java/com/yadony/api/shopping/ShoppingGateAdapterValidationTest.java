@@ -170,6 +170,132 @@ class ShoppingGateAdapterValidationTest {
                 .doesNotThrowAnyException();
     }
 
+    // ── Boutique déduite du lien des articles (D12) : jamais crue sur parole ─
+
+    private static final String ALIEXPRESS_URL = "https://fr.aliexpress.com/item/1005006.html";
+
+    private static ShoppingItemRequest item(String merchantCode, String productUrl) {
+        return new ShoppingItemRequest("Montre", new BigDecimal("12.00"), "EUR", productUrl, null, merchantCode);
+    }
+
+    /**
+     * Fin de la fenêtre retenue par le back : {@code atEnd} (livraison à la fin) acceptée, {@code beforeEnd} (plus d'un
+     * jour avant la fin) refusée en date fixe, la fin dans {@code deliveryDate}. Trajet à J+40, marge de 2 jours.
+     */
+    private void assertWindowEnd(ShoppingDetailsRequest atEnd, ShoppingDetailsRequest beforeEnd, int end) {
+        assertThatCode(() -> validate(atEnd, PaymentMethod.STRIPE)).as("fin J+" + end).doesNotThrowAnyException();
+        assertThatThrownBy(() -> validate(beforeEnd, PaymentMethod.STRIPE)).as("avant la fin J+" + end)
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("shopping-delivery-fixed");
+                    assertThat(e.getProperties()).containsEntry("deliveryDate", today().plusDays(end).toString());
+                });
+    }
+
+    @Test
+    @DisplayName("Amazon déclaré, article AliExpress (corps d'un ancien build, sans purchaser) : fenêtre AliExpress (fin J+35), J+5 refusé")
+    void declaredMerchantCannotHideTheShopOfTheLinks() {
+        assertWindowEnd(details("amazon", 35, null, List.of(item(null, ALIEXPRESS_URL))),
+                details("amazon", 5, null, List.of(item(null, ALIEXPRESS_URL))), 35);
+        // Build du lot 3 : le code de l'article ne fait pas foi non plus.
+        assertWindowEnd(details("amazon", 35, "SENDER", List.of(item("amazon", ALIEXPRESS_URL))),
+                details("amazon", 5, "SENDER", List.of(item("amazon", ALIEXPRESS_URL))), 35);
+        // Un seul article lent suffit, même au milieu d'articles Amazon.
+        List<ShoppingItemRequest> mixed = List.of(item(null, "https://www.amazon.fr/dp/B0C1"),
+                item(null, ALIEXPRESS_URL), item(null, "https://www.amazon.fr/dp/B0C2"));
+        assertWindowEnd(details("amazon", 35, null, mixed), details("amazon", 33, null, mixed), 35);
+    }
+
+    @Test
+    @DisplayName("code déclaré sans article (capture du panier seule) : fenêtre inchangée, Amazon à J+5 accepté, J+3 refusé")
+    void declaredCodeWithoutItemsIsUnchanged() {
+        String capture = "bids/" + SENDER + "/1700000000_cart.jpg";
+        assertWindowEnd(new ShoppingDetailsRequest("amazon", "Amazon", today().plusDays(5), null, capture),
+                new ShoppingDetailsRequest("amazon", "Amazon", today().plusDays(3), null, capture), 5);
+    }
+
+    @Test
+    @DisplayName("sous-domaines et domaine nu reconnus (m., www., sans sous-domaine, majuscules, point final) : fenêtre AliExpress")
+    void subdomainsOfAShopAreRecognised() {
+        for (String url : List.of("https://m.aliexpress.com/item/1.html", "https://aliexpress.com/item/1.html",
+                "https://www.aliexpress.com/item/1.html", "HTTPS://FR.ALIEXPRESS.COM/item/1.html",
+                "https://fr.aliexpress.com./item/1.html", "https://a.aliexpress.com:443/_mKx1")) {
+            assertRefusal(() -> validate(details("amazon", 5, null, List.of(item(null, url))), PaymentMethod.STRIPE),
+                    "shopping-delivery-fixed");
+        }
+    }
+
+    @Test
+    @DisplayName("faux amis jamais reconnus (zara.com.evil.example, evilzara.com, aliexpress.com.evil.example...) : fenêtre du code déclaré")
+    void lookAlikeHostsAreNeverRecognised() {
+        // Amazon (fin J+5) : reconnus comme Zara (J+7) ou AliExpress (J+35), ces liens feraient refuser J+5.
+        for (String url : List.of("https://zara.com.evil.example/robe", "https://evilzara.com/robe",
+                "https://www.zara.com.evil.example/robe", "https://aliexpress.com.evil.example/item/1.html",
+                "https://evilaliexpress.com/item/1.html", "https://aliexpress.co/item/1.html",
+                "https://shop.example/www.aliexpress.com/item/1.html", "https://shop.example/?u=https://fr.aliexpress.com/")) {
+            assertThatCode(() -> validate(details("amazon", 5, null, List.of(item(null, url))), PaymentMethod.STRIPE))
+                    .as(url).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("ancien build sans code : « Autre site » reste (J+25), un article AliExpress allonge à J+35, jamais l'inverse")
+    void noDeclaredCodeKeepsTheUnknownSite() {
+        // Article reconnu plus rapide (Zara) : « Autre site » (J+25) n'est jamais raccourci.
+        assertWindowEnd(details(null, 25, null, List.of(item(null))), details(null, 23, null, List.of(item(null))), 25);
+        // Article reconnu plus lent (AliExpress) : la plus lente l'emporte.
+        assertWindowEnd(details(null, 35, null, List.of(item(null, ALIEXPRESS_URL))),
+                details(null, 25, null, List.of(item(null, ALIEXPRESS_URL))), 35);
+        // Article d'un site hors vitrine, aucun code : « Autre site », comme avant.
+        assertWindowEnd(details(null, 25, null, List.of(item(null, "https://www.nike.com/fr/t/air"))),
+                details(null, 23, null, List.of(item(null, "https://www.nike.com/fr/t/air"))), 25);
+    }
+
+    @Test
+    @DisplayName("code déclaré et article d'un site hors vitrine (ancien build) : fenêtre du code déclaré, comme avant")
+    void unknownLinkWithADeclaredCodeIsUnchanged() {
+        assertWindowEnd(details("zara", 7, null, List.of(item(null, "https://www.nike.com/fr/t/air"))),
+                details("zara", 5, null, List.of(item(null, "https://www.nike.com/fr/t/air"))), 7);
+    }
+
+    // ── Nom de la boutique montré au voyageur (D5) ───────────────────────────
+
+    private static ShoppingDetailsRequest named(String merchantName) {
+        return new ShoppingDetailsRequest("zara", merchantName, today().plusDays(7), null, null, List.of(item(null)),
+                null);
+    }
+
+    @Test
+    @DisplayName("D5 : nom de boutique porteur d'un caractère de contrôle ou fait d'invisibles : 422 validation (merchantName), rien d'écrit")
+    void merchantNameWithControlCharactersIsRefused() {
+        for (String name : List.of("Zara\u0000", "Za\u0007ra", "\u200B\u202E\uFEFF")) {
+            assertThatThrownBy(() -> validate(named(name), PaymentMethod.STRIPE)).as(name)
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                        assertThat(e.getErrorCode()).isEqualTo("validation");
+                        assertThat(e.getProperties()).extractingByKey("violations")
+                                .isEqualTo(java.util.Map.of("merchantName", "invalid"));
+                    });
+        }
+        verify(parcels, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    @DisplayName("D5 : nom de boutique enregistré sans caractères de format (renversement de sens, largeur nulle), blancs regroupés")
+    void merchantNameIsStoredCleaned() {
+        assertThatCode(() -> validate(named("\u202EZa\u200Bra  Home\uFEFF"), PaymentMethod.STRIPE))
+                .doesNotThrowAnyException();
+        BidEntity bid = new BidEntity();
+        ReflectionTestUtils.setField(bid, "id", UUID.randomUUID());
+        bid.setSenderId(SENDER);
+        when(parcels.findByBidId(bid.getId())).thenReturn(Optional.empty());
+
+        gate.recordCreation(bid, named("\u202EZa\u200Bra  Home\uFEFF"));
+
+        ArgumentCaptor<ShoppingParcelEntity> parcel = ArgumentCaptor.forClass(ShoppingParcelEntity.class);
+        verify(parcels).save(parcel.capture());
+        assertThat(parcel.getValue().getMerchantName()).isEqualTo("Zara Home");
+    }
+
     @Test
     @DisplayName("« Autre site » (aucun code) : date figée à J+25, une autre date répond shopping-delivery-fixed")
     void unknownMerchantHasAFixedDate() {

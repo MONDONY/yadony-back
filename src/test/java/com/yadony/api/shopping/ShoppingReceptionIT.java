@@ -665,7 +665,7 @@ class ShoppingReceptionIT {
     }
 
     @Test
-    @DisplayName("les photos d'un problème signalé restent après la réception conforme : ajoutées, sans doublon, dans l'ordre")
+    @DisplayName("les photos d'un problème signalé restent après la réception conforme : ajoutées, sans doublon, l'envoi courant en dernier")
     void problemPhotosAreKeptAfterAConformReception() throws Exception {
         UUID bidId = shoppingBid("ACCEPTED");
         receive(bidId, withPhotos(problem(bidId, "DAMAGED"), bidId, "p1", "p2")).andExpect(status().isOk());
@@ -675,8 +675,10 @@ class ShoppingReceptionIT {
                 .andExpect(jsonPath("$.shopping.reception.photoUrls[0]")
                         .value("https://r2.test/signed/" + photo(bidId, "p1")));
 
+        // p2, renvoyée avec la réception conforme, prend sa place dans cet envoi (D9) : la coupe aux 8 plus récentes
+        // ne peut jamais la faire tomber.
         assertThat(parcelRow(bidId).get("received_photo_keys"))
-                .isEqualTo(photo(bidId, "p1") + "," + photo(bidId, "p2") + "," + photo(bidId, "c1"));
+                .isEqualTo(photo(bidId, "p1") + "," + photo(bidId, "c1") + "," + photo(bidId, "p2"));
         // La remise garde pour preuve la première photo de la réception conforme.
         assertThat(jdbc.queryForObject("SELECT photo_url FROM tracking_events WHERE bid_id = ? AND event_type = 'DEPART'",
                 String.class, bidId)).isEqualTo(photo(bidId, "c1"));

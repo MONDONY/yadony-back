@@ -349,4 +349,67 @@ class ShoppingMerchantCatalogTest {
     void noActiveMerchant_refuses() {
         assertRefused(file(merchant("a", 1, "active: false")), "aucune boutique active");
     }
+
+    // ── boutique d'un hôte (D12 : la fenêtre de livraison ne croit pas le code déclaré) ──
+
+    @Test
+    void codesForHost_realCatalog_wholeDomainAndSubdomains() {
+        ShoppingMerchantCatalog catalog = new ShoppingMerchantCatalog(new DefaultResourceLoader());
+
+        assertThat(catalog.codesForHost("www.amazon.fr")).containsExactly("amazon");
+        assertThat(catalog.codesForHost("amazon.fr")).containsExactly("amazon");
+        assertThat(catalog.codesForHost("fr.aliexpress.com")).containsExactly("aliexpress");
+        assertThat(catalog.codesForHost("m.aliexpress.com")).containsExactly("aliexpress");
+        assertThat(catalog.codesForHost("www2.hm.com")).containsExactly("hm");
+        assertThat(catalog.codesForHost("hm.com")).containsExactly("hm");
+        assertThat(catalog.codesForHost("WWW.ZARA.COM")).containsExactly("zara");
+        assertThat(catalog.codesForHost("www.zara.com.")).as("point final d'un nom complet").containsExactly("zara");
+    }
+
+    @Test
+    void codesForHost_lookAlikesAndUnknownHosts_none() {
+        ShoppingMerchantCatalog catalog = new ShoppingMerchantCatalog(new DefaultResourceLoader());
+
+        for (String host : new String[]{"zara.com.evil.example", "evilzara.com", "www.zara.com.evil.example",
+                "aliexpress.com.evil.example", "evilaliexpress.com", "amazon.fr.evil.example", "amazon.com", "com",
+                "fr", "www.nike.com", "", "[2001:db8::1]"}) {
+            assertThat(catalog.codesForHost(host)).as(host).isEmpty();
+        }
+        assertThat(catalog.codesForHost(null)).isEmpty();
+    }
+
+    @Test
+    void codesForHost_neverAPublicSuffixNorASharedHost() {
+        ShoppingMerchantCatalog catalog = parse(file(
+                merchant("shopi", 1, "startUrl: https://boutique.myshopify.com/"),
+                merchant("uk", 2, "startUrl: https://www.exemple.co.uk/"),
+                merchant("marque", 3, "startUrl: https://fr.marque.com/"),
+                merchant("pages", 4, "startUrl: https://www.boutique.github.io/")));
+
+        // Hébergeur partagé : chaque sous-domaine est une boutique distincte, jamais le voisin ni le domaine commun.
+        assertThat(catalog.codesForHost("boutique.myshopify.com")).containsExactly("shopi");
+        assertThat(catalog.codesForHost("www.boutique.myshopify.com")).containsExactly("shopi");
+        assertThat(catalog.codesForHost("attaque.myshopify.com")).isEmpty();
+        assertThat(catalog.codesForHost("myshopify.com")).isEmpty();
+        assertThat(catalog.codesForHost("boutique.github.io")).containsExactly("pages");
+        assertThat(catalog.codesForHost("autre.github.io")).isEmpty();
+        // Suffixe public à deux libellés : jamais le domaine de la boutique.
+        assertThat(catalog.codesForHost("exemple.co.uk")).containsExactly("uk");
+        assertThat(catalog.codesForHost("shop.exemple.co.uk")).containsExactly("uk");
+        assertThat(catalog.codesForHost("autre.co.uk")).isEmpty();
+        assertThat(catalog.codesForHost("co.uk")).isEmpty();
+        // Domaine entier d'une boutique servie sous un sous-domaine de langue.
+        assertThat(catalog.codesForHost("marque.com")).containsExactly("marque");
+        assertThat(catalog.codesForHost("es.marque.com")).containsExactly("marque");
+        assertThat(catalog.codesForHost("marque.com.evil.example")).isEmpty();
+    }
+
+    @Test
+    void codesForHost_inactiveMerchant_none() {
+        ShoppingMerchantCatalog catalog = parse(file(merchant("a", 1),
+                merchant("b", 2, "startUrl: https://www.ferme.fr/", "active: false")));
+
+        assertThat(catalog.codesForHost("www.ferme.fr")).isEmpty();
+        assertThat(catalog.codesForHost("www.exemple.fr")).containsExactly("a");
+    }
 }

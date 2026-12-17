@@ -84,7 +84,7 @@ class CancellationGuardTest {
     @Test
     void handed_over_without_departure_at_is_locked_the_day_after_departure_date() {
         AnnouncementEntity a = announcement(null);
-        a.setDepartureDate(java.time.LocalDate.now().minusDays(1));
+        a.setDepartureDate(java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1));
         assertThatThrownBy(() -> CancellationGuard.assertCancellable(bid(BidStatus.HANDED_OVER), a))
                 .isInstanceOf(YadonyBusinessException.class);
     }
@@ -92,9 +92,38 @@ class CancellationGuardTest {
     @Test
     void handed_over_on_departure_date_without_departure_at_is_still_cancellable() {
         AnnouncementEntity a = announcement(null);
-        a.setDepartureDate(java.time.LocalDate.now());
+        a.setDepartureDate(java.time.LocalDate.now(java.time.ZoneOffset.UTC));
         assertThatCode(() -> CancellationGuard.assertCancellable(bid(BidStatus.HANDED_OVER), a))
                 .doesNotThrowAnyException();
+    }
+
+    /**
+     * D11 : sans heure de départ, la date se lit en UTC, comme le reste du shopping, quel que soit le fuseau de
+     * l'horloge (ou de la JVM). À 00:30 à Paris le 18, il est 23:30 UTC le 17 : un trajet du 17 n'est pas encore parti.
+     */
+    @Test
+    void departure_date_is_read_in_utc_whatever_the_clock_zone() {
+        java.time.Instant lateEveningUtc = java.time.Instant.parse("2026-12-17T23:30:00Z");
+        java.time.Clock paris = java.time.Clock.fixed(lateEveningUtc, java.time.ZoneId.of("Europe/Paris"));
+        AnnouncementEntity a = announcement(null);
+        a.setDepartureDate(java.time.LocalDate.of(2026, 12, 17));
+
+        org.assertj.core.api.Assertions.assertThat(CancellationGuard.hasDeparted(a, paris)).isFalse();
+        a.setDepartureDate(java.time.LocalDate.of(2026, 12, 16));
+        org.assertj.core.api.Assertions.assertThat(CancellationGuard.hasDeparted(a, paris)).isTrue();
+    }
+
+    /** D11 : l'heure de départ se compare à l'horloge donnée (injectée), pas à l'horloge système. */
+    @Test
+    void departure_time_is_compared_to_the_given_clock() {
+        java.time.Instant now = java.time.Instant.parse("2026-12-17T10:00:00Z");
+        java.time.Clock clock = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC);
+
+        org.assertj.core.api.Assertions.assertThat(CancellationGuard.hasDeparted(
+                announcement(OffsetDateTime.parse("2026-12-17T10:00:00Z")), clock)).as("à la minute du départ").isTrue();
+        org.assertj.core.api.Assertions.assertThat(CancellationGuard.hasDeparted(
+                announcement(OffsetDateTime.parse("2026-12-17T10:00:01Z")), clock)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(CancellationGuard.hasDeparted(null, clock)).isFalse();
     }
 
     @Test

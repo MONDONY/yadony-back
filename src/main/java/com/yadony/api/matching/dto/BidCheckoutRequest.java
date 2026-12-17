@@ -27,8 +27,10 @@ public record BidCheckoutRequest(
         // NE PAS redescendre sous ~220 : deux libellés canoniques joints dépassent déjà
         // 50 (l'ancienne limite) — cf. V171__unify_content_categories.sql.
         @Size(max = 500) String contentCategory,
-        @Size(max = 200) String recipientName,
-        @Size(max = 30) String recipientPhone,
+        @Size(max = 200, message = "{validation.bid.recipient-name.max}") String recipientName,
+        // Chiffres, espaces et + . - ( ) : même règle que la proposition négociée et l'offre ferme.
+        @Size(max = 30, message = "{validation.bid.recipient-phone.max}")
+        @Pattern(regexp = "[0-9+ .()-]*", message = "{validation.bid.recipient-phone.format}") String recipientPhone,
         @AssertTrue(message = "{validation.bid.disclaimer.signed}") Boolean disclaimerSigned,
         @Size(max = 4) List<String> photoKeys,
         @Valid List<BidGridItemRequest> gridItems,

@@ -1125,6 +1125,18 @@ class KnowledgeBaseFichesTest {
      * Shopping lot 4 : aucune fiche ne dit encore que les espèces sont impossibles pour un achat en ligne, ni ne propose
      * de choisir une date de livraison (la fin du délai de la boutique est toujours retenue). Corps sous la limite.
      */
+    /**
+     * Fenêtre de livraison (D12 de la recette du 17/12) : la boutique se reconnaît aussi au lien de chaque article, et
+     * la plus lente fixe le délai. La fiche le dit en FR et en EN, sans perdre « une seule boutique ».
+     */
+    @Test
+    void shoppingVoyageursCommande_delaiDeLaBoutiqueReconnueAuLienDesArticles() {
+        assertThat(body("fr", "voyageurs-commande")).contains("d'après le lien de chaque article")
+                .contains("la plus lente").contains("une seule boutique");
+        assertThat(body("en", "voyageurs-commande")).contains("from each item's link")
+                .contains("the slowest").contains("single shop");
+    }
+
     @Test
     void shoppingFichesNeverDenyCashNorOfferADateChoice() {
         for (String id : SHOPPING_LOT4_FICHES) {

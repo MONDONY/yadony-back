@@ -12,6 +12,7 @@ import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRepository;
@@ -994,7 +995,8 @@ public class TrackingService {
         }
 
         if (bid.getConfirmationCode() == null) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "code-not-generated", "problem.code-not-generated.le-code-de-confirmation-n-est-pas-encore");
+            throw codeNotGenerated(bid, "problem.code-not-generated.le-code-de-confirmation-n-est-pas-encore",
+                    "problem.code-not-generated.shopping-sender");
         }
 
         bid.setConfirmationCodePublicEnabled(visible);
@@ -1025,6 +1027,16 @@ public class TrackingService {
                 travelerId, Map.of("bidId", bid.getId().toString(),
                         "attempts", String.valueOf(attempts)));
         eventPublisher.publishEvent(new ConfirmationCodeBlockedEvent(bid.getId(), bid.getSenderId()));
+    }
+
+    /**
+     * 422 {@code code-not-generated} : pas encore de code de confirmation. Colis ordinaire : {@code standardKey} (le
+     * scan du départ le crée). Achat en ligne : {@code shoppingKey}, le code naît de la réception de l'achat par le
+     * voyageur (son scan du départ est refusé).
+     */
+    private static YadonyBusinessException codeNotGenerated(BidEntity bid, String standardKey, String shoppingKey) {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "code-not-generated",
+                bid.getParcelKind() == ParcelKind.SHOPPING ? shoppingKey : standardKey);
     }
 
     private static YadonyBusinessException tooManyAttempts() {
@@ -1060,7 +1072,8 @@ public class TrackingService {
         // (un second scan DEPART est refusé, et processScan ne génère un code que depuis
         // ACCEPTED).
         if (bid.getConfirmationCode() == null && bid.getStatus() == BidStatus.ACCEPTED) {
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "code-not-generated", "problem.code-not-generated.le-code-de-confirmation-n-est-pas-encore");
+            throw codeNotGenerated(bid, "problem.code-not-generated.le-code-de-confirmation-n-est-pas-encore",
+                    "problem.code-not-generated.shopping-sender");
         }
 
         // Rate-limit : 5 régénérations maximum par fenêtre de 24h glissante
@@ -1135,7 +1148,10 @@ public class TrackingService {
             if (bid.getStatus() != BidStatus.ACCEPTED) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "code-blocked", "problem.code-blocked.aucun-code-de-retrait-valide-demandez-a-l");
             }
-            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "code-not-generated", "problem.code-not-generated.le-code-de-confirmation-n-est-pas-encore2");
+            // Achat en ligne : pas de scan du départ (409 shopping-handover-by-reception-only), le code naît de la
+            // réception de l'achat (ESP-09). Le renvoyer vers ce scan le laissait sans issue.
+            throw codeNotGenerated(bid, "problem.code-not-generated.le-code-de-confirmation-n-est-pas-encore2",
+                    "problem.code-not-generated.shopping");
         }
 
         if (bid.getConfirmationCodeExpiry() != null

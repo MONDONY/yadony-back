@@ -443,6 +443,12 @@ class ShoppingTripSearchIT {
         assertThat(negative.get("trips").get("page").asInt()).isZero();
         assertThat(negative.get("trips").get("size").asInt()).isEqualTo(1);
         assertThat(ids(negative)).containsExactly(trip);
+        // D13 : un numéro de page énorme (décalage au-delà d'Integer.MAX_VALUE) est ramené, jamais un 500.
+        JsonNode huge = ok(request("shein").param("page", "50000000").param("size", "50"));
+        assertThat(huge.get("trips").get("page").asInt()).isEqualTo(ShoppingTripSearch.MAX_PAGE);
+        assertThat(ids(huge)).isEmpty();
+        JsonNode max = ok(request("shein").param("page", String.valueOf(Integer.MAX_VALUE)).param("size", "50"));
+        assertThat(max.get("trips").get("page").asInt()).isEqualTo(ShoppingTripSearch.MAX_PAGE);
     }
 
     /** Expéditeur de la diaspora (réside en France, pays de départ) : jamais de filtre FR → FR, ses trajets sortent. */

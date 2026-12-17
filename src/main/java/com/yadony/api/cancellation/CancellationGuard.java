@@ -7,8 +7,10 @@ import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.PayoutTrigger;
 import com.yadony.api.matching.ShoppingGate;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 
@@ -96,17 +98,26 @@ public final class CancellationGuard {
      * Le trajet est-il parti ? Heure de départ réelle si elle est connue ; à défaut, le
      * lendemain de la date de départ. Sans ce repli, un trajet sans {@code departureAt}
      * laissait un colis récupéré annulable (et remboursé) pendant tout le voyage, faille
-     * que seul le scan TRANSIT, désormais facultatif, refermait.
+     * que seul le scan TRANSIT, désormais facultatif, refermait. Horloge système UTC.
      */
     public static boolean hasDeparted(AnnouncementEntity announcement) {
+        return hasDeparted(announcement, Clock.systemUTC());
+    }
+
+    /**
+     * {@link #hasDeparted(AnnouncementEntity)} à l'heure de {@code clock} (horloge injectée par l'appelant, figée en
+     * test). La date du jour se lit toujours en UTC, comme le reste du shopping, quel que soit le fuseau de l'horloge
+     * ou de la JVM : à 00:30 à Paris le 18 (23:30 UTC le 17), un trajet du 17 n'est pas encore parti.
+     */
+    public static boolean hasDeparted(AnnouncementEntity announcement, Clock clock) {
         if (announcement == null) {
             return false;
         }
         if (announcement.getDepartureAt() != null) {
-            return !OffsetDateTime.now().isBefore(announcement.getDepartureAt());
+            return !OffsetDateTime.now(clock).isBefore(announcement.getDepartureAt());
         }
         return announcement.getDepartureDate() != null
-                && announcement.getDepartureDate().isBefore(LocalDate.now());
+                && announcement.getDepartureDate().isBefore(LocalDate.now(clock.withZone(ZoneOffset.UTC)));
     }
 
     private static YadonyBusinessException locked() {

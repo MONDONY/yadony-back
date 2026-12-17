@@ -60,8 +60,6 @@ public class ShoppingGateAdapter implements ShoppingGate {
     /** Codes ISO 4217 connus du JDK : toutes les devises qu'un marchand peut afficher, celles du produit comprises. */
     private static final Set<String> ISO_CURRENCIES = Currency.getAvailableCurrencies().stream()
             .map(Currency::getCurrencyCode).collect(Collectors.toUnmodifiableSet());
-    /** Blancs Unicode (espaces insécables, retours à la ligne...) : regroupés en une espace dans un nom d'article. */
-    private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
     private final ShoppingProperties properties;
     private final ShoppingParcelRepository parcels;
@@ -145,7 +143,8 @@ public class ShoppingGateAdapter implements ShoppingGate {
             throw unprocessable("shopping-delivery-in-past");
         }
         // Fin du délai des boutiques de la commande (lot 4 : jamais avant, quelle que soit la boutique), sur tous les
-        // chemins de création : le back recalcule toujours, la date de l'app n'est jamais crue sur parole.
+        // chemins de création : le back recalcule toujours, ni la date de l'app ni la boutique déclarée ne sont crues
+        // sur parole (boutique déduite du lien de chaque article, la plus lente l'emporte).
         checkDeliveryDate(deliveryWindow(merchantCodes(details), today), expected);
         LocalDate departure = announcement.getDepartureDate();
         if (departure != null && expected.isAfter(departure.minusDays(properties.minDaysBeforeDeparture()))) {
@@ -156,6 +155,7 @@ public class ShoppingGateAdapter implements ShoppingGate {
         // n'achète rien avant cette acceptation. Preuve : au moins un article de la sélection, ou une capture du panier.
         // Le lien du panier mène le plus souvent à l'accueil du marchand : contrôlé s'il est fourni, plus suffisant
         // seul (lot 2b). Chaque saisie donnée est contrôlée, même si une autre suffirait.
+        merchantName(details);
         List<Item> selection = items(details, senderId);
         cartUrl(details);
         String cartCaptureKey = cartCaptureKey(details, senderId);
@@ -192,12 +192,13 @@ public class ShoppingGateAdapter implements ShoppingGate {
                 throw invalidPhotoKey();
             }
         }
+        String merchantName = merchantName(details);
         ShoppingParcelEntity parcel = existing.orElseGet(() ->
-                new ShoppingParcelEntity(bidId, details.merchantName(), details.expectedDeliveryDate()));
+                new ShoppingParcelEntity(bidId, merchantName, details.expectedDeliveryDate()));
         parcel.setMerchantCode(blankToNull(details.merchantCode()));
         // Contrôlé par validateCreation (SENDER ou absent) : seul mode construit.
         parcel.setPurchaser(ShoppingParcelEntity.PURCHASER_SENDER);
-        parcel.setMerchantName(details.merchantName().strip());
+        parcel.setMerchantName(merchantName);
         parcel.setExpectedDeliveryDate(details.expectedDeliveryDate());
         // Clés déjà contrôlées par validateCreation, dans la même transaction : seulement nettoyées ici.
         parcel.setCartUrl(blankToNull(details.cartUrl()));
@@ -271,15 +272,23 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Codes de boutique de la commande, pour la fenêtre de livraison : celui du bloc et ceux des articles ; une entrée
-     * nulle compte comme « Autre site » (fourchette prudente, date figée si lente).
+     * Codes de boutique de la commande, pour la fenêtre de livraison : ceux déclarés (bloc et articles), puis ceux
+     * déduits du lien de chaque article ; une entrée nulle compte comme « Autre site » (fourchette prudente, date figée
+     * si lente). La boutique la plus lente fixe la fenêtre.
      *
-     * <p>Requête d'un build du lot 3 (marqueur : champ {@code purchaser} présent, ou au moins un article avec son
-     * {@code merchantCode} ; un ancien build n'envoie ni l'un ni l'autre) : un bloc sans code et chaque article sans
-     * code comptent comme « Autre site », la saisie libre reste toujours prudente. Ancien build (jusqu'au 1188) : seuls
-     * les codes renseignés comptent (ses articles n'ont jamais de code) ; aucun code du tout = « Autre site ».
+     * <p>Codes déclarés. Requête d'un build du lot 3 (marqueur : champ {@code purchaser} présent, ou au moins un
+     * article avec son {@code merchantCode} ; un ancien build n'envoie ni l'un ni l'autre) : un bloc sans code et
+     * chaque article sans code comptent comme « Autre site », la saisie libre reste toujours prudente. Ancien build
+     * (jusqu'au 1188) : seuls les codes renseignés comptent (ses articles n'ont jamais de code) ; aucun code du tout =
+     * « Autre site ».
+     *
+     * <p>Codes déduits : la boutique de la vitrine dont le site porte le lien de l'article
+     * ({@link ShoppingMerchantCatalog#codesForHost}). Le code déclaré n'est jamais cru sur parole : « Amazon » avec des
+     * articles AliExpress prend la fenêtre d'AliExpress. La déduction ne fait qu'ajouter : la fenêtre n'est jamais plus
+     * courte que celle des seuls codes déclarés (aucun code déclaré : « Autre site » reste compté). Un article d'un
+     * site hors vitrine n'ajoute rien, comme avant.
      */
-    private static List<String> merchantCodes(ShoppingDetailsRequest details) {
+    private List<String> merchantCodes(ShoppingDetailsRequest details) {
         List<ShoppingItemRequest> selection = details.items() == null ? List.of() : details.items();
         boolean lot3Build = blankToNull(details.purchaser()) != null || selection.stream()
                 .anyMatch(item -> item != null && blankToNull(item.merchantCode()) != null);
@@ -292,6 +301,20 @@ public class ShoppingGateAdapter implements ShoppingGate {
             String itemCode = item == null ? null : blankToNull(item.merchantCode());
             if (itemCode == null ? lot3Build : !codes.contains(itemCode)) {
                 codes.add(itemCode);
+            }
+        }
+        for (ShoppingItemRequest item : selection) {
+            if (item == null) {
+                continue;
+            }
+            for (String deduced : merchantCatalog.codesForHost(ShoppingInputs.httpsHost(item.productUrl()))) {
+                if (codes.isEmpty()) {
+                    // Aucun code déclaré : « Autre site », comme avant ; la boutique déduite s'y ajoute.
+                    codes.add(null);
+                }
+                if (!codes.contains(deduced)) {
+                    codes.add(deduced);
+                }
             }
         }
         return codes;
@@ -333,14 +356,14 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Nom affiché au voyageur : caractères de format invisibles retirés (espaces de largeur nulle, marques et
-     * renversements de sens d'écriture, U+FEFF...), qui pourraient masquer ou retourner le nom affiché, puis blancs
-     * regroupés en une espace et rognés ; vide, trop long ou porteur d'un caractère de contrôle (refusé par la base,
-     * jamais montré) : 422 {@code shopping-invalid-item}.
+     * Nom affiché au voyageur ({@link ShoppingInputs#visibleText}) : caractères de format invisibles retirés (espaces
+     * de largeur nulle, marques et renversements de sens d'écriture, U+FEFF...), qui pourraient masquer ou retourner le
+     * nom affiché, puis blancs regroupés en une espace et rognés ; vide, trop long ou porteur d'un caractère de
+     * contrôle (refusé par la base, jamais montré) : 422 {@code shopping-invalid-item}.
      */
     private static String itemName(String raw) {
-        String name = visibleText(raw);
-        if (name.isEmpty() || name.length() > ITEM_NAME_MAX || hasControlCharacter(name)) {
+        String name = ShoppingInputs.visibleText(raw);
+        if (name.isEmpty() || name.length() > ITEM_NAME_MAX || ShoppingInputs.hasControlCharacter(name)) {
             throw unprocessable("shopping-invalid-item");
         }
         return name;
@@ -360,40 +383,20 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Précisions (taille, couleur, détail) montrées au voyageur : nettoyées comme le nom ({@link #visibleText}) ; vides
-     * une fois nettoyées = aucune (null) ; plus de 120 caractères ou porteuses d'un caractère de contrôle : 422
-     * {@code shopping-invalid-item}. Le texte n'est jamais repris dans le message d'erreur.
+     * Précisions (taille, couleur, détail) montrées au voyageur : nettoyées comme le nom
+     * ({@link ShoppingInputs#visibleText}) ; vides une fois nettoyées = aucune (null) ; plus de 120 caractères ou
+     * porteuses d'un caractère de contrôle : 422 {@code shopping-invalid-item}. Le texte n'est jamais repris dans le
+     * message d'erreur.
      */
     private static String itemOptions(String raw) {
-        String options = visibleText(raw);
+        String options = ShoppingInputs.visibleText(raw);
         if (options.isEmpty()) {
             return null;
         }
-        if (options.length() > ITEM_OPTIONS_MAX || hasControlCharacter(options)) {
+        if (options.length() > ITEM_OPTIONS_MAX || ShoppingInputs.hasControlCharacter(options)) {
             throw unprocessable("shopping-invalid-item");
         }
         return options;
-    }
-
-    /**
-     * Texte affiché tel que le voyageur le lira : caractères de format invisibles retirés ({@code Character.FORMAT} :
-     * largeur nulle, marques et renversements de sens d'écriture, U+FEFF...), blancs Unicode regroupés en une espace,
-     * puis rogné. Absent = vide.
-     */
-    private static String visibleText(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        String visible = raw.codePoints()
-                .filter(cp -> Character.getType(cp) != Character.FORMAT)
-                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                .toString();
-        return WHITESPACE.matcher(visible).replaceAll(" ").strip();
-    }
-
-    /** Caractère de contrôle ISO restant après le regroupement des blancs : jamais montré (NUL, la base le refuse). */
-    private static boolean hasControlCharacter(String text) {
-        return text.chars().anyMatch(Character::isISOControl);
     }
 
     /**
@@ -446,10 +449,26 @@ public class ShoppingGateAdapter implements ShoppingGate {
         }
     }
 
+    /**
+     * Nom de la boutique montré au voyageur, nettoyé comme le nom d'un article ({@link ShoppingInputs#visibleText}) :
+     * un renversement de sens d'écriture ou un caractère invisible pourrait usurper le nom affiché. Fait seulement
+     * d'invisibles, ou porteur d'un caractère de contrôle (NUL refusé par la base) : 422 {@code validation}
+     * ({@code violations.merchantName}), comme la validation du corps.
+     */
+    private static String merchantName(ShoppingDetailsRequest details) {
+        String name = ShoppingInputs.visibleText(details.merchantName());
+        if (name.isEmpty() || ShoppingInputs.hasControlCharacter(name)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "validation", "problem.validation",
+                    java.util.Map.of("violations", java.util.Map.of("merchantName", "invalid")));
+        }
+        return name;
+    }
+
     // ── Preuve du panier ─────────────────────────────────────────────────────
 
+    /** Lien du panier, montré au voyageur : facultatif, sans identifiant ni fragment s'il est donné. */
     private static String cartUrl(ShoppingDetailsRequest details) {
-        return ShoppingInputs.httpsUrlOrNull(details.cartUrl(), CART_URL_MAX, "shopping-invalid-cart-url");
+        return ShoppingInputs.publicHttpsUrlOrNull(details.cartUrl(), CART_URL_MAX, "shopping-invalid-cart-url");
     }
 
     private static String cartCaptureKey(ShoppingDetailsRequest details, UUID senderId) {

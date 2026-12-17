@@ -132,8 +132,7 @@ public class StorageService {
         try {
             bytes = file.getBytes();
         } catch (IOException e) {
-            throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "INVALID_FILE_TYPE", "Invalid File Type", "Cannot read file content");
+            throw unreadableFile();
         }
         String key = upload.prefix() + Instant.now().toEpochMilli() + "_" + UUID.randomUUID() + ".jpg";
         MediaUploadEntity reservation = reserve(key, upload);
@@ -521,18 +520,23 @@ public class StorageService {
         return result;
     }
 
+    /**
+     * Photo non vide, de 5 Mo au plus, déclarée JPEG, PNG ou WebP. Partie sans en-tête Content-Type : type refusé (422
+     * {@code INVALID_FILE_TYPE}), jamais une {@code NullPointerException} ({@code Set.of(...).contains(null)} en lève
+     * une). Refus traduits (FR et EN), codes inchangés.
+     */
     private void validateFile(MultipartFile file) {
         if (file.isEmpty()) {
-            throw new YadonyBusinessException(HttpStatus.BAD_REQUEST,
-                    "FILE_EMPTY", "Empty File", "File is empty");
+            throw YadonyBusinessException.localized(HttpStatus.BAD_REQUEST, "FILE_EMPTY", "problem.file-empty");
         }
         if (file.getSize() > MAX_FILE_SIZE) {
-            throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "FILE_TOO_LARGE", "File Too Large", "File exceeds 5MB limit");
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "FILE_TOO_LARGE",
+                    "problem.file-too-large.image");
         }
-        if (!ALLOWED_CONTENT_TYPES.contains(file.getContentType())) {
-            throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "INVALID_FILE_TYPE", "Invalid File Type", "Only JPEG, PNG and WebP images are allowed");
+        String contentType = file.getContentType();
+        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType)) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_FILE_TYPE",
+                    "problem.invalid-file-type");
         }
         validateFileMagicBytes(file);
     }
@@ -545,12 +549,10 @@ public class StorageService {
         try (InputStream is = file.getInputStream()) {
             bytesRead = is.read(header, 0, MAGIC_HEADER_SIZE);
         } catch (IOException e) {
-            throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "INVALID_FILE_TYPE", "Invalid File Type", "Cannot read file content");
+            throw unreadableFile();
         }
         if (bytesRead < 3) {
-            throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "INVALID_FILE_TYPE", "Invalid File Type", "File content is too small to validate");
+            throw contentMismatch();
         }
 
         String contentType = file.getContentType();
@@ -561,38 +563,45 @@ public class StorageService {
 
         byte[] expected = FILE_MAGIC_BYTES.get(contentType);
         if (expected == null) {
-            throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "INVALID_FILE_TYPE", "Invalid File Type", "Unsupported file type");
+            throw contentMismatch();
         }
         for (int i = 0; i < expected.length; i++) {
             if (header[i] != expected[i]) {
-                throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                        "INVALID_FILE_TYPE", "Invalid File Type", "File content does not match declared type");
+                throw contentMismatch();
             }
         }
     }
 
     private void validateWebpMagicBytes(byte[] header, int bytesRead) {
         if (bytesRead < 12) {
-            throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "INVALID_FILE_TYPE", "Invalid File Type", "File content does not match declared type");
+            throw contentMismatch();
         }
         // bytes 0-3: "RIFF"
         byte[] riff = {'R', 'I', 'F', 'F'};
         for (int i = 0; i < 4; i++) {
             if (header[i] != riff[i]) {
-                throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                        "INVALID_FILE_TYPE", "Invalid File Type", "File content does not match declared type");
+                throw contentMismatch();
             }
         }
         // bytes 8-11: "WEBP"
         byte[] webp = {'W', 'E', 'B', 'P'};
         for (int i = 0; i < 4; i++) {
             if (header[8 + i] != webp[i]) {
-                throw new YadonyBusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
-                        "INVALID_FILE_TYPE", "Invalid File Type", "File content does not match declared type");
+                throw contentMismatch();
             }
         }
+    }
+
+    /** Fichier illisible côté serveur : 422 {@code INVALID_FILE_TYPE}, message traduit. */
+    private static YadonyBusinessException unreadableFile() {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_FILE_TYPE",
+                "problem.invalid-file-type.unreadable");
+    }
+
+    /** Contenu qui n'est pas l'image déclarée (octets d'en-tête) : 422 {@code INVALID_FILE_TYPE}, message traduit. */
+    private static YadonyBusinessException contentMismatch() {
+        return YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_FILE_TYPE",
+                "problem.invalid-file-type.content");
     }
 
     /**
@@ -610,8 +619,7 @@ public class StorageService {
     private void validatePrefix(String prefix) {
         boolean valid = ALLOWED_PREFIXES.stream().anyMatch(prefix::startsWith);
         if (!valid) {
-            throw new YadonyBusinessException(HttpStatus.BAD_REQUEST,
-                    "INVALID_PREFIX", "Invalid Prefix", "Invalid upload destination");
+            throw YadonyBusinessException.localized(HttpStatus.BAD_REQUEST, "INVALID_PREFIX", "problem.invalid-prefix");
         }
     }
 }

@@ -105,6 +105,22 @@ class BidCheckoutRequestTest {
         assertThat(validator.validate(req)).isNotEmpty();
     }
 
+    /** D4 : même règle de numéro du destinataire que la proposition et l'offre ferme (chiffres, espaces, + . - ( )). */
+    @Test
+    void recipient_phone_characters_match_the_other_creation_paths() {
+        for (String ok : new String[]{"+221771234567", "77 123 45 67", "+33 (0)6.12.34-56-78", null}) {
+            BidCheckoutRequest req = new BidCheckoutRequest(UUID.randomUUID(), new BigDecimal("2.50"),
+                "Médicaments", "OTHER", "Aïssatou", ok, true, null, null);
+            assertThat(validator.validate(req)).as(String.valueOf(ok)).isEmpty();
+        }
+        for (String refused : new String[]{"abc", "77/123/45/67", "+221\u202E771234567"}) {
+            BidCheckoutRequest req = new BidCheckoutRequest(UUID.randomUUID(), new BigDecimal("2.50"),
+                "Médicaments", "OTHER", "Aïssatou", refused, true, null, null);
+            assertThat(validator.validate(req)).as(refused)
+                .extracting(v -> v.getPropertyPath().toString()).containsExactly("recipientPhone");
+        }
+    }
+
     @Test
     void grid_item_with_null_announcement_item_id_is_invalid() {
         BidCheckoutRequest req = new BidCheckoutRequest(
