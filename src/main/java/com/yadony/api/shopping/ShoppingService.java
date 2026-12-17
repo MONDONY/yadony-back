@@ -116,7 +116,7 @@ public class ShoppingService {
     private final ApplicationEventPublisher events;
     private final ParcelTransitions parcelTransitions;
     private final TrackingEventRepository trackingEvents;
-    /** Horloge UTC, figée par les tests : date du jour des bornes d'une commande. */
+    /** Horloge UTC, figée par les tests : date du jour des bornes d'une commande, départ du trajet à la réception. */
     private Clock clock = Clock.systemUTC();
 
     public ShoppingService(ShoppingParcelRepository parcels,
@@ -274,7 +274,7 @@ public class ShoppingService {
         // l'heure ou la date) et si le colis n'a jamais été reporté. deferredAt est la vérité du report, quel que soit l'état : un problème signalé entre-temps écrase l'état DEFERRED, pas ce repère.
         boolean deferred = parcel.getDeferredAt() != null || parcel.getState() == ShoppingParcelState.DEFERRED;
         boolean tripOpen = trip.getStatus() == AnnouncementStatus.ACTIVE || trip.getStatus() == AnnouncementStatus.FULL;
-        boolean handOver = !deferred && tripOpen && !CancellationGuard.hasDeparted(trip);
+        boolean handOver = !deferred && tripOpen && !CancellationGuard.hasDeparted(trip, clock);
         if (handOver) {
             // Mêmes gardes que le scan DEPART, avant toute écriture : supplément, modification ou déclaration en
             // attente, dont une absence de l'expéditeur contestée ou confirmée (409 handover-sender-noshow-pending).
