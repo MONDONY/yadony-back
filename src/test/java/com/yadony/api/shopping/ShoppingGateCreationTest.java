@@ -125,23 +125,27 @@ class ShoppingGateCreationTest {
     }
 
     @Test
-    @DisplayName("liens réels de marchands : underscore dans l'hôte, crochets ou accolades non encodés, IDN : acceptés")
+    @DisplayName("liens réels de marchands : underscore dans l'hôte, crochets ou accolades non encodés, IDN, port, « @ » dans le chemin : acceptés")
     void realMerchantLinksAreAccepted() {
         for (String url : new String[]{"https://my_shop.example.com/cart",
                 "https://www.shein.com/cart?items[0]=12&items[1]=13", "https://shop.test/p/{sku}|x",
-                "https://bücher.example/warenkorb", "https://shop.test:8443/cart#top", "HtTpS://SHOP.TEST/CART",
-                "https://[2001:db8::1]:443/cart"}) {
+                "https://bücher.example/warenkorb", "https://shop.test:8443/cart", "HtTpS://SHOP.TEST/CART",
+                "https://[2001:db8::1]:443/cart", "https://www.zara.com/@zara/cart"}) {
             assertThatCode(() -> validate(details(url, OWN_CAPTURE))).as(url).doesNotThrowAnyException();
         }
     }
 
     @Test
-    @DisplayName("lien du panier non HTTPS, sans hôte, avec un espace ou un contrôle, ou trop long : 422 shopping-invalid-cart-url")
+    @DisplayName("lien du panier non HTTPS, sans hôte, avec un espace ou un contrôle, trop long, avec identifiants ou fragment : 422 shopping-invalid-cart-url")
     void invalidCartUrlsAreRefused() {
         for (String url : new String[]{"http://www.zara.com/cart", "javascript:alert(1)", "www.zara.com/cart",
                 "https://", "https://exa mple.com/cart", "ftp://zara.com/cart", "data:text/html,<b>x</b>",
                 "https:///cart", "https://user@/cart", "https://:443/cart", "https://[/cart", "https://[]/cart", "https://shop.test/a\tb",
-                "https://shop.test/a\u00A0b", "https://shop.test/" + "a".repeat(500)}) {
+                "https://shop.test/a\u00A0b", "https://shop.test/" + "a".repeat(500),
+                // Lien servi au voyageur : un identifiant dans l'autorité maquille l'hôte affiché (hôte réel
+                // evil.example), un fragment peut cacher la fin du lien.
+                "https://www.zara.com@evil.example/cart", "https://u:p@shop.test/cart", "https://@shop.test/cart",
+                "https://shop.test:8443/cart#top", "https://shop.test/cart#"}) {
             assertRefusal(() -> validate(details(url, OWN_CAPTURE)), HttpStatus.UNPROCESSABLE_ENTITY,
                     "shopping-invalid-cart-url");
         }

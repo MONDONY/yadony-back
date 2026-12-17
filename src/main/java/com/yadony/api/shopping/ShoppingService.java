@@ -533,9 +533,12 @@ public class ShoppingService {
                         "problem.shopping-order-not-found"));
     }
 
-    /** Lien de suivi du transporteur : vide = aucun ; sinon une URL HTTPS avec un hôte ({@link ShoppingInputs}). */
+    /**
+     * Lien de suivi du transporteur, ouvert par le voyageur : vide = aucun ; sinon une URL HTTPS avec un hôte, sans
+     * identifiant ni fragment ({@link ShoppingInputs#publicHttpsUrlOrNull}).
+     */
     private static String validTrackingUrl(String raw) {
-        return ShoppingInputs.httpsUrlOrNull(raw, LINK_MAX, "shopping-invalid-tracking-url");
+        return ShoppingInputs.publicHttpsUrlOrNull(raw, LINK_MAX, "shopping-invalid-tracking-url");
     }
 
     /**

@@ -7,9 +7,10 @@ import org.springframework.http.HttpStatus;
 import java.util.UUID;
 
 /**
- * Contrôles partagés des saisies d'un achat en ligne : liens du marchand (panier, suivi, page d'un article) et images
- * téléversées par l'expéditeur (capture du panier, confirmation de commande, photo d'un article). Une seule règle pour
- * chaque sorte de saisie, avant toute écriture.
+ * Contrôles partagés des saisies d'un achat en ligne : liens du marchand (panier, suivi, page d'un article), tous
+ * servis à l'autre partie qui les ouvre, donc tous « publics » (ni identifiant ni fragment), et images téléversées par
+ * l'expéditeur (capture du panier, confirmation de commande, photo d'un article). Une seule règle pour chaque sorte de
+ * saisie, avant toute écriture.
  */
 final class ShoppingInputs {
 
@@ -28,7 +29,7 @@ final class ShoppingInputs {
      * accolades non encodés, des hôtes avec {@code _} ou des noms de domaine accentués. Le serveur n'ouvre jamais ce
      * lien ; {@code javascript:}, {@code data:} et {@code http:} restent refusés. Refus : 422 {@code errorCode}.
      */
-    static String httpsUrlOrNull(String raw, int maxLength, String errorCode) {
+    private static String httpsUrlOrNull(String raw, int maxLength, String errorCode) {
         if (isBlank(raw)) {
             return null;
         }
@@ -47,8 +48,22 @@ final class ShoppingInputs {
      * {@code errorCode}.
      */
     static String publicHttpsUrl(String raw, int maxLength, String errorCode) {
-        String url = isBlank(raw) ? null : httpsUrlOrNull(raw, maxLength, errorCode);
-        if (url == null || url.indexOf('#') >= 0 || authority(url.substring(HTTPS.length())).indexOf('@') >= 0) {
+        String url = publicHttpsUrlOrNull(raw, maxLength, errorCode);
+        if (url == null) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
+        }
+        return url;
+    }
+
+    /**
+     * Lien public facultatif (panier, suivi du transporteur), servi à l'autre partie qui l'ouvre dans son navigateur :
+     * vide = aucun ; sinon les règles de {@link #publicHttpsUrl} (ni identifiant dans l'autorité, ni fragment).
+     * {@code https://www.dhl.com@evil.example/} affiche un hôte de confiance et mène ailleurs. Refus : 422
+     * {@code errorCode}.
+     */
+    static String publicHttpsUrlOrNull(String raw, int maxLength, String errorCode) {
+        String url = httpsUrlOrNull(raw, maxLength, errorCode);
+        if (url != null && (url.indexOf('#') >= 0 || authority(url.substring(HTTPS.length())).indexOf('@') >= 0)) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, errorCode, "problem." + errorCode);
         }
         return url;

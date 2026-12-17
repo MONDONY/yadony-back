@@ -448,8 +448,9 @@ public class ShoppingGateAdapter implements ShoppingGate {
 
     // ── Preuve du panier ─────────────────────────────────────────────────────
 
+    /** Lien du panier, montré au voyageur : facultatif, sans identifiant ni fragment s'il est donné. */
     private static String cartUrl(ShoppingDetailsRequest details) {
-        return ShoppingInputs.httpsUrlOrNull(details.cartUrl(), CART_URL_MAX, "shopping-invalid-cart-url");
+        return ShoppingInputs.publicHttpsUrlOrNull(details.cartUrl(), CART_URL_MAX, "shopping-invalid-cart-url");
     }
 
     private static String cartCaptureKey(ShoppingDetailsRequest details, UUID senderId) {
