@@ -461,6 +461,25 @@ public class ConversationService {
         return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "kyc-required", "problem.inquiry-kyc-required");
     }
 
+    /**
+     * La demande liée à ce fil n'a jamais été acceptée et ne le sera plus (refusée, expirée, ou
+     * annulée par l'expéditeur avant l'acceptation) : le fil du colis, ouvert plus tôt pour des
+     * questions, devient lecture seule pour les deux. Ni la conversation destinataire, ni un fil de
+     * questions promu (demandeur renseigné, géré par {@link #relockInquiry}) ne sont concernés.
+     */
+    static boolean isClosedByNeverAccepted(ConversationEntity conv, BidEntity bid) {
+        if (conv == null || bid == null || conv.isRecipientConversation() || conv.getAskerId() != null) {
+            return false;
+        }
+        BidStatus status = bid.getStatus();
+        if (status == BidStatus.REJECTED || status == BidStatus.EXPIRED) {
+            return true;
+        }
+        BidStatus from = bid.getCancelledFromStatus();
+        return status == BidStatus.CANCELLED
+            && (from == BidStatus.PENDING || from == BidStatus.PAYMENT_ESCROWED);
+    }
+
     static final String ACCEPTED_AFTER_QUESTIONS_KEY = "conversation.bid-accepted-after-questions";
     private static final String ACCEPTED_AFTER_QUESTIONS_FALLBACK =
         "Demande acceptée ! Vous pouvez maintenant échanger pour organiser la remise.";
@@ -994,7 +1013,8 @@ public class ConversationService {
             tripDate,
             tripWeightKg,
             bidStatus,
-            conv.isReadOnlyFor(currentUserId) || isClosedBySenderNoShow(conv, bidOpt.orElse(null)),
+            conv.isReadOnlyFor(currentUserId) || isClosedBySenderNoShow(conv, bidOpt.orElse(null))
+                    || isClosedByNeverAccepted(conv, bidOpt.orElse(null)),
             conv.isDeletedByUser(currentUserId),
             conv.getKind() != null ? conv.getKind().name() : ConversationKind.SENDER_TRAVELER.name(),
             !conv.isRecipientConversation() ? null

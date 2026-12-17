@@ -241,6 +241,55 @@ class ConversationServiceTest {
         assertThat(result).isSameAs(early);
     }
 
+    // ── Fil en lecture seule quand la demande ne sera jamais acceptée ──
+
+    private boolean readOnlyFor(BidStatus status, BidStatus cancelledFrom) {
+        BidEntity bid = mock(BidEntity.class);
+        lenient().when(bid.getStatus()).thenReturn(status);
+        lenient().when(bid.getCancelledFromStatus()).thenReturn(cancelledFrom);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        ConversationEntity conv = new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId);
+        return service.toResponse(conv, travelerId).readOnly();
+    }
+
+    @Test
+    void toResponse_readOnly_whenBidRejected() {
+        assertThat(readOnlyFor(BidStatus.REJECTED, null)).isTrue();
+    }
+
+    @Test
+    void toResponse_readOnly_whenBidExpired() {
+        assertThat(readOnlyFor(BidStatus.EXPIRED, null)).isTrue();
+    }
+
+    @Test
+    void toResponse_readOnly_whenSenderCancelledBeforeAcceptance() {
+        assertThat(readOnlyFor(BidStatus.CANCELLED, BidStatus.PENDING)).isTrue();
+        assertThat(readOnlyFor(BidStatus.CANCELLED, BidStatus.PAYMENT_ESCROWED)).isTrue();
+    }
+
+    @Test
+    void toResponse_notReadOnly_whenPendingAcceptedOrCancelledAfterAcceptance() {
+        assertThat(readOnlyFor(BidStatus.PENDING, null)).isFalse();
+        assertThat(readOnlyFor(BidStatus.PAYMENT_ESCROWED, null)).isFalse();
+        assertThat(readOnlyFor(BidStatus.ACCEPTED, null)).isFalse();
+        assertThat(readOnlyFor(BidStatus.CANCELLED, BidStatus.ACCEPTED)).isFalse();
+    }
+
+    @Test
+    void isClosedByNeverAccepted_ignoresPromotedInquiryAndRecipientConversations() {
+        BidEntity rejected = mock(BidEntity.class);
+        lenient().when(rejected.getStatus()).thenReturn(BidStatus.REJECTED);
+        ConversationEntity promoted = mock(ConversationEntity.class);
+        when(promoted.getAskerId()).thenReturn(senderId);
+        ConversationEntity recipient = mock(ConversationEntity.class);
+        when(recipient.isRecipientConversation()).thenReturn(true);
+
+        assertThat(ConversationService.isClosedByNeverAccepted(promoted, rejected)).isFalse();
+        assertThat(ConversationService.isClosedByNeverAccepted(recipient, rejected)).isFalse();
+        assertThat(ConversationService.isClosedByNeverAccepted(promoted, null)).isFalse();
+    }
+
     @Test
     void toResponse_marksPhoneAvailable_whenDealActive_andNotWhenNot() {
         UserEntity traveler = mock(UserEntity.class);
