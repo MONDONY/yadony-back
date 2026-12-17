@@ -30,9 +30,14 @@ public record BidRequest(
         String contentCategory,
 
         // Nom + numéro, OU recipientUsername (exclusifs) : la présence est contrôlée par le service
-        // (BidRecipientDesignation.requireRecipient), pas par la validation du corps.
+        // (BidRecipientDesignation.requireRecipient), pas par la validation du corps. Longueurs des colonnes
+        // bids.recipient_name / recipient_phone (V10) : au-delà, 422 et jamais un 500 de la base.
+        @Size(max = 200, message = "{validation.bid.recipient-name.max}")
         String recipientName,
 
+        // Chiffres, espaces et + . - ( ) : même règle que la proposition négociée et le paiement par carte.
+        @Size(max = 30, message = "{validation.bid.recipient-phone.max}")
+        @Pattern(regexp = "[0-9+ .()-]*", message = "{validation.bid.recipient-phone.format}")
         String recipientPhone,
 
         @NotNull(message = "{validation.bid.disclaimer.accepted}")
