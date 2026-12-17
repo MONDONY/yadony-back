@@ -3010,7 +3010,7 @@ class BidServiceTest {
         }
 
         @Test
-        @DisplayName("bid déjà annulé → 409 CONFLICT")
+        @DisplayName("bid déjà annulé → 409 CONFLICT, message sans jargon (ni « bid »)")
         void cancelBid_alreadyCancelled_throwsConflict() {
             UserEntity sender = buildSender();
             BidEntity bid = buildBid();
@@ -3020,9 +3020,10 @@ class BidServiceTest {
             when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender));
 
             assertThatThrownBy(() -> bidService.cancelBid(BID_ID, SENDER_UID))
-                    .isInstanceOf(YadonyBusinessException.class)
-                    .satisfies(e -> assertThat(((YadonyBusinessException) e).getStatus())
-                            .isEqualTo(HttpStatus.CONFLICT));
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                        assertThat(e.getMessage()).doesNotContainIgnoringCase("bid");
+                    });
         }
 
         @Test
@@ -3041,7 +3042,6 @@ class BidServiceTest {
                             .isEqualTo(HttpStatus.CONFLICT));
         }
 
-        @Test
         @Test
         @DisplayName("D2 : colis refusé, absent, expiré ou négociation close → 409 invalid-status, statut inchangé, aucun événement")
         void cancelBid_terminalRefusalStatuses_throwConflict_withoutSideEffects() {
@@ -3065,6 +3065,7 @@ class BidServiceTest {
             verify(auditService, never()).log(anyString(), any(), anyString(), any(), any());
         }
 
+        @Test
         @DisplayName("voyageur annule un bid ACCEPTED → event rematchEligible=true")
         void cancelBid_byTraveler_onAcceptedBid_publishesRematchEligibleEvent() {
             UserEntity traveler = buildTraveler();

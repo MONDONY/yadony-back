@@ -94,6 +94,22 @@ class ShoppingServiceReceptionIntegrityTest {
     }
 
     @Test
+    @DisplayName("D6 : photo d'un autre colis : 422 invalid-photo-url, message sans jargon (ni « S3 » ni « bid ») en FR et EN")
+    void foreignPhotoKeyMessageHasNoJargon() {
+        ReceptionRequest foreign = new ReceptionRequest(List.of("tracking/" + UUID.randomUUID() + "/1.jpg"),
+                new BigDecimal("2.5"), true, null, null);
+        com.yadony.api.common.i18n.Messages en = new com.yadony.api.common.i18n.Messages(
+                com.yadony.api.common.i18n.MessageSourceFactory.create(), com.yadony.api.common.i18n.AppLanguage.EN);
+
+        assertThatThrownBy(() -> service.confirmReception(bidId, "uid", foreign))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("invalid-photo-url");
+                    assertThat(e.getMessage()).doesNotContain("S3").doesNotContainIgnoringCase("bid");
+                    assertThat(e.getDetail(en)).doesNotContain("S3").doesNotContainIgnoringCase("bid");
+                });
+    }
+
+    @Test
     @DisplayName("autre violation d'intégrité (valeur trop longue) : relancée telle quelle, jamais un faux 409")
     void otherIntegrityViolationIsRethrown() {
         DataIntegrityViolationException tooLong = new DataIntegrityViolationException("could not execute statement",
