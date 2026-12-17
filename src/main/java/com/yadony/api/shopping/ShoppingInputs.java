@@ -73,6 +73,22 @@ final class ShoppingInputs {
     }
 
     /**
+     * Hôte d'un lien {@code https://} tel que le navigateur l'ouvrirait (après d'éventuels identifiants, sans port),
+     * sans contrôle ni refus : vide si le lien est absent ou n'est pas en https. Sert à reconnaître la boutique d'un
+     * article avant le contrôle de son lien ({@link #publicHttpsUrl} refuse ensuite ce qui doit l'être).
+     */
+    static String httpsHost(String raw) {
+        if (isBlank(raw)) {
+            return "";
+        }
+        String url = raw.strip();
+        if (!url.regionMatches(true, 0, HTTPS, 0, HTTPS.length())) {
+            return "";
+        }
+        return host(url.substring(HTTPS.length()));
+    }
+
+    /**
      * Blanc, caractère de contrôle ou caractère de format invisible ({@code Character.FORMAT} : marques et
      * renversements de sens d'écriture, largeur nulle, U+FEFF), qui peuvent déguiser l'hôte ou la fin du lien affichés.
      */

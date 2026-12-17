@@ -145,7 +145,8 @@ public class ShoppingGateAdapter implements ShoppingGate {
             throw unprocessable("shopping-delivery-in-past");
         }
         // Fin du délai des boutiques de la commande (lot 4 : jamais avant, quelle que soit la boutique), sur tous les
-        // chemins de création : le back recalcule toujours, la date de l'app n'est jamais crue sur parole.
+        // chemins de création : le back recalcule toujours, ni la date de l'app ni la boutique déclarée ne sont crues
+        // sur parole (boutique déduite du lien de chaque article, la plus lente l'emporte).
         checkDeliveryDate(deliveryWindow(merchantCodes(details), today), expected);
         LocalDate departure = announcement.getDepartureDate();
         if (departure != null && expected.isAfter(departure.minusDays(properties.minDaysBeforeDeparture()))) {
@@ -271,15 +272,23 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     /**
-     * Codes de boutique de la commande, pour la fenêtre de livraison : celui du bloc et ceux des articles ; une entrée
-     * nulle compte comme « Autre site » (fourchette prudente, date figée si lente).
+     * Codes de boutique de la commande, pour la fenêtre de livraison : ceux déclarés (bloc et articles), puis ceux
+     * déduits du lien de chaque article ; une entrée nulle compte comme « Autre site » (fourchette prudente, date figée
+     * si lente). La boutique la plus lente fixe la fenêtre.
      *
-     * <p>Requête d'un build du lot 3 (marqueur : champ {@code purchaser} présent, ou au moins un article avec son
-     * {@code merchantCode} ; un ancien build n'envoie ni l'un ni l'autre) : un bloc sans code et chaque article sans
-     * code comptent comme « Autre site », la saisie libre reste toujours prudente. Ancien build (jusqu'au 1188) : seuls
-     * les codes renseignés comptent (ses articles n'ont jamais de code) ; aucun code du tout = « Autre site ».
+     * <p>Codes déclarés. Requête d'un build du lot 3 (marqueur : champ {@code purchaser} présent, ou au moins un
+     * article avec son {@code merchantCode} ; un ancien build n'envoie ni l'un ni l'autre) : un bloc sans code et
+     * chaque article sans code comptent comme « Autre site », la saisie libre reste toujours prudente. Ancien build
+     * (jusqu'au 1188) : seuls les codes renseignés comptent (ses articles n'ont jamais de code) ; aucun code du tout =
+     * « Autre site ».
+     *
+     * <p>Codes déduits : la boutique de la vitrine dont le site porte le lien de l'article
+     * ({@link ShoppingMerchantCatalog#codesForHost}). Le code déclaré n'est jamais cru sur parole : « Amazon » avec des
+     * articles AliExpress prend la fenêtre d'AliExpress. La déduction ne fait qu'ajouter : la fenêtre n'est jamais plus
+     * courte que celle des seuls codes déclarés (aucun code déclaré : « Autre site » reste compté). Un article d'un
+     * site hors vitrine n'ajoute rien, comme avant.
      */
-    private static List<String> merchantCodes(ShoppingDetailsRequest details) {
+    private List<String> merchantCodes(ShoppingDetailsRequest details) {
         List<ShoppingItemRequest> selection = details.items() == null ? List.of() : details.items();
         boolean lot3Build = blankToNull(details.purchaser()) != null || selection.stream()
                 .anyMatch(item -> item != null && blankToNull(item.merchantCode()) != null);
@@ -292,6 +301,20 @@ public class ShoppingGateAdapter implements ShoppingGate {
             String itemCode = item == null ? null : blankToNull(item.merchantCode());
             if (itemCode == null ? lot3Build : !codes.contains(itemCode)) {
                 codes.add(itemCode);
+            }
+        }
+        for (ShoppingItemRequest item : selection) {
+            if (item == null) {
+                continue;
+            }
+            for (String deduced : merchantCatalog.codesForHost(ShoppingInputs.httpsHost(item.productUrl()))) {
+                if (codes.isEmpty()) {
+                    // Aucun code déclaré : « Autre site », comme avant ; la boutique déduite s'y ajoute.
+                    codes.add(null);
+                }
+                if (!codes.contains(deduced)) {
+                    codes.add(deduced);
+                }
             }
         }
         return codes;
