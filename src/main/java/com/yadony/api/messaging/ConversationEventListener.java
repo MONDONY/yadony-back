@@ -21,7 +21,7 @@ public class ConversationEventListener {
     @Async
     public void handleBidAccepted(BidAcceptedEvent event) {
         try {
-            conversationService.createConversationForBid(
+            conversationService.onBidAccepted(
                 event.getBidId(), event.getSenderId(), event.getTravelerId()
             );
         } catch (Exception e) {

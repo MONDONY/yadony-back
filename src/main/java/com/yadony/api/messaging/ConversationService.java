@@ -461,6 +461,33 @@ public class ConversationService {
         return YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "kyc-required", "problem.inquiry-kyc-required");
     }
 
+    static final String ACCEPTED_AFTER_QUESTIONS_KEY = "conversation.bid-accepted-after-questions";
+    private static final String ACCEPTED_AFTER_QUESTIONS_FALLBACK =
+        "Demande acceptée ! Vous pouvez maintenant échanger pour organiser la remise.";
+
+    /**
+     * Acceptation d'une demande : crée la conversation du colis, ou reprend celle que le voyageur a
+     * ouverte plus tôt pour poser ses questions ; dans ce second cas, un message le dit aux deux.
+     * Un fil de questions promu (demandeur renseigné) a son propre parcours : rien n'y est ajouté.
+     * Le message est un bonus : son échec ne remonte pas.
+     */
+    @Transactional
+    public ConversationEntity onBidAccepted(UUID bidId, UUID senderId, UUID travelerId) {
+        Optional<ConversationEntity> before = conversationRepository.findByBidId(bidId);
+        ConversationEntity conv = createConversationForBid(bidId, senderId, travelerId);
+        if (before.isPresent() && before.get().getAskerId() == null) {
+            try {
+                String text = messagesResolver == null
+                    ? ACCEPTED_AFTER_QUESTIONS_FALLBACK
+                    : messagesResolver.forUser(senderId).get(ACCEPTED_AFTER_QUESTIONS_KEY);
+                firestoreService.addSystemMessage(conv.getFirestoreConversationId(), text);
+            } catch (Exception e) {
+                log.warn("Message d'acceptation non posté pour le bid {} : {}", bidId, e.getMessage());
+            }
+        }
+        return conv;
+    }
+
     @Transactional
     public ConversationEntity createConversationForBid(UUID bidId, UUID senderId, UUID travelerId) {
         // Le masquage étant symétrique, le sens de la vérification n'a pas d'importance :

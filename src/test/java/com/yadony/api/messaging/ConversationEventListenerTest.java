@@ -18,7 +18,7 @@ class ConversationEventListenerTest {
     @InjectMocks ConversationEventListener listener;
 
     @Test
-    void handleBidAccepted_callsCreateConversation() {
+    void handleBidAccepted_delegatesToOnBidAccepted() {
         UUID bidId = UUID.randomUUID();
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
@@ -26,7 +26,7 @@ class ConversationEventListenerTest {
 
         listener.handleBidAccepted(event);
 
-        verify(conversationService).createConversationForBid(bidId, senderId, travelerId);
+        verify(conversationService).onBidAccepted(bidId, senderId, travelerId);
     }
 
     @Test
@@ -34,7 +34,7 @@ class ConversationEventListenerTest {
         UUID bidId = UUID.randomUUID();
         BidAcceptedEvent event = new BidAcceptedEvent(bidId, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         doThrow(new RuntimeException("firestore error")).when(conversationService)
-            .createConversationForBid(any(), any(), any());
+            .onBidAccepted(any(), any(), any());
 
         listener.handleBidAccepted(event);
         // must not propagate
