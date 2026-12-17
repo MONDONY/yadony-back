@@ -402,7 +402,7 @@ class BidNegotiationShoppingIT {
     }
 
     @Test
-    @DisplayName("accord en espèces : PENDING avec échéance de la commission, audit paymentMethod CASH, jamais AWAITING_PAYMENT")
+    @DisplayName("accord en espèces : PENDING sans échéance de réponse, audit paymentMethod CASH, jamais AWAITING_PAYMENT")
     void cashAgreementWaitsForTheCommission() throws Exception {
         AnnouncementEntity trip = trip(false);
         Sender sender = sender();
@@ -412,7 +412,7 @@ class BidNegotiationShoppingIT {
         BidNegotiationResponse agreed = negotiationService.accept(bidId, travelerUid());
 
         assertThat(agreed.status()).isEqualTo("PENDING");
-        assertThat(agreed.commissionDueBy()).isNotNull();
+        assertThat(agreed.commissionDueBy()).isNull();
         assertThat(bidStatus(bidId)).isEqualTo("PENDING");
         assertThat(jdbc.queryForObject("SELECT pending_since IS NOT NULL FROM bids WHERE id = ?", Boolean.class,
                 bidId)).isTrue();
@@ -439,7 +439,7 @@ class BidNegotiationShoppingIT {
         BidNegotiationResponse agreed = negotiationService.accept(bidId, travelerUid());
 
         assertThat(agreed.status()).isEqualTo("PENDING");
-        assertThat(agreed.commissionDueBy()).isNotNull();
+        assertThat(agreed.commissionDueBy()).isNull();
         assertThat(bidStatus(bidId)).isEqualTo("PENDING");
     }
 
