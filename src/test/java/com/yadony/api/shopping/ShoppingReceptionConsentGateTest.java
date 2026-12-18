@@ -29,7 +29,8 @@ class ShoppingReceptionConsentGateTest {
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
             new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true), parcels,
-                    mock(ShoppingParcelItemRepository.class), viewService, mock(ShoppingMerchantCatalog.class));
+                    mock(ShoppingParcelItemRepository.class), viewService, mock(ShoppingMerchantCatalog.class),
+                    uid -> true);
 
     private static BidEntity bid(ParcelKind kind) {
         BidEntity bid = new BidEntity();

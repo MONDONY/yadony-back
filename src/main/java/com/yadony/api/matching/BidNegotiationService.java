@@ -209,6 +209,8 @@ public class BidNegotiationService {
         // espèces à la livraison permises, sauf interrupteur éteint ou trajet avec magasin d'arrivée (422
         // shopping-cash-not-allowed).
         if (request.shopping() != null) {
+            // Compte hors du drapeau PostHog (filtre allumé) : le même 404 feature-disabled que le drapeau éteint.
+            shoppingGate.requireEnabledFor(firebaseUid);
             shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId(),
                     paymentMethod);
         }

@@ -87,13 +87,14 @@ public class ShoppingTripSearch {
 
     /**
      * Lecteur identifié par son compte Firebase : son id et son pays (destination par défaut). Drapeau d'abord (404
-     * {@code feature-disabled}), puis lecteur : un compte introuvable en base répond 401, jamais une recherche aux
-     * filtres du lecteur coupés (blocages, demandes en cours, ses propres trajets).
+     * {@code feature-disabled}, aussi pour un compte hors du drapeau PostHog quand le filtre des comptes est allumé),
+     * puis lecteur : un compte introuvable en base répond 401, jamais une recherche aux filtres du lecteur coupés
+     * (blocages, demandes en cours, ses propres trajets).
      */
     @Transactional(readOnly = true)
     public ShoppingTripsResponse search(String viewerFirebaseUid, List<String> merchantCodes, LocalDate deliveryDate,
                                         String arrivalCountry, int page, int size, boolean includeCash) {
-        shoppingGate.requireEnabled();
+        shoppingGate.requireEnabledFor(viewerFirebaseUid);
         UserEntity viewer = viewerFirebaseUid == null ? null
                 : userRepository.findByFirebaseUid(viewerFirebaseUid).orElse(null);
         if (viewer == null) {

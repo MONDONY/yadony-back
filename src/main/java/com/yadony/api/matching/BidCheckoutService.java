@@ -170,7 +170,8 @@ public class BidCheckoutService {
         // sera servie à l'expéditeur qu'une fois le colis accepté.
         // Lot 3 : fermé avec le formulaire classique (yadony.shopping.classic-path-enabled), 422 avant tout appel Stripe.
         if (req.shopping() != null) {
-            shoppingGate.requireEnabled(); // drapeau éteint : 404 d'abord, jamais un 422 qui trahirait la fonction
+            // Drapeau éteint ou compte hors du drapeau PostHog : 404 d'abord, jamais un 422 qui trahirait la fonction.
+            shoppingGate.requireEnabledFor(firebaseUid);
             if (!shoppingGate.classicPathEnabled()) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
                         "shopping-classic-path-closed", "problem.shopping-classic-path-closed");

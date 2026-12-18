@@ -48,7 +48,7 @@ class ShoppingGateCreationTest {
     private final ShoppingViewService viewService = mock(ShoppingViewService.class);
     private final ShoppingGateAdapter gate =
             new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true), parcels, items, viewService,
-                    new ShoppingMerchantCatalog(new DefaultResourceLoader()));
+                    new ShoppingMerchantCatalog(new DefaultResourceLoader()), uid -> true);
 
     /** Capture du panier de l'expéditeur : depuis le lot 2b, la preuve qui accompagne un lien (un lien seul ne suffit plus). */
     private static final String OWN_CAPTURE = "bids/" + SENDER + "/1700000000_cart.jpg";

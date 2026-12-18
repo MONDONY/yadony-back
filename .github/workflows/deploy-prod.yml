@@ -244,6 +244,12 @@ jobs:
           # GitHub restait sans effet (application.yml ouvre le formulaire classique et ferme les espèces).
           YADONY_SHOPPING_CLASSIC_PATH_ENABLED=${{ vars.YADONY_SHOPPING_CLASSIC_PATH_ENABLED || 'false' }}
           YADONY_SHOPPING_CASH_ALLOWED=${{ vars.YADONY_SHOPPING_CASH_ALLOWED || 'false' }}
+          # Shopping réservé aux comptes du drapeau PostHog « shopping-achat-en-ligne » (tests en production) : éteint
+          # par défaut (tout compte quand YADONY_SHOPPING_ENABLED est vrai). Allumé, il exige la clé de projet PostHog
+          # de production ; sans elle, ou PostHog injoignable, tout compte est refusé (404 feature-disabled).
+          YADONY_SHOPPING_POSTHOG_GATE_ENABLED=${{ vars.YADONY_SHOPPING_POSTHOG_GATE_ENABLED || 'false' }}
+          YADONY_POSTHOG_PROJECT_KEY=${{ vars.YADONY_POSTHOG_PROJECT_KEY || '' }}
+          YADONY_POSTHOG_HOST=${{ vars.YADONY_POSTHOG_HOST || 'https://eu.i.posthog.com' }}
           # Relance J+1/J+3 des comptes vérifiés sans première action : éteinte par défaut.
           # Manquait ici (staging l'allume par son application-staging.yml) : la variable posée
           # en production restait sans effet, comme BID_AMENDMENT_ENABLED avant elle.

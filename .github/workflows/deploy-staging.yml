@@ -257,6 +257,11 @@ jobs:
           # sont fermées par défaut dans application.yml).
           YADONY_SHOPPING_CLASSIC_PATH_ENABLED=${{ vars.YADONY_SHOPPING_CLASSIC_PATH_ENABLED || 'true' }}
           YADONY_SHOPPING_CASH_ALLOWED=${{ vars.YADONY_SHOPPING_CASH_ALLOWED || 'true' }}
+          # Shopping réservé aux comptes du drapeau PostHog « shopping-achat-en-ligne » : éteint par défaut en recette
+          # (le drapeau staging est à 0 % : l'allumer fermerait le shopping à tous les comptes non listés).
+          YADONY_SHOPPING_POSTHOG_GATE_ENABLED=${{ vars.YADONY_SHOPPING_POSTHOG_GATE_ENABLED || 'false' }}
+          YADONY_POSTHOG_PROJECT_KEY=${{ vars.YADONY_POSTHOG_PROJECT_KEY || '' }}
+          YADONY_POSTHOG_HOST=${{ vars.YADONY_POSTHOG_HOST || 'https://eu.i.posthog.com' }}
           # Rail mobile money pawaPay : token API du dashboard SANDBOX (staging ne parle
           # jamais à la production pawaPay, PAWAPAY_BASE_URL garde son défaut sandbox).
           # Secret d environnement staging. Le rail reste fermé tant que PAWAPAY_ENABLED

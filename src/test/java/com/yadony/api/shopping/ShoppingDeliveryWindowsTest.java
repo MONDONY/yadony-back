@@ -198,7 +198,7 @@ class ShoppingDeliveryWindowsTest {
     @Test
     void gateAdapterDelegatesWithConfiguredUnknownRange() {
         ShoppingGateAdapter gate = new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 7, 14, true, true),
-                null, null, null, CATALOG);
+                null, null, null, CATALOG, uid -> true);
 
         ShoppingDeliveryWindow unknown = gate.deliveryWindow(List.of("autre"), TODAY);
         assertThat(unknown.min()).isEqualTo(LocalDate.of(2026, 12, 22));
