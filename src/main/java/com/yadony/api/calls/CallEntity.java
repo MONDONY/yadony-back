@@ -14,7 +14,8 @@ import java.util.UUID;
 public class CallEntity extends BaseEntity {
 
     @Column(name = "conversation_id", nullable = false) private UUID conversationId;
-    @Column(name = "bid_id", nullable = false) private UUID bidId;
+    /** Absent pour un appel dans une conversation de questions avant réservation (pas encore de colis). */
+    @Column(name = "bid_id") private UUID bidId;
     @Column(name = "caller_id", nullable = false) private UUID callerId;
     @Column(name = "callee_id", nullable = false) private UUID calleeId;
     @Column(name = "stream_call_id", nullable = false, unique = true, length = 100) private String streamCallId;
