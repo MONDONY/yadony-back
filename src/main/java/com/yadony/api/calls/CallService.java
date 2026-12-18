@@ -25,6 +25,7 @@ import java.util.UUID;
 public class CallService {
 
     private static final Set<CallStatus> LIVE = Set.of(CallStatus.RINGING, CallStatus.ANSWERED);
+    private static final String LIVE_CALL_INDEX = "uq_calls_live_per_conversation";
 
     private final CallEligibilityService eligibility;
     private final StreamClient stream;
@@ -84,7 +85,10 @@ public class CallService {
                         caller.getId(), callee.getId(), callId));
             }), "La création de l'appel n'a renvoyé aucune ligne");
         } catch (DataIntegrityViolationException ex) {
-            throw alreadyInProgress();
+            // Seul l'index unique des appels en cours signifie « déjà un appel » : toute autre contrainte
+            // (colonne NULL, clé étrangère) est une vraie erreur, qui ne doit pas se déguiser en 409.
+            if (violatesLiveCallIndex(ex)) throw alreadyInProgress();
+            throw ex;
         }
 
         try {
@@ -98,6 +102,14 @@ public class CallService {
         audit.log("CALL", call.getId(), "CALL_STARTED", caller.getId(),
                 Map.of("conversationId", conversationId.toString(), "calleeId", callee.getId().toString()));
         return new StartCallResponse(callId, properties.callType());
+    }
+
+    private static boolean violatesLiveCallIndex(DataIntegrityViolationException ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            String message = t.getMessage();
+            if (message != null && message.contains(LIVE_CALL_INDEX)) return true;
+        }
+        return false;
     }
 
     private static YadonyBusinessException alreadyInProgress() {

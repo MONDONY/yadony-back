@@ -185,13 +185,41 @@ class CallServiceTest {
     @Test
     void appelsSimultanesLeSecondRecoit409() {
         allowed();
-        doThrow(new org.springframework.dao.DataIntegrityViolationException("uq")).when(calls).saveAndFlush(any());
+        doThrow(new org.springframework.dao.DataIntegrityViolationException("insert", new RuntimeException(
+                "ERROR: duplicate key value violates unique constraint \"uq_calls_live_per_conversation\"")))
+                .when(calls).saveAndFlush(any());
         assertThatThrownBy(() -> service.start("uid", conv.getId()))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getErrorCode()).isEqualTo("call-already-in-progress");
                 });
         verifyNoInteractions(stream);
+    }
+
+    @Test
+    void autreContrainteViolee_RemonteEtNeSeDeguisePasEn409() {
+        allowed();
+        var violation = new org.springframework.dao.DataIntegrityViolationException("insert", new RuntimeException(
+                "ERROR: null value in column \"bid_id\" of relation \"calls\" violates not-null constraint"));
+        doThrow(violation).when(calls).saveAndFlush(any());
+        assertThatThrownBy(() -> service.start("uid", conv.getId())).isSameAs(violation);
+        verifyNoInteractions(stream);
+    }
+
+    @Test
+    void conversationDeQuestionsSansColis_LAppelEstCreeSansBidId() {
+        ConversationEntity inquiry = new ConversationEntity(null, caller.getId(), calleeId, "fs");
+        ReflectionTestUtils.setField(inquiry, "id", UUID.randomUUID());
+        when(eligibility.check(caller.getId(), inquiry.getId()))
+                .thenReturn(new CallEligibilityService.Eligibility(null, inquiry, calleeId));
+
+        var res = service.start("uid", inquiry.getId());
+
+        ArgumentCaptor<CallEntity> saved = ArgumentCaptor.forClass(CallEntity.class);
+        verify(calls).saveAndFlush(saved.capture());
+        assertThat(saved.getValue().getBidId()).isNull();
+        assertThat(saved.getValue().getConversationId()).isEqualTo(inquiry.getId());
+        verify(stream).createRingingCall(eq(res.callId()), eq(caller.getId()), eq(List.of(caller.getId(), calleeId)));
     }
 
     @Test
