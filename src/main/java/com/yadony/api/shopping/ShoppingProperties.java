@@ -2,6 +2,7 @@ package com.yadony.api.shopping;
 
 import com.yadony.api.common.YadonyBusinessException;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.http.HttpStatus;
 
@@ -26,6 +27,17 @@ import org.springframework.http.HttpStatus;
  *                               {@code GET /config/shopping-enabled}. Ne compte qu'à la création (proposition, liste des
  *                               trajets) : une discussion ou un accord en espèces déjà ouvert continue de vivre
  *                               interrupteur éteint
+ * @param posthogGateEnabled     réserve le shopping, interrupteur allumé, aux comptes du drapeau PostHog
+ *                               {@code shopping-achat-en-ligne} ({@code YADONY_SHOPPING_POSTHOG_GATE_ENABLED}, éteint par
+ *                               défaut : tout compte, aucun appel à PostHog). Allumé, un compte hors drapeau reçoit le
+ *                               404 {@code feature-disabled} de l'interrupteur éteint, et PostHog injoignable ferme
+ *                               l'accès ({@link PosthogShoppingAccountGate}). Création et recherche de voyageurs
+ *                               seulement : un achat déjà créé continue de vivre pour tous
+ * @param posthogProjectKey      clé de projet PostHog ({@code phc_...}, {@code YADONY_POSTHOG_PROJECT_KEY}) : publique
+ *                               (l'app l'embarque), jamais écrite dans un journal pour autant ({@link #toString()} la
+ *                               masque). Vide, filtre allumé : tout compte est refusé
+ * @param posthogHost            hôte de l'API PostHog ({@code YADONY_POSTHOG_HOST}, européen par défaut), sans barre
+ *                               finale ; vide = hôte européen
  */
 @ConfigurationProperties(prefix = "yadony.shopping")
 public record ShoppingProperties(@DefaultValue("false") boolean enabled,
@@ -35,11 +47,18 @@ public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                                  @DefaultValue("10") int unknownMerchantDaysMin,
                                  @DefaultValue("25") int unknownMerchantDaysMax,
                                  @DefaultValue("true") boolean classicPathEnabled,
-                                 @DefaultValue("false") boolean cashAllowed) {
+                                 @DefaultValue("false") boolean cashAllowed,
+                                 @DefaultValue("false") boolean posthogGateEnabled,
+                                 String posthogProjectKey,
+                                 @DefaultValue(ShoppingProperties.DEFAULT_POSTHOG_HOST) String posthogHost) {
 
     /** Marge maximale (en jours) entre la livraison et le départ : au-delà, un réglage manifestement faux. */
     static final int MAX_MIN_DAYS_BEFORE_DEPARTURE = 365;
 
+    /** Hôte européen de PostHog (projets Yadony). */
+    static final String DEFAULT_POSTHOG_HOST = "https://eu.i.posthog.com";
+
+    @ConstructorBinding
     public ShoppingProperties {
         // Négative, la marge ferait lister des trajets qui partent avant la livraison et accepter une livraison après
         // le départ (CFG-06) : démarrage refusé, comme pour la fourchette « Autre site ».
@@ -51,13 +70,43 @@ public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                 || unknownMerchantDaysMin > unknownMerchantDaysMax) {
             throw new IllegalStateException("yadony.shopping.unknown-merchant-days-min/max : 1 <= min <= max <= 60");
         }
+        posthogProjectKey = posthogProjectKey == null ? "" : posthogProjectKey.strip();
+        posthogHost = posthogHost == null || posthogHost.isBlank() ? DEFAULT_POSTHOG_HOST
+                : posthogHost.strip().replaceAll("/+$", "");
+    }
+
+    /** Arité d'avant le filtre des comptes par PostHog : filtre éteint, sans clé, hôte européen. */
+    public ShoppingProperties(boolean enabled, int minDaysBeforeDeparture, int deferralMaxDays, int strayPickupDays,
+                              int unknownMerchantDaysMin, int unknownMerchantDaysMax, boolean classicPathEnabled,
+                              boolean cashAllowed) {
+        this(enabled, minDaysBeforeDeparture, deferralMaxDays, strayPickupDays, unknownMerchantDaysMin,
+                unknownMerchantDaysMax, classicPathEnabled, cashAllowed, false, "", DEFAULT_POSTHOG_HOST);
     }
 
     /** Interrupteur éteint : 404 {@code feature-disabled}, à la création d'un colis achat en ligne seulement. */
     public void requireEnabled() {
         if (!enabled) {
-            throw YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "feature-disabled",
-                    "problem.feature-disabled.shopping");
+            throw featureDisabled();
         }
+    }
+
+    /**
+     * Le refus du shopping fermé : 404 {@code feature-disabled}. Le même pour l'interrupteur éteint et pour un compte
+     * hors du drapeau PostHog, pour ne rien révéler de la fonction.
+     */
+    static YadonyBusinessException featureDisabled() {
+        return YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "feature-disabled",
+                "problem.feature-disabled.shopping");
+    }
+
+    /** Sans la clé de projet PostHog : un journal ou un rapport d'erreur qui cite les réglages ne la montre jamais. */
+    @Override
+    public String toString() {
+        return "ShoppingProperties[enabled=" + enabled + ", minDaysBeforeDeparture=" + minDaysBeforeDeparture
+                + ", deferralMaxDays=" + deferralMaxDays + ", strayPickupDays=" + strayPickupDays
+                + ", unknownMerchantDaysMin=" + unknownMerchantDaysMin + ", unknownMerchantDaysMax="
+                + unknownMerchantDaysMax + ", classicPathEnabled=" + classicPathEnabled + ", cashAllowed="
+                + cashAllowed + ", posthogGateEnabled=" + posthogGateEnabled + ", posthogProjectKey="
+                + (posthogProjectKey.isEmpty() ? "<absente>" : "<masquée>") + ", posthogHost=" + posthogHost + "]";
     }
 }

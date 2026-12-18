@@ -137,6 +137,19 @@ public interface ShoppingGate {
     void requireEnabled();
 
     /**
+     * Drapeau du shopping allumé ET compte autorisé : quand {@code yadony.shopping.posthog-gate-enabled} est allumé,
+     * seuls les comptes du drapeau PostHog {@code shopping-achat-en-ligne} passent (PostHog injoignable : refus).
+     * Sinon, le 404 {@code feature-disabled} de l'interrupteur éteint, à l'identique. Points d'entrée de l'expéditeur
+     * seulement : création d'un colis achat en ligne (offre ferme, {@code /bids/checkout}, proposition de prix) et
+     * recherche des voyageurs pour sa commande ({@code ShoppingTripSearch}), avant {@link #validateCreation}. Tout ce
+     * qui agit sur un achat déjà créé (accord, acceptation, paiement, discussion, commandes, réception, annulation)
+     * ne l'appelle jamais : un voyageur hors drapeau traite l'achat d'un testeur.
+     *
+     * @param firebaseUid UID Firebase du compte appelant ({@code distinct_id} de PostHog)
+     */
+    void requireEnabledFor(String firebaseUid);
+
+    /**
      * Marge (en jours) entre la livraison chez le voyageur et le départ du trajet
      * ({@code yadony.shopping.min-days-before-departure}) : même valeur que le contrôle de la création.
      */

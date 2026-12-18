@@ -36,6 +36,8 @@ import java.util.stream.Collectors;
 @Component
 public class ShoppingGateAdapter implements ShoppingGate {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ShoppingGateAdapter.class);
+
     /** Longueurs des colonnes {@code shopping_parcels.cart_url} et {@code cart_capture_key} (V433). */
     static final int CART_URL_MAX = 500;
     static final int CART_CAPTURE_KEY_MAX = 300;
@@ -66,15 +68,17 @@ public class ShoppingGateAdapter implements ShoppingGate {
     private final ShoppingParcelItemRepository items;
     private final ShoppingViewService viewService;
     private final ShoppingMerchantCatalog merchantCatalog;
+    private final ShoppingAccountGate accountGate;
 
     ShoppingGateAdapter(ShoppingProperties properties, ShoppingParcelRepository parcels,
                         ShoppingParcelItemRepository items, ShoppingViewService viewService,
-                        ShoppingMerchantCatalog merchantCatalog) {
+                        ShoppingMerchantCatalog merchantCatalog, ShoppingAccountGate accountGate) {
         this.properties = properties;
         this.parcels = parcels;
         this.items = items;
         this.viewService = viewService;
         this.merchantCatalog = merchantCatalog;
+        this.accountGate = accountGate;
     }
 
     @Override
@@ -91,6 +95,16 @@ public class ShoppingGateAdapter implements ShoppingGate {
     @Override
     public void requireEnabled() {
         properties.requireEnabled();
+    }
+
+    @Override
+    public void requireEnabledFor(String firebaseUid) {
+        // Interrupteur d'abord : éteint, PostHog n'est jamais appelé.
+        properties.requireEnabled();
+        if (!accountGate.allows(firebaseUid)) {
+            log.debug("Shopping refusé : compte hors du drapeau PostHog");
+            throw ShoppingProperties.featureDisabled();
+        }
     }
 
     @Override

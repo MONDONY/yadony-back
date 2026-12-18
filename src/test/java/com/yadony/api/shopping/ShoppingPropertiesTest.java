@@ -65,6 +65,52 @@ class ShoppingPropertiesTest {
                 .hasRootCauseInstanceOf(IllegalStateException.class);
     }
 
+    /**
+     * Filtre des comptes par le drapeau PostHog : éteint par défaut, sans clé, hôte européen. Un déploiement sans les
+     * variables garde le comportement d'avant (tout compte quand le shopping est allumé, aucun appel PostHog).
+     */
+    @Test
+    void posthogGate_defaults_offWithoutKeyOnEuHost() {
+        ShoppingProperties bound = new Binder(new MapConfigurationPropertySource(
+                Map.of("yadony.shopping.enabled", "true")))
+                .bind("yadony.shopping", ShoppingProperties.class).get();
+        ShoppingProperties legacy = new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true);
+
+        for (ShoppingProperties properties : new ShoppingProperties[]{bound, legacy}) {
+            assertThat(properties.posthogGateEnabled()).isFalse();
+            assertThat(properties.posthogProjectKey()).isEmpty();
+            assertThat(properties.posthogHost()).isEqualTo("https://eu.i.posthog.com");
+        }
+    }
+
+    /** Clé et hôte lus des variables : espaces retirés, barre finale de l'hôte retirée, hôte vide = hôte européen. */
+    @Test
+    void posthogGate_boundFromVariables_normalized() {
+        ShoppingProperties properties = new Binder(new MapConfigurationPropertySource(Map.of(
+                "yadony.shopping.posthog-gate-enabled", "true",
+                "yadony.shopping.posthog-project-key", "  phc_cle_projet  ",
+                "yadony.shopping.posthog-host", " https://us.i.posthog.com/ ")))
+                .bind("yadony.shopping", ShoppingProperties.class).get();
+
+        assertThat(properties.posthogGateEnabled()).isTrue();
+        assertThat(properties.posthogProjectKey()).isEqualTo("phc_cle_projet");
+        assertThat(properties.posthogHost()).isEqualTo("https://us.i.posthog.com");
+
+        ShoppingProperties blankHost = new Binder(new MapConfigurationPropertySource(Map.of(
+                "yadony.shopping.posthog-host", "  ")))
+                .bind("yadony.shopping", ShoppingProperties.class).get();
+        assertThat(blankHost.posthogHost()).isEqualTo("https://eu.i.posthog.com");
+    }
+
+    /** La clé de projet PostHog n'apparaît jamais dans la représentation texte (journaux, rapports d'erreur). */
+    @Test
+    void toString_neverShowsTheProjectKey() {
+        ShoppingProperties properties = new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true, true,
+                "phc_cle_secrete_de_test", "https://eu.i.posthog.com");
+
+        assertThat(properties.toString()).doesNotContain("phc_cle_secrete_de_test").contains("posthogGateEnabled=true");
+    }
+
     /** Fourchette « Autre site » mal réglée : démarrage refusé plutôt qu'une fenêtre de livraison fausse. */
     @Test
     void unknownMerchantRange_outOfBoundsOrInverted_refused() {

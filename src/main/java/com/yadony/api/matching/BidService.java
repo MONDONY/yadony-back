@@ -438,7 +438,8 @@ public class BidService {
         // livraison passent par la discussion seulement, jamais par l'offre ferme (422 shopping-cash-not-allowed) : un
         // colis SHOPPING + CASH + PENDING vient donc toujours d'un accord de prix (le voyageur règle la commission).
         if (request.shopping() != null) {
-            shoppingGate.requireEnabled(); // drapeau éteint : 404 d'abord, jamais un 422 qui trahirait la fonction
+            // Drapeau éteint ou compte hors du drapeau PostHog : 404 d'abord, jamais un 422 qui trahirait la fonction.
+            shoppingGate.requireEnabledFor(firebaseUid);
             if (!shoppingGate.classicPathEnabled()) {
                 throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
                         "shopping-classic-path-closed", "problem.shopping-classic-path-closed");

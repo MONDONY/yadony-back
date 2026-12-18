@@ -48,7 +48,7 @@ class ShoppingGateAdapterValidationTest {
     private final ShoppingParcelItemRepository items = mock(ShoppingParcelItemRepository.class);
     private final ShoppingGateAdapter gate = new ShoppingGateAdapter(
             new ShoppingProperties(true, 2, 60, 30, 10, 25, false, true), parcels, items, mock(ShoppingViewService.class),
-            new ShoppingMerchantCatalog(new DefaultResourceLoader()));
+            new ShoppingMerchantCatalog(new DefaultResourceLoader()), uid -> true);
 
     private static LocalDate today() {
         return LocalDate.now(ZoneOffset.UTC);
@@ -114,7 +114,8 @@ class ShoppingGateAdapterValidationTest {
 
     private ShoppingGateAdapter gate(boolean cashAllowed) {
         return new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, false, cashAllowed), parcels,
-                items, mock(ShoppingViewService.class), new ShoppingMerchantCatalog(new DefaultResourceLoader()));
+                items, mock(ShoppingViewService.class), new ShoppingMerchantCatalog(new DefaultResourceLoader()),
+                uid -> true);
     }
 
     @Test
@@ -343,7 +344,7 @@ class ShoppingGateAdapterValidationTest {
     void classicPathFlagIsExposed() {
         assertThat(gate.classicPathEnabled()).isFalse();
         assertThat(new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true), parcels, items,
-                mock(ShoppingViewService.class), new ShoppingMerchantCatalog(new DefaultResourceLoader()))
+                mock(ShoppingViewService.class), new ShoppingMerchantCatalog(new DefaultResourceLoader()), uid -> true)
                 .classicPathEnabled()).isTrue();
         verify(parcels, org.mockito.Mockito.never()).save(any());
     }
