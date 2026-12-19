@@ -4,9 +4,17 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.disputes.DisputeEntity;
 import com.yadony.api.disputes.DisputeRepository;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
+import com.yadony.api.matching.TransportMode;
 import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRepository;
 import com.yadony.api.payments.PaymentStatus;
+import com.yadony.api.requests.entity.PackageRequestEntity;
+import com.yadony.api.requests.entity.PackageRequestStatus;
+import com.yadony.api.requests.entity.ParcelSize;
+import com.yadony.api.requests.repository.PackageRequestRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -34,12 +42,15 @@ class AdminExportServiceTest {
     @Mock UserRepository userRepository;
     @Mock DisputeRepository disputeRepository;
     @Mock com.yadony.api.auth.FirebaseContactService firebaseContact;
+    @Mock AnnouncementRepository announcementRepository;
+    @Mock PackageRequestRepository packageRequestRepository;
 
     private AdminExportService service() {
         org.mockito.Mockito.lenient()
                 .when(firebaseContact.getContacts(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new java.util.HashMap<>());
-        return new AdminExportService(paymentRepository, userRepository, disputeRepository, firebaseContact);
+        return new AdminExportService(paymentRepository, userRepository, disputeRepository, firebaseContact,
+                announcementRepository, packageRequestRepository);
     }
 
     private static String text(byte[] csv) {
@@ -167,5 +178,116 @@ class AdminExportServiceTest {
 
         // ligne = disputeId vide,bidId vide,beneficiaire vide,montant vide,motif vide,date
         assertThat(csv.lines().count()).isEqualTo(2);
+    }
+
+    @Test
+    void exportAnnouncements_writesHeaderAndRow_withoutPersonalData() {
+        UUID travelerId = UUID.randomUUID();
+        AnnouncementEntity a = new AnnouncementEntity();
+        a.setTravelerId(travelerId);
+        a.setTransportMode(TransportMode.PLANE);
+        a.setDepartureCity("Paris");
+        a.setDepartureCountryCode("FR");
+        a.setArrivalCity("Dakar");
+        a.setArrivalCountryCode("SN");
+        a.setDepartureDate(LocalDate.of(2026, 12, 20));
+        a.setStatus(AnnouncementStatus.ACTIVE);
+        a.setTotalKg(new BigDecimal("23.00"));
+        a.setAvailableKg(new BigDecimal("10.00"));
+        a.setPricePerKg(new BigDecimal("9.50"));
+        a.setCurrency("eur");
+        a.setPickupAddressLabel("12 rue de la Paix, Paris");
+        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+                .thenReturn(List.of(a));
+
+        String csv = text(service().exportAnnouncements(null, null));
+
+        assertThat(csv).startsWith("\uFEFF");
+        assertThat(csv).contains("id,voyageurId,modeTransport,villeDepart,paysDepart,villeArrivee,paysArrivee");
+        assertThat(csv).contains(travelerId.toString());
+        assertThat(csv).contains("PLANE,Paris,FR,Dakar,SN,2026-12-20");
+        assertThat(csv).contains("ACTIVE,23.00,10.00,0,9.50,EUR,");
+        // adresse exacte : jamais dans l'export
+        assertThat(csv).doesNotContain("rue de la Paix");
+        assertThat(csv.lines().count()).isEqualTo(2);
+    }
+
+    @Test
+    void exportAnnouncements_nullAmounts_writeEmptyCells() {
+        AnnouncementEntity a = new AnnouncementEntity();
+        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+                .thenReturn(List.of(a));
+
+        String csv = text(service().exportAnnouncements(null, null));
+
+        assertThat(csv.lines().count()).isEqualTo(2);
+    }
+
+    @Test
+    void exportAnnouncements_passesDateRangeAsInclusiveBounds() {
+        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+                .thenReturn(List.of());
+
+        service().exportAnnouncements(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+
+        verify(announcementRepository).findAllByCreatedAtBetweenOrderByCreatedAtAsc(
+                LocalDate.of(2026, 12, 1).atStartOfDay(), LocalDate.of(2027, 1, 1).atStartOfDay());
+    }
+
+    @Test
+    void exportAnnouncements_neutralisesFormulaInCityName() {
+        AnnouncementEntity a = new AnnouncementEntity();
+        a.setDepartureCity("=HYPERLINK(\"http://x\")");
+        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+                .thenReturn(List.of(a));
+
+        String csv = text(service().exportAnnouncements(null, null));
+
+        assertThat(csv).contains("'=HYPERLINK");
+    }
+
+    @Test
+    void exportPackageRequests_writesHeaderAndRow_withoutRecipientData() {
+        UUID senderId = UUID.randomUUID();
+        PackageRequestEntity r = new PackageRequestEntity();
+        r.setSenderId(senderId);
+        r.setDepartureCity("Lyon");
+        r.setArrivalCity("Abidjan");
+        r.setDesiredDate(LocalDate.of(2026, 12, 22));
+        r.setWeightKg(new BigDecimal("5.50"));
+        r.setParcelSize(ParcelSize.MEDIUM);
+        r.setContentCategory("Vêtements, chaussures");
+        r.setTargetPriceEur(new BigDecimal("40.00"));
+        r.setCurrency("eur");
+        r.setStatus(PackageRequestStatus.OPEN);
+        r.setParcelValueAmount(new BigDecimal("120.00"));
+        r.setParcelValueCurrency("EUR");
+        r.setRecipientName("Awa Diop");
+        r.setRecipientPhone("+221770000000");
+        r.setPickupAddressLabel("3 avenue Jean Jaurès, Lyon");
+        when(packageRequestRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+                .thenReturn(List.of(r));
+
+        String csv = text(service().exportPackageRequests(null, null));
+
+        assertThat(csv).startsWith("\uFEFF");
+        assertThat(csv).contains("id,expediteurId,villeDepart,villeArrivee,dateSouhaitee,poidsKg,taille");
+        assertThat(csv).contains(senderId.toString());
+        assertThat(csv).contains("Lyon,Abidjan,2026-12-22,5.50,MEDIUM,");
+        // virgule dans le texte : la cellule est mise entre guillemets
+        assertThat(csv).contains("\"Vêtements, chaussures\"");
+        assertThat(csv).contains("OPEN,120.00,EUR");
+        assertThat(csv).doesNotContain("Awa Diop").doesNotContain("+221770000000").doesNotContain("Jean Jaurès");
+        assertThat(csv.lines().count()).isEqualTo(2);
+    }
+
+    @Test
+    void exportPackageRequests_empty_writesOnlyHeader() {
+        when(packageRequestRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+                .thenReturn(List.of());
+
+        String csv = text(service().exportPackageRequests(null, null));
+
+        assertThat(csv.lines().count()).isEqualTo(1);
     }
 }

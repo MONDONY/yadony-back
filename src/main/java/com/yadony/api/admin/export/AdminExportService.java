@@ -6,8 +6,12 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.disputes.DisputeEntity;
 import com.yadony.api.disputes.DisputeRepository;
+import com.yadony.api.matching.AnnouncementEntity;
+import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRepository;
+import com.yadony.api.requests.entity.PackageRequestEntity;
+import com.yadony.api.requests.repository.PackageRequestRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -20,7 +24,8 @@ import java.util.stream.Collectors;
 
 /**
  * Génération des exports CSV du back-office admin.
- * Types : transactions (payments), users, disputes, payouts (fonds de garantie).
+ * Types : transactions (payments), users, disputes, payouts (fonds de garantie),
+ * announcements (trajets), package-requests (demandes d'envoi).
  */
 @Service
 public class AdminExportService {
@@ -32,15 +37,21 @@ public class AdminExportService {
     private final UserRepository userRepository;
     private final DisputeRepository disputeRepository;
     private final FirebaseContactService firebaseContact;
+    private final AnnouncementRepository announcementRepository;
+    private final PackageRequestRepository packageRequestRepository;
 
     public AdminExportService(PaymentRepository paymentRepository,
                               UserRepository userRepository,
                               DisputeRepository disputeRepository,
-                              FirebaseContactService firebaseContact) {
+                              FirebaseContactService firebaseContact,
+                              AnnouncementRepository announcementRepository,
+                              PackageRequestRepository packageRequestRepository) {
         this.paymentRepository = paymentRepository;
         this.userRepository = userRepository;
         this.disputeRepository = disputeRepository;
         this.firebaseContact = firebaseContact;
+        this.announcementRepository = announcementRepository;
+        this.packageRequestRepository = packageRequestRepository;
     }
 
     public byte[] exportTransactions(LocalDate from, LocalDate to) {
@@ -126,6 +137,76 @@ public class AdminExportService {
                 d.getGuaranteeAmountCents() != null ? String.valueOf(d.getGuaranteeAmountCents()) : "",
                 d.getResolutionNote(),
                 str(d.getResolvedAt()));
+        }
+        return sb.bytes();
+    }
+
+    /**
+     * Annonces (trajets) créées sur la période. Aucune donnée personnelle : le voyageur n'est
+     * identifié que par son id (nom et téléphone restent dans l'export users).
+     */
+    public byte[] exportAnnouncements(LocalDate from, LocalDate to) {
+        List<AnnouncementEntity> announcements = announcementRepository
+                .findAllByCreatedAtBetweenOrderByCreatedAtAsc(lower(from), upper(to));
+        CsvWriter sb = new CsvWriter("id,voyageurId,modeTransport,villeDepart,paysDepart,villeArrivee,paysArrivee,"
+                + "dateDepart,dateArrivee,statut,capaciteKg,kgDisponibles,kgReserves,prixParKg,devise,"
+                + "negociable,voyageurPro,voyageurGpPro,masquee,vues,creeLe");
+        for (AnnouncementEntity a : announcements) {
+            sb.row(
+                str(a.getId()),
+                str(a.getTravelerId()),
+                str(a.getTransportMode()),
+                a.getDepartureCity(),
+                a.getDepartureCountryCode(),
+                a.getArrivalCity(),
+                a.getArrivalCountryCode(),
+                str(a.getDepartureDate()),
+                str(a.getArrivalDate()),
+                str(a.getStatus()),
+                money(a.getTotalKg()),
+                money(a.getAvailableKg()),
+                money(a.getReservedKg()),
+                money(a.getPricePerKg()),
+                a.getCurrency() != null ? a.getCurrency().toUpperCase(java.util.Locale.ROOT) : "",
+                String.valueOf(a.isNegotiable()),
+                String.valueOf(a.isTravelerIsPro()),
+                String.valueOf(a.isTravelerIsGpPro()),
+                String.valueOf(a.isHidden()),
+                String.valueOf(a.getShareViewCount()),
+                str(a.getCreatedAt()));
+        }
+        return sb.bytes();
+    }
+
+    /**
+     * Demandes d'envoi créées sur la période. Pas de destinataire ni d'adresse : l'expéditeur
+     * n'est identifié que par son id.
+     */
+    public byte[] exportPackageRequests(LocalDate from, LocalDate to) {
+        List<PackageRequestEntity> requests = packageRequestRepository
+                .findAllByCreatedAtBetweenOrderByCreatedAtAsc(lower(from), upper(to));
+        CsvWriter sb = new CsvWriter("id,expediteurId,villeDepart,villeArrivee,dateSouhaitee,poidsKg,taille,"
+                + "modeTransport,categorieContenu,prixCible,devise,negociable,statut,valeurColis,"
+                + "deviseValeurColis,vues,creeLe");
+        for (PackageRequestEntity r : requests) {
+            sb.row(
+                str(r.getId()),
+                str(r.getSenderId()),
+                r.getDepartureCity(),
+                r.getArrivalCity(),
+                str(r.getDesiredDate()),
+                money(r.getWeightKg()),
+                str(r.getParcelSize()),
+                str(r.getTransportMode()),
+                r.getContentCategory(),
+                money(r.getTargetPriceEur()),
+                r.getCurrency() != null ? r.getCurrency().toUpperCase(java.util.Locale.ROOT) : "",
+                String.valueOf(r.isNegotiable()),
+                str(r.getStatus()),
+                money(r.getParcelValueAmount()),
+                r.getParcelValueCurrency(),
+                String.valueOf(r.getViewCount()),
+                str(r.getCreatedAt()));
         }
         return sb.bytes();
     }

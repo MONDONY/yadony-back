@@ -61,14 +61,20 @@ class AdminExportControllerTest {
         when(exportService.exportUsers(any(), any())).thenReturn(new byte[0]);
         when(exportService.exportDisputes(any(), any())).thenReturn(new byte[0]);
         when(exportService.exportPayouts(any(), any())).thenReturn(new byte[0]);
+        when(exportService.exportAnnouncements(any(), any())).thenReturn(new byte[0]);
+        when(exportService.exportPackageRequests(any(), any())).thenReturn(new byte[0]);
 
         controller().download("users", null, null, adminAuth());
         controller().download("disputes", null, null, adminAuth());
         controller().download("payouts", null, null, adminAuth());
+        controller().download("announcements", null, null, adminAuth());
+        controller().download("package-requests", null, null, adminAuth());
 
         verify(exportService).exportUsers(null, null);
         verify(exportService).exportDisputes(null, null);
         verify(exportService).exportPayouts(null, null);
+        verify(exportService).exportAnnouncements(null, null);
+        verify(exportService).exportPackageRequests(null, null);
     }
 
     @Test
