@@ -2,6 +2,7 @@ package com.yadony.api.kyc;
 
 import com.yadony.api.admin.AdminAlertEntity;
 import com.yadony.api.admin.AdminAlertEscalator;
+import com.yadony.api.common.stripe.AdminAlertService;
 import com.yadony.api.admin.AdminAlertRepository;
 import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserRepository;
@@ -35,7 +36,7 @@ public class KycAbandonedAlerter {
     private static final Logger log = LoggerFactory.getLogger(KycAbandonedAlerter.class);
 
     /** {@code admin_alerts.type} est limite a 60 caracteres : prefixe (14) + UUID (36). */
-    static final String ALERT_PREFIX = "KYC_ABANDONED_";
+    static final String ALERT_PREFIX = AdminAlertService.PREFIXE_KYC_ABANDONNE;
 
     private final KycRepository kycRepository;
     private final UserRepository userRepository;

@@ -2,6 +2,7 @@ package com.yadony.api.kyc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.yadony.api.admin.AdminAlertEscalator;
+import com.yadony.api.common.stripe.AdminAlertService;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.kyc.provider.VerificationProviderKind;
@@ -45,7 +46,7 @@ public class KycPendingReconciler {
     private static final Logger log = LoggerFactory.getLogger(KycPendingReconciler.class);
 
     /** {@code admin_alerts.type} est limite a 60 caracteres : prefixe (12) + UUID (36). */
-    static final String ALERT_PREFIX = "KYC_PENDING_";
+    static final String ALERT_PREFIX = AdminAlertService.PREFIXE_KYC_EN_ATTENTE;
     private static final String IN_REVIEW = "in review";
 
     private final KycRepository kycRepository;
