@@ -24,7 +24,7 @@ import java.util.UUID;
 
 /**
  * Exports CSV du back-office admin (conformité / comptabilité).
- * GET /admin/exports/{type} — type ∈ transactions | users | disputes | payouts.
+ * GET /admin/exports/{type} — type ∈ transactions | users | disputes | payouts | announcements | package-requests.
  */
 @RestController
 @RequestMapping("/admin/exports")
@@ -53,6 +53,8 @@ public class AdminExportController {
             case "users" -> exportService.exportUsers(from, to);
             case "disputes" -> exportService.exportDisputes(from, to);
             case "payouts" -> exportService.exportPayouts(from, to);
+            case "announcements" -> exportService.exportAnnouncements(from, to);
+            case "package-requests" -> exportService.exportPackageRequests(from, to);
             default -> throw YadonyBusinessException.localized(HttpStatus.BAD_REQUEST, "invalid-export-type", "problem.admin.invalid-export-type");
         };
 
