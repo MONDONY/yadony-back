@@ -21,6 +21,10 @@ public interface PackageRequestRepository
 
     Page<PackageRequestEntity> findBySenderIdOrderByCreatedAtDesc(UUID senderId, Pageable pageable);
 
+    /** Export CSV admin : demandes créées sur la période, ordre chronologique (supprimées exclues par @SQLRestriction). */
+    List<PackageRequestEntity> findAllByCreatedAtBetweenOrderByCreatedAtAsc(
+            java.time.LocalDateTime from, java.time.LocalDateTime to);
+
     /** Même liste avec départage par identifiant : pagination stable à dates égales (fiche admin). */
     Page<PackageRequestEntity> findBySenderIdOrderByCreatedAtDescIdDesc(UUID senderId, Pageable pageable);
 

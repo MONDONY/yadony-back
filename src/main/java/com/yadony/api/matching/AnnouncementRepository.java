@@ -22,6 +22,9 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
 
     Page<AnnouncementEntity> findByTravelerId(UUID travelerId, Pageable pageable);
 
+    /** Export CSV admin : annonces créées sur la période, ordre chronologique (supprimées exclues par @Where). */
+    List<AnnouncementEntity> findAllByCreatedAtBetweenOrderByCreatedAtAsc(LocalDateTime from, LocalDateTime to);
+
     Page<AnnouncementEntity> findByTravelerIdAndStatus(UUID travelerId, AnnouncementStatus status, Pageable pageable);
 
     boolean existsBySourceRecurrenceIdAndDepartureDate(UUID sourceRecurrenceId, LocalDate departureDate);
