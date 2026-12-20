@@ -303,6 +303,20 @@ class MobileMoneyBidPaymentServiceExpireTest {
         verify(events, never()).publishEvent(any());
     }
 
+    /** Colis accepté sans échéance (cas normal) : jamais annulé faute de paiement. */
+    @Test
+    void expire_doesNothing_whenBidHasNoDeadline() {
+        bid.setAwaitingPaymentExpiresAt(null);
+        when(bidRepository.findByIdForUpdate(bid.getId())).thenReturn(Optional.of(bid));
+
+        ExpireOutcome outcome = service.expire(bid.getId());
+
+        assertThat(outcome).isEqualTo(ExpireOutcome.IGNORED);
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
+        verify(paymentRepository, never()).markCancelledIfPending(any());
+        verify(events, never()).publishEvent(any());
+    }
+
     /**
      * Garde-fou de non-régression (YADONY-BACK-STAGING-18, PROD_CHECKLIST 9.25) : le bid est
      * verrouillé AVANT le paiement, ordre unique colis → paiement partagé avec

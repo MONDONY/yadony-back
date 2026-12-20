@@ -51,7 +51,7 @@ class TripDelayNotificationTest {
 
     private NotificationDispatcher dispatcher(AppLanguage language) {
         return new NotificationDispatcher(fcm, sms, mock(UserRepository.class), notifications,
-                mock(BlockVisibility.class), null, TestMessages.resolver(language), emails);
+                mock(BlockVisibility.class), TestMessages.resolver(language), emails);
     }
 
     private TripDelayedEvent event(LocalDate arrival, LocalDate arrivalMax) {

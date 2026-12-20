@@ -226,7 +226,8 @@ class MobileMoneyBidPaymentServiceTest {
         MobileMoneyPaymentStatusResponse r = service.acceptBid(bid.getId(), traveler.getId());
 
         assertThat(bid.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
-        assertThat(bid.getAwaitingPaymentExpiresAt()).isAfter(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(29));
+        // Aucune échéance de paiement : l'expéditeur paie quand il veut.
+        assertThat(bid.getAwaitingPaymentExpiresAt()).isNull();
         assertThat(announcement.getAvailableKg()).isEqualByComparingTo("15");
         ArgumentCaptor<PaymentEntity> saved = ArgumentCaptor.forClass(PaymentEntity.class);
         verify(paymentRepository).save(saved.capture());
@@ -561,6 +562,27 @@ class MobileMoneyBidPaymentServiceTest {
                 .hasMessage("Solde insuffisant sur votre compte mobile money.")
                 .hasMessageNotContaining("Provider down")
                 .extracting(e -> ((YadonyBusinessException) e).getErrorCode()).isEqualTo("mobile-money-deposit-rejected");
+    }
+
+    /** Cas normal depuis qu'aucune échéance n'est posée à l'acceptation : la fenêtre est ouverte. */
+    @Test
+    void initiateDeposit_withoutDeadline_submitsTheDeposit() {
+        bid.setStatus(BidStatus.AWAITING_PAYMENT);
+        bid.setAwaitingPaymentExpiresAt(null);
+        PaymentEntity payment = pendingPayment();
+        when(paymentRepository.findByBidIdForUpdate(bid.getId())).thenReturn(Optional.of(payment));
+        when(bidRepository.findById(bid.getId())).thenReturn(Optional.of(bid));
+        when(operations.findLive(payment.getId(), PawapayOperationKind.DEPOSIT)).thenReturn(Optional.empty());
+        when(client.predictProvider("221771234567")).thenReturn(Optional.of(new PawapayProviderPrediction("SEN", "ORANGE_SEN", "221771234567")));
+        when(client.activeConfiguration()).thenReturn(Map.of("ORANGE_SEN", new PawapayProviderConfig("ORANGE_SEN", "SEN", "XOF", OK, OK)));
+        PawapayOperationEntity accepted = op(payment.getId(), PawapayOperationStatus.ACCEPTED);
+        when(submission.submitDeposit(eq(payment.getId()), eq("221771234567"), eq("ORANGE_SEN"), eq("SN"),
+                eq(new BigDecimal("16800")), eq("XOF"), anyString(), any(), any())).thenReturn(accepted);
+
+        MobileMoneyPaymentStatusResponse r = service.initiateDeposit(bid.getId(), sender.getId(), null);
+
+        assertThat(r.deposit().status()).isEqualTo("ACCEPTED");
+        assertThat(r.deadlineAt()).isNull();
     }
 
     @Test
@@ -1376,6 +1398,16 @@ class MobileMoneyBidPaymentServiceTest {
         assertThatThrownBy(() -> service.providersForPayer(bid.getId(), sender.getId(), null))
                 .isInstanceOf(YadonyBusinessException.class)
                 .extracting(e -> ((YadonyBusinessException) e).getErrorCode()).isEqualTo("mobile-money-payment-not-pending");
+    }
+
+    @Test
+    void providersForPayer_withoutDeadline_isAllowed() {
+        awaitingPayment();
+        bid.setAwaitingPaymentExpiresAt(null);
+        payoutAccounts.give(traveler.getId(), "XOF", "ORANGE_SEN");
+        senegalPayerPredicts("ORANGE_SEN");
+        MobileMoneyPayerProvidersResponse r = service.providersForPayer(bid.getId(), sender.getId(), null);
+        assertThat(r.providers()).extracting(MobileMoneyProvidersResponse.ProviderOption::code).containsExactly("ORANGE_SEN");
     }
 
     @Test

@@ -55,11 +55,6 @@ class BidNegotiationPaymentNotificationListenerTest {
     private final UUID travelerId = UUID.randomUUID();
     private final UUID senderId = UUID.randomUUID();
 
-    private final com.yadony.api.payments.pawapay.PawapayProperties pawapay =
-            new com.yadony.api.payments.pawapay.PawapayProperties(true, "https://x", "t", false, 30,
-                    "https://api.test", "yadony://bids/%s/mobile-money/awaiting",
-                    "yadony://negotiations/%s/mobile-money/awaiting", "yadony://payments/wallet",
-                    new com.yadony.api.payments.pawapay.PawapayProperties.BalanceMin(BigDecimal.ZERO, BigDecimal.ZERO));
 
     private NotificationDispatcher dispatcher;
     private BidNegotiationPaymentNotificationListener listener;
@@ -77,7 +72,7 @@ class BidNegotiationPaymentNotificationListenerTest {
 
     private NotificationDispatcher dispatcher(MessagesResolver resolver) {
         return new NotificationDispatcher(fcmService, smsService, userRepository, notificationService,
-                blockVisibility, pawapay, resolver);
+                blockVisibility, resolver);
     }
 
     private BidCreatedEvent paid(boolean negotiated) {

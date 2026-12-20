@@ -31,7 +31,7 @@ class NotificationDispatcherEmailTest {
     @BeforeEach
     void setUp() {
         dispatcher = new NotificationDispatcher(fcm, mock(SmsService.class), mock(UserRepository.class),
-                notifications, mock(BlockVisibility.class), null, TestMessages.resolver(), emails);
+                notifications, mock(BlockVisibility.class), TestMessages.resolver(), emails);
         NotificationEntity saved = new NotificationEntity(userId, "X", "t", "b", Map.of(), false);
         ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
         when(notifications.persist(any(), any(), any(), any(), any(), anyBoolean())).thenReturn(saved);

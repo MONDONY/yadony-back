@@ -247,7 +247,7 @@ class NotificationTextsTest {
         map.put("depositPaidForSender", NotificationTexts.depositPaidForSender(m));
         map.put("mobileMoneyPaymentConfirmed", NotificationTexts.mobileMoneyPaymentConfirmed(m));
         map.put("mobileMoneyPaymentReceived", NotificationTexts.mobileMoneyPaymentReceived(m));
-        map.put("mobileMoneyPaymentPending", NotificationTexts.mobileMoneyPaymentPending(m, 99));
+        map.put("mobileMoneyPaymentPending", NotificationTexts.mobileMoneyPaymentPending(m));
         map.put("mobileMoneyPaymentFailed", NotificationTexts.mobileMoneyPaymentFailed(m));
         map.put("mobileMoneyPaymentExpired", NotificationTexts.mobileMoneyPaymentExpired(m));
         map.put("mobileMoneyPaymentExpiredForTraveler", NotificationTexts.mobileMoneyPaymentExpiredForTraveler(m));

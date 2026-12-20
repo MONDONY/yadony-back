@@ -33,7 +33,7 @@ class NotificationDispatcherEmailDetailTest {
         when(notifications.persist(any(), any(), any(), any(), any(), anyBoolean())).thenReturn(entity);
         NotificationDispatcher dispatcher = new NotificationDispatcher(fcm, mock(SmsService.class),
                 mock(UserRepository.class), notifications, mock(com.yadony.api.common.BlockVisibility.class),
-                null, TestMessages.resolver(), emails);
+                TestMessages.resolver(), emails);
         UUID user = UUID.randomUUID();
 
         dispatcher.notifyUserWithEmailDetail(user, "Récapitulatif fiscal 2026", "Court", "Détail : 95 €",

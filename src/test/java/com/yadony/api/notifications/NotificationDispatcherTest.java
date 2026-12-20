@@ -66,17 +66,11 @@ class NotificationDispatcherTest {
     private final UUID bidId      = UUID.randomUUID();
     private final UUID annId      = UUID.randomUUID();
 
-    private final com.yadony.api.payments.pawapay.PawapayProperties pawapayProperties =
-            new com.yadony.api.payments.pawapay.PawapayProperties(true, "https://x", "t", false, 30,
-                    "https://api.test", "yadony://bids/%s/mobile-money/awaiting",
-                    "yadony://negotiations/%s/mobile-money/awaiting", "yadony://payments/wallet",
-                    new com.yadony.api.payments.pawapay.PawapayProperties.BalanceMin(
-                            java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO));
 
     @BeforeEach
     void setUp() {
         dispatcher = new NotificationDispatcher(fcmService, smsService, userRepository, notificationService,
-                blockVisibility, pawapayProperties, TestMessages.resolver());
+                blockVisibility, TestMessages.resolver());
         // persist() must return an entity with a non-null ID (JPA doesn't run in unit tests)
         var stubEntity = new NotificationEntity(UUID.randomUUID(), "STUB", "stub", "stub", Map.of(), false);
         setEntityId(stubEntity, UUID.randomUUID());
@@ -165,7 +159,7 @@ class NotificationDispatcherTest {
     @Test
     void onBidCreated_noFirstName_recipientInEnglish_fallsBackInEnglish() {
         NotificationDispatcher englishDispatcher = new NotificationDispatcher(fcmService, smsService, userRepository,
-                notificationService, blockVisibility, pawapayProperties, TestMessages.resolver(AppLanguage.EN));
+                notificationService, blockVisibility, TestMessages.resolver(AppLanguage.EN));
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         englishDispatcher.onBidCreated(new BidCreatedEvent(
@@ -454,9 +448,9 @@ class NotificationDispatcherTest {
     /**
      * Rail pawaPay (tâche 13) : l'acceptation d'un bid mobile money ne pousse plus jamais
      * « Demande acceptée ! » — ce push est remplacé par « Payez votre envoi », qui annonce
-     * déjà l'acceptation et invite l'expéditeur à régler sous 30 min. Contrairement à
-     * l'ancien flux Wave/Orange Money (paiement par lien externe, push seulement persisté),
-     * ce nouveau push est bien envoyé : l'expéditeur a un délai serré à respecter.
+     * déjà l'acceptation et invite l'expéditeur à régler depuis l'app, sans annoncer de délai
+     * (le paiement n'a plus d'échéance). Contrairement à l'ancien flux Wave/Orange Money
+     * (paiement par lien externe, push seulement persisté), ce push est bien envoyé.
      */
     @Test
     void onBidAccepted_mobileMoney_sendsPayNowInsteadOfGenericAccepted() {
@@ -467,7 +461,8 @@ class NotificationDispatcherTest {
 
         dispatcher.onBidAccepted(new BidAcceptedEvent(bidId, senderId, travelerId, UUID.randomUUID(), true));
 
-        verify(fcmService).sendToUser(eq(senderId), eq("Payez votre envoi"), any(),
+        verify(fcmService).sendToUser(eq(senderId), eq("Payez votre envoi"),
+                eq("Le voyageur a accepté. Réglez en mobile money depuis l'app."),
                 argThat(data -> "MM_PAYMENT_PENDING".equals(data.get("type")) && bidId.toString().equals(data.get("bidId"))));
         verify(fcmService, never()).sendToUser(eq(senderId), eq("Demande acceptée !"), any(), any());
         // Ronde 1, point 7 : rétablit la preuve de persistance (perdue au remplacement de ce
@@ -1222,7 +1217,7 @@ class NotificationDispatcherTest {
         MessagesResolver mixed = new MessagesResolver(TestMessages.source(), userId ->
                 bid2Sender.equals(userId) ? Optional.of(AppLanguage.EN) : Optional.of(AppLanguage.FR));
         NotificationDispatcher mixedDispatcher = new NotificationDispatcher(fcmService, smsService, userRepository,
-                notificationService, blockVisibility, pawapayProperties, mixed);
+                notificationService, blockVisibility, mixed);
         TripArrivedEvent event = new TripArrivedEvent(annId, List.of(
                 new TripArrivedEvent.BidTarget(UUID.randomUUID(), bid1Sender),
                 new TripArrivedEvent.BidTarget(UUID.randomUUID(), bid2Sender)));
@@ -1623,7 +1618,7 @@ class NotificationDispatcherTest {
     @Test
     void sendMessageNotification_recipientInEnglish_titleUsesEnglishWord() {
         NotificationDispatcher englishDispatcher = new NotificationDispatcher(fcmService, smsService, userRepository,
-                notificationService, blockVisibility, pawapayProperties, TestMessages.resolver(AppLanguage.EN));
+                notificationService, blockVisibility, TestMessages.resolver(AppLanguage.EN));
         UserEntity messageSender = new UserEntity();
         setUserId(messageSender, senderId);
         messageSender.setFirstName("Awa");
@@ -1650,7 +1645,7 @@ class NotificationDispatcherTest {
     @Test
     void sendMessageNotification_worstCaseName_englishTitleStaysWithinCap() {
         NotificationDispatcher englishDispatcher = new NotificationDispatcher(fcmService, smsService, userRepository,
-                notificationService, blockVisibility, pawapayProperties, TestMessages.resolver(AppLanguage.EN));
+                notificationService, blockVisibility, TestMessages.resolver(AppLanguage.EN));
         UserEntity messageSender = new UserEntity();
         setUserId(messageSender, senderId);
         messageSender.setFirstName("Mohammedaliyu");
@@ -1701,7 +1696,7 @@ class NotificationDispatcherTest {
     @Test
     void onBidRejected_recipientInEnglish_rendersInEnglish() {
         NotificationDispatcher englishDispatcher = new NotificationDispatcher(fcmService, smsService, userRepository,
-                notificationService, blockVisibility, pawapayProperties, TestMessages.resolver(AppLanguage.EN));
+                notificationService, blockVisibility, TestMessages.resolver(AppLanguage.EN));
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         englishDispatcher.onBidRejected(new BidRejectedEvent(bidId, senderId, "wrong content"));
@@ -1719,7 +1714,7 @@ class NotificationDispatcherTest {
     @Test
     void onBidRejected_withReason_recipientInEnglish() {
         NotificationDispatcher englishDispatcher = new NotificationDispatcher(fcmService, smsService, userRepository,
-                notificationService, blockVisibility, pawapayProperties, TestMessages.resolver(AppLanguage.EN));
+                notificationService, blockVisibility, TestMessages.resolver(AppLanguage.EN));
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         englishDispatcher.onBidRejected(new BidRejectedEvent(bidId, senderId, "CONTENT_NOT_ACCEPTED", annId, false));
@@ -1733,7 +1728,7 @@ class NotificationDispatcherTest {
         MessagesResolver mixed = new MessagesResolver(TestMessages.source(), userId ->
                 travelerId.equals(userId) ? Optional.of(AppLanguage.EN) : Optional.of(AppLanguage.FR));
         NotificationDispatcher mixedDispatcher = new NotificationDispatcher(fcmService, smsService, userRepository,
-                notificationService, blockVisibility, pawapayProperties, mixed);
+                notificationService, blockVisibility, mixed);
         when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
 
         mixedDispatcher.onParcelReturned(new ParcelReturnedEvent(bidId, travelerId, senderId));

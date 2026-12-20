@@ -33,7 +33,7 @@ Toutes sous le préfixe `yadony.pawapay.*`, sans valeur par défaut sensible cod
 | `PAWAPAY_BASE_URL` | `https://api.sandbox.pawapay.io` | Basculer vers `https://api.pawapay.io` (ou équivalent prod) pour la mise en service réelle. |
 | `PAWAPAY_API_TOKEN` | vide | Bearer token pawaPay. Jamais dans le code, jamais affiché dans un log ou un ticket. |
 | `PAWAPAY_CALLBACK_SIGNATURES` | `false` | Vérification RFC 9421 obligatoire ou non. **Doit être `true` en production** : le démarrage refuse (`IllegalStateException` au boot) si le profil est `prod`, le rail actif et cette valeur à `false`. |
-| `PAWAPAY_DEPOSIT_DEADLINE_MINUTES` | `30` | Fenêtre laissée à l'expéditeur pour payer après acceptation du bid. |
+| `PAWAPAY_DEPOSIT_DEADLINE_MINUTES` | `30` | Attente bornée d'un dépôt lancé pour un supplément ou une discussion de prix. Ne s'applique plus au colis accepté : son paiement n'a aucune échéance, il ne se ferme qu'à la date limite de remise du trajet ou par annulation. |
 | `PAWAPAY_RETURN_BASE_URL` | `https://api.yadony.com` | Base de la page de rebond Wave (doit être en HTTPS, jamais un schéma applicatif : les PSP refusent une redirection vers un deep link). |
 | `PAWAPAY_DEEP_LINK_AWAITING` | `yadony://bids/%s/mobile-money/awaiting` | Modèle du deep link vers l'écran d'attente app, `%s` = bidId. |
 | `PAWAPAY_BALANCE_MIN_XOF` / `PAWAPAY_BALANCE_MIN_XAF` | `0` (désactivé) | Seuils d'alerte de solde bas, par devise. Voir section Préfinancement. |
@@ -97,11 +97,11 @@ Tant que l'app n'a pas ses écrans mobile money, le parcours se déroule en curl
 1. Voyageur : `POST /payments/mobile-money/account`, corps `{"phoneNumber": "+221773456789"}` recommandé (numéro de test pawaPay). Attendu `status: ACTIVE`, `providerLabel: Orange Money`, numéro masqué. `422 mobile-money-disabled` = rail fermé (`PAWAPAY_ENABLED` absent de `.env.staging`) ; `422 mobile-money-invalid-phone` = numéro fourni inexploitable ; `422 mobile-money-phone-required` = ni numéro fourni ni téléphone Firebase. Le corps est facultatif mais le numéro fourni est TOUJOURS prioritaire s'il est renseigné, même quand le compte Firebase de l'appelant a déjà un téléphone (il peut légitimement différer) ; sans corps, ou avec un corps sans numéro, le téléphone Firebase est utilisé.
 2. Voyageur : trajet en XOF créé normalement dans l'app (prix au kg). Les modes acceptés de l'annonce n'ont pas à mentionner le mobile money.
 3. Expéditeur : `POST /announcements/{annonceId}/bids` avec `{"weightKg": 5, "description": "...", "contentCategory": "...", "recipientName": "...", "recipientPhone": "+221770000000", "disclaimerSigned": true, "paymentMethod": "MOBILE_MONEY", "phoneNumber": "+221773456789"}`.
-4. Voyageur : `POST /bids/{bidId}/mobile-money/accept` (endpoint dédié, jamais l'accept classique). Attendu `bidStatus: AWAITING_PAYMENT`, `deadlineAt` à +30 min.
+4. Voyageur : `POST /bids/{bidId}/mobile-money/accept` (endpoint dédié, jamais l'accept classique). Attendu `bidStatus: AWAITING_PAYMENT`, `deadlineAt` nul (aucune échéance de paiement).
 5. Expéditeur : `POST /bids/{bidId}/mobile-money/initiate` avec `{"phoneNumber": "+221773456789"}`. Attendu 201, `deposit.status: ACCEPTED`.
 6. `GET /bids/{bidId}/mobile-money/status` jusqu'à `paymentStatus: ESCROW` et `bidStatus: ACCEPTED` : callback signé en quelques secondes, sinon le poller rattrape sous 2 minutes.
 7. Versement : confirmation de livraison par scan du QR dans l'app, ou force-release dans dony-admin ; le sandbox conclut le payout, le voyageur reçoit le push de versement.
-8. Variantes : dépôt refusé avec `+221773456069`, dépôt laissé en attente avec `+221773456129`, annulation puis refund admin, expiration après 30 minutes sans paiement.
+8. Variantes : dépôt refusé avec `+221773456069`, dépôt laissé en attente avec `+221773456129`, annulation puis refund admin, colis resté impayé à la date limite de remise du trajet (annulé au passage suivant du scheduler d'expiration).
 
 **Numéros de test du sandbox** (source : docs.pawapay.io, « Sandbox test numbers ») : Orange Sénégal `221773456789` réussi, `221773456129` en attente, `221773456069` échec ; Free Sénégal `221763456789` réussi ; Orange Côte d'Ivoire `2250734567890` réussi, `2250734567060` échec ; MTN Côte d'Ivoire `2250503456789` réussi, `2250503456069` échec.
 

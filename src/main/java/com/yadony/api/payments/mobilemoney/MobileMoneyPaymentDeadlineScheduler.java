@@ -19,9 +19,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Chaque minute ({@code yadony.pawapay.deadline-cron}) : annule les bids mobile money dont le
- * délai de paiement (30 min après acceptation, {@code BidEntity#awaitingPaymentExpiresAt}) est
- * dépassé.
+ * Chaque minute ({@code yadony.pawapay.deadline-cron}) : annule les bids mobile money dont
+ * l'échéance de paiement ({@code BidEntity#awaitingPaymentExpiresAt}) est dépassée. Aucune
+ * échéance n'est posée à l'acceptation (l'expéditeur paie quand il veut) : elle ne l'est qu'à la
+ * date limite de remise du trajet, par {@code HandoverDeadlineExpiryRunner}. Un bid sans échéance
+ * n'est jamais sélectionné.
  *
  * <p><b>Idempotent</b>, mais pas par la sélection ci-dessous — elle peut retomber sur la même
  * ligne à chaque tick tant qu'elle n'a pas bougé : c'est la primitive atomique

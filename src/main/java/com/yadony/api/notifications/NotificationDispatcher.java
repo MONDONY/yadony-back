@@ -75,7 +75,6 @@ public class NotificationDispatcher {
     private final UserRepository userRepository;
     private final NotificationService notificationService;
     private final BlockVisibility blockVisibility;
-    private final com.yadony.api.payments.pawapay.PawapayProperties pawapayProperties;
     private final MessagesResolver messagesResolver;
     private final NotificationEmailService notificationEmails;
 
@@ -84,10 +83,9 @@ public class NotificationDispatcher {
                                   UserRepository userRepository,
                                   NotificationService notificationService,
                                   BlockVisibility blockVisibility,
-                                  com.yadony.api.payments.pawapay.PawapayProperties pawapayProperties,
                                   MessagesResolver messagesResolver) {
         this(fcmService, smsService, userRepository, notificationService, blockVisibility,
-                pawapayProperties, messagesResolver, null);
+                messagesResolver, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -95,7 +93,6 @@ public class NotificationDispatcher {
                                   UserRepository userRepository,
                                   NotificationService notificationService,
                                   BlockVisibility blockVisibility,
-                                  com.yadony.api.payments.pawapay.PawapayProperties pawapayProperties,
                                   MessagesResolver messagesResolver,
                                   NotificationEmailService notificationEmails) {
         this.notificationEmails = notificationEmails;
@@ -104,7 +101,6 @@ public class NotificationDispatcher {
         this.userRepository = userRepository;
         this.notificationService = notificationService;
         this.blockVisibility = blockVisibility;
-        this.pawapayProperties = pawapayProperties;
         this.messagesResolver = messagesResolver;
     }
 
@@ -385,12 +381,9 @@ public class NotificationDispatcher {
     public void onBidAccepted(BidAcceptedEvent event) {
         if (event.isMobileMoney()) {
             // Le paiement suit dans l'application : ce push remplace « Demande acceptée ! »
-            // et ouvre l'écran d'attente. Persisté ET poussé. Le délai vient de la
-            // configuration (jamais en dur : "sous 30 min" mentirait dès que
-            // yadony.pawapay.deposit-deadline-minutes changerait, sans qu'aucun test ne
-            // le remarque).
-            var pay = NotificationTexts.mobileMoneyPaymentPending(messagesFor(event.getSenderId()),
-                    pawapayProperties.depositDeadlineMinutes());
+            // et ouvre l'écran d'attente. Persisté ET poussé. Aucun délai annoncé : le
+            // paiement n'a pas d'échéance.
+            var pay = NotificationTexts.mobileMoneyPaymentPending(messagesFor(event.getSenderId()));
             notifyUser(event.getSenderId(), pay.title(), pay.body(),
                     Map.of("type", "MM_PAYMENT_PENDING", "bidId", event.getBidId().toString()));
             return;

@@ -110,7 +110,7 @@ class BidNegotiationMobileMoneyIntegrationTest {
 
         BidEntity after = bidRepository.findById(thread.getId()).orElseThrow();
         assertThat(after.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
-        assertThat(after.getAwaitingPaymentExpiresAt()).isNotNull();
+        assertThat(after.getAwaitingPaymentExpiresAt()).isNull();
         assertThat(after.getNegotiatedGrossEur()).isEqualByComparingTo("20000");
 
         PaymentEntity payment = paymentRepository.findByBidId(thread.getId()).orElseThrow();
