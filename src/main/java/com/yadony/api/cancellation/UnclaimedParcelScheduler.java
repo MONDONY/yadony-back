@@ -4,12 +4,14 @@ import com.yadony.api.cancellation.events.ParcelUnclaimedEvent;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.disputes.DisputeRepository;
 import com.yadony.api.disputes.DisputeTypes;
+import com.yadony.api.disputes.events.DisputeOpenedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.CashOnDelivery;
+import com.yadony.api.payments.cash.PaymentMethod;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -37,7 +39,9 @@ import java.util.Map;
  *       ou libération), jamais à un versement automatique. Seuls un litige retiré par une partie
  *       ({@code WITHDRAWN_BY_PARTY}) et un colis décidé remis ({@code PARCEL_HANDED_OVER}) ne
  *       bloquent pas : aucune décision d'argent n'a été prise
- *       ({@link DisputeTypes#RESOLUTIONS_WITHOUT_MONEY_DECISION}).</li>
+ *       ({@link DisputeTypes#RESOLUTIONS_WITHOUT_MONEY_DECISION}) ;</li>
+ *   <li>remise du colis prouvée ({@link BidRepository#isHandoverProven}), hors espèces : sinon aucun versement, un
+ *       litige {@code DELIVERY_UNCONFIRMED} est ouvert et l'admin tranche.</li>
  * </ul>
  *
  * <p>Le passage est un claim atomique ({@link CancellationRepository#markUnclaimed}) : deux
@@ -119,6 +123,16 @@ public class UnclaimedParcelScheduler {
         AnnouncementEntity announcement = announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
         if (announcement == null || announcement.getTravelerId() == null) {
             log.warn("UnclaimedParcelScheduler: voyageur introuvable pour le bid {} — ignoré", bid.getId());
+            return;
+        }
+        if (bid.getPaymentMethod() != PaymentMethod.CASH && !bidRepository.isHandoverProven(bid.getId())) {
+            // Remise attestée par le seul voyageur : arrivée, absence et silence de l'expéditeur ne prouvent pas qu'il a eu
+            // le colis. L'argent reste en séquestre et l'admin tranche ; le litige ouvert arrête les passages suivants.
+            auditService.log("CANCELLATION", c.getId(), "PARCEL_UNCLAIMED_HANDOVER_UNPROVEN", null,
+                    Map.of("bidId", bid.getId().toString(),
+                            "travelerId", announcement.getTravelerId().toString()));
+            eventPublisher.publishEvent(new DisputeOpenedEvent(bid.getId(), bid.getSenderId(),
+                    announcement.getTravelerId(), DisputeTypes.DELIVERY_UNCONFIRMED));
             return;
         }
         if (cancellationRepository.markUnclaimed(c.getId(), now) == 0) {

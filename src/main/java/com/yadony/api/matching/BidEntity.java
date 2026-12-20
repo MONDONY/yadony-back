@@ -51,6 +51,13 @@ public class BidEntity extends BaseEntity {
     @Column(name = "capacity_reserved_volume_m3", precision = 8, scale = 3)
     private BigDecimal capacityReservedVolumeM3;
 
+    /**
+     * Kilos réellement retirés du trajet par ce colis (V440), posés seulement quand il a pris moins que son poids (fil
+     * déjà payé, trajet rempli entre-temps). Nul sinon : tout le poids a été pris ({@link TripCapacity}).
+     */
+    @Column(name = "capacity_reserved_kg", precision = 8, scale = 2)
+    private BigDecimal capacityReservedKg;
+
     /** Net négocié figé (= prix d'accord du thread) pour un bid issu d'une
      * demande. Prime sur le tarif de l'annonce dans le calcul d'affichage,
      * qui peut dériver. Null pour un bid d'offre directe. */
@@ -406,6 +413,8 @@ public class BidEntity extends BaseEntity {
     public void setItemSize(ItemSize itemSize) { this.itemSize = itemSize; }
     public BigDecimal getVolumeM3() { return volumeM3; }
     public void setVolumeM3(BigDecimal volumeM3) { this.volumeM3 = volumeM3; }
+    public BigDecimal getCapacityReservedKg() { return capacityReservedKg; }
+    public void setCapacityReservedKg(BigDecimal capacityReservedKg) { this.capacityReservedKg = capacityReservedKg; }
     public BigDecimal getCapacityReservedVolumeM3() { return capacityReservedVolumeM3; }
     public void setCapacityReservedVolumeM3(BigDecimal capacityReservedVolumeM3) {
         this.capacityReservedVolumeM3 = capacityReservedVolumeM3;

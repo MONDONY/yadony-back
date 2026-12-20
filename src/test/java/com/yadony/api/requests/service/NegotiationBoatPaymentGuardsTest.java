@@ -115,10 +115,11 @@ class NegotiationBoatPaymentGuardsTest {
     }
 
     @Test
-    void kgTrip_dedicatedTrip_orNoTrip_noLock() {
+    void freeKgTrip_dedicatedTrip_orNoTrip_noLock() {
         AnnouncementEntity kgTrip = new AnnouncementEntity();
         kgTrip.setTransportMode(TransportMode.BOAT);
         kgTrip.setPricePerKg(new BigDecimal("3.00"));
+        kgTrip.setCapacityUnit(com.yadony.api.matching.CapacityUnit.KG_FREE);
         stubThread(kgTrip);
         service.assertLinkedTripVolumeBeforePayment(THREAD_ID);
 
@@ -133,6 +134,37 @@ class NegotiationBoatPaymentGuardsTest {
 
         verify(announcementRepo, never()).lockForUpdate(any());
         verify(announcementRepo, never()).findAvailableVolumeM3ById(any());
+    }
+
+    @Test
+    void kgTrip_kilosTakenSinceLinking_409NothingCharged() {
+        stubThread(kgTrip());
+        when(announcementRepo.findAvailableKgById(TRIP_ID)).thenReturn(Optional.of(new BigDecimal("39.99")));
+
+        assertThatThrownBy(() -> service.assertLinkedTripVolumeBeforePayment(THREAD_ID))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getErrorCode()).isEqualTo("capacity-insufficient");
+                });
+        InOrder order = inOrder(announcementRepo);
+        order.verify(announcementRepo).lockForUpdate(TRIP_ID);
+        order.verify(announcementRepo).findAvailableKgById(TRIP_ID);
+    }
+
+    @Test
+    void kgTrip_kilosStillFit_passes() {
+        stubThread(kgTrip());
+        when(announcementRepo.findAvailableKgById(TRIP_ID)).thenReturn(Optional.of(new BigDecimal("40")));
+
+        assertThatCode(() -> service.assertLinkedTripVolumeBeforePayment(THREAD_ID)).doesNotThrowAnyException();
+    }
+
+    private static AnnouncementEntity kgTrip() {
+        AnnouncementEntity trip = new AnnouncementEntity();
+        trip.setTransportMode(TransportMode.PLANE);
+        trip.setCapacityUnit(com.yadony.api.matching.CapacityUnit.KG_EXACT);
+        trip.setPricePerKg(new BigDecimal("8.00"));
+        return trip;
     }
 
     // ── Offre sans kilos sur une demande bateau ────────────────────────────

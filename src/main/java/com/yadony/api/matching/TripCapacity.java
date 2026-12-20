@@ -90,7 +90,7 @@ public final class TripCapacity {
             return false;
         }
         if (!trip.isPricedPerM3()) {
-            return trip.reserveCapacity(bid.getWeightKg());
+            return reserveKg(trip, bid);
         }
         BigDecimal volume = bid.getVolumeM3();
         BigDecimal available = trip.getAvailableVolumeM3();
@@ -101,6 +101,33 @@ public final class TripCapacity {
             bid.setCapacityReservedVolumeM3(volume.min(available.max(BigDecimal.ZERO)));
         }
         return changed;
+    }
+
+    /**
+     * Prend les kilos du colis, jamais sous zéro : une place prise pendant le paiement d'un fil rendait
+     * {@code available_kg} négatif, la contrainte SQL annulait la création du colis et l'argent restait en séquestre
+     * sans colis. Le colis ne prend alors que ce qui reste ({@code capacityReservedKg}).
+     */
+    private static boolean reserveKg(AnnouncementEntity trip, BidEntity bid) {
+        BigDecimal weight = bid.getWeightKg();
+        BigDecimal available = trip.getAvailableKg();
+        if (trip.getCapacityUnit() == CapacityUnit.KG_FREE || weight == null || available == null
+                || weight.compareTo(available) <= 0) {
+            // Tout le poids est pris : une surréservation antérieure, déjà rendue, ne s'applique plus.
+            bid.setCapacityReservedKg(null);
+            return trip.reserveCapacity(weight);
+        }
+        log.error("Trajet {} : colis {} de {} kg pour {} kg restants, kilos ramenés à 0 (surréservation)",
+                trip.getId(), bid.getId(), weight, available);
+        BigDecimal taken = available.max(BigDecimal.ZERO);
+        bid.setCapacityReservedKg(taken);
+        return trip.reserveCapacity(taken);
+    }
+
+    /** Le colis a-t-il pris moins de kilos que son poids (trajet surréservé, voir {@link #overbooked}) ? */
+    public static boolean overbookedKg(BidEntity bid) {
+        return bid != null && bid.getWeightKg() != null && bid.getCapacityReservedKg() != null
+                && bid.getCapacityReservedKg().compareTo(bid.getWeightKg()) < 0;
     }
 
     /**
@@ -157,6 +184,18 @@ public final class TripCapacity {
     }
 
     /**
+     * Pendant au kilo de {@link #assertVolumeFitsRemaining} : 409 {@code capacity-insufficient} si {@code weightKg} ne
+     * tient plus dans les kilos restants. Une valeur inconnue ne bloque rien.
+     */
+    public static void assertWeightFitsRemaining(BigDecimal availableKg, BigDecimal weightKg) {
+        if (availableKg != null && weightKg != null && weightKg.compareTo(availableKg) > 0) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "capacity-insufficient",
+                    "problem.capacity-insufficient",
+                    Map.<String, Object>of("remainingKg", availableKg, "requestedKg", weightKg));
+        }
+    }
+
+    /**
      * Rend la place du colis au trajet et rouvre un trajet {@code FULL}. Inverse exact de {@link #reserve}.
      *
      * @return {@code true} si le trajet a changé (l'appelant le sauvegarde alors)
@@ -166,7 +205,13 @@ public final class TripCapacity {
             return false;
         }
         if (!trip.isPricedPerM3()) {
-            return trip.releaseCapacity(bid.getWeightKg());
+            // Colis surréservé : ne rend que les kilos réellement pris (pas de place fantôme), une seule fois.
+            BigDecimal reservedKg = bid.getCapacityReservedKg();
+            if (reservedKg == null) {
+                return trip.releaseCapacity(bid.getWeightKg());
+            }
+            bid.setCapacityReservedKg(BigDecimal.ZERO);
+            return reservedKg.signum() > 0 && trip.releaseCapacity(reservedKg);
         }
         // Ce que le colis a réellement pris (V385) ; à défaut (colis d'avant V385, trajet dédié), son volume, plafonné
         // au volume proposé. Remis à 0 : un second rendu ne rend rien.

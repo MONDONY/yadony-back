@@ -157,6 +157,10 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
     @Query("SELECT a.availableVolumeM3 FROM AnnouncementEntity a WHERE a.id = :id")
     Optional<java.math.BigDecimal> findAvailableVolumeM3ById(@Param("id") UUID id);
 
+    /** Kilos restants d'un trajet lus en base : pendant au kilo de {@link #findAvailableVolumeM3ById}. */
+    @Query("SELECT a.availableKg FROM AnnouncementEntity a WHERE a.id = :id")
+    Optional<java.math.BigDecimal> findAvailableKgById(@Param("id") UUID id);
+
     long countByTravelerIdAndCreatedAtBetween(UUID travelerId, LocalDateTime from, LocalDateTime to);
 
     long countByTravelerIdAndCreatedAtBetweenAndStatusNot(
