@@ -39,12 +39,8 @@ class AdminBidCancelledNotificationTest {
 
     @BeforeEach
     void setUp() {
-        var pawapay = new com.yadony.api.payments.pawapay.PawapayProperties(true, "https://x", "t", false, 30,
-                "https://api.test", "yadony://bids/%s/mobile-money/awaiting",
-                "yadony://negotiations/%s/mobile-money/awaiting", "yadony://payments/wallet",
-                new com.yadony.api.payments.pawapay.PawapayProperties.BalanceMin(BigDecimal.ZERO, BigDecimal.ZERO));
         dispatcher = new NotificationDispatcher(fcmService, smsService, userRepository, notificationService,
-                blockVisibility, pawapay, TestMessages.resolver());
+                blockVisibility, TestMessages.resolver());
         var stub = new NotificationEntity(UUID.randomUUID(), "STUB", "stub", "stub", Map.of(), false);
         ReflectionTestUtils.setField(stub, "id", UUID.randomUUID());
         lenient().when(notificationService.persist(any(), any(), any(), any(), any(), anyBoolean())).thenReturn(stub);

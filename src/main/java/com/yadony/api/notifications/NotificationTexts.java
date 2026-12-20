@@ -924,12 +924,12 @@ public final class NotificationTexts {
 
     /**
      * Push à l'acceptation d'un bid mobile money, à la place de « Demande acceptée ! ».
-     * {@code depositDeadlineMinutes} vient de la configuration ({@code yadony.pawapay.deposit-deadline-minutes})
-     * — jamais en dur, sous peine de mentir si le délai est reconfiguré.
+     * Aucun délai annoncé : le paiement n'a pas d'échéance, le colis ne se ferme qu'à la date
+     * limite de remise du trajet.
      */
-    public static NotificationText mobileMoneyPaymentPending(Messages m, int depositDeadlineMinutes) {
+    public static NotificationText mobileMoneyPaymentPending(Messages m) {
         return new NotificationText(m.get("notification.pay-your-shipment.title"),
-                m.get("notification.mobile-money-payment-pending.body", depositDeadlineMinutes));
+                m.get("notification.mobile-money-payment-pending.body"));
     }
 
     /**
@@ -942,7 +942,7 @@ public final class NotificationTexts {
     }
 
     /**
-     * Deadline de paiement (30 min après acceptation) dépassée côté expéditeur :
+     * Colis resté impayé à la date limite de remise du trajet, côté expéditeur :
      * le bid est annulé, la capacité rendue au voyageur.
      */
     public static NotificationText mobileMoneyPaymentExpired(Messages m) {

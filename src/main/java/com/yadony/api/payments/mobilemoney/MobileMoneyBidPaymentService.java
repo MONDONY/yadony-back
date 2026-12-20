@@ -271,9 +271,12 @@ public class MobileMoneyBidPaymentService {
         if (com.yadony.api.matching.TripCapacity.reserve(announcement, bid)) {
             announcementRepository.save(announcement);
         }
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        // Aucune échéance de paiement : l'expéditeur paie quand il veut. Le colis ne se ferme
+        // qu'à la date limite de remise du trajet (HandoverDeadlineExpiryRunner pose alors
+        // l'échéance à « maintenant » et expire() annule au passage suivant), ou par une
+        // annulation avant paiement de l'une des deux parties.
         bid.setStatus(BidStatus.AWAITING_PAYMENT);
-        bid.setAwaitingPaymentExpiresAt(now.plusMinutes(props.depositDeadlineMinutes()));
+        bid.setAwaitingPaymentExpiresAt(null);
         bidRepository.save(bid);
 
         PaymentEntity payment = new PaymentEntity();
@@ -288,7 +291,7 @@ public class MobileMoneyBidPaymentService {
         payment = paymentRepository.save(payment);
 
         audit.log("BID", bidId, "MM_BID_ACCEPTED_AWAITING_PAYMENT", travelerId,
-                Map.of("announcementId", announcement.getId().toString(), "deadlineAt", bid.getAwaitingPaymentExpiresAt().toString()));
+                Map.of("announcementId", announcement.getId().toString()));
         audit.log("PAYMENT", payment.getId(), "MM_PAYMENT_CREATED", travelerId,
                 Map.of("bidId", bidId.toString(), "amount", price.gross().toPlainString(),
                         "commission", price.commission().toPlainString(), "currency", announcement.getCurrency()));
@@ -426,7 +429,12 @@ public class MobileMoneyBidPaymentService {
         }
     }
 
-    /** Gardes communes à l'initiation et au catalogue payeur : propriété, paiement en attente, fenêtre ouverte. */
+    /**
+     * Gardes communes à l'initiation et au catalogue payeur : propriété, paiement en attente,
+     * fenêtre ouverte. Une échéance nulle est une fenêtre ouverte (cas normal depuis qu'aucun
+     * délai n'est posé à l'acceptation) ; elle n'est renseignée que par la fermeture à la date
+     * limite de remise du trajet, ou sur un colis accepté avant ce changement.
+     */
     private static void assertPayableBySender(BidEntity bid, PaymentEntity payment, UUID senderId) {
         if (!bid.getSenderId().equals(senderId)) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.vous-etes-pas-expediteur");
@@ -435,8 +443,8 @@ public class MobileMoneyBidPaymentService {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "mobile-money-payment-not-pending", "problem.mobile-money-payment-not-pending", String.valueOf(payment.getStatus()));
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        if (bid.getStatus() != BidStatus.AWAITING_PAYMENT || bid.getAwaitingPaymentExpiresAt() == null
-                || bid.getAwaitingPaymentExpiresAt().isBefore(now)) {
+        if (bid.getStatus() != BidStatus.AWAITING_PAYMENT
+                || (bid.getAwaitingPaymentExpiresAt() != null && bid.getAwaitingPaymentExpiresAt().isBefore(now))) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "mobile-money-payment-expired", "problem.mobile-money-payment-expired");
         }
     }
@@ -736,10 +744,12 @@ public class MobileMoneyBidPaymentService {
     }
 
     /**
-     * Deadline de paiement mobile money dépassée (30 min après acceptation) : bid
+     * Échéance de paiement mobile money dépassée : bid
      * {@code AWAITING_PAYMENT} annulé, capacité rendue à l'annonce, paiement {@code PENDING}
-     * annulé, deux notifications (expéditeur, voyageur). Rend l'{@link ExpireOutcome} de
-     * l'opération — voir sa Javadoc pour ce que le scheduler appelant en fait (cache, alerte).
+     * annulé, deux notifications (expéditeur, voyageur). Aucune échéance n'est posée à
+     * l'acceptation : elle ne l'est qu'à la date limite de remise du trajet
+     * ({@code HandoverDeadlineExpiryRunner}), un colis sans échéance est ignoré ici. Rend
+     * l'{@link ExpireOutcome} de l'opération — voir sa Javadoc pour ce que le scheduler appelant en fait (cache, alerte).
      *
      * <p><b>Idempotent</b> par la primitive atomique {@link PaymentRepository#markCancelledIfPending},
      * jamais par la sélection du scheduler appelant (qui peut repasser sur la même ligne tant

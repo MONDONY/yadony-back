@@ -316,6 +316,20 @@ class HandoverDeadlineExpirySchedulerTest {
         }
 
         @Test
+        @DisplayName("mobile money sans échéance (cas normal) : la date limite de remise pose l'échéance à maintenant")
+        void mobileMoneyBidWithoutDeadlineIsClosedAtHandoverDeadline() {
+            BidEntity bid = bid(BidStatus.AWAITING_PAYMENT, PaymentMethod.MOBILE_MONEY);
+            bid.setAwaitingPaymentExpiresAt(null);
+            candidates(bid);
+
+            scheduler.expireAt(NOW);
+
+            assertThat(bid.getAwaitingPaymentExpiresAt()).isEqualTo(LocalDateTime.of(2026, 10, 9, 10, 0));
+            assertThat(bid.getStatus()).isEqualTo(BidStatus.AWAITING_PAYMENT);
+            verifyNoInteractions(eventPublisher);
+        }
+
+        @Test
         @DisplayName("échéance déjà passée : rien de plus, l'expiration existante passera")
         void alreadyDueWindowIsIgnored() {
             BidEntity bid = bid(BidStatus.AWAITING_PAYMENT, PaymentMethod.STRIPE);

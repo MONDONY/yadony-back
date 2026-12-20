@@ -40,12 +40,6 @@ class NotificationDispatcherRescheduleTest {
     @Mock NotificationService notificationService;
     @Mock com.yadony.api.common.BlockVisibility blockVisibility;
 
-    private final com.yadony.api.payments.pawapay.PawapayProperties pawapayProperties =
-            new com.yadony.api.payments.pawapay.PawapayProperties(true, "https://x", "t", false, 30,
-                    "https://api.test", "yadony://bids/%s/mobile-money/awaiting",
-                    "yadony://negotiations/%s/mobile-money/awaiting", "yadony://payments/wallet",
-                    new com.yadony.api.payments.pawapay.PawapayProperties.BalanceMin(
-                            java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO));
 
     private final UUID senderId = UUID.randomUUID();
     private final UUID otherSenderId = UUID.randomUUID();
@@ -66,7 +60,7 @@ class NotificationDispatcherRescheduleTest {
 
     private NotificationDispatcher dispatcherIn(AppLanguage language) {
         return new NotificationDispatcher(fcmService, smsService, userRepository, notificationService,
-                blockVisibility, pawapayProperties, TestMessages.resolver(language));
+                blockVisibility, TestMessages.resolver(language));
     }
 
     private TripRescheduledEvent event() {
