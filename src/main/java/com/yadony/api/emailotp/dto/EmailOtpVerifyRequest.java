@@ -5,6 +5,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 
 public record EmailOtpVerifyRequest(
-    @NotBlank @Email String email,
+    @NotBlank @Email
+    @Pattern(regexp = "\\p{ASCII}*", message = "{validation.email.ascii-only}")
+    String email,
     @NotBlank @Pattern(regexp = "\\d{6}", message = "{validation.code.six-digits}") String code
 ) {}

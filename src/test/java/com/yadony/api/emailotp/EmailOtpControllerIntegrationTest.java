@@ -19,6 +19,8 @@ import java.time.Instant;
 
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -124,6 +126,48 @@ class EmailOtpControllerIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\"user@example.com\",\"code\":\"abcdef\"}"))
                 .andExpect(status().isUnprocessableEntity());
+    }
+
+    // Resend refuse toute adresse hors ASCII (422 « The email address contains non-ASCII
+    // characters »). Faute de contrôle à l'entrée, ce refus remontait en 503 « service
+    // indisponible, réessayez » : l'utilisateur réessayait sans fin une adresse qui ne
+    // passerait jamais (Sentry YADONY-BACK-PROD-1F et YADONY-FLUTTER-PROD-2G).
+    @Test
+    @DisplayName("send 422 — adresse avec accent : refusée avant tout envoi, message explicite")
+    void send_nonAsciiEmail() throws Exception {
+        mockMvc.perform(post("/auth/email-otp/send")
+                .header("Accept-Language", "fr")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new EmailOtpSendRequest("prénom.nom@gmail.com"))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.violations.email")
+                        .value("L'adresse email ne doit contenir ni accent ni caractère spécial"));
+
+        verify(emailOtpService, never()).sendOtp(anyString());
+    }
+
+    @Test
+    @DisplayName("send 422 — domaine avec accent, message en anglais")
+    void send_nonAsciiDomain_english() throws Exception {
+        mockMvc.perform(post("/auth/email-otp/send")
+                .header("Accept-Language", "en")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new EmailOtpSendRequest("awa@société.fr"))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.violations.email")
+                        .value("The email address cannot contain accents or special characters"));
+    }
+
+    @Test
+    @DisplayName("verify 422 — adresse avec accent")
+    void verify_nonAsciiEmail() throws Exception {
+        mockMvc.perform(post("/auth/email-otp/verify")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(
+                        new EmailOtpVerifyRequest("prénom.nom@gmail.com", "123456"))))
+                .andExpect(status().isUnprocessableEntity());
+
+        verify(emailOtpService, never()).verifyOtp(anyString(), anyString());
     }
 
     @Test
