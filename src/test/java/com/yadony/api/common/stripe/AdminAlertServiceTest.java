@@ -291,6 +291,54 @@ class AdminAlertServiceTest {
                 .isEqualTo(AdminAlertService.Gravite.INCIDENT);
     }
 
+    /**
+     * Les balayages KYC déclarent leur sévérité au back-office (INFO, WARN), mais {@code raise}
+     * la redéduit du code : sans règle de préfixe, {@code KYC_ABANDONED_<userId>} tombait en
+     * incident, soit une issue Sentry ERROR par abandon (21 issues en 30 jours en prod) et une
+     * notification Telegram sonore pour un simple parcours quitté.
+     */
+    @Test
+    void graviteDe_kycAbandonneEnInfo_kycEnAttenteEnAvertissement() {
+        String userId = "9e1f96dc-bf9a-4ff9-9b15-bec737c95d3d";
+        assertThat(AdminAlertService.graviteDe(AdminAlertService.PREFIXE_KYC_ABANDONNE + userId))
+                .isEqualTo(AdminAlertService.Gravite.INFO);
+        assertThat(AdminAlertService.severityOf("KYC_ABANDONED_" + userId)).isEqualTo("INFO");
+        assertThat(AdminAlertService.graviteDe(AdminAlertService.PREFIXE_KYC_EN_ATTENTE + userId))
+                .isEqualTo(AdminAlertService.Gravite.AVERTISSEMENT);
+        assertThat(AdminAlertService.severityOf("KYC_PENDING_" + userId)).isEqualTo("WARN");
+    }
+
+    @Test
+    void raise_kycAbandonne_neCaptureJamaisDansSentry_etJournaliseEnInfo() {
+        ListAppender<ILoggingEvent> appender = brancherAppender();
+        try (MockedStatic<Sentry> sentryMock = mockStatic(Sentry.class)) {
+            stubScope(sentryMock);
+
+            new AdminAlertService(mock(RestClient.class), "", "", "prod")
+                    .raise("KYC_ABANDONED_9e1f96dc-bf9a-4ff9-9b15-bec737c95d3d", "Parcours quitté", Map.of());
+
+            sentryMock.verify(() -> Sentry.captureMessage(anyString(), any(SentryLevel.class)), never());
+            sentryMock.verify(() -> Sentry.captureMessage(anyString()), never());
+            assertThat(appender.list).hasSize(1);
+            assertThat(appender.list.get(0).getLevel()).isEqualTo(Level.INFO);
+        } finally {
+            debrancherAppender(appender);
+        }
+    }
+
+    @Test
+    void raise_kycEnAttente_captureEnWarning() {
+        try (MockedStatic<Sentry> sentryMock = mockStatic(Sentry.class)) {
+            stubScope(sentryMock);
+
+            new AdminAlertService(mock(RestClient.class), "", "", "prod")
+                    .raise("KYC_PENDING_3d9afb86-249e-4c39-83db-f2bfc4441208", "Didit ne répond pas", Map.of());
+
+            sentryMock.verify(() -> Sentry.captureMessage(contains("KYC_PENDING_"), eq(SentryLevel.WARNING)),
+                    times(1));
+        }
+    }
+
     @Test
     void graviteDe_remiseTardive_nonVerifieeEnAvertissement_verifieeEnIncident() {
         String bid = java.util.UUID.randomUUID().toString();

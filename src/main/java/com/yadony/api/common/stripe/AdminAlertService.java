@@ -89,6 +89,19 @@ public class AdminAlertService {
      */
     public static final String PREFIXE_CARTON_ORPHELIN = "SHOPPING_STRAY_";
 
+    /**
+     * Préfixe des alertes « vérification d'identité quittée avant la fin »
+     * ({@code kyc/KycAbandonedAlerter}), une par utilisateur : un parcours à relancer par le
+     * support, évènement métier normal. Info, jamais un incident (ni ERROR, ni Sentry).
+     */
+    public static final String PREFIXE_KYC_ABANDONNE = "KYC_ABANDONED_";
+
+    /**
+     * Préfixe des alertes « Didit ne répond pas pour cette session » ({@code kyc/KycPendingReconciler}),
+     * une par utilisateur : à débloquer à la main, sans argent en jeu. Avertissement.
+     */
+    public static final String PREFIXE_KYC_EN_ATTENTE = "KYC_PENDING_";
+
     /** Préfixe des alertes nées d'un webhook Sentry. Voir {@link #raise}. */
     private static final String PREFIXE_SENTRY = "SENTRY_ISSUE_";
 
@@ -208,6 +221,8 @@ public class AdminAlertService {
         if (CODES_AVERTISSEMENT.contains(code)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_REMISE_TARDIVE_NON_VERIFIEE)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_CARTON_ORPHELIN)) return Gravite.AVERTISSEMENT;
+        if (code.startsWith(PREFIXE_KYC_ABANDONNE)) return Gravite.INFO;
+        if (code.startsWith(PREFIXE_KYC_EN_ATTENTE)) return Gravite.AVERTISSEMENT;
         return Gravite.INCIDENT;
     }
 
