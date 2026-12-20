@@ -46,7 +46,7 @@ class AdminExportControllerTest {
                 .thenReturn("header\n".getBytes(StandardCharsets.UTF_8));
 
         ResponseEntity<byte[]> resp = controller().download("transactions",
-                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31), adminAuth());
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31), null, adminAuth());
 
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(resp.getHeaders().getContentType().toString()).startsWith("text/csv");
@@ -61,25 +61,25 @@ class AdminExportControllerTest {
         when(exportService.exportUsers(any(), any())).thenReturn(new byte[0]);
         when(exportService.exportDisputes(any(), any())).thenReturn(new byte[0]);
         when(exportService.exportPayouts(any(), any())).thenReturn(new byte[0]);
-        when(exportService.exportAnnouncements(any(), any())).thenReturn(new byte[0]);
-        when(exportService.exportPackageRequests(any(), any())).thenReturn(new byte[0]);
+        when(exportService.exportAnnouncements(any(), any(), any())).thenReturn(new byte[0]);
+        when(exportService.exportPackageRequests(any(), any(), any())).thenReturn(new byte[0]);
 
-        controller().download("users", null, null, adminAuth());
-        controller().download("disputes", null, null, adminAuth());
-        controller().download("payouts", null, null, adminAuth());
-        controller().download("announcements", null, null, adminAuth());
-        controller().download("package-requests", null, null, adminAuth());
+        controller().download("users", null, null, null, adminAuth());
+        controller().download("disputes", null, null, null, adminAuth());
+        controller().download("payouts", null, null, null, adminAuth());
+        controller().download("announcements", null, null, null, adminAuth());
+        controller().download("package-requests", null, null, null, adminAuth());
 
         verify(exportService).exportUsers(null, null);
         verify(exportService).exportDisputes(null, null);
         verify(exportService).exportPayouts(null, null);
-        verify(exportService).exportAnnouncements(null, null);
-        verify(exportService).exportPackageRequests(null, null);
+        verify(exportService).exportAnnouncements(null, null, null);
+        verify(exportService).exportPackageRequests(null, null, null);
     }
 
     @Test
     void download_invalidType_throws400_andDoesNotAudit() {
-        assertThatThrownBy(() -> controller().download("secrets", null, null, adminAuth()))
+        assertThatThrownBy(() -> controller().download("secrets", null, null, null, adminAuth()))
                 .isInstanceOf(YadonyBusinessException.class)
                 .extracting(e -> ((YadonyBusinessException) e).getStatus())
                 .isEqualTo(HttpStatus.BAD_REQUEST);
@@ -90,7 +90,7 @@ class AdminExportControllerTest {
     void download_withoutDates_filenameHasNoRange() {
         when(exportService.exportUsers(any(), any())).thenReturn(new byte[0]);
 
-        ResponseEntity<byte[]> resp = controller().download("users", null, null, adminAuth());
+        ResponseEntity<byte[]> resp = controller().download("users", null, null, null, adminAuth());
 
         assertThat(resp.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
                 .contains("users.csv");
@@ -102,11 +102,33 @@ class AdminExportControllerTest {
                 new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                         "firebase-uid", null, java.util.List.of());
 
-        assertThatThrownBy(() -> controller().download("users", null, null, notAdmin))
+        assertThatThrownBy(() -> controller().download("users", null, null, null, notAdmin))
                 .isInstanceOf(YadonyBusinessException.class)
                 .extracting(e -> ((YadonyBusinessException) e).getStatus())
                 .isEqualTo(HttpStatus.FORBIDDEN);
         verify(exportService, never()).exportUsers(any(), any());
         verify(auditService, never()).log(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void download_announcements_forwardsStatusFilter_andAuditsIt() {
+        when(exportService.exportAnnouncements(any(), any(), any())).thenReturn(new byte[0]);
+
+        controller().download("announcements", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31),
+                java.util.List.of("ACTIVE", "FULL"), adminAuth());
+
+        verify(exportService).exportAnnouncements(
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), java.util.List.of("ACTIVE", "FULL"));
+        verify(auditService).log(eq("EXPORT"), eq(null), eq("EXPORT_RUN"), eq(ADMIN_ID),
+                org.mockito.ArgumentMatchers.argThat(m -> "ACTIVE,FULL".equals(((java.util.Map<?, ?>) m).get("status"))));
+    }
+
+    @Test
+    void download_packageRequests_forwardsStatusFilter() {
+        when(exportService.exportPackageRequests(any(), any(), any())).thenReturn(new byte[0]);
+
+        controller().download("package-requests", null, null, java.util.List.of("OPEN"), adminAuth());
+
+        verify(exportService).exportPackageRequests(null, null, java.util.List.of("OPEN"));
     }
 }
