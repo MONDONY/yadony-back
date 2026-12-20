@@ -502,13 +502,21 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
     /**
      * Onboardings Connect commencés puis abandonnés, éligibles à une relance.
      *
-     * Deux relances au total, pas une de plus : la première passé
+     * Deux relances au plus par compte Connect : la première passé
      * {@code firstDueBefore} (compte créé il y a assez longtemps, jamais
-     * relancé), la seconde passé {@code secondDueBefore} et seulement si la
-     * relance précédente est antérieure à ce seuil. Une fois la seconde
-     * envoyée, {@code stripeOnboardingLastReminderAt} dépasse le seuil et la
-     * ligne ne ressort plus — le scheduler peut donc tourner en boucle sans
-     * jamais renvoyer deux fois la même relance.
+     * relancé), la seconde passé {@code secondDueBefore}, au moins ce même délai
+     * après la première.
+     *
+     * Ce qui borne à deux est la dernière condition : la relance précédente doit
+     * dater d'avant l'échéance de la seconde (création + {@code secondDelaySeconds}).
+     * La seconde partant toujours après cette échéance, la ligne ne ressort plus
+     * jamais ensuite. Comparer la relance précédente au seul {@code secondDueBefore}
+     * ne suffit pas : ce seuil avance avec l'horloge, et la ligne redevenait
+     * éligible tous les sept jours, sans fin.
+     *
+     * Conséquence assumée : un compte dont la première relance part après
+     * l'échéance de la seconde (compte complet repassé en attente, par exemple)
+     * n'en reçoit qu'une.
      */
     @Query("SELECT u FROM UserEntity u "
             + "WHERE u.stripeAccountStatus = com.yadony.api.auth.StripeAccountStatus.PENDING_ONBOARDING "
@@ -518,10 +526,13 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
             + "         AND u.stripeAccountCreatedAt <= :firstDueBefore) "
             + "   OR (u.stripeOnboardingLastReminderAt IS NOT NULL "
             + "         AND u.stripeAccountCreatedAt <= :secondDueBefore "
-            + "         AND u.stripeOnboardingLastReminderAt <= :secondDueBefore) )")
+            + "         AND u.stripeOnboardingLastReminderAt <= :secondDueBefore "
+            + "         AND u.stripeOnboardingLastReminderAt "
+            + "             < timestampadd(second, :secondDelaySeconds, u.stripeAccountCreatedAt)) )")
     List<UserEntity> findStaleConnectOnboardings(
             @Param("firstDueBefore") Instant firstDueBefore,
-            @Param("secondDueBefore") Instant secondDueBefore);
+            @Param("secondDueBefore") Instant secondDueBefore,
+            @Param("secondDelaySeconds") long secondDelaySeconds);
 
     /**
      * Dernière ouverture de l'app, sans passer par l'entité (verrou optimiste {@code version}).

@@ -1,5 +1,6 @@
 package com.yadony.api.support;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +20,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SupportMessageAttachmentRepositoryTest {
 
     @Autowired private SupportMessageAttachmentRepository repository;
+
+    /**
+     * La base H2 est partagée par toute la suite : un test non transactionnel du module
+     * (SupportAttachmentIntegrationTest) y laisse des pièces jointes. Sans ce vidage, annulé
+     * avec la transaction du test, la recherche par date les remontait selon l'ordre de passage.
+     */
+    @BeforeEach
+    void ignoreRowsLeftByOtherTests() {
+        repository.deleteAllInBatch();
+    }
 
     @Test
     void groupsAttachmentsByMessageInCreationOrder() {
