@@ -24,11 +24,13 @@ import java.util.Map;
  * rappelait. Il ne le découvrait qu'en butant sur le refus au moment de publier
  * un trajet — s'il y revenait un jour.
  *
- * <p>Deux relances au total, à J+1 puis J+7 après la création du compte, jamais
- * plus : passé ça, l'utilisateur a choisi, insister n'apporte rien et coûte une
- * désinscription des notifications. La cadence est portée par
- * {@code users.stripe_onboarding_last_reminder_at}, ce qui rend le job
- * idempotent — le rejouer dans la même heure ne renvoie rien.
+ * <p>Deux relances au plus, la première à J+1 de la création du compte, la
+ * seconde sept jours après la première, jamais plus : passé ça, l'utilisateur a
+ * choisi, insister n'apporte rien et coûte une désinscription des notifications.
+ * La cadence est portée par {@code users.stripe_onboarding_last_reminder_at},
+ * ce qui rend le job idempotent — le rejouer dans la même heure ne renvoie rien.
+ * La borne de deux est dans
+ * {@link UserRepository#findStaleConnectOnboardings}.
  */
 @Component
 public class StripeOnboardingReminderScheduler {
@@ -42,7 +44,8 @@ public class StripeOnboardingReminderScheduler {
     private final AuditService auditService;
 
     /**
-     * Délais avant chaque relance, comptés depuis la création du compte Connect.
+     * Délais avant chaque relance, comptés depuis la création du compte Connect
+     * (la seconde attend en plus ce même délai après la première).
      * Externalisés pour pouvoir les resserrer en recette sans recompiler.
      */
     @Value("${yadony.stripe.onboarding-reminder.first-delay:P1D}")
@@ -76,7 +79,7 @@ public class StripeOnboardingReminderScheduler {
 
         Instant now = Instant.now();
         List<UserEntity> stale = userRepository.findStaleConnectOnboardings(
-                now.minus(firstDelay), now.minus(secondDelay));
+                now.minus(firstDelay), now.minus(secondDelay), secondDelay.toSeconds());
 
         if (stale.isEmpty()) {
             return;

@@ -23,6 +23,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -62,7 +63,7 @@ class StripeOnboardingReminderSchedulerTest {
     @Test
     void sendsReminderAndStampsTheUser() {
         UserEntity user = staleUser(null);
-        when(userRepository.findStaleConnectOnboardings(any(), any())).thenReturn(List.of(user));
+        when(userRepository.findStaleConnectOnboardings(any(), any(), anyLong())).thenReturn(List.of(user));
 
         scheduler.remindStaleOnboardings();
 
@@ -77,7 +78,7 @@ class StripeOnboardingReminderSchedulerTest {
     @Test
     void firstReminderIsAuditedAsAttemptOne() {
         UserEntity user = staleUser(null);
-        when(userRepository.findStaleConnectOnboardings(any(), any())).thenReturn(List.of(user));
+        when(userRepository.findStaleConnectOnboardings(any(), any(), anyLong())).thenReturn(List.of(user));
 
         scheduler.remindStaleOnboardings();
 
@@ -90,7 +91,7 @@ class StripeOnboardingReminderSchedulerTest {
     @Test
     void secondReminderIsAuditedAsAttemptTwo() {
         UserEntity user = staleUser(Instant.now().minus(Duration.ofDays(8)));
-        when(userRepository.findStaleConnectOnboardings(any(), any())).thenReturn(List.of(user));
+        when(userRepository.findStaleConnectOnboardings(any(), any(), anyLong())).thenReturn(List.of(user));
 
         scheduler.remindStaleOnboardings();
 
@@ -105,7 +106,7 @@ class StripeOnboardingReminderSchedulerTest {
      */
     @Test
     void queriesWithDelaysSubtractedFromNow() {
-        when(userRepository.findStaleConnectOnboardings(any(), any())).thenReturn(List.of());
+        when(userRepository.findStaleConnectOnboardings(any(), any(), anyLong())).thenReturn(List.of());
         Instant before = Instant.now();
 
         scheduler.remindStaleOnboardings();
@@ -113,7 +114,8 @@ class StripeOnboardingReminderSchedulerTest {
 
         ArgumentCaptor<Instant> first = ArgumentCaptor.forClass(Instant.class);
         ArgumentCaptor<Instant> second = ArgumentCaptor.forClass(Instant.class);
-        verify(userRepository).findStaleConnectOnboardings(first.capture(), second.capture());
+        verify(userRepository).findStaleConnectOnboardings(
+                first.capture(), second.capture(), eq(Duration.ofDays(7).toSeconds()));
 
         // Le scheduler lit l'horloge entre `before` et `after` : les seuils
         // doivent tomber dans cette fenêtre, décalés du délai correspondant.
@@ -131,7 +133,7 @@ class StripeOnboardingReminderSchedulerTest {
     @Test
     void keepsTheStampWhenTheNotificationFails() {
         UserEntity user = staleUser(null);
-        when(userRepository.findStaleConnectOnboardings(any(), any())).thenReturn(List.of(user));
+        when(userRepository.findStaleConnectOnboardings(any(), any(), anyLong())).thenReturn(List.of(user));
         doThrow(new IllegalStateException("FCM down"))
                 .when(notificationDispatcher).notifyUser(any(), anyString(), anyString(), any());
 
@@ -144,7 +146,7 @@ class StripeOnboardingReminderSchedulerTest {
 
     @Test
     void doesNothingWhenNobodyIsStale() {
-        when(userRepository.findStaleConnectOnboardings(any(), any())).thenReturn(List.of());
+        when(userRepository.findStaleConnectOnboardings(any(), any(), anyLong())).thenReturn(List.of());
 
         scheduler.remindStaleOnboardings();
 
