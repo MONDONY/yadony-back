@@ -8,7 +8,7 @@ routes:
   - path: /parcels/send-intro
     label: Send a parcel
 ---
-When you apply a friend's sponsor code, you receive a personal promo code: a discount on your first shipment, single use. The percentage and the validity period are set by Yadony and can change: the exact values of your code are shown on the Referral screen, and the welcome notification repeats them.
+When you apply a friend's sponsor code, you receive a personal promo code: a discount on your first shipment, single use. The percentage is set by Yadony and can change: the welcome notification gives you your code and its percentage. The code has a limited lifetime: use it without waiting too long.
 Depending on the setting, the discount applies to the Yadony service fees (the notification then says "up to X% off the Yadony fees") or to the price of the shipment. It never exceeds the service fees: the traveler always receives their full amount.
 When the code applies to the fees, the minimum fees of the pricing grid still apply after the discount. On a small parcel, the real discount can therefore be lower than the announced percentage, and if the code would save you nothing, it is not used: it stays available for a bigger parcel.
 If the shipment is cancelled, the code is given back to you.

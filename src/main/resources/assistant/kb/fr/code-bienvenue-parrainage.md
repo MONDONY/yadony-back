@@ -8,7 +8,7 @@ routes:
   - path: /parcels/send-intro
     label: Envoyer un colis
 ---
-Quand vous appliquez le code parrain d'un ami, vous recevez un code promo personnel : une réduction sur votre premier envoi, à usage unique. Le pourcentage et la durée de validité sont réglés par Yadony et peuvent changer : les valeurs exactes de votre code sont affichées dans l'écran Parrainage, et la notification de bienvenue les rappelle.
+Quand vous appliquez le code parrain d'un ami, vous recevez un code promo personnel : une réduction sur votre premier envoi, à usage unique. Le pourcentage est réglé par Yadony et peut changer : la notification de bienvenue vous donne votre code et son pourcentage. Le code a une durée limitée : utilisez-le sans trop attendre.
 Selon le réglage, la réduction porte sur les frais de service Yadony (la notification dit alors « jusqu'à -X % sur les frais Yadony ») ou sur le prix de l'envoi. Elle ne dépasse jamais les frais de service : le voyageur reçoit toujours son montant entier.
 Quand le code porte sur les frais, les frais minimum de la grille de tarification s'appliquent encore après la réduction. Sur un petit colis, la réduction réelle peut donc être plus faible que le pourcentage annoncé, et si le code n'apporterait aucune économie, il n'est pas utilisé : il reste disponible pour un colis plus grand.
 Si l'envoi est annulé, le code vous est rendu.

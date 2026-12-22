@@ -42,7 +42,7 @@ Le solde offert ne se retire pas et ne paie pas un envoi. Il sert seulement à p
 
 ## Le plafond de filleuls
 
-Un parrain est récompensé jusqu'au nombre de filleuls réglé. Au-delà, il peut continuer à inviter : ses filleuls gardent leur code de bienvenue, mais il ne gagne plus rien pour eux.
+Un parrain est récompensé jusqu'au nombre de filleuls réglé. Au-delà, il peut continuer à inviter : ses filleuls gardent leur code de bienvenue, mais il ne gagne plus rien pour eux. Un filleul dont le premier envoi est livré au-delà du plafond reste sans récompense, même si le plafond est relevé ensuite : relever le plafond ne rattrape pas les filleuls déjà passés.
 
 ## Suivre le budget
 

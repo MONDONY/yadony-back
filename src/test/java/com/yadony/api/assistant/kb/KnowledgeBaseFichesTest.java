@@ -119,6 +119,13 @@ class KnowledgeBaseFichesTest {
                     .filter(a -> a.id().equals("parrainage")).findFirst().orElseThrow();
             assertThat(fiche.body()).as(locale).containsAnyOf("l'écran Parrainage", "Referral screen");
         }
+        // Le code de bienvenue : ni l'écran ni la notification n'affichent sa date de fin, la fiche ne la promet pas.
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("code-bienvenue-parrainage")).findFirst().orElseThrow();
+            assertThat(fiche.body()).as(locale).containsAnyOf("sans trop attendre", "without waiting too long")
+                    .doesNotContain("affichées dans l'écran Parrainage", "shown on the Referral screen");
+        }
     }
 
     @Test
