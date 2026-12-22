@@ -826,6 +826,11 @@ class MobileMoneyBidPaymentServiceTest {
      * une grille 7 % (minimum 650 FCFA) portant le code {@code WELCOME05} (5 points).
      */
     private MobileMoneyBidPaymentService gridPricedService(BigDecimal pricePerKg) {
+        return gridPricedService(pricePerKg, com.yadony.api.promo.PromoDiscount.points(new BigDecimal("0.05")));
+    }
+
+    private MobileMoneyBidPaymentService gridPricedService(BigDecimal pricePerKg,
+                                                           com.yadony.api.promo.PromoDiscount promo) {
         com.yadony.api.common.commission.CommissionGrid grid = new com.yadony.api.common.commission.CommissionGrid(
                 UUID.randomUUID(), LocalDateTime.of(2026, 10, 1, 0, 0),
                 List.of(new com.yadony.api.common.commission.CommissionTier(BigDecimal.ZERO, new BigDecimal("0.07"))),
@@ -843,8 +848,7 @@ class MobileMoneyBidPaymentServiceTest {
         when(rates.reductionsWithPromoFallback(any(), any(), any(), any())).thenCallRealMethod();
         when(rates.reductionsForBid(any(), any(), any(), org.mockito.ArgumentMatchers.isNull(), any())).thenCallRealMethod();
         when(rates.reductions(traveler.getId(), sender.getId(), "WELCOME05", sender.getId(), bid.getId()))
-                .thenReturn(new com.yadony.api.common.commission.CommissionReductions(null,
-                        com.yadony.api.promo.PromoDiscount.points(new BigDecimal("0.05")), null));
+                .thenReturn(new com.yadony.api.common.commission.CommissionReductions(null, promo, null));
         stubLocks();
         when(paymentRepository.findByBidId(bid.getId())).thenReturn(Optional.empty());
         return new MobileMoneyBidPaymentService(bidRepository, announcementRepository,
@@ -872,6 +876,27 @@ class MobileMoneyBidPaymentServiceTest {
         assertThat(saved.getValue().getAmount()).isEqualByComparingTo("5650");
         assertThat(saved.getValue().getCommissionAmount()).isEqualByComparingTo("650");
         assertThat(bid.getCommissionRate()).isEqualByComparingTo("0.13");
+    }
+
+    /**
+     * Code en part des frais (80 %) rendu sans effet par le minimum : à l'acceptation, ni rachat ni
+     * rattachement du code au bid (promoCodeId nul), et le bon de parrainage reste consommé.
+     */
+    @Test
+    void acceptBid_commissionPercentPromoIneffective_notRedeemedNorAttached() {
+        MobileMoneyBidPaymentService gridPriced = gridPricedService(new BigDecimal("1000"),
+                com.yadony.api.promo.PromoDiscount.commissionPercent(new BigDecimal("0.80")));
+        ArgumentCaptor<PaymentEntity> saved = ArgumentCaptor.forClass(PaymentEntity.class);
+        when(paymentRepository.save(saved.capture())).thenAnswer(inv -> { PaymentEntity p = inv.getArgument(0); ReflectionTestUtils.setField(p, "id", UUID.randomUUID()); return p; });
+
+        gridPriced.acceptBid(bid.getId(), traveler.getId());
+
+        verify(promoService, never()).redeem(any(), any(), any(), any());
+        assertThat(bid.getPromoCodeId()).isNull();
+        verify(voucherService).consume(sender.getId(), bid.getId());
+        // 7 % de 5 000 = 350 : 80 % de moins donnerait 70, relevé au minimum de 650 : le code ne change rien.
+        assertThat(saved.getValue().getCommissionAmount()).isEqualByComparingTo("650");
+        assertThat(saved.getValue().getAmount()).isEqualByComparingTo("5650");
     }
 
     /** Sur 100 000 FCFA, le code baisse la commission (7 000 → 2 000) : racheté au taux effectif figé. */

@@ -9,6 +9,7 @@ import com.yadony.api.common.CommissionRateResolver;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.commission.CommissionPromoLabel;
+import com.yadony.api.common.commission.CommissionReductions;
 import com.yadony.api.common.commission.CommissionResult;
 import com.yadony.api.common.commission.ThreadCommissionPricing;
 import com.yadony.api.common.i18n.MessagesResolver;
@@ -2445,9 +2446,8 @@ public class NegotiationService {
             BigDecimal finalCommissionEur = net.multiply(finalRate).setScale(2, RoundingMode.HALF_UP);
             totalEur = net.add(finalCommissionEur).setScale(2, RoundingMode.HALF_UP);
 
-            BigDecimal discountPoints = rate.subtract(finalRate).max(BigDecimal.ZERO);
-            long pct = discountPoints.multiply(BigDecimal.valueOf(100)).longValue();
-            promoLabel = messagesResolver.forRequest().get("quote.promo-label", code.toUpperCase(), pct);
+            promoLabel = CommissionPromoLabel.ofRates(messagesResolver.forRequest(), code,
+                    commissionRateResolver.promoKind(code, callerId).orElse(null), rate, finalRate);
         } else {
             rate = commissionRateResolver.resolve(travelerId, callerId);
             commissionEur = net.multiply(rate).setScale(2, RoundingMode.HALF_UP);
@@ -2479,9 +2479,9 @@ public class NegotiationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "negotiation/thread-sealed");
         }
         boolean withCode = code != null && !code.isBlank();
-        if (withCode) {
-            commissionRateResolver.reductions(thread.getTravelerId(), senderId, code, senderId, thread.getId());
-        }
+        CommissionReductions reductions = withCode
+            ? commissionRateResolver.reductions(thread.getTravelerId(), senderId, code, senderId, thread.getId())
+            : null;
         BigDecimal net = thread.getCurrentPriceEur();
         CommissionResult base = threadCommissionPricing.price(thread.getCommissionGridId(), net,
             thread.getCurrency(), thread.getTravelerId(), senderId, thread.getId());
@@ -2491,7 +2491,8 @@ public class NegotiationService {
             : base;
 
         boolean promoApplied = result.promoEffective();
-        String promoLabel = CommissionPromoLabel.of(messagesResolver.forRequest(), code, base, result);
+        String promoLabel = CommissionPromoLabel.of(messagesResolver.forRequest(), code,
+            reductions == null ? null : reductions.promoKind(), base, result);
         return new NegotiationQuoteResponse(result.net(), base.effectiveRate(), base.commission(), result.gross(),
             promoApplied, promoLabel, result.minimumApplied(),
             threadCommissionPricing.minimum(thread.getCommissionGridId(), thread.getCurrency()),

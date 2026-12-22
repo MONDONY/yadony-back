@@ -383,6 +383,19 @@ class PackageRequestServiceGridTest {
             assertThat(q.promoIneffectiveReason()).isNull();
         }
 
+        @Test @DisplayName("code en part des frais (80 %) : le libellé dit la part des frais économisée")
+        void quote_grid_feeCode_labelIsTheShareOfFees() {
+            gridInForce();
+            when(commissionRateResolver.reductions(null, SENDER_ID, "MERCI", SENDER_ID, null))
+                    .thenReturn(new CommissionReductions(null,
+                            PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+            NegotiationQuoteResponse q = service.quote(SENDER_ID, new BigDecimal("107.00"), "MERCI", null);
+
+            assertThat(q.promoApplied()).isTrue();
+            assertThat(q.promoLabel()).isEqualTo("Code MERCI : 80 % de réduction sur les frais Yadony");
+        }
+
         @Test @DisplayName("code sans effet (minimum) : non appliqué, COMMISSION_MINIMUM")
         void quote_grid_promoIneffective() {
             gridInForce();

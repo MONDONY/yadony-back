@@ -370,6 +370,19 @@ class PackageRequestServiceTest {
             assertThat(quote.promoLabel()).contains("6 % de réduction");
         }
 
+        @Test @DisplayName("promo en part des frais, sans grille — libellé en part des frais (6 % sur 12 % = 50 %)")
+        void quote_feeCode_labelIsTheShareOfFees() {
+            when(commissionRateResolver.resolve(isNull(), eq(SENDER_ID))).thenReturn(new BigDecimal("0.12"));
+            when(commissionRateResolver.resolve(isNull(), eq(SENDER_ID), eq("MERCI")))
+                .thenReturn(new BigDecimal("0.06"));
+            when(commissionRateResolver.promoKind("MERCI", SENDER_ID))
+                .thenReturn(Optional.of(com.yadony.api.promo.PromoDiscountKind.COMMISSION_PERCENT));
+
+            var quote = service.quote(SENDER_ID, new BigDecimal("40.00"), "MERCI", null);
+
+            assertThat(quote.promoLabel()).isEqualTo("Code MERCI : 50 % de réduction sur les frais Yadony");
+        }
+
         @Test @DisplayName("promo valide, requête anglaise — libellé traduit")
         void quote_validPromo_englishRequest_returnsEnglishLabel() {
             when(commissionRateResolver.resolve(isNull(), eq(SENDER_ID))).thenReturn(new BigDecimal("0.12"));

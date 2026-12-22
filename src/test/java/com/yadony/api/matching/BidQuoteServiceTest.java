@@ -202,6 +202,21 @@ class BidQuoteServiceTest {
     }
 
     @Test
+    @DisplayName("sans grille, code en part des frais : le libellé dit la part des frais (6 % sur 12 % = 50 %)")
+    void quote_kgWithFeeCode_labelIsTheShareOfFees() {
+        when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender()));
+        when(announcementRepository.findById(ANN_ID)).thenReturn(Optional.of(announcement()));
+        when(commissionRateResolver.resolve(TRAVELER_ID, SENDER_ID, "MERCI")).thenReturn(new BigDecimal("0.06"));
+        when(commissionRateResolver.resolve(TRAVELER_ID, SENDER_ID)).thenReturn(new BigDecimal("0.12"));
+        when(commissionRateResolver.promoKind("MERCI", SENDER_ID))
+                .thenReturn(Optional.of(com.yadony.api.promo.PromoDiscountKind.COMMISSION_PERCENT));
+
+        BidQuoteResponse resp = bidService.quote(SENDER_UID, new BidQuoteRequest(ANN_ID, new BigDecimal("5"), "MERCI", null));
+
+        assertThat(resp.promoLabel()).isEqualTo("Code MERCI : 50 % de réduction sur les frais Yadony");
+    }
+
+    @Test
     @DisplayName("promo invalide : YadonyBusinessException propagée (pas de fallback silencieux)")
     void quote_invalidPromo_throwsException() {
         when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender()));

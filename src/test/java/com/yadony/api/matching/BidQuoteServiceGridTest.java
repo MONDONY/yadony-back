@@ -285,6 +285,19 @@ class BidQuoteServiceGridTest {
     }
 
     @Test
+    @DisplayName("code en part des frais (80 %) : le libellé dit la part des frais économisée, pas des points")
+    void quote_feeCode_labelIsTheShareOfFees() {
+        when(commissionRateResolver.reductions(TRAVELER_ID, SENDER_ID, "merci", SENDER_ID, null))
+                .thenReturn(new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        BidQuoteResponse resp = quote("100.00", "merci");
+
+        // Commission 7,00 sans code, 1,40 avec : 5,60 / 7,00 = 80 % des frais.
+        assertThat(resp.promoApplied()).isTrue();
+        assertThat(resp.promoLabel()).isEqualTo("Code MERCI : 80 % de réduction sur les frais Yadony");
+    }
+
+    @Test
     @DisplayName("code promo invalide : 422 propagé, comme sans grille (pas de repli silencieux au devis)")
     void quote_grid_invalidPromo_propagates() {
         when(commissionRateResolver.reductions(TRAVELER_ID, SENDER_ID, "OLD", SENDER_ID, null))
