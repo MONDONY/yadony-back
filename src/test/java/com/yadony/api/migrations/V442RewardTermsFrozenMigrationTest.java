@@ -98,4 +98,38 @@ class V442RewardTermsFrozenMigrationTest {
                 "UPDATE referral_invitations SET reward_status = 'OTHER' WHERE id = ?", none))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
+
+    private void assertRefused(String column, Object value) {
+        assertThatThrownBy(() -> jdbc.update(
+                "UPDATE referral_invitations SET " + column + " = ? WHERE id = ?", value, none))
+                .as("%s = %s", column, value)
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void frozenColumns_refuseValuesOutsideTheirRange() {
+        assertRefused("reward_discount_kind", "NOT_A_KIND");
+        assertRefused("reward_discount_percent", 0);
+        assertRefused("reward_discount_percent", 101);
+        assertRefused("reward_wallet_amount", java.math.BigDecimal.ZERO);
+        assertRefused("reward_wallet_amount", new java.math.BigDecimal("-1.00"));
+        assertRefused("reward_validity_months", 0);
+        assertRefused("reward_validity_months", 25);
+    }
+
+    @Test
+    void frozenColumns_acceptTheLimitsAndNull() {
+        UUID row = UUID.randomUUID();
+        jdbc.update("INSERT INTO referral_invitations (id, referrer_user_id, referee_user_id, status, "
+                + "reward_status, reward_wallet_amount, reward_discount_kind, reward_discount_percent, "
+                + "reward_validity_months) VALUES (?, ?, ?, 'FIRST_DELIVERY', 'AVAILABLE', 0.01, "
+                + "'COMMISSION_PERCENT', 100, 24)", row, user(), user());
+        jdbc.update("UPDATE referral_invitations SET reward_discount_kind = 'PRICE_PERCENT', "
+                + "reward_discount_percent = 1, reward_validity_months = 1 WHERE id = ?", row);
+        // Une récompense écrite par l'ancienne version n'a aucune condition figée : NULL reste permis.
+        jdbc.update("UPDATE referral_invitations SET reward_wallet_amount = NULL, reward_discount_kind = NULL, "
+                + "reward_discount_percent = NULL, reward_validity_months = NULL WHERE id = ?", row);
+        assertThat(jdbc.queryForObject("SELECT reward_discount_percent FROM referral_invitations WHERE id = ?",
+                Integer.class, row)).isNull();
+    }
 }

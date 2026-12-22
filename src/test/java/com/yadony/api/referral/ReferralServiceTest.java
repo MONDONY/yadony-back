@@ -39,6 +39,7 @@ class ReferralServiceTest {
     @Mock private com.yadony.api.voucher.CommissionVoucherService voucherService;
     @Mock private PromoService promoService;
     @Mock private ApplicationEventPublisher eventPublisher;
+    @Mock private com.yadony.api.common.CommissionRateResolver commissionRateResolver;
 
     private ReferralConfig config;
     /** Conditions en vigueur, modifiables par un test : le service les relit à chaque appel. */
@@ -64,7 +65,8 @@ class ReferralServiceTest {
         referralService = new ReferralService(
                 referralCodeRepository, referralInvitationRepository,
                 userRepository, auditService, config, terms::get, voucherService, voucherConfig,
-                promoService, eventPublisher);
+                promoService, eventPublisher, commissionRateResolver);
+        lenient().when(commissionRateResolver.globalRate()).thenReturn(new java.math.BigDecimal("0.05"));
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -143,6 +145,42 @@ class ReferralServiceTest {
         verify(referralCodeRepository, atLeast(4)).existsByCode(anyString());
     }
 
+    @Test
+    @DisplayName("getMyReferral_feeMode — le champ historique porte l'équivalent en % du prix, le vrai pourcentage va dans le champ dédié")
+    void getMyReferral_feeMode() {
+        terms.set(new com.yadony.api.common.rewards.ReferralTerms(new java.math.BigDecimal("5.00"), "EUR",
+                PromoDiscountKind.COMMISSION_PERCENT, 80, PromoDiscountKind.COMMISSION_PERCENT, 100, 6, 30));
+        UserEntity user = userWithName(USER_ID, FIREBASE_UID, "Jean", "Dupont");
+        when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+        when(referralCodeRepository.findByUserId(USER_ID)).thenReturn(Optional.of(codeEntity(USER_ID, "JEAN9999")));
+        when(voucherService.listActive(USER_ID)).thenReturn(java.util.List.of());
+
+        MyReferralResponse response = referralService.getMyReferral(FIREBASE_UID);
+
+        // 80 × 0,05 / 1,05 = 3,8 : arrondi vers le bas, jamais plus que la réalité.
+        assertThat(response.rewardDiscountPercent()).isEqualTo(3);
+        assertThat(response.rewardFeeDiscountPercent()).isEqualTo(80);
+        assertThat(response.welcomeFeeDiscountPercent()).isEqualTo(100);
+        assertThat(response.maxRewardedReferees()).isEqualTo(30);
+    }
+
+    @Test
+    @DisplayName("getMyReferral_welcomeFeeModeOnly — le code du parrain en prix, celui du filleul en frais : chacun son sens")
+    void getMyReferral_mixedKinds() {
+        terms.set(new com.yadony.api.common.rewards.ReferralTerms(new java.math.BigDecimal("5.00"), "EUR",
+                PromoDiscountKind.PRICE_PERCENT, 7, PromoDiscountKind.COMMISSION_PERCENT, 100, 6, 50));
+        UserEntity user = userWithName(USER_ID, FIREBASE_UID, "Jean", "Dupont");
+        when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+        when(referralCodeRepository.findByUserId(USER_ID)).thenReturn(Optional.of(codeEntity(USER_ID, "JEAN9999")));
+        when(voucherService.listActive(USER_ID)).thenReturn(java.util.List.of());
+
+        MyReferralResponse response = referralService.getMyReferral(FIREBASE_UID);
+
+        assertThat(response.rewardDiscountPercent()).isEqualTo(7);
+        assertThat(response.rewardFeeDiscountPercent()).isNull();
+        assertThat(response.welcomeFeeDiscountPercent()).isEqualTo(100);
+    }
+
     // ── 3. getMyReferral_createsCodeIfAbsent ─────────────────────────────────
 
     @Test
@@ -177,6 +215,10 @@ class ReferralServiceTest {
         assertThat(response.rewardWalletAmount()).isEqualByComparingTo("5.00");
         assertThat(response.rewardWalletCurrency()).isEqualTo("EUR");
         assertThat(response.rewardDiscountPercent()).isEqualTo(5);
+        // Mode prix : rien de nouveau n'est annoncé, le contrat reste celui d'avant.
+        assertThat(response.rewardFeeDiscountPercent()).isNull();
+        assertThat(response.welcomeFeeDiscountPercent()).isNull();
+        assertThat(response.maxRewardedReferees()).isEqualTo(50);
         assertThat(response.activeVoucherCount()).isZero();
         // Le facteur reste annoncé même sans bon actif : c'est le barème courant.
         assertThat(response.voucherFactor()).isEqualByComparingTo("0.50");

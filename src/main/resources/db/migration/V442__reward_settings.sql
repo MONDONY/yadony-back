@@ -36,6 +36,17 @@ ALTER TABLE referral_invitations
     ADD COLUMN reward_discount_percent INTEGER,
     ADD COLUMN reward_validity_months  INTEGER;
 
+-- Bornes simples des conditions figées (NULL permis : avant le déblocage, ou écrites par l'ancienne version).
+ALTER TABLE referral_invitations
+    ADD CONSTRAINT referral_invitations_reward_discount_kind_check
+        CHECK (reward_discount_kind IN ('COMMISSION_POINTS', 'PRICE_PERCENT', 'COMMISSION_PERCENT')),
+    ADD CONSTRAINT referral_invitations_reward_discount_percent_check
+        CHECK (reward_discount_percent BETWEEN 1 AND 100),
+    ADD CONSTRAINT referral_invitations_reward_wallet_amount_check
+        CHECK (reward_wallet_amount > 0),
+    ADD CONSTRAINT referral_invitations_reward_validity_months_check
+        CHECK (reward_validity_months BETWEEN 1 AND 24);
+
 -- Les récompenses déjà disponibles et pas encore choisies gardent la promesse d'avant : 5,00 EUR ou 5 % du prix, 6 mois.
 UPDATE referral_invitations
    SET reward_wallet_amount    = 5.00,

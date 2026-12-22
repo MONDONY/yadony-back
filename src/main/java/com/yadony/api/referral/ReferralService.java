@@ -3,6 +3,7 @@ package com.yadony.api.referral;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
+import com.yadony.api.common.CommissionRateResolver;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.rewards.ReferralTerms;
 import com.yadony.api.common.rewards.ReferralTermsProvider;
@@ -77,6 +78,7 @@ public class ReferralService {
     private final com.yadony.api.voucher.VoucherConfig voucherConfig;
     private final PromoService promoService;
     private final ApplicationEventPublisher eventPublisher;
+    private final CommissionRateResolver commissionRateResolver;
     private final Random random = new Random();
 
     public ReferralService(ReferralCodeRepository referralCodeRepository,
@@ -88,7 +90,8 @@ public class ReferralService {
                            com.yadony.api.voucher.CommissionVoucherService voucherService,
                            com.yadony.api.voucher.VoucherConfig voucherConfig,
                            PromoService promoService,
-                           ApplicationEventPublisher eventPublisher) {
+                           ApplicationEventPublisher eventPublisher,
+                           CommissionRateResolver commissionRateResolver) {
         this.referralCodeRepository = referralCodeRepository;
         this.referralInvitationRepository = referralInvitationRepository;
         this.userRepository = userRepository;
@@ -99,6 +102,7 @@ public class ReferralService {
         this.voucherConfig = voucherConfig;
         this.promoService = promoService;
         this.eventPublisher = eventPublisher;
+        this.commissionRateResolver = commissionRateResolver;
     }
 
     // ── Code generation ──────────────────────────────────────────────────────
@@ -170,7 +174,11 @@ public class ReferralService {
                 (int) totalInvited, (int) signedUp, (int) rewarded,
                 hasBeenReferred, activeVouchers.size(), voucherFactor, nextVoucherExpiresAt,
                 (int) firstDelivery, (int) pendingRewards,
-                terms.walletAmount(), REWARD_WALLET_CURRENCY, terms.discountPercent()
+                terms.walletAmount(), REWARD_WALLET_CURRENCY,
+                legacyPricePercent(terms.discountKind(), terms.discountPercent()),
+                feePercentOrNull(terms.discountKind(), terms.discountPercent()),
+                feePercentOrNull(terms.welcomeKind(), terms.welcomePercent()),
+                terms.maxRewardedReferees()
         );
     }
 
@@ -375,25 +383,46 @@ public class ReferralService {
         return new PromoDiscount(kind, BigDecimal.valueOf(percent).movePointLeft(2));
     }
 
+    private static Integer feePercentOrNull(PromoDiscountKind kind, int percent) {
+        return kind == PromoDiscountKind.COMMISSION_PERCENT ? percent : null;
+    }
+
+    /**
+     * Le champ « % du prix » des versions publiées de l'app : le pourcentage tel quel pour une remise sur le
+     * prix, l'équivalent honnête pour une remise sur les frais. Taux global courant : avec une grille de
+     * frais, c'est un plancher indicatif.
+     */
+    private int legacyPricePercent(PromoDiscountKind kind, int percent) {
+        return kind == PromoDiscountKind.COMMISSION_PERCENT
+                ? FeeDiscountEquivalent.pricePercent(percent, commissionRateResolver.globalRate())
+                : percent;
+    }
+
     private ReferralRefereeResponse toRefereeResponse(ReferralInvitationEntity inv, UserEntity referee,
                                                       PromoCodeEntity promo) {
         boolean wallet = inv.getRewardChoice() == ReferralRewardChoice.WALLET_CREDIT;
         ReferralRefereeResponse.DiscountCode discountCode = null;
         if (inv.getRewardChoice() == ReferralRewardChoice.DISCOUNT_CODE && promo != null) {
             LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+            // Le sens du code lui-même décide, pas le barème courant : il a pu changer depuis la création.
+            int percent = promo.getRate().movePointRight(2).intValue();
             discountCode = new ReferralRefereeResponse.DiscountCode(
                     promo.getCode(),
-                    promo.getRate().movePointRight(2).intValue(),
+                    legacyPricePercent(promo.getDiscountKind(), percent),
                     promo.getValidTo(),
                     promo.getRedeemedCount() > 0,
-                    promo.getValidTo() != null && now.isAfter(promo.getValidTo()));
+                    promo.getValidTo() != null && now.isAfter(promo.getValidTo()),
+                    feePercentOrNull(promo.getDiscountKind(), percent));
         }
+        // Ce qui est promis au parrain, tiré des conditions figées (avec leur repli historique).
+        boolean available = inv.getRewardStatus() == ReferralRewardStatus.AVAILABLE;
+        FrozenRewardTerms frozen = available ? FrozenRewardTerms.of(inv) : null;
         return new ReferralRefereeResponse(
                 inv.getId(),
                 referee == null ? null : referee.publicDisplayName(),
                 inv.getCreatedAt(),
                 inv.getStatus(),
-                // CAPPED n'est pas encore connu de l'application : elle reçoit NONE (tâche 4 : champ dédié).
+                // CAPPED est inconnu des versions publiées de l'app : elles reçoivent NONE et `capped`.
                 inv.getRewardStatus() == ReferralRewardStatus.CAPPED ? ReferralRewardStatus.NONE : inv.getRewardStatus(),
                 inv.getRewardChoice(),
                 inv.getRewardAvailableAt(),
@@ -402,7 +431,10 @@ public class ReferralService {
                         ? BigDecimal.valueOf(inv.getCreditAmountCents()).movePointLeft(2)
                         : null,
                 wallet ? REWARD_WALLET_CURRENCY : null,
-                discountCode);
+                discountCode,
+                available ? feePercentOrNull(frozen.discountKind(), frozen.discountPercent()) : null,
+                available ? frozen.walletAmount() : null,
+                inv.getRewardStatus() == ReferralRewardStatus.CAPPED);
     }
 
     /** {@code MERCI-ABOU} : jusqu'à 4 lettres du prénom, sans accents. */

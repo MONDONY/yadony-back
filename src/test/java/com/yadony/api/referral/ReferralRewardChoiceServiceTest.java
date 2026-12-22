@@ -56,6 +56,7 @@ class ReferralRewardChoiceServiceTest {
     @Mock private CommissionVoucherService voucherService;
     @Mock private PromoService promoService;
     @Mock private ApplicationEventPublisher eventPublisher;
+    @Mock private com.yadony.api.common.CommissionRateResolver commissionRateResolver;
 
     private ReferralService service;
     /** Barème courant : 2,00 EUR et 50 % des frais, volontairement différent des conditions figées des tests. */
@@ -73,7 +74,9 @@ class ReferralRewardChoiceServiceTest {
     @BeforeEach
     void setUp() {
         service = new ReferralService(referralCodeRepository, invitationRepository, userRepository,
-                auditService, new ReferralConfig(), terms::get, voucherService, new VoucherConfig(), promoService, eventPublisher);
+                auditService, new ReferralConfig(), terms::get, voucherService, new VoucherConfig(), promoService, eventPublisher,
+                commissionRateResolver);
+        lenient().when(commissionRateResolver.globalRate()).thenReturn(new BigDecimal("0.05"));
         referrer = user(referrerId, "Aboubakar", "Diakité");
         lenient().when(userRepository.findByFirebaseUid(UID)).thenReturn(Optional.of(referrer));
     }
@@ -174,6 +177,7 @@ class ReferralRewardChoiceServiceTest {
 
         assertThat(response.discountCode().code()).isEqualTo("MERCI-ABOU-7K2F");
         assertThat(response.discountCode().percent()).isEqualTo(5);
+        assertThat(response.discountCode().feePercent()).isNull();
         assertThat(response.discountCode().used()).isFalse();
         assertThat(response.discountCode().expired()).isFalse();
         assertThat(response.walletAmount()).isNull();
@@ -299,9 +303,123 @@ class ReferralRewardChoiceServiceTest {
 
         ReferralRefereeResponse r = service.getReferees(UID, 0, 20).content().getFirst();
 
-        // Jusqu'à la tâche 4 l'application ne connaît pas CAPPED : elle reçoit NONE.
+        // Les applications publiées ne connaissent pas CAPPED : elles reçoivent NONE et un champ dédié.
         assertThat(r.rewardStatus()).isEqualTo(ReferralRewardStatus.NONE);
+        assertThat(r.capped()).isTrue();
         assertThat(r.rewardAvailableAt()).isNull();
+        assertThat(r.offeredFeeDiscountPercent()).isNull();
+        assertThat(r.offeredWalletAmount()).isNull();
+    }
+
+    @Test
+    void discountChoice_feeCode_keepsTheLegacyPercentHonestAndAddsTheRealOne() {
+        ReferralInvitationEntity inv = invitation(referrerId, ReferralRewardStatus.AVAILABLE);
+        freeze(inv, "5.00", PromoDiscountKind.COMMISSION_PERCENT, 80, 6);
+        when(invitationRepository.findByIdForUpdate(invitationId)).thenReturn(Optional.of(inv));
+        PromoCodeEntity promo = personalPromo();
+        promo.setDiscountKind(PromoDiscountKind.COMMISSION_PERCENT);
+        promo.setRate(new BigDecimal("0.800"));
+        when(promoService.createPersonalCode(eq(referrerId), eq("MERCI-ABOU"), any(), any(), eq(PromoCodeOrigin.REFERRAL_REWARD)))
+                .thenReturn(promo);
+        when(userRepository.findById(refereeId)).thenReturn(Optional.empty());
+
+        ReferralRefereeResponse response = service.chooseReward(UID, invitationId, ReferralRewardChoice.DISCOUNT_CODE);
+
+        assertThat(response.discountCode().feePercent()).isEqualTo(80);
+        // 80 × 0,05 / 1,05 : 3 % du prix, ce que l'ancienne app affiche.
+        assertThat(response.discountCode().percent()).isEqualTo(3);
+        // Une fois choisie, plus rien n'est « proposé ».
+        assertThat(response.offeredFeeDiscountPercent()).isNull();
+        assertThat(response.offeredWalletAmount()).isNull();
+        assertThat(response.capped()).isFalse();
+    }
+
+    @Test
+    void discountChoice_codeKindDecides_notTheCurrentTerms() {
+        // Barème courant en frais (50 %), mais le code lui-même est un code en pourcentage du prix.
+        ReferralInvitationEntity inv = invitation(referrerId, ReferralRewardStatus.AVAILABLE);
+        when(invitationRepository.findByIdForUpdate(invitationId)).thenReturn(Optional.of(inv));
+        PromoCodeEntity promo = personalPromo();
+        promo.setDiscountKind(PromoDiscountKind.PRICE_PERCENT);
+        when(promoService.createPersonalCode(eq(referrerId), eq("MERCI-ABOU"), any(), any(), eq(PromoCodeOrigin.REFERRAL_REWARD)))
+                .thenReturn(promo);
+        when(userRepository.findById(refereeId)).thenReturn(Optional.empty());
+
+        ReferralRefereeResponse response = service.chooseReward(UID, invitationId, ReferralRewardChoice.DISCOUNT_CODE);
+
+        assertThat(response.discountCode().percent()).isEqualTo(5);
+        assertThat(response.discountCode().feePercent()).isNull();
+    }
+
+    @Test
+    void referees_availableReward_exposesTheFrozenOffer() {
+        ReferralInvitationEntity inv = invitation(referrerId, ReferralRewardStatus.AVAILABLE);
+        freeze(inv, "7.50", PromoDiscountKind.COMMISSION_PERCENT, 80, 6);
+        Pageable pageable = PageRequest.of(0, 20);
+        when(invitationRepository.findByReferrerUserIdOrderByCreatedAtDesc(referrerId, pageable))
+                .thenReturn(new PageImpl<>(List.of(inv), pageable, 1));
+        when(userRepository.findAllById(any())).thenReturn(List.of(user(refereeId, "Awa", "Diop")));
+        when(promoService.findAllByIds(any())).thenReturn(List.of());
+
+        ReferralRefereeResponse r = service.getReferees(UID, 0, 20).content().getFirst();
+
+        // Le figé, pas le barème courant (2,00 EUR et 50 %).
+        assertThat(r.offeredFeeDiscountPercent()).isEqualTo(80);
+        assertThat(r.offeredWalletAmount()).isEqualByComparingTo("7.50");
+        assertThat(r.capped()).isFalse();
+        // walletAmount garde son sens historique : rempli seulement quand le solde a été choisi.
+        assertThat(r.walletAmount()).isNull();
+    }
+
+    @Test
+    void referees_availableRewardInPriceMode_hasNoFeePercent() {
+        ReferralInvitationEntity inv = invitation(referrerId, ReferralRewardStatus.AVAILABLE);
+        Pageable pageable = PageRequest.of(0, 20);
+        when(invitationRepository.findByReferrerUserIdOrderByCreatedAtDesc(referrerId, pageable))
+                .thenReturn(new PageImpl<>(List.of(inv), pageable, 1));
+        when(userRepository.findAllById(any())).thenReturn(List.of(user(refereeId, "Awa", "Diop")));
+        when(promoService.findAllByIds(any())).thenReturn(List.of());
+
+        ReferralRefereeResponse r = service.getReferees(UID, 0, 20).content().getFirst();
+
+        assertThat(r.offeredFeeDiscountPercent()).isNull();
+        assertThat(r.offeredWalletAmount()).isEqualByComparingTo("5.00");
+    }
+
+    @Test
+    void referees_availableRewardWithNullFrozenTerms_usesHistoricalOffer() {
+        ReferralInvitationEntity inv = invitation(referrerId, ReferralRewardStatus.AVAILABLE);
+        inv.setRewardWalletAmount(null);
+        inv.setRewardDiscountKind(null);
+        inv.setRewardDiscountPercent(null);
+        inv.setRewardValidityMonths(null);
+        Pageable pageable = PageRequest.of(0, 20);
+        when(invitationRepository.findByReferrerUserIdOrderByCreatedAtDesc(referrerId, pageable))
+                .thenReturn(new PageImpl<>(List.of(inv), pageable, 1));
+        when(userRepository.findAllById(any())).thenReturn(List.of(user(refereeId, "Awa", "Diop")));
+        when(promoService.findAllByIds(any())).thenReturn(List.of());
+
+        ReferralRefereeResponse r = service.getReferees(UID, 0, 20).content().getFirst();
+
+        assertThat(r.offeredFeeDiscountPercent()).isNull();
+        assertThat(r.offeredWalletAmount()).isEqualByComparingTo("5.00");
+    }
+
+    @Test
+    void referees_notAvailableReward_exposesNoOffer() {
+        ReferralInvitationEntity inv = invitation(referrerId, ReferralRewardStatus.NONE);
+        Pageable pageable = PageRequest.of(0, 20);
+        when(invitationRepository.findByReferrerUserIdOrderByCreatedAtDesc(referrerId, pageable))
+                .thenReturn(new PageImpl<>(List.of(inv), pageable, 1));
+        when(userRepository.findAllById(any())).thenReturn(List.of(user(refereeId, "Awa", "Diop")));
+        when(promoService.findAllByIds(any())).thenReturn(List.of());
+
+        ReferralRefereeResponse r = service.getReferees(UID, 0, 20).content().getFirst();
+
+        assertThat(r.rewardStatus()).isEqualTo(ReferralRewardStatus.NONE);
+        assertThat(r.capped()).isFalse();
+        assertThat(r.offeredFeeDiscountPercent()).isNull();
+        assertThat(r.offeredWalletAmount()).isNull();
     }
 
     @Test

@@ -6,6 +6,13 @@ import java.time.LocalDateTime;
 /**
  * Response DTO for GET /me/referral.
  *
+ * <p>Les conditions annoncées (montant du solde, remise, plafond de filleuls) sont les réglages en base
+ * (admin, {@code reward_settings}), relus à chaque appel : elles peuvent changer entre deux écrans.
+ * Remise sur les frais Yadony : {@code rewardDiscountPercent} reste un « % du prix », seul sens connu des
+ * versions publiées de l'app, et porte alors l'équivalent honnête en prix
+ * ({@link FeeDiscountEquivalent}, indicatif) ; le vrai pourcentage des frais est dans
+ * {@code rewardFeeDiscountPercent}, absent en mode prix. Les champs absents ne sont pas sérialisés.
+ *
  * <p>Compteurs (V321) : {@code totalInvited} compte toutes les invitations,
  * {@code signedUp} celles dont le filleul a un compte (cumulatif : un filleul qui a
  * déjà envoyé reste inscrit), {@code firstDelivery} celles dont le filleul a eu un
@@ -34,10 +41,19 @@ public record MyReferralResponse(
         int firstDelivery,
         /** Récompenses disponibles, en attente du choix du parrain. */
         int pendingRewardCount,
-        /** Montant de la récompense « solde » ({@code yadony.referral.reward-wallet-amount}). */
+        /** Montant de la récompense « solde » en vigueur (réglage admin). */
         BigDecimal rewardWalletAmount,
         /** Devise du crédit de solde (EUR). */
         String rewardWalletCurrency,
-        /** Remise du code personnel, en pourcentage du prix payé (5 = 5 %). */
-        int rewardDiscountPercent
+        /**
+         * Remise du code personnel, en pourcentage du prix payé (5 = 5 %). En mode « frais » : l'équivalent
+         * en pourcentage du prix de la remise sur les frais, arrondi vers le bas, au moins 1.
+         */
+        int rewardDiscountPercent,
+        /** Part des frais Yadony offerte par le code du parrain (80 = 80 %) ; {@code null} en mode prix. */
+        Integer rewardFeeDiscountPercent,
+        /** Part des frais Yadony offerte par le code de bienvenue du filleul ; {@code null} en mode prix. */
+        Integer welcomeFeeDiscountPercent,
+        /** Nombre maximal de filleuls récompensés par parrain (réglage admin). */
+        Integer maxRewardedReferees
 ) {}
