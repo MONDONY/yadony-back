@@ -30,11 +30,11 @@ Chaque changement est inscrit dans le journal d'[audit](/aide/audit), avec l'anc
 ## Réduction sur les frais ou sur le prix
 
 - **Sur les frais Yadony** : le pourcentage s'applique à la commission seulement, de 1 à 100 %. Exemple : un colis à 200 € avec 5 % de frais, soit 10 € ; une réduction de 80 % des frais retire 8 €, il reste 2 € de frais.
-- **Sur le prix** : le pourcentage s'applique au prix total payé, de 1 à 20 %, sans jamais retirer plus que la commission. Une réduction de 5 % du prix peut donc effacer presque tous les frais.
+- **Sur le prix** : le pourcentage s'applique au prix total payé, de 1 à 20 %, sans jamais retirer plus que la commission. Avec des frais de 5 %, une réduction de 5 % du prix efface donc la totalité des frais.
 
 Dans les deux cas, le voyageur reçoit toujours son montant entier : c'est Yadony qui gagne moins.
 
-> **Bon à savoir :** quand une grille de [tarification](/aide/tarification) est en vigueur, ses **frais minimum** s'appliquent encore après la réduction. Sur un petit envoi, le gain réel peut donc être plus faible que le pourcentage affiché. Seule une réduction de 100 % des frais échappe au minimum.
+> **Bon à savoir :** quand une grille de [tarification](/aide/tarification) est en vigueur, ses **frais minimum** s'appliquent encore après la réduction. Sur un petit envoi, le gain réel peut donc être plus faible que le pourcentage affiché. Une réduction qui ramène les frais à zéro échappe au minimum : c'est le cas d'une réduction de 100 % des frais, ou d'une réduction sur le prix qui couvre toute la commission.
 
 ## Le solde offert
 

@@ -34,6 +34,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -127,20 +128,25 @@ public class AdminRewardStatsService {
         Map<UUID, BigDecimal> gridNets = AdminBidAmounts.gridNetByBid(gridItems.findByBidIdIn(bidIds));
 
         BigDecimal total = BigDecimal.ZERO;
+        List<UUID> skipped = new ArrayList<>();
         for (UUID bidId : bidIds) {
             try {
                 BidEntity bid = bidById.get(bidId);
                 AnnouncementEntity trip = bid == null ? null : tripById.get(bid.getAnnouncementId());
                 BigDecimal net = bid == null ? null : AdminBidAmounts.netOf(bid, trip, gridNets.get(bidId));
                 if (net == null || bid.getCommissionRate() == null) {
-                    log.warn("Suivi des récompenses : frais abandonnés incalculables pour le colis {}, ignoré", bidId);
+                    skipped.add(bidId);
                     continue;
                 }
                 BigDecimal override = overrideRate(bid, trip, userById);
                 total = total.add(waivedEur(bid, net, override));
             } catch (RuntimeException e) {
-                log.warn("Suivi des récompenses : colis {} ignoré ({})", bidId, e.toString());
+                skipped.add(bidId);
             }
+        }
+        if (!skipped.isEmpty()) {
+            log.warn("Suivi des récompenses : frais abandonnés incalculables pour {} colis, ignorés : {}",
+                    skipped.size(), skipped);
         }
         return total.setScale(2, RoundingMode.HALF_UP);
     }

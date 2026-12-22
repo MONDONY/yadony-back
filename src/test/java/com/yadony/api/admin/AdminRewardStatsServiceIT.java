@@ -190,17 +190,25 @@ class AdminRewardStatsServiceIT {
     }
 
     private PromoCodeEntity code(PromoCodeOrigin origin) {
-        return promoService.createPersonalCode(sender.getId(), "MERCI-AWA", PromoDiscount.commissionPercent(new BigDecimal("0.80")),
+        return code(origin, PromoDiscount.commissionPercent(new BigDecimal("0.80")));
+    }
+
+    private PromoCodeEntity code(PromoCodeOrigin origin, PromoDiscount discount) {
+        return promoService.createPersonalCode(sender.getId(), "MERCI-AWA", discount,
                 LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), origin);
     }
 
     private PromoRedemptionEntity redeem(BidEntity bid, PromoCodeOrigin origin) {
+        return redeem(bid, code(origin), month.atDay(15).atTime(12, 0));
+    }
+
+    private PromoRedemptionEntity redeem(BidEntity bid, PromoCodeEntity promo, LocalDateTime redeemedAtUtc) {
         PromoRedemptionEntity r = new PromoRedemptionEntity();
-        r.setPromoCodeId(code(origin).getId());
+        r.setPromoCodeId(promo.getId());
         r.setUserId(sender.getId());
         r.setBidId(bid.getId());
         r.setAppliedRate(bid.getCommissionRate());
-        r.setRedeemedAt(month.atDay(15).atTime(12, 0));
+        r.setRedeemedAt(redeemedAtUtc);
         return redemptions.save(r);
     }
 
@@ -261,6 +269,18 @@ class AdminRewardStatsServiceIT {
         assertThat(stats.spentEur()).isEqualByComparingTo("13.00");
         assertThat(stats.codesUsed()).isEqualTo(1);
         assertThat(service.stats(month.plusMonths(1)).spentEur()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("code de réduction sur le prix (5 %, frais de 5 %) : toute la commission de 10,00 € est abandonnée")
+    void pricePercentCode_countsTheWholeFee() {
+        PromoCodeEntity promo = code(PromoCodeOrigin.REFERRAL_REWARD, PromoDiscount.pricePercent(new BigDecimal("0.05")));
+        redeem(bid200("0.000000"), promo, month.atDay(15).atTime(12, 0));
+
+        RewardStatsResponse stats = service.stats(month);
+
+        assertThat(stats.waivedFeesEur()).isEqualByComparingTo("10.00");
+        assertThat(stats.codesUsed()).isEqualTo(1);
     }
 
     @Test
@@ -373,6 +393,17 @@ class AdminRewardStatsServiceIT {
         assertThat(service.stats(YearMonth.of(2030, 12)).walletGrantedEur()).isEqualByComparingTo("0");
         assertThat(service.stats(YearMonth.of(2031, 1)).walletGrantedEur()).isEqualByComparingTo("5.00");
         assertThat(service.stats(YearMonth.of(2031, 2)).walletGrantedEur()).isEqualByComparingTo("3.00");
+    }
+
+    @Test
+    @DisplayName("un code utilisé le 31/12 à 23:30 UTC (00:30 à Paris) compte en janvier, pas en décembre")
+    void redemptionAtNewYearUtc_countsInParisJanuary() {
+        redeem(bid200("0.010000"), code(PromoCodeOrigin.REFERRAL_REWARD), LocalDateTime.of(2032, 12, 31, 23, 30));
+
+        assertThat(service.stats(YearMonth.of(2032, 12)).codesUsed()).isZero();
+        RewardStatsResponse january = service.stats(YearMonth.of(2033, 1));
+        assertThat(january.codesUsed()).isEqualTo(1);
+        assertThat(january.waivedFeesEur()).isEqualByComparingTo("8.00");
     }
 
     @Test

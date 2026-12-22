@@ -122,4 +122,20 @@ class AdminRewardControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.parameter").value("month"));
     }
+
+    @Test
+    @DisplayName("suivi : un mois hors 2020-2100 est refusé comme un mois illisible, les bornes passent")
+    void statsMonthOutOfRange() throws Exception {
+        var admin = authentication(as(AdminRole.ADMIN));
+        for (String month : new String[] {"2019-12", "2101-01", "0001-01", "+99999-01"}) {
+            mockMvc.perform(get("/admin/rewards/stats").param("month", month).with(admin))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.parameter").value("month"));
+        }
+        for (String month : new String[] {"2020-01", "2100-12"}) {
+            mockMvc.perform(get("/admin/rewards/stats").param("month", month).with(admin))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.month").value(month));
+        }
+    }
 }

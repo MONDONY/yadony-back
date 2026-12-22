@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.YearMonth;
 
@@ -21,6 +22,9 @@ import java.time.YearMonth;
 @RequestMapping("/admin/rewards")
 @PreAuthorize("hasRole('ADMIN') and hasAuthority('REWARD_MANAGE')")
 public class AdminRewardController {
+
+    private static final int MIN_YEAR = 2020;
+    private static final int MAX_YEAR = 2100;
 
     private final RewardSettingsService settings;
     private final AdminRewardStatsService stats;
@@ -43,9 +47,15 @@ public class AdminRewardController {
                 settings.update(request.toUpdate(), AdminPrincipal.requireAdminId(authentication)));
     }
 
-    /** Suivi d'un mois ({@code 2027-01}), le mois en cours à Paris par défaut ; 400 si le mois est illisible. */
+    /**
+     * Suivi d'un mois ({@code 2027-01}), le mois en cours à Paris par défaut ; 400 si le mois est illisible
+     * ou hors des années 2020 à 2100 (même erreur : {@code bad-parameter}).
+     */
     @GetMapping("/stats")
     public RewardStatsResponse stats(@RequestParam(required = false) YearMonth month) {
+        if (month != null && (month.getYear() < MIN_YEAR || month.getYear() > MAX_YEAR)) {
+            throw new MethodArgumentTypeMismatchException(month.toString(), YearMonth.class, "month", null, null);
+        }
         return stats.stats(month);
     }
 }

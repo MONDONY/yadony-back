@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Normalizer;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
@@ -364,7 +365,8 @@ public class PromoService {
 
     /** Remise en points de pourcentage, sur au moins 2 chiffres ({@code 0.05} donne {@code 05}). */
     private static String welcomeSuffix(PromoDiscount discount) {
-        return String.format("%02d", discount.value().movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact());
+        int points = discount.value().movePointRight(2).setScale(0, RoundingMode.HALF_UP).intValueExact();
+        return String.format("%02d", points);
     }
 
     private PromoCodeEntity newPersonalCode(UUID ownerUserId, String code, PromoDiscount discount,

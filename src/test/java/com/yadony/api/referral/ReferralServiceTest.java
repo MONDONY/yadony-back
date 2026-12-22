@@ -165,7 +165,7 @@ class ReferralServiceTest {
     }
 
     @Test
-    @DisplayName("getMyReferral_welcomeFeeModeOnly — le code du parrain en prix, celui du filleul en frais : chacun son sens")
+    @DisplayName("getMyReferral_mixedKinds — le code du parrain en prix, celui du filleul en frais : chacun son sens")
     void getMyReferral_mixedKinds() {
         terms.set(new com.yadony.api.common.rewards.ReferralTerms(new java.math.BigDecimal("5.00"), "EUR",
                 PromoDiscountKind.PRICE_PERCENT, 7, PromoDiscountKind.COMMISSION_PERCENT, 100, 6, 50));

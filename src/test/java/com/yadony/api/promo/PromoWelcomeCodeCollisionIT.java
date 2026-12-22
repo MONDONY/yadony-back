@@ -147,4 +147,15 @@ class PromoWelcomeCodeCollisionIT {
                 LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), PromoCodeOrigin.REFERRAL_REWARD)))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
+
+    @Test
+    @DisplayName("COMMISSION_POINTS à 1.000 est refusé par la base")
+    void commissionPointsAtOne_isRejected() {
+        UUID owner = persistUser().getId();
+
+        assertThatThrownBy(() -> transactionTemplate.execute(s -> promoService.createPersonalCode(owner,
+                "MERCI-FULL", PromoDiscount.points(new BigDecimal("1.000")),
+                LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), PromoCodeOrigin.REFERRAL_REWARD)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
 }
