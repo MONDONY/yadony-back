@@ -7,6 +7,8 @@ import com.yadony.api.common.PageResponse;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.promo.PromoCodeEntity;
 import com.yadony.api.promo.PromoCodeOrigin;
+import com.yadony.api.promo.PromoDiscount;
+import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.promo.PromoService;
 import com.yadony.api.referral.events.ReferralWalletRewardChosenEvent;
 import com.yadony.api.voucher.CommissionVoucherService;
@@ -143,11 +145,12 @@ class ReferralRewardChoiceServiceTest {
 
         ReferralRefereeResponse response = service.chooseReward(UID, invitationId, ReferralRewardChoice.DISCOUNT_CODE);
 
-        ArgumentCaptor<BigDecimal> percent = ArgumentCaptor.forClass(BigDecimal.class);
+        ArgumentCaptor<PromoDiscount> percent = ArgumentCaptor.forClass(PromoDiscount.class);
         ArgumentCaptor<LocalDateTime> validTo = ArgumentCaptor.forClass(LocalDateTime.class);
         verify(promoService).createPersonalCode(eq(referrerId), eq("MERCI-ABOU"), percent.capture(), validTo.capture(),
                 eq(PromoCodeOrigin.REFERRAL_REWARD));
-        assertThat(percent.getValue()).isEqualByComparingTo("0.05");
+        assertThat(percent.getValue().kind()).isEqualTo(PromoDiscountKind.PRICE_PERCENT);
+        assertThat(percent.getValue().value()).isEqualByComparingTo("0.05");
         assertThat(validTo.getValue()).isAfter(LocalDateTime.now(ZoneOffset.UTC).plusMonths(6).minusMinutes(1));
         assertThat(inv.getRewardPromoCodeId()).isEqualTo(promo.getId());
         assertThat(inv.getRewardChoice()).isEqualTo(ReferralRewardChoice.DISCOUNT_CODE);

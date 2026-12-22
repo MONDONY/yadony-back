@@ -36,7 +36,6 @@ public class PromoService {
     private static final int MAX_CODE_ATTEMPTS = 10;
     private static final int WELCOME_MIN_LETTERS = 2;
     private static final int WELCOME_MAX_LETTERS = 10;
-    private static final String WELCOME_SUFFIX = "05";
     private static final String WELCOME_FALLBACK_PREFIX = "YADO";
 
     private final SecureRandom random = new SecureRandom();
@@ -318,55 +317,62 @@ public class PromoService {
 
     /**
      * Crée un code promo personnel, réservé à {@code ownerUserId} : usage unique, côté
-     * expéditeur, remise en pourcentage du prix payé ({@link PromoDiscountKind#PRICE_PERCENT}).
+     * expéditeur, remise en pourcentage du prix payé ({@link PromoDiscountKind#PRICE_PERCENT})
+     * ou des frais Yadony ({@link PromoDiscountKind#COMMISSION_PERCENT}).
      *
      * @param codePrefix préfixe lisible (ex. {@code MERCI-ABOU}) ; un suffixe aléatoire de
      *                   4 caractères garantit l'unicité ({@code MERCI-ABOU-7K2F}).
-     * @param percent    remise, en fraction du prix payé (0.05 = 5 %).
+     * @param discount   remise et son sens ; {@code value()} en fraction (0.05 = 5 %).
      * @param validTo    fin de validité (UTC).
      * @param origin     origine du code (récompense de parrainage, bienvenue du filleul…).
      */
     @Transactional
-    public PromoCodeEntity createPersonalCode(UUID ownerUserId, String codePrefix, BigDecimal percent,
+    public PromoCodeEntity createPersonalCode(UUID ownerUserId, String codePrefix, PromoDiscount discount,
                                               LocalDateTime validTo, PromoCodeOrigin origin) {
-        return savePersonalCode(ownerUserId, uniquePersonalCode(codePrefix), percent, validTo, origin);
+        return savePersonalCode(ownerUserId, uniquePersonalCode(codePrefix), discount, validTo, origin);
     }
 
     /**
      * Code de bienvenue du filleul : {@code PRENOM05} (lettres A-Z du prénom sans accents,
-     * 10 maximum, suffixe {@code 05}). Repli sur {@code YADO-XXXX} quand le prénom donne moins
+     * 10 maximum, suffixe = la remise en points de pourcentage sur au moins 2 chiffres :
+     * {@code 05}, {@code 80}, {@code 100}). Repli sur {@code YADO-XXXX} quand le prénom donne moins
      * de 2 lettres ou que le code est déjà pris (lignes supprimées comprises).
      */
     @Transactional
-    public PromoCodeEntity createReferralWelcomeCode(UUID refereeUserId, String firstName, BigDecimal percent,
+    public PromoCodeEntity createReferralWelcomeCode(UUID refereeUserId, String firstName, PromoDiscount discount,
                                                      LocalDateTime validTo) {
         String letters = Normalizer.normalize(firstName == null ? "" : firstName, Normalizer.Form.NFD)
                 .replaceAll("[^A-Za-z]", "")
                 .toUpperCase(Locale.ROOT);
         if (letters.length() >= WELCOME_MIN_LETTERS) {
-            String candidate = letters.substring(0, Math.min(WELCOME_MAX_LETTERS, letters.length())) + WELCOME_SUFFIX;
+            String candidate = letters.substring(0, Math.min(WELCOME_MAX_LETTERS, letters.length())) + welcomeSuffix(discount);
             if (!promoCodeRepository.existsByCodeIncludingDeleted(candidate)) {
-                PromoCodeEntity promo = newPersonalCode(refereeUserId, candidate, percent, validTo,
+                PromoCodeEntity promo = newPersonalCode(refereeUserId, candidate, discount, validTo,
                         PromoCodeOrigin.REFERRAL_WELCOME);
                 try {
                     // Transaction à part : un doublon concurrent (UNIQUE sur code) ne doit pas
                     // abîmer la transaction du rachat.
-                    return audited(promoCodeWriter.insertNow(promo), refereeUserId, percent, validTo);
+                    return audited(promoCodeWriter.insertNow(promo), refereeUserId, discount, validTo);
                 } catch (DataIntegrityViolationException e) {
                     log.info("Code de bienvenue {} déjà pris, repli sur un code aléatoire", candidate);
                 }
             }
         }
-        return savePersonalCode(refereeUserId, uniquePersonalCode(WELCOME_FALLBACK_PREFIX), percent, validTo,
+        return savePersonalCode(refereeUserId, uniquePersonalCode(WELCOME_FALLBACK_PREFIX), discount, validTo,
                 PromoCodeOrigin.REFERRAL_WELCOME);
     }
 
-    private PromoCodeEntity newPersonalCode(UUID ownerUserId, String code, BigDecimal percent,
+    /** Remise en points de pourcentage, sur au moins 2 chiffres ({@code 0.05} donne {@code 05}). */
+    private static String welcomeSuffix(PromoDiscount discount) {
+        return String.format("%02d", discount.value().movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact());
+    }
+
+    private PromoCodeEntity newPersonalCode(UUID ownerUserId, String code, PromoDiscount discount,
                                             LocalDateTime validTo, PromoCodeOrigin origin) {
         PromoCodeEntity promo = new PromoCodeEntity();
         promo.setCode(code);
-        promo.setRate(percent);
-        promo.setDiscountKind(PromoDiscountKind.PRICE_PERCENT);
+        promo.setRate(discount.value());
+        promo.setDiscountKind(discount.kind());
         promo.setOwnerUserId(ownerUserId);
         promo.setTarget(PromoCodeTarget.SENDER);
         promo.setValidFrom(LocalDateTime.now(ZoneOffset.UTC));
@@ -378,18 +384,19 @@ public class PromoService {
         return promo;
     }
 
-    private PromoCodeEntity savePersonalCode(UUID ownerUserId, String code, BigDecimal percent,
+    private PromoCodeEntity savePersonalCode(UUID ownerUserId, String code, PromoDiscount discount,
                                              LocalDateTime validTo, PromoCodeOrigin origin) {
-        return audited(promoCodeRepository.save(newPersonalCode(ownerUserId, code, percent, validTo, origin)),
-                ownerUserId, percent, validTo);
+        return audited(promoCodeRepository.save(newPersonalCode(ownerUserId, code, discount, validTo, origin)),
+                ownerUserId, discount, validTo);
     }
 
-    private PromoCodeEntity audited(PromoCodeEntity saved, UUID ownerUserId, BigDecimal percent,
+    private PromoCodeEntity audited(PromoCodeEntity saved, UUID ownerUserId, PromoDiscount discount,
                                     LocalDateTime validTo) {
         Map<String, Object> details = new java.util.LinkedHashMap<>();
         details.put("code", saved.getCode());
         details.put("origin", saved.getOrigin().name());
-        details.put("percent", percent.toPlainString());
+        details.put("percent", discount.value().toPlainString());
+        details.put("discountKind", discount.kind().name());
         details.put("validTo", validTo.toString());
         auditService.log("PROMO", saved.getId(), "PROMO_PERSONAL_CODE_CREATED", ownerUserId, details);
         return saved;

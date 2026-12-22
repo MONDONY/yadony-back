@@ -12,6 +12,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import com.yadony.api.promo.PromoDiscount;
+import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.promo.PromoService;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -289,11 +291,12 @@ class ReferralServiceTest {
         LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
         referralService.redeemCode(FIREBASE_UID, CODE);
 
-        ArgumentCaptor<java.math.BigDecimal> percent = ArgumentCaptor.forClass(java.math.BigDecimal.class);
+        ArgumentCaptor<PromoDiscount> percent = ArgumentCaptor.forClass(PromoDiscount.class);
         ArgumentCaptor<LocalDateTime> validTo = ArgumentCaptor.forClass(LocalDateTime.class);
         verify(promoService).createReferralWelcomeCode(eq(USER_ID), eq("Amina"), percent.capture(),
                 validTo.capture());
-        assertThat(percent.getValue()).isEqualByComparingTo("0.05");
+        assertThat(percent.getValue().kind()).isEqualTo(PromoDiscountKind.PRICE_PERCENT);
+        assertThat(percent.getValue().value()).isEqualByComparingTo("0.05");
         assertThat(validTo.getValue()).isAfter(before.plusMonths(6).minusMinutes(1))
                 .isBefore(LocalDateTime.now(ZoneOffset.UTC).plusMonths(6).plusMinutes(1));
 

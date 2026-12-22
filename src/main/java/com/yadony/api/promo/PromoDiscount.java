@@ -15,12 +15,19 @@ public record PromoDiscount(PromoDiscountKind kind, BigDecimal value) {
     /** Échelle de {@code bids.commission_rate} et {@code promo_redemptions.applied_rate}. */
     private static final int RATE_SCALE = 3;
 
+    /** Échelle de la réduction {@link PromoDiscountKind#COMMISSION_PERCENT} (taux effectif du calculateur). */
+    private static final int COMMISSION_PERCENT_SCALE = 6;
+
     public static PromoDiscount points(BigDecimal value) {
         return new PromoDiscount(PromoDiscountKind.COMMISSION_POINTS, value);
     }
 
     public static PromoDiscount pricePercent(BigDecimal value) {
         return new PromoDiscount(PromoDiscountKind.PRICE_PERCENT, value);
+    }
+
+    public static PromoDiscount commissionPercent(BigDecimal value) {
+        return new PromoDiscount(PromoDiscountKind.COMMISSION_PERCENT, value);
     }
 
     /**
@@ -34,11 +41,16 @@ public record PromoDiscount(PromoDiscountKind kind, BigDecimal value) {
      * soit {@code taux' = base − p × (1 + base)}. Plancher 0 : la remise est plafonnée à la
      * commission, le net du voyageur reste entier. La réduction est arrondie au millième
      * (échelle de {@code bids.commission_rate}, relu tel quel aux réessais de paiement).
+     *
+     * <p>{@link PromoDiscountKind#COMMISSION_PERCENT} : {@code base × (1 − value)}, la réduction
+     * {@code base × value} étant arrondie à 6 décimales (échelle de {@code bids.commission_rate}).
      */
     public BigDecimal applyTo(BigDecimal baseRate) {
-        BigDecimal reduction = kind == PromoDiscountKind.PRICE_PERCENT
-                ? value.multiply(BigDecimal.ONE.add(baseRate)).setScale(RATE_SCALE, RoundingMode.HALF_UP)
-                : value;
+        BigDecimal reduction = switch (kind) {
+            case PRICE_PERCENT -> value.multiply(BigDecimal.ONE.add(baseRate)).setScale(RATE_SCALE, RoundingMode.HALF_UP);
+            case COMMISSION_PERCENT -> baseRate.multiply(value).setScale(COMMISSION_PERCENT_SCALE, RoundingMode.HALF_UP);
+            case COMMISSION_POINTS -> value;
+        };
         return baseRate.subtract(reduction).max(BigDecimal.ZERO);
     }
 }

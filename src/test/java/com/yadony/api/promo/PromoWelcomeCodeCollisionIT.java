@@ -86,7 +86,7 @@ class PromoWelcomeCodeCollisionIT {
         UUID first = persistUser().getId();
         UUID second = persistUser().getId();
         LocalDateTime validTo = LocalDateTime.now(ZoneOffset.UTC).plusMonths(6);
-        BigDecimal percent = new BigDecimal("0.05");
+        PromoDiscount percent = PromoDiscount.pricePercent(new BigDecimal("0.05"));
 
         PromoCodeEntity a = transactionTemplate.execute(s ->
                 promoService.createReferralWelcomeCode(first, "Amina", percent, validTo));

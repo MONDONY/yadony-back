@@ -6,6 +6,7 @@ import com.yadony.api.promo.PromoDiscount;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.math.BigDecimal;
@@ -69,6 +70,40 @@ class CommissionCalculatorTest {
         assertThat(result.minimumApplied()).isFalse();
         assertThat(result.promoEffective()).isTrue();
         assertThat(result.effectiveRate()).isEqualByComparingTo("0");
+    }
+
+    /** Grille à 5 % plat et minimums par défaut : isole la remise en pourcentage de la commission. */
+    private static final CommissionGrid GRID_5 = new CommissionGrid(
+            UUID.randomUUID(), LocalDateTime.of(2026, 11, 1, 0, 0),
+            List.of(tier("0", "0.05")), GRID.minimums());
+
+    @ParameterizedTest(name = "commissionPercent 0.80 : net {0} {1} -> commission {2}")
+    @CsvSource({
+            "20,EUR,1.00,true,false",
+            "50,EUR,1.00,true,true",
+            "100,EUR,1.00,false,true",
+            "200,EUR,2.00,false,true",
+            "32800,XOF,650,true,true"})
+    void commissionPercent_80_keepsMinimumAfterDiscount(String net, SupportedCurrency currency, String commission,
+                                                        boolean minimumApplied, boolean promoEffective) {
+        CommissionResult result = CommissionCalculator.compute(new BigDecimal(net), currency, GRID_5,
+                new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        assertThat(result.commission()).isEqualByComparingTo(commission);
+        assertThat(result.minimumApplied()).isEqualTo(minimumApplied);
+        assertThat(result.promoEffective()).isEqualTo(promoEffective);
+        assertThat(result.net()).isEqualByComparingTo(net);
+    }
+
+    @Test
+    void commissionPercent_full_isZeroWithoutMinimum() {
+        CommissionResult result = CommissionCalculator.compute(new BigDecimal("50.00"), SupportedCurrency.EUR,
+                GRID_5, new CommissionReductions(null, PromoDiscount.commissionPercent(BigDecimal.ONE), null));
+
+        assertThat(result.commission()).isEqualByComparingTo("0.00");
+        assertThat(result.minimumApplied()).isFalse();
+        assertThat(result.promoEffective()).isTrue();
+        assertThat(result.net()).isEqualByComparingTo("50.00");
     }
 
     @Test
