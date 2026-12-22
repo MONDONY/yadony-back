@@ -163,6 +163,44 @@ class PromoReleaseOnCancellationIT {
         assertThat(promoCodeRepository.findById(promoId).orElseThrow().getRedeemedCount()).isEqualTo(1);
     }
 
+    /** Code « part des frais » (COMMISSION_PERCENT) : annulé, il revient comme un code en points. */
+    @Test
+    void commissionPercentCode_cashBidCancelled_givesCodeBack() {
+        PromoCodeEntity feeCode = new PromoCodeEntity();
+        String feeCodeValue = "FRAIS" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        feeCode.setCode(feeCodeValue);
+        feeCode.setDiscountKind(PromoDiscountKind.COMMISSION_PERCENT);
+        feeCode.setRate(new BigDecimal("0.800"));
+        feeCode.setTarget(PromoCodeTarget.SENDER);
+        feeCode.setStatus(PromoCodeStatus.ACTIVE);
+        feeCode.setPerUserLimit(1);
+        feeCode.setMaxRedemptions(100);
+        UUID feeCodeId = promoCodeRepository.saveAndFlush(feeCode).getId();
+        UUID traveler = persistUser().getId();
+        openWallet(traveler, new BigDecimal("100"));
+        UUID bidId = persistBid(persistAnnouncement(traveler), feeCodeValue);
+        BigDecimal fullRate = commissionRateResolver.resolve(traveler, sender.getId());
+
+        AcceptBidResponse accepted = cashCommissionService.acceptCashBid(bidId, traveler, CommissionSource.WALLET_FIRST);
+
+        assertThat(accepted.status()).isEqualTo(AcceptanceStatusDto.ACCEPTED);
+        BidEntity after = bidRepository.findById(bidId).orElseThrow();
+        assertThat(after.getPromoCodeId()).isEqualTo(feeCodeId);
+        assertThat(after.getCommissionRate()).isLessThan(fullRate);
+        assertThat(redemptionRepository.countByPromoCodeIdAndUserIdAndReleasedAtIsNull(feeCodeId, sender.getId()))
+                .isEqualTo(1);
+        assertThat(promoCodeRepository.findById(feeCodeId).orElseThrow().getRedeemedCount()).isEqualTo(1);
+
+        bidService.cancelBid(bidId, sender.getFirebaseUid());
+
+        PromoRedemptionEntity released = redemptionRepository.findByPromoCodeIdAndBidId(feeCodeId, bidId).orElseThrow();
+        assertThat(released.getReleasedAt()).isNotNull();
+        assertThat(released.getReleaseReason()).isEqualTo(PromoReleaseListener.REASON_BID_CANCELLED);
+        assertThat(redemptionRepository.countByPromoCodeIdAndUserIdAndReleasedAtIsNull(feeCodeId, sender.getId()))
+                .isZero();
+        assertThat(promoCodeRepository.findById(feeCodeId).orElseThrow().getRedeemedCount()).isZero();
+    }
+
     @Test
     void releasedRow_isReactivated_whenSameBidRedeemsAgain() {
         UUID bidId = UUID.randomUUID();
@@ -324,6 +362,10 @@ class PromoReleaseOnCancellationIT {
     }
 
     private UUID persistBid(UUID announcementId) {
+        return persistBid(announcementId, code);
+    }
+
+    private UUID persistBid(UUID announcementId, String promoCode) {
         return tx.execute(status -> {
             BidEntity bid = new BidEntity();
             bid.setAnnouncementId(announcementId);
@@ -332,7 +374,7 @@ class PromoReleaseOnCancellationIT {
             bid.setCurrency("EUR");
             bid.setWeightKg(new BigDecimal("5"));
             bid.setStatus(BidStatus.PENDING);
-            bid.setPromoCode(code);
+            bid.setPromoCode(promoCode);
             entityManager.persist(bid);
             return bid.getId();
         });

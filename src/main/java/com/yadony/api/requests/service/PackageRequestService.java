@@ -194,9 +194,8 @@ public class PackageRequestService {
         BigDecimal net = netBase;
         if (promoApplied) {
             net = budgetEur.divide(BigDecimal.ONE.add(finalRate), 2, RoundingMode.HALF_UP);
-            BigDecimal discountPoints = baseRate.subtract(finalRate).max(BigDecimal.ZERO);
-            long pct = discountPoints.multiply(BigDecimal.valueOf(100)).longValue();
-            promoLabel = messagesResolver.forRequest().get("quote.promo-label", code.toUpperCase(), pct);
+            promoLabel = CommissionPromoLabel.ofRates(messagesResolver.forRequest(), code,
+                    commissionRateResolver.promoKind(code, senderId).orElse(null), baseRate, finalRate);
         }
 
         return new NegotiationQuoteResponse(net, baseRate, commissionEur, budgetEur, promoApplied, promoLabel,
@@ -237,7 +236,7 @@ public class PackageRequestService {
                 : CommissionCalculator.compute(net, currency, grid, reductions.withoutPromo());
 
         boolean promoApplied = result.promoEffective();
-        String promoLabel = CommissionPromoLabel.of(messagesResolver.forRequest(), code, base, result);
+        String promoLabel = CommissionPromoLabel.of(messagesResolver.forRequest(), code, reductions.promoKind(), base, result);
         return new NegotiationQuoteResponse(net, base.effectiveRate(), result.commission(), result.gross(),
                 promoApplied, promoLabel, result.minimumApplied(), grid.minimum(currency), grid.id(),
                 withCode && !promoApplied && result.minimumApplied() ? "COMMISSION_MINIMUM" : null);

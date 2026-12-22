@@ -100,6 +100,35 @@ class KnowledgeBaseFichesTest {
     }
 
     @Test
+    void fichesParrainage_neFigentAucunPourcentageNiMontant_etRenvoientALEcranParrainage() {
+        // Montants, pourcentages et durées se règlent dans l'admin : une fiche qui les écrit en dur devient fausse.
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        for (String locale : List.of("fr", "en")) {
+            for (String id : List.of("parrainage", "code-bienvenue-parrainage", "ecran-parrainage")) {
+                KbArticle fiche = corpus.articles(locale).stream()
+                        .filter(a -> a.id().equals(id)).findFirst().orElseThrow();
+                String text = fiche.title() + "\n" + fiche.keywords() + "\n" + fiche.body();
+                assertThat(text).as(locale + "/" + id)
+                        .doesNotContainPattern("\\d\\s?%")
+                        .doesNotContainPattern("\\d\\s?(€|EUR)")
+                        .doesNotContainPattern("\\d+\\s?(mois|months)");
+            }
+        }
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("parrainage")).findFirst().orElseThrow();
+            assertThat(fiche.body()).as(locale).containsAnyOf("l'écran Parrainage", "Referral screen");
+        }
+        // Le code de bienvenue : ni l'écran ni la notification n'affichent sa date de fin, la fiche ne la promet pas.
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("code-bienvenue-parrainage")).findFirst().orElseThrow();
+            assertThat(fiche.body()).as(locale).containsAnyOf("sans trop attendre", "without waiting too long")
+                    .doesNotContain("affichées dans l'écran Parrainage", "shown on the Referral screen");
+        }
+    }
+
+    @Test
     void colisHorsYadony_existeEnFrEtEn_avecLesRoutesDeLApp_etLesParcoursDeLApp() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         // Parcours de l'app (lot 2) : rattachement par le numéro saisi dans Suivi ou par le bouton de la page du lien

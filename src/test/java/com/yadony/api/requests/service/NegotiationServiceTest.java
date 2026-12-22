@@ -2491,6 +2491,23 @@ class NegotiationServiceTest {
         }
 
         @Test
+        @DisplayName("promo en part des frais, sans grille — libellé en part des frais (6 % sur 12 % = 50 %)")
+        void quote_feeCode_labelIsTheShareOfFees() {
+            UUID threadId = UUID.randomUUID();
+            var thread = threadFor(threadId, new BigDecimal("40.00"));
+            when(threadRepo.findById(threadId)).thenReturn(Optional.of(thread));
+            lenient().when(requestRepo.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+            when(commissionRateResolver.resolve(TRAVELER_ID, SENDER_ID, "MERCI")).thenReturn(new BigDecimal("0.06"));
+            when(commissionRateResolver.resolve(TRAVELER_ID, SENDER_ID)).thenReturn(new BigDecimal("0.12"));
+            when(commissionRateResolver.promoKind("MERCI", SENDER_ID))
+                    .thenReturn(Optional.of(com.yadony.api.promo.PromoDiscountKind.COMMISSION_PERCENT));
+
+            var quote = service.quote(SENDER_ID, threadId, "MERCI");
+
+            assertThat(quote.promoLabel()).isEqualTo("Code MERCI : 50 % de réduction sur les frais Yadony");
+        }
+
+        @Test
         @DisplayName("promo valide, requête anglaise — libellé traduit")
         void quote_validPromo_englishRequest_returnsEnglishLabel() {
             UUID threadId = UUID.randomUUID();

@@ -74,6 +74,12 @@ public interface WalletTransactionRepository extends JpaRepository<WalletTransac
         BigDecimal getTotal();
     }
 
+    /** Somme des mouvements d'un type et d'une devise, {@code from} inclus et {@code to} exclu ; 0 sans mouvement. */
+    @Query("SELECT COALESCE(SUM(t.amount), 0) FROM WalletTransactionEntity t WHERE t.type = :type "
+            + "AND t.currency = :currency AND t.createdAt >= :from AND t.createdAt < :to")
+    BigDecimal sumByTypeAndCurrency(@Param("type") WalletTransactionType type, @Param("currency") String currency,
+                                    @Param("from") java.time.Instant from, @Param("to") java.time.Instant to);
+
     /** Ajustements admin écrits par {@code adminId} depuis {@code since}, par devise (plafond de 24 h). */
     @Query("SELECT t.currency AS currency, SUM(ABS(t.amount)) AS total FROM WalletTransactionEntity t "
             + "WHERE t.type IN :types AND t.adminActorId = :adminId AND t.createdAt >= :since GROUP BY t.currency")

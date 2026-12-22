@@ -6,6 +6,7 @@ import com.yadony.api.common.commission.CommissionReductions;
 import com.yadony.api.config.PlatformSettingsService;
 import com.yadony.api.promo.PromoCodeTarget;
 import com.yadony.api.promo.PromoDiscount;
+import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.promo.PromoService;
 import com.yadony.api.voucher.CommissionVoucherEntity;
 import com.yadony.api.voucher.CommissionVoucherService;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -180,6 +182,18 @@ public class CommissionRateResolver {
             return CommissionReductions.NONE;
         }
         return new CommissionReductions(override, promo, voucherFactor);
+    }
+
+    /**
+     * Sens du code promo (points, prix ou part des frais), pour le libellé d'un devis sans grille, où seul
+     * un taux est calculé. Valide le code comme {@link #reductions} (lecture pure) et lève
+     * {@link YadonyBusinessException} s'il est invalide.
+     */
+    public Optional<PromoDiscountKind> promoKind(String promoCode, UUID promoUserId) {
+        if (promoCode == null || promoCode.isBlank() || promoUserId == null) {
+            return Optional.empty();
+        }
+        return Optional.of(promoService.validateAndGetDiscount(promoCode, promoUserId, PromoCodeTarget.SENDER).kind());
     }
 
     /**

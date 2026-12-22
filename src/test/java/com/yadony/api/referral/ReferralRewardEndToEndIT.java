@@ -4,6 +4,7 @@ import com.yadony.api.common.i18n.TestMessages;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.notifications.NotificationDispatcher;
+import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.referral.events.ReferralRewardAvailableEvent;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import com.yadony.api.voucher.CommissionVoucherRepository;
@@ -103,6 +104,25 @@ class ReferralRewardEndToEndIT {
                 argThat(data -> "REFERRAL_REWARD_AVAILABLE".equals(data.get("type"))
                         && "/profile/referral".equals(data.get("route"))
                         && invitationId.toString().equals(data.get("invitationId"))));
+    }
+
+    @Test
+    @DisplayName("première livraison : les conditions en vigueur sont figées sur l'invitation (5,00 EUR, 5 % du prix, 6 mois)")
+    void firstDelivery_freezesTheCurrentTerms() {
+        UUID referrerId = UUID.randomUUID();
+        UUID refereeId = UUID.randomUUID();
+        UUID invitationId = seedSignedUpInvitation(referrerId, refereeId);
+        givenCompletedDeliveries(refereeId, 1);
+        when(notificationDispatcher.messagesFor(any())).thenReturn(TestMessages.fr());
+
+        listener.onDeliveryConfirmed(
+                new DeliveryConfirmedEvent(UUID.randomUUID(), refereeId, UUID.randomUUID()));
+
+        ReferralInvitationEntity inv = invitationRepository.findById(invitationId).orElseThrow();
+        assertThat(inv.getRewardWalletAmount()).isEqualByComparingTo("5.00");
+        assertThat(inv.getRewardDiscountKind()).isEqualTo(PromoDiscountKind.PRICE_PERCENT);
+        assertThat(inv.getRewardDiscountPercent()).isEqualTo(5);
+        assertThat(inv.getRewardValidityMonths()).isEqualTo(6);
     }
 
     @Test

@@ -13,6 +13,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -26,6 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.reset;
 
@@ -67,6 +70,7 @@ class PromoWelcomeCodeCollisionIT {
     @MockitoSpyBean private PromoCodeRepository promoCodeRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private TransactionTemplate transactionTemplate;
+    @Autowired private JdbcTemplate jdbcTemplate;
 
     private UserEntity persistUser() {
         UserEntity user = new UserEntity();
@@ -86,7 +90,7 @@ class PromoWelcomeCodeCollisionIT {
         UUID first = persistUser().getId();
         UUID second = persistUser().getId();
         LocalDateTime validTo = LocalDateTime.now(ZoneOffset.UTC).plusMonths(6);
-        BigDecimal percent = new BigDecimal("0.05");
+        PromoDiscount percent = PromoDiscount.pricePercent(new BigDecimal("0.05"));
 
         PromoCodeEntity a = transactionTemplate.execute(s ->
                 promoService.createReferralWelcomeCode(first, "Amina", percent, validTo));
@@ -107,5 +111,51 @@ class PromoWelcomeCodeCollisionIT {
         assertThat(b.getOrigin()).isEqualTo(PromoCodeOrigin.REFERRAL_WELCOME);
         assertThat(promoCodeRepository.existsByCodeIncludingDeleted("AMINA05")).isTrue();
         assertThat(promoCodeRepository.existsByCodeIncludingDeleted(b.getCode())).isTrue();
+    }
+
+    @Test
+    @DisplayName("V441 : la contrainte anonyme de V119 est remplacée par promo_codes_rate_range_check")
+    void rateConstraint_isReplacedByNamedOne() {
+        var names = jdbcTemplate.queryForList(
+                "SELECT conname FROM pg_constraint WHERE conrelid = 'promo_codes'::regclass AND contype = 'c'",
+                String.class);
+
+        assertThat(names).contains("promo_codes_rate_range_check").doesNotContain("promo_codes_rate_check");
+    }
+
+    @Test
+    @DisplayName("COMMISSION_PERCENT à 1.000 s'insère et se relit")
+    void commissionPercentAtOne_insertsAndReadsBack() {
+        UUID owner = persistUser().getId();
+
+        PromoCodeEntity created = transactionTemplate.execute(s -> promoService.createPersonalCode(owner,
+                "MERCI-FULL", PromoDiscount.commissionPercent(new BigDecimal("1.000")),
+                LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), PromoCodeOrigin.REFERRAL_REWARD));
+
+        PromoCodeEntity reloaded = promoCodeRepository.findById(created.getId()).orElseThrow();
+        assertThat(reloaded.getDiscountKind()).isEqualTo(PromoDiscountKind.COMMISSION_PERCENT);
+        assertThat(reloaded.getRate()).isEqualByComparingTo("1.000");
+    }
+
+    @Test
+    @DisplayName("PRICE_PERCENT à 1.000 est refusé par la base")
+    void pricePercentAtOne_isRejected() {
+        UUID owner = persistUser().getId();
+
+        assertThatThrownBy(() -> transactionTemplate.execute(s -> promoService.createPersonalCode(owner,
+                "MERCI-FULL", PromoDiscount.pricePercent(new BigDecimal("1.000")),
+                LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), PromoCodeOrigin.REFERRAL_REWARD)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("COMMISSION_POINTS à 1.000 est refusé par la base")
+    void commissionPointsAtOne_isRejected() {
+        UUID owner = persistUser().getId();
+
+        assertThatThrownBy(() -> transactionTemplate.execute(s -> promoService.createPersonalCode(owner,
+                "MERCI-FULL", PromoDiscount.points(new BigDecimal("1.000")),
+                LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), PromoCodeOrigin.REFERRAL_REWARD)))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 }

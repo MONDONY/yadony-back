@@ -1,6 +1,7 @@
 package com.yadony.api.notifications;
 
 import com.yadony.api.common.i18n.TestMessages;
+import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.referral.events.ReferralWelcomeCodeCreatedEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,7 +39,8 @@ class ReferralWelcomeNotificationListenerTest {
     void francais_previentLeFilleul_etOuvreLaCreationDEnvoi() {
         when(notificationDispatcher.messagesFor(refereeId)).thenReturn(TestMessages.fr());
 
-        listener.onWelcomeCodeCreated(new ReferralWelcomeCodeCreatedEvent(refereeId, referrerId, "Amina", "AMINA05"));
+        listener.onWelcomeCodeCreated(new ReferralWelcomeCodeCreatedEvent(refereeId, referrerId, "Amina", "AMINA05",
+                PromoDiscountKind.PRICE_PERCENT, 5));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
@@ -54,10 +56,23 @@ class ReferralWelcomeNotificationListenerTest {
     void anglais_sansPrenomDuParrain() {
         when(notificationDispatcher.messagesFor(refereeId)).thenReturn(TestMessages.en());
 
-        listener.onWelcomeCodeCreated(new ReferralWelcomeCodeCreatedEvent(refereeId, referrerId, null, "AMINA05"));
+        listener.onWelcomeCodeCreated(new ReferralWelcomeCodeCreatedEvent(refereeId, referrerId, null, "AMINA05",
+                PromoDiscountKind.PRICE_PERCENT, 5));
 
         verify(notificationDispatcher).notifyUser(eq(refereeId), eq("Welcome to Yadony"),
                 eq("You were referred. Here is your code AMINA05: 5% off your first shipment."), any());
+    }
+
+    @Test
+    void remiseSurLesFrais_leTexteDitJusquA() {
+        when(notificationDispatcher.messagesFor(refereeId)).thenReturn(TestMessages.fr());
+
+        listener.onWelcomeCodeCreated(new ReferralWelcomeCodeCreatedEvent(refereeId, referrerId, "Amina", "AMINA80",
+                PromoDiscountKind.COMMISSION_PERCENT, 80));
+
+        verify(notificationDispatcher).notifyUser(eq(refereeId), eq("Bienvenue sur Yadony"),
+                eq("Vous avez été parrainé par Amina. Voici votre code AMINA80 : jusqu'à -80 % sur les frais Yadony de votre premier envoi."),
+                any());
     }
 
     @Test

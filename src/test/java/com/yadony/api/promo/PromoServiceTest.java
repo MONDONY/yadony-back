@@ -383,7 +383,7 @@ class PromoServiceTest {
             });
             LocalDateTime validTo = LocalDateTime.now(ZoneOffset.UTC).plusMonths(6);
 
-            PromoCodeEntity created = service.createPersonalCode(userId, "MERCI-ABOU", new BigDecimal("0.05"), validTo,
+            PromoCodeEntity created = service.createPersonalCode(userId, "MERCI-ABOU", PromoDiscount.pricePercent(new BigDecimal("0.05")), validTo,
                     PromoCodeOrigin.REFERRAL_WELCOME);
 
             assertThat(created.getCode()).matches("MERCI-ABOU-[A-HJ-NP-Z2-9]{4}");
@@ -402,16 +402,49 @@ class PromoServiceTest {
         }
 
         @Test
+        void createPersonalCode_storesDiscountKindAndRate() {
+            when(promoCodeRepository.existsByCodeIncludingDeleted(any())).thenReturn(false);
+            when(promoCodeRepository.save(any())).thenAnswer(inv -> {
+                PromoCodeEntity e = inv.getArgument(0);
+                ReflectionTestUtils.setField(e, "id", UUID.randomUUID());
+                return e;
+            });
+
+            PromoCodeEntity created = service.createPersonalCode(userId, "MERCI-ABOU",
+                    PromoDiscount.commissionPercent(new BigDecimal("0.80")),
+                    LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), PromoCodeOrigin.REFERRAL_REWARD);
+
+            assertThat(created.getDiscountKind()).isEqualTo(PromoDiscountKind.COMMISSION_PERCENT);
+            assertThat(created.getRate()).isEqualByComparingTo("0.80");
+        }
+
+        @Test
+        void welcomeCode_suffixFollowsPercent() {
+            when(promoCodeRepository.existsByCodeIncludingDeleted(any())).thenReturn(false);
+
+            assertThat(welcome("Awa", PromoDiscount.commissionPercent(new BigDecimal("0.80"))).getCode())
+                    .isEqualTo("AWA80");
+            assertThat(welcome("Awa", PromoDiscount.pricePercent(new BigDecimal("0.05"))).getCode())
+                    .isEqualTo("AWA05");
+            assertThat(welcome("Awa", PromoDiscount.commissionPercent(new BigDecimal("1.00"))).getCode())
+                    .isEqualTo("AWA100");
+        }
+
+        @Test
         void createPersonalCode_gives_up_after_repeated_collisions() {
             when(promoCodeRepository.existsByCodeIncludingDeleted(any())).thenReturn(true);
 
-            assertThatThrownBy(() -> service.createPersonalCode(userId, "MERCI-ABOU", new BigDecimal("0.05"),
+            assertThatThrownBy(() -> service.createPersonalCode(userId, "MERCI-ABOU", PromoDiscount.pricePercent(new BigDecimal("0.05")),
                     LocalDateTime.now(ZoneOffset.UTC).plusMonths(6), PromoCodeOrigin.REFERRAL_REWARD))
                     .isInstanceOf(IllegalStateException.class);
             verify(promoCodeRepository, never()).save(any());
         }
 
         private PromoCodeEntity welcome(String firstName) {
+            return welcome(firstName, PromoDiscount.pricePercent(new BigDecimal("0.05")));
+        }
+
+        private PromoCodeEntity welcome(String firstName, PromoDiscount discount) {
             lenient().doAnswer(inv -> {
                 PromoCodeEntity e = inv.getArgument(0);
                 ReflectionTestUtils.setField(e, "id", UUID.randomUUID());
@@ -422,7 +455,7 @@ class PromoServiceTest {
                 ReflectionTestUtils.setField(e, "id", UUID.randomUUID());
                 return e;
             }).when(promoCodeRepository).save(any());
-            return service.createReferralWelcomeCode(userId, firstName, new BigDecimal("0.05"),
+            return service.createReferralWelcomeCode(userId, firstName, discount,
                     LocalDateTime.now(ZoneOffset.UTC).plusMonths(6));
         }
 
@@ -512,7 +545,7 @@ class PromoServiceTest {
                 return e;
             }).when(promoCodeRepository).save(any());
 
-            PromoCodeEntity created = service.createReferralWelcomeCode(userId, "Amina", new BigDecimal("0.05"),
+            PromoCodeEntity created = service.createReferralWelcomeCode(userId, "Amina", PromoDiscount.pricePercent(new BigDecimal("0.05")),
                     LocalDateTime.now(ZoneOffset.UTC).plusMonths(6));
 
             assertThat(created.getCode()).matches("YADO-[A-HJ-NP-Z2-9]{4}");
@@ -526,7 +559,7 @@ class PromoServiceTest {
             when(promoCodeRepository.existsByCodeIncludingDeleted(any())).thenReturn(false);
             when(promoCodeWriter.insertNow(any())).thenThrow(new IllegalStateException("boom"));
 
-            assertThatThrownBy(() -> service.createReferralWelcomeCode(userId, "Amina", new BigDecimal("0.05"),
+            assertThatThrownBy(() -> service.createReferralWelcomeCode(userId, "Amina", PromoDiscount.pricePercent(new BigDecimal("0.05")),
                     LocalDateTime.now(ZoneOffset.UTC).plusMonths(6)))
                     .isInstanceOf(IllegalStateException.class);
             verify(promoCodeRepository, never()).save(any());

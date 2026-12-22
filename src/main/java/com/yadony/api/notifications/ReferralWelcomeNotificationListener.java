@@ -12,8 +12,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import java.util.Map;
 
 /**
- * Souhaite la bienvenue au filleul parrainé et lui donne son code promo (-5 % sur son premier
- * envoi) : notification in-app et push, dans sa langue, qui ouvre la création d'un envoi.
+ * Souhaite la bienvenue au filleul parrainé et lui donne son code promo (remise réglable, sur son
+ * premier envoi) : notification in-app et push, dans sa langue, qui ouvre la création d'un envoi.
  * AFTER_COMMIT : un code annulé n'annonce rien.
  */
 @Component
@@ -33,7 +33,8 @@ public class ReferralWelcomeNotificationListener {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onWelcomeCodeCreated(ReferralWelcomeCodeCreatedEvent event) {
         Messages m = notificationDispatcher.messagesFor(event.refereeUserId());
-        NotificationText text = NotificationTexts.referralWelcome(m, event.referrerFirstName(), event.promoCode());
+        NotificationText text = NotificationTexts.referralWelcome(m, event.referrerFirstName(), event.promoCode(),
+                event.discountKind(), event.discountPercent());
         notificationDispatcher.notifyUser(event.refereeUserId(), text.title(), text.body(),
                 Map.of("type", TYPE, "route", ROUTE));
     }

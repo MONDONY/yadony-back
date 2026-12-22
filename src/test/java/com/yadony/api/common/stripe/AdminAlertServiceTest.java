@@ -308,6 +308,14 @@ class AdminAlertServiceTest {
         assertThat(AdminAlertService.severityOf("KYC_PENDING_" + userId)).isEqualTo("WARN");
     }
 
+    /** Budget des récompenses atteint : réglage à revoir, aucun argent perdu. Jamais un incident. */
+    @Test
+    void graviteDe_budgetDesRecompenses_enAvertissement() {
+        assertThat(AdminAlertService.graviteDe("reward-budget-threshold-2027-01-80"))
+                .isEqualTo(AdminAlertService.Gravite.AVERTISSEMENT);
+        assertThat(AdminAlertService.severityOf("reward-budget-threshold-2027-01-100")).isEqualTo("WARN");
+    }
+
     @Test
     void raise_kycAbandonne_neCaptureJamaisDansSentry_etJournaliseEnInfo() {
         ListAppender<ILoggingEvent> appender = brancherAppender();

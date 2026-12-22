@@ -80,6 +80,9 @@ yadony:
         limit: 100000
       otp-verify-ip:
         limit: 100000
+  # Aucune alerte de budget planifiée : RewardBudgetAlertJobTest appelle run() directement.
+  rewards:
+    budget-alert-cron: "-"
   # Rattrapage horaire du report des achats en ligne : jamais pendant un test.
   shopping:
     catch-up-cron: "-"

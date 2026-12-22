@@ -42,6 +42,8 @@ Les filtres en haut : **Tous**, **Actifs**, **Désactivés**. Colonnes : **Code*
 
 Pour donner du crédit (un montant) plutôt qu'une réduction, utilisez les [codes de recharge](/aide/codes-recharge).
 
+Les codes personnels du parrainage (récompense du parrain, bienvenue du filleul) sont créés automatiquement. Leur pourcentage et leur durée se règlent dans [Récompenses](/aide/recompenses).
+
 ## Qui peut le faire
 
 Il faut la permission PROMO_MANAGE (Super admin et Admin).

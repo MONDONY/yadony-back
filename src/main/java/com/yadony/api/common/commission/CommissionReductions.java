@@ -1,6 +1,7 @@
 package com.yadony.api.common.commission;
 
 import com.yadony.api.promo.PromoDiscount;
+import com.yadony.api.promo.PromoDiscountKind;
 
 import java.math.BigDecimal;
 
@@ -26,6 +27,11 @@ public record CommissionReductions(BigDecimal overrideRate, PromoDiscount promo,
      */
     public static CommissionReductions frozen(BigDecimal overrideRate, BigDecimal voucherFactor) {
         return new CommissionReductions(overrideRate, null, voucherFactor);
+    }
+
+    /** Sens du code promo, {@code null} sans code. */
+    public PromoDiscountKind promoKind() {
+        return promo == null ? null : promo.kind();
     }
 
     /** Mêmes réductions sans le code promo, pour mesurer ce que le code fait gagner. */

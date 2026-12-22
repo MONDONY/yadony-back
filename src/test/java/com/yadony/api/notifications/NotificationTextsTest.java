@@ -4,6 +4,7 @@ import com.yadony.api.common.i18n.AppLanguage;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.TestMessages;
 import com.yadony.api.matching.AnnouncementRemovalReason;
+import com.yadony.api.promo.PromoDiscountKind;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("Catalogue des libellés : caps au pire cas")
 class NotificationTextsTest {
+    private static final PromoDiscountKind PRICE = PromoDiscountKind.PRICE_PERCENT;
+    private static final PromoDiscountKind FEE = PromoDiscountKind.COMMISSION_PERCENT;
 
     private static final String NOM = "Kouassi-Konan Ahouansou";          // → « Kouassi-Konan A. », 16
     private static final String DEPART = "Charleville-Mézières";           // 20
@@ -742,14 +745,14 @@ class NotificationTextsTest {
 
     @Test
     void referralWelcome_francais_prenomEtCode() {
-        assertThat(NotificationTexts.referralWelcome(TestMessages.fr(), "Amina", "AMINA05")).isEqualTo(
+        assertThat(NotificationTexts.referralWelcome(TestMessages.fr(), "Amina", "AMINA05", PRICE, 5)).isEqualTo(
                 new NotificationText("Bienvenue sur Yadony",
                         "Vous avez été parrainé par Amina. Voici votre code AMINA05 : -5 % de réduction sur votre premier envoi."));
     }
 
     @Test
     void referralWelcome_anglais_prenomEtCode() {
-        assertThat(NotificationTexts.referralWelcome(TestMessages.en(), "Amina", "AMINA05")).isEqualTo(
+        assertThat(NotificationTexts.referralWelcome(TestMessages.en(), "Amina", "AMINA05", PRICE, 5)).isEqualTo(
                 new NotificationText("Welcome to Yadony",
                         "You were referred by Amina. Here is your code AMINA05: 5% off your first shipment."));
     }
@@ -757,11 +760,11 @@ class NotificationTextsTest {
     @Test
     void referralWelcome_blankReferrer_usesAnonymousBody() {
         for (String blank : new String[]{null, "", "  "}) {
-            NotificationText fr = NotificationTexts.referralWelcome(TestMessages.fr(), blank, "AMINA05");
+            NotificationText fr = NotificationTexts.referralWelcome(TestMessages.fr(), blank, "AMINA05", PRICE, 5);
             assertThat(fr.body()).isEqualTo(
                     "Vous avez été parrainé. Voici votre code AMINA05 : -5 % de réduction sur votre premier envoi.")
                     .doesNotContain("null");
-            NotificationText en = NotificationTexts.referralWelcome(TestMessages.en(), blank, "AMINA05");
+            NotificationText en = NotificationTexts.referralWelcome(TestMessages.en(), blank, "AMINA05", PRICE, 5);
             assertThat(en.body()).isEqualTo("You were referred. Here is your code AMINA05: 5% off your first shipment.")
                     .doesNotContain("null");
         }
@@ -770,10 +773,34 @@ class NotificationTextsTest {
     @Test
     void referralWelcome_sansTiretCadratin_etTitreDansLeCap() {
         for (Messages m : new Messages[]{TestMessages.fr(), TestMessages.en()}) {
-            NotificationText t = NotificationTexts.referralWelcome(m, "Kouassi-Konan Ahouansou", "AMINA05");
-            assertThat(t.title()).hasSizeLessThanOrEqualTo(NotificationCaps.TITLE_MAX);
-            assertThat(t.title() + t.body()).doesNotContain("—").doesNotContain("{");
+            for (PromoDiscountKind kind : new PromoDiscountKind[]{PRICE, FEE}) {
+                NotificationText t = NotificationTexts.referralWelcome(m, "Kouassi-Konan Ahouansou", "AMINA05", kind, 100);
+                assertThat(t.title()).hasSizeLessThanOrEqualTo(NotificationCaps.TITLE_MAX);
+                assertThat(t.title() + t.body()).doesNotContain("—").doesNotContain("{");
+            }
         }
+    }
+
+    @Test
+    void referralWelcome_remiseSurLesFrais_disJusquA() {
+        assertThat(NotificationTexts.referralWelcome(TestMessages.fr(), "Amina", "AMINA80", FEE, 80)).isEqualTo(
+                new NotificationText("Bienvenue sur Yadony", "Vous avez été parrainé par Amina. Voici votre code AMINA80 : "
+                        + "jusqu'à -80 % sur les frais Yadony de votre premier envoi."));
+        assertThat(NotificationTexts.referralWelcome(TestMessages.en(), "Amina", "AMINA80", FEE, 80)).isEqualTo(
+                new NotificationText("Welcome to Yadony", "You were referred by Amina. Here is your code AMINA80: "
+                        + "up to 80% off the Yadony fees on your first shipment."));
+        assertThat(NotificationTexts.referralWelcome(TestMessages.fr(), null, "AMINA80", FEE, 80).body()).isEqualTo(
+                "Vous avez été parrainé. Voici votre code AMINA80 : jusqu'à -80 % sur les frais Yadony de votre premier envoi.");
+        assertThat(NotificationTexts.referralWelcome(TestMessages.en(), " ", "AMINA80", FEE, 80).body()).isEqualTo(
+                "You were referred. Here is your code AMINA80: up to 80% off the Yadony fees on your first shipment.");
+    }
+
+    @Test
+    void referralWelcome_pourcentageSuitLeCode() {
+        assertThat(NotificationTexts.referralWelcome(TestMessages.fr(), "Amina", "AMINA12", PRICE, 12).body())
+                .endsWith("-12 % de réduction sur votre premier envoi.");
+        assertThat(NotificationTexts.referralWelcome(TestMessages.en(), "Amina", "AMINA12", PRICE, 12).body())
+                .endsWith("12% off your first shipment.");
     }
 
     @Test

@@ -110,6 +110,11 @@ public enum AdminPermission {
      */
     TOPUP_CODE_MANAGE,
     /**
+     * Régler les récompenses de parrainage (montants, pourcentages, budget) et lire leur suivi. Jamais
+     * accordée au support : ces réglages décident de ce que Yadony offre.
+     */
+    REWARD_MANAGE,
+    /**
      * Gérer les fournisseurs d'IA de l'assistant (clés d'API, ordre, test). Accordée à ADMIN,
      * jamais au support : une clé d'API est un secret.
      */

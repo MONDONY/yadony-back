@@ -318,10 +318,8 @@ public class BidService {
             BigDecimal finalCommissionEur = netEur.multiply(finalRate).setScale(2, java.math.RoundingMode.HALF_UP);
             totalEur = netEur.add(finalCommissionEur).setScale(2, java.math.RoundingMode.HALF_UP);
 
-            BigDecimal discountPoints = rate.subtract(finalRate).max(BigDecimal.ZERO);
-            long pct = discountPoints.multiply(java.math.BigDecimal.valueOf(100)).longValue();
-            promoLabel = messagesResolver.forRequest()
-                    .get("quote.promo-label", promoCode.toUpperCase(), pct);
+            promoLabel = CommissionPromoLabel.ofRates(messagesResolver.forRequest(), promoCode,
+                    commissionRateResolver.promoKind(promoCode, sender.getId()).orElse(null), rate, finalRate);
         } else {
             rate = commissionRateResolver.resolve(ann.getTravelerId(), sender.getId());
             commissionEur = netEur.multiply(rate).setScale(2, java.math.RoundingMode.HALF_UP);
@@ -360,7 +358,7 @@ public class BidService {
                 : CommissionCalculator.compute(netEur, currency, grid, reductions.withoutPromo());
 
         boolean promoApplied = result.promoEffective();
-        String promoLabel = CommissionPromoLabel.of(messagesResolver.forRequest(), promoCode, base, result);
+        String promoLabel = CommissionPromoLabel.of(messagesResolver.forRequest(), promoCode, reductions.promoKind(), base, result);
         return new BidQuoteResponse(result.net(), gridNet, kgNet, base.effectiveRate(), base.commission(),
                 result.gross(), promoApplied, promoLabel, currencyCode, result.minimumApplied(),
                 grid.minimum(currency), grid.id(),

@@ -28,6 +28,7 @@ final class AdminHelpPages {
         PAGES.put("/transactions", AdminPermission.PAYMENT_VIEW);
         PAGES.put("/promo", AdminPermission.PROMO_MANAGE);
         PAGES.put("/topup-codes", AdminPermission.TOPUP_CODE_MANAGE);
+        PAGES.put("/recompenses", AdminPermission.REWARD_MANAGE);
         PAGES.put("/ajustements-solde", AdminPermission.WALLET_ADJUST);
         PAGES.put("/tarification", AdminPermission.CONFIG_MANAGE);
         PAGES.put("/dac7", AdminPermission.DAC7_REPORT);

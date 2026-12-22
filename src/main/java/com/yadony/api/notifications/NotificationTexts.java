@@ -3,6 +3,7 @@ package com.yadony.api.notifications;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.matching.BidRejectionReason;
 import com.yadony.api.payments.wallet.WalletAmountText;
+import com.yadony.api.promo.PromoDiscountKind;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -1382,15 +1383,21 @@ public final class NotificationTexts {
     }
 
     /**
-     * Bienvenue du filleul parrainé : son code promo de bienvenue (-5 % sur le premier envoi).
-     * Sans prénom de parrain connu, le texte ne le nomme pas. Texte produit plus long que le cap
-     * du corps push. La catégorie PAIEMENTS n'est pas raccourcie : le corps complet est enregistré
-     * et envoyé tel quel (seul un avertissement est journalisé par {@code NotificationCapsPolicy}).
+     * Bienvenue du filleul parrainé : son code promo de bienvenue. Le texte suit le code réel : remise
+     * sur le prix (« -5 % de réduction ») ou sur les frais Yadony (« jusqu'à -80 % sur les frais »,
+     * le minimum de la grille pouvant limiter le gain). Sans prénom de parrain connu, le texte ne le
+     * nomme pas. Texte produit plus long que le cap du corps push. La catégorie PAIEMENTS n'est pas
+     * raccourcie : le corps complet est enregistré et envoyé tel quel (seul un avertissement est
+     * journalisé par {@code NotificationCapsPolicy}).
      */
-    public static NotificationText referralWelcome(Messages m, String referrerName, String code) {
+    public static NotificationText referralWelcome(Messages m, String referrerName, String code,
+                                                   PromoDiscountKind kind, int percent) {
+        String key = "notification.referral-welcome.body"
+                + (kind == PromoDiscountKind.COMMISSION_PERCENT ? "-fee" : "");
+        String pct = String.valueOf(percent);
         String body = referrerName == null || referrerName.isBlank()
-                ? m.get("notification.referral-welcome.body-anonymous", code)
-                : m.get("notification.referral-welcome.body", NotificationCaps.shortDisplayName(referrerName), code);
+                ? m.get(key + "-anonymous", code, pct)
+                : m.get(key, NotificationCaps.shortDisplayName(referrerName), code, pct);
         return new NotificationText(m.get("notification.referral-welcome.title"), body);
     }
 

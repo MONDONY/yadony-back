@@ -6,7 +6,12 @@ import com.yadony.api.matching.BidStatus;
 import com.yadony.api.tracking.events.DeliveryConfirmedEvent;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.common.rewards.ReferralTerms;
+import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.referral.events.ReferralRewardAvailableEvent;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -36,6 +41,9 @@ class DeliveryConfirmedReferralListenerTest {
     @Mock private ApplicationEventPublisher eventPublisher;
 
     private DeliveryConfirmedReferralListener listener;
+    private final AtomicReference<ReferralTerms> terms = new AtomicReference<>(
+            new ReferralTerms(new BigDecimal("5.00"), "EUR", PromoDiscountKind.PRICE_PERCENT, 5,
+                    PromoDiscountKind.PRICE_PERCENT, 5, 6, 50));
 
     private static final UUID SENDER_ID   = UUID.randomUUID();
     private static final UUID TRAVELER_ID = UUID.randomUUID();
@@ -46,7 +54,7 @@ class DeliveryConfirmedReferralListenerTest {
     @BeforeEach
     void setUp() {
         listener = new DeliveryConfirmedReferralListener(
-                referralInvitationRepository, bidRepository, userRepository, auditService, eventPublisher);
+                referralInvitationRepository, bidRepository, userRepository, auditService, eventPublisher, terms::get);
     }
 
     private static void setId(Object entity, UUID id) {
@@ -104,7 +112,7 @@ class DeliveryConfirmedReferralListenerTest {
         when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
                 .thenReturn(Optional.of(inv));
         when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
-        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any())).thenReturn(1);
+        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any(), any(), any(), anyInt(), anyInt())).thenReturn(1);
         UserEntity referee = new UserEntity();
         referee.setFirstName("Awa");
         referee.setLastName("Diop");
@@ -112,12 +120,110 @@ class DeliveryConfirmedReferralListenerTest {
 
         listener.onDeliveryConfirmed(event());
 
-        verify(referralInvitationRepository).markRewardAvailableIfSignedUp(eq(INV_ID), any());
+        verify(referralInvitationRepository).markRewardAvailableIfSignedUp(eq(INV_ID), any(), any(), any(), anyInt(), anyInt());
         verify(referralInvitationRepository, never()).save(any());
 
         verify(auditService).log(eq("REFERRAL_INVITATION"), eq(INV_ID), eq("REFERRAL_REWARD_AVAILABLE"),
                 eq(REFERRER_ID), anyMap());
         verify(eventPublisher).publishEvent(new ReferralRewardAvailableEvent(INV_ID, REFERRER_ID, "Awa D."));
+    }
+
+    // ── 2a. conditions figées, plafond ────────────────────────────────────────
+
+    @Test
+    @DisplayName("firstDelivery_freezesCurrentTerms — 80 % des frais et 5 € du barème courant recopiés sur l'invitation")
+    void firstDelivery_freezesCurrentTerms() {
+        terms.set(new ReferralTerms(new BigDecimal("5.00"), "EUR", PromoDiscountKind.COMMISSION_PERCENT, 80,
+                PromoDiscountKind.COMMISSION_PERCENT, 50, 4, 50));
+        ReferralInvitationEntity inv = buildSignedUpInvitation();
+        when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
+                .thenReturn(Optional.of(inv));
+        when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
+        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(1);
+
+        listener.onDeliveryConfirmed(event());
+
+        ArgumentCaptor<BigDecimal> wallet = ArgumentCaptor.forClass(BigDecimal.class);
+        verify(referralInvitationRepository).markRewardAvailableIfSignedUp(eq(INV_ID), any(), wallet.capture(),
+                eq(PromoDiscountKind.COMMISSION_PERCENT), eq(80), eq(4));
+        assertThat(wallet.getValue()).isEqualByComparingTo("5.00");
+    }
+
+    @Test
+    @DisplayName("firstDelivery : le compte du parrain est verrouillé AVANT le comptage des récompenses")
+    void firstDelivery_locksTheReferrerBeforeCounting() {
+        ReferralInvitationEntity inv = buildSignedUpInvitation();
+        when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
+                .thenReturn(Optional.of(inv));
+        when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
+        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(1);
+
+        listener.onDeliveryConfirmed(event());
+
+        InOrder order = inOrder(userRepository, referralInvitationRepository);
+        order.verify(userRepository).lockForUpdate(REFERRER_ID);
+        order.verify(referralInvitationRepository).countByReferrerUserIdAndRewardStatusIn(
+                eq(REFERRER_ID), eq(Set.of(ReferralRewardStatus.AVAILABLE, ReferralRewardStatus.CHOSEN)));
+        order.verify(referralInvitationRepository).markRewardAvailableIfSignedUp(
+                eq(INV_ID), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    @DisplayName("firstDelivery_atCap_marksCappedWithoutEvent — 50 récompenses sur 50 : CAPPED, audit, ni événement ni notification")
+    void firstDelivery_atCap_marksCappedWithoutEvent() {
+        ReferralInvitationEntity inv = buildSignedUpInvitation();
+        when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
+                .thenReturn(Optional.of(inv));
+        when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
+        when(referralInvitationRepository.countByReferrerUserIdAndRewardStatusIn(eq(REFERRER_ID), any()))
+                .thenReturn(50L);
+        when(referralInvitationRepository.markRewardCappedIfSignedUp(eq(INV_ID), any())).thenReturn(1);
+
+        listener.onDeliveryConfirmed(event());
+
+        verify(referralInvitationRepository).markRewardCappedIfSignedUp(eq(INV_ID), any());
+        verify(referralInvitationRepository, never())
+                .markRewardAvailableIfSignedUp(any(), any(), any(), any(), anyInt(), anyInt());
+        verify(auditService).log(eq("REFERRAL_INVITATION"), eq(INV_ID), eq("REFERRAL_REWARD_CAPPED"),
+                eq(REFERRER_ID), anyMap());
+        verify(auditService, never()).log(any(), any(), eq("REFERRAL_REWARD_AVAILABLE"), any(), anyMap());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    @DisplayName("firstDelivery_justBelowCap — 49 récompenses sur 50 : la dernière place est donnée")
+    void firstDelivery_justBelowCap_stillAvailable() {
+        ReferralInvitationEntity inv = buildSignedUpInvitation();
+        when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
+                .thenReturn(Optional.of(inv));
+        when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
+        when(referralInvitationRepository.countByReferrerUserIdAndRewardStatusIn(eq(REFERRER_ID), any()))
+                .thenReturn(49L);
+        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(1);
+
+        listener.onDeliveryConfirmed(event());
+
+        verify(referralInvitationRepository, never()).markRewardCappedIfSignedUp(any(), any());
+        verify(eventPublisher).publishEvent(any(ReferralRewardAvailableEvent.class));
+    }
+
+    @Test
+    @DisplayName("firstDelivery_atCap, mise à jour concurrente (0 ligne) : ni audit ni événement")
+    void firstDelivery_atCap_replayed_isANoOp() {
+        ReferralInvitationEntity inv = buildSignedUpInvitation();
+        when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
+                .thenReturn(Optional.of(inv));
+        when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
+        when(referralInvitationRepository.countByReferrerUserIdAndRewardStatusIn(eq(REFERRER_ID), any()))
+                .thenReturn(50L);
+        when(referralInvitationRepository.markRewardCappedIfSignedUp(eq(INV_ID), any())).thenReturn(0);
+
+        listener.onDeliveryConfirmed(event());
+
+        verifyNoInteractions(auditService, eventPublisher);
     }
 
     // ── 2b. concurrentOrReplayed_isIdempotent ─────────────────────────────────
@@ -129,11 +235,12 @@ class DeliveryConfirmedReferralListenerTest {
         when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
                 .thenReturn(Optional.of(inv));
         when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
-        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any())).thenReturn(0);
+        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any(), any(), any(), anyInt(), anyInt())).thenReturn(0);
 
         listener.onDeliveryConfirmed(event());
 
-        verifyNoInteractions(auditService, eventPublisher, userRepository);
+        verifyNoInteractions(auditService, eventPublisher);
+        verify(userRepository, never()).findById(any());
     }
 
     // ── 3. secondDelivery_doesNotReward ───────────────────────────────────────
@@ -148,7 +255,7 @@ class DeliveryConfirmedReferralListenerTest {
 
         listener.onDeliveryConfirmed(event());
 
-        verify(referralInvitationRepository, never()).markRewardAvailableIfSignedUp(any(), any());
+        verify(referralInvitationRepository, never()).markRewardAvailableIfSignedUp(any(), any(), any(), any(), anyInt(), anyInt());
         verifyNoInteractions(eventPublisher);
     }
 
@@ -165,7 +272,7 @@ class DeliveryConfirmedReferralListenerTest {
 
         listener.onDeliveryConfirmed(event());
 
-        verify(referralInvitationRepository, never()).markRewardAvailableIfSignedUp(any(), any());
+        verify(referralInvitationRepository, never()).markRewardAvailableIfSignedUp(any(), any(), any(), any(), anyInt(), anyInt());
         verifyNoInteractions(eventPublisher);
     }
 
@@ -178,7 +285,7 @@ class DeliveryConfirmedReferralListenerTest {
         when(referralInvitationRepository.findByRefereeUserIdAndStatus(SENDER_ID, "SIGNED_UP"))
                 .thenReturn(Optional.of(inv));
         when(bidRepository.countByStatusAndSenderId(BidStatus.COMPLETED, SENDER_ID)).thenReturn(1L);
-        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any()))
+        when(referralInvitationRepository.markRewardAvailableIfSignedUp(eq(INV_ID), any(), any(), any(), anyInt(), anyInt()))
                 .thenThrow(new RuntimeException("DB constraint violation"));
 
         assertThatThrownBy(() -> listener.onDeliveryConfirmed(event()))

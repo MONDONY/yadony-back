@@ -143,6 +143,16 @@ public class CacheConfig {
                         .recordStats()
                         .build());
 
+        // reward-settings : conditions du parrainage (RewardSettingsService), une seule entree. Videe apres
+        // chaque ecriture validee ; la TTL de 30 s n'est qu'un filet multi-instances. registerCustomCache et
+        // NON setCacheNames, cf. l'avertissement de platform-settings plus haut.
+        manager.registerCustomCache("reward-settings",
+                Caffeine.newBuilder()
+                        .maximumSize(1)
+                        .expireAfterWrite(30, TimeUnit.SECONDS)
+                        .recordStats()
+                        .build());
+
         // Standard caches that use the default spec
         manager.setCacheNames(java.util.List.of(
                 "announcements-search",

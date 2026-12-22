@@ -79,6 +79,9 @@ yadony:
       cron: "-"
     reminders:
       cron: "-"
+  # Aucune alerte de budget planifiée : RewardBudgetAlertJobTest appelle run() directement.
+  rewards:
+    budget-alert-cron: "-"
   # Rattrapage horaire du report des achats en ligne : jamais pendant un test (il reporterait des colis en cours de test).
   shopping:
     catch-up-cron: "-"
@@ -202,10 +205,7 @@ yadony:
     non-pro:
       monthly-announcements: 2
   referral:
-    max-invitations-per-user: 50
     code-regeneration-cooldown-days: 30
-    welcome-discount-percent: 5
-    welcome-validity-months: 6
   voucher:
     factor: 0.50
   requests:

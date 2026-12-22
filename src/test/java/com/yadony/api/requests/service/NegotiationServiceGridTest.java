@@ -351,6 +351,23 @@ class NegotiationServiceGridTest {
             assertThat(q.promoIneffectiveReason()).isEqualTo("COMMISSION_MINIMUM");
         }
 
+        @Test @DisplayName("code en part des frais (80 %) : le libellé dit la part des frais économisée")
+        void negotiationQuote_grid_feeCode_labelIsTheShareOfFees() {
+            thread.setCurrentPriceEur(new BigDecimal("100.00"));
+            when(commissionRateResolver.reductions(travelerId, senderId, "MERCI", senderId, thread.getId()))
+                    .thenReturn(new CommissionReductions(null,
+                            PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+            lenient().when(pricing.price(gridId, new BigDecimal("100.00"), "EUR", travelerId, senderId,
+                    thread.getId())).thenReturn(result("100.00", "7.00", false, false));
+            when(pricing.price(gridId, new BigDecimal("100.00"), "EUR", travelerId, senderId, thread.getId(),
+                    "MERCI")).thenReturn(result("100.00", "1.40", false, true));
+            when(pricing.minimum(gridId, "EUR")).thenReturn(new BigDecimal("1.00"));
+
+            NegotiationQuoteResponse q = service.quote(senderId, thread.getId(), "MERCI");
+
+            assertThat(q.promoLabel()).isEqualTo("Code MERCI : 80 % de réduction sur les frais Yadony");
+        }
+
         @Test @DisplayName("code fourni et efficace : commission de base, total code déduit")
         void negotiationQuote_grid_promoEffective() {
             thread.setCurrentPriceEur(new BigDecimal("100.00"));

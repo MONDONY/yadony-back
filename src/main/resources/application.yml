@@ -516,6 +516,9 @@ yadony:
     max-candidates-without-city: ${YADONY_RANKING_MAX_CANDIDATES_WITHOUT_CITY:300}
   urgency:
     threshold-days: ${YADONY_URGENCY_THRESHOLD_DAYS:3}
+  rewards:
+    # Alerte admin quand les récompenses de parrainage du mois atteignent le seuil du budget.
+    budget-alert-cron: ${YADONY_REWARDS_BUDGET_ALERT_CRON:0 25 * * * *}
   exchange-rates:
     # Synchronisation quotidienne des taux flottants (USD/CAD/GBP/CHF) depuis les
     # taux de référence BCE — EUR (pivot) et XOF/XAF (parité fixe par traité) ne
@@ -765,13 +768,7 @@ yadony:
         limit: ${YADONY_RATE_LIMIT_OTP_VERIFY_PER_IP:30}
         window: ${YADONY_RATE_LIMIT_OTP_VERIFY_WINDOW:1h}
   referral:
-    max-invitations-per-user: ${YADONY_REFERRAL_MAX_INVITATIONS_PER_USER:50}
     code-regeneration-cooldown-days: ${YADONY_REFERRAL_CODE_REGENERATION_COOLDOWN_DAYS:30}
-    reward-wallet-amount: ${YADONY_REFERRAL_REWARD_WALLET_AMOUNT:5.00}
-    reward-discount-percent: ${YADONY_REFERRAL_REWARD_DISCOUNT_PERCENT:5}
-    reward-discount-validity-months: ${YADONY_REFERRAL_REWARD_DISCOUNT_VALIDITY_MONTHS:6}
-    welcome-discount-percent: ${YADONY_REFERRAL_WELCOME_DISCOUNT_PERCENT:5}
-    welcome-validity-months: ${YADONY_REFERRAL_WELCOME_VALIDITY_MONTHS:6}
   telegram:
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     chat-id: ${TELEGRAM_CHAT_ID:}
