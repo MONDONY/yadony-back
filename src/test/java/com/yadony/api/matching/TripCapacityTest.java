@@ -290,4 +290,34 @@ class TripCapacityTest {
         assertThatCode(() -> TripCapacity.assertAcceptable(null, parcel("5", null))).doesNotThrowAnyException();
         assertThatCode(() -> TripCapacity.assertAcceptable(plane("5"), null)).doesNotThrowAnyException();
     }
+
+    /** Fil payé sur un trajet rempli entre-temps : jamais sous zéro, et le rendu ne crée pas de kilos fantômes. */
+    @Test
+    void reserve_kgOverbooked_takesOnlyWhatIsLeft_andReleasesOnlyThat() {
+        AnnouncementEntity trip = plane("2");
+        BidEntity bid = parcel("8", null);
+
+        assertThat(TripCapacity.reserve(trip, bid)).isTrue();
+
+        assertThat(trip.getAvailableKg()).isEqualByComparingTo("0");
+        assertThat(trip.getStatus()).isEqualTo(AnnouncementStatus.FULL);
+        assertThat(TripCapacity.overbookedKg(bid)).isTrue();
+        assertThat(TripCapacity.release(trip, bid)).isTrue();
+        assertThat(trip.getAvailableKg()).isEqualByComparingTo("2");
+        assertThat(TripCapacity.release(trip, bid)).isFalse();
+        assertThat(trip.getAvailableKg()).isEqualByComparingTo("2");
+    }
+
+    @Test
+    void reserve_kgThatFits_leavesNoMark() {
+        AnnouncementEntity trip = plane("8");
+        BidEntity bid = parcel("8", null);
+
+        TripCapacity.reserve(trip, bid);
+
+        assertThat(bid.getCapacityReservedKg()).isNull();
+        assertThat(TripCapacity.overbookedKg(bid)).isFalse();
+        TripCapacity.release(trip, bid);
+        assertThat(trip.getAvailableKg()).isEqualByComparingTo("8");
+    }
 }

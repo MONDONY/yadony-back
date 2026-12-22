@@ -71,7 +71,7 @@ class NoShowServiceTest {
     void recordTravelerNoShow_locksTheBidBeforeReadingIt() {
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.empty());
 
-        service.recordTravelerNoShow(BID_ID, "sender_report");
+        service.recordTravelerNoShow(BID_ID, "scheduler");
 
         var order = inOrder(bidRepository);
         order.verify(bidRepository).lockForUpdate(BID_ID);
@@ -87,7 +87,7 @@ class NoShowServiceTest {
         when(bidRepository.save(any())).thenReturn(bid);
         when(userRepository.save(any())).thenReturn(traveler);
 
-        service.recordTravelerNoShow(BID_ID, "sender_report");
+        service.recordTravelerNoShow(BID_ID, "scheduler");
 
         assertThat(bid.getStatus()).isEqualTo(BidStatus.NO_SHOW);
         assertThat(bid.getNoShowAt()).isNotNull();
@@ -106,7 +106,7 @@ class NoShowServiceTest {
         ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
         verify(auditService).log(eq("BID"), eq(BID_ID), eq("BID_NO_SHOW"), eq(TRAVELER_ID),
                 payloadCaptor.capture());
-        assertThat(payloadCaptor.getValue()).containsEntry("source", "sender_report");
+        assertThat(payloadCaptor.getValue()).containsEntry("source", "scheduler");
     }
 
     @Test
@@ -132,7 +132,7 @@ class NoShowServiceTest {
         setField(bid, "status", BidStatus.NO_SHOW);
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
 
-        service.recordTravelerNoShow(BID_ID, "sender_report");
+        service.recordTravelerNoShow(BID_ID, "scheduler");
 
         verify(bidRepository, never()).save(any());
         verify(userRepository, never()).save(any());
@@ -144,7 +144,7 @@ class NoShowServiceTest {
     void recordTravelerNoShow_bidNotFound_noOp() {
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.empty());
 
-        service.recordTravelerNoShow(BID_ID, "sender_report");
+        service.recordTravelerNoShow(BID_ID, "scheduler");
 
         verify(bidRepository, never()).save(any());
         verify(eventPublisher, never()).publishEvent(any());
@@ -323,5 +323,22 @@ class NoShowServiceTest {
         }
         f.setAccessible(true);
         f.set(obj, value);
+    }
+
+    @Test
+    @DisplayName("signalement de l'expéditeur : remboursement publié, mais aucune absence comptée ni alerte")
+    void recordTravelerNoShow_senderReport_refundsWithoutPenalty() throws Exception {
+        setField(traveler, "noShowCount", 2);
+        when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(bid));
+        when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(announcement));
+        when(userRepository.findById(TRAVELER_ID)).thenReturn(Optional.of(traveler));
+
+        service.recordTravelerNoShow(BID_ID, "sender_report");
+
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.NO_SHOW);
+        assertThat(traveler.getNoShowCount()).isEqualTo(2);
+        verify(userRepository, never()).save(any());
+        verify(eventPublisher).publishEvent(any(VoyageurNoShowEvent.class));
+        verify(auditService, never()).log(any(), any(), eq("ADMIN_ALERT_RECURRING_NO_SHOW"), any(), any());
     }
 }

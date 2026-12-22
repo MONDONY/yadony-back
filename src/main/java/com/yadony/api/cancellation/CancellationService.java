@@ -612,6 +612,8 @@ public class CancellationService {
      */
     @Transactional
     public void reportTravelerNoShow(UUID bidId, UUID senderId) {
+        // Même verrou que reportSenderNoShow : les deux signalements opposés se sérialisent.
+        bidRepository.lockForUpdate(bidId);
         BidEntity bid = bidRepository.findById(bidId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "bid-not-found",
                         "problem.not-found.bid"));
@@ -620,6 +622,14 @@ public class CancellationService {
                     "problem.forbidden.not-sender-of-bid");
         }
         requireNoShowReportable(bid);
+        // Le voyageur a déjà déclaré l'expéditeur absent : la contestation (contest-noshow) est la seule réponse. Sans ce
+        // refus, l'expéditeur mis en cause se faisait rembourser en accusant l'autre (même exclusion que le passage
+        // automatique, BidRepository.findNoShowBids). Une déclaration rejetée (RESOLVED) ne bloque plus.
+        if (cancellationRepository.existsByBidIdAndNoShowStatusIn(bidId, List.of(
+                CancellationStatus.PENDING_CONFIRMATION, CancellationStatus.CONTESTED, CancellationStatus.CONFIRMED))) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "noshow-already-reported",
+                    "problem.noshow-already-reported");
+        }
         auditService.log("BID", bidId, "TRAVELER_NO_SHOW_REPORTED", senderId,
                 Map.of("bidId", bidId.toString()));
         eventPublisher.publishEvent(new TravelerNoShowReportedEvent(bidId, senderId));

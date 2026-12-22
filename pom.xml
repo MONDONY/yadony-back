@@ -16,6 +16,10 @@
 	<description>yadony P2P marketplace backend</description>
 
 	<properties>
+		<!-- CVE-2026-71290 (httpclient5 5.5.2, vérification du nom d'hôte TLS) : corrigée en 5.6.4, qui exige
+		     httpcore5 5.4.3. À retirer quand le parent Spring Boot embarque ces versions. -->
+		<httpclient5.version>5.6.4</httpclient5.version>
+		<httpcore5.version>5.4.3</httpcore5.version>
 		<!-- Tags exclus par défaut ; -DexcludedGroups= (vide) pour lancer firebase-live -->
 		<excludedGroups>firebase-live</excludedGroups>
 		<java.version>21</java.version>

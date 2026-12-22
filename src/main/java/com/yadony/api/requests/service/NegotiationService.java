@@ -950,10 +950,8 @@ public class NegotiationService {
      *
      * <p>Restreinte à {@link com.yadony.api.matching.AnnouncementStatus#OUT_OF_MARKET}
      * (round 3) — pas un simple {@code != ACTIVE} : un trajet partagé peut légitimement
-     * passer FULL entre l'attachement et le paiement (un autre expéditeur a rempli la
-     * capacité entretemps), et ce lot de modération ne doit pas changer silencieusement le
-     * comportement de paiement des trajets partagés. Le sur-booking éventuel est un sujet
-     * préexistant, hors périmètre.
+     * passer FULL entre l'attachement et le paiement. La place restante se contrôle à part
+     * ({@link #assertLinkedTripVolume}).
      *
      * <p>Refuse aussi un trajet dont la remise des colis est passée (409
      * {@code handover-deadline-passed}, même code que {@code BidService#assertCanBidOn}) :
@@ -999,9 +997,9 @@ public class NegotiationService {
     }
 
     /**
-     * Volume de la demande contre le volume restant du trajet lié, relu en base sous le verrou de ligne du trajet (le
-     * même que l'acceptation d'une réservation directe, qui le prend avant de vérifier puis de prendre la place). Sans
-     * effet hors trajet vendu au m³, pour un trajet dédié (tout son volume est réservé à la demande, rien n'est pris à
+     * Volume (trajet au m³) ou poids (trajet au kilo) de la demande contre la place restante du trajet lié, relue en base sous le verrou de ligne du trajet (le
+     * même que l'acceptation d'une réservation directe, qui le prend avant de vérifier puis de prendre la place). Au
+     * kilo : 409 {@code capacity-insufficient}. Sans effet en kilo libre, pour un trajet dédié (tout son volume est réservé à la demande, rien n'est pris à
      * la matérialisation) ou sans volume connu.
      */
     void assertLinkedTripVolume(NegotiationThreadEntity thread, PackageRequestEntity request) {
@@ -1010,7 +1008,16 @@ public class NegotiationService {
             return;
         }
         com.yadony.api.matching.AnnouncementEntity trip = announcementRepo.findById(tripId).orElse(null);
-        if (trip == null || !trip.isPricedPerM3() || trip.getLinkedPackageRequestId() != null) {
+        if (trip == null || trip.getLinkedPackageRequestId() != null) {
+            return;
+        }
+        if (!trip.isPricedPerM3()) {
+            if (trip.getCapacityUnit() == com.yadony.api.matching.CapacityUnit.KG_FREE) {
+                return;
+            }
+            announcementRepo.lockForUpdate(tripId);
+            com.yadony.api.matching.TripCapacity.assertWeightFitsRemaining(
+                announcementRepo.findAvailableKgById(tripId).orElse(null), request.getWeightKg());
             return;
         }
         announcementRepo.lockForUpdate(tripId);

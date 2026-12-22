@@ -146,6 +146,18 @@ class UserListingsServiceTest {
         assertThat(service.openListings(ownerId, viewerId)).extracting(UserListingItem::kind).containsExactly("TRIP");
     }
 
+    /** Trajet dédié à une négociation privée : son prix est le montant négocié, il ne se montre à personne d'autre. */
+    @Test
+    void tripsDedicatedToAPrivateNegotiation_areDropped() {
+        AnnouncementEntity dedicated = trip(LocalDate.now(ZoneOffset.UTC).plusDays(3));
+        dedicated.setLinkedPackageRequestId(UUID.randomUUID());
+        when(announcementRepository.findByTravelerIdAndStatus(eq(ownerId), eq(AnnouncementStatus.ACTIVE), any()))
+                .thenReturn(new PageImpl<>(List.of(dedicated)));
+        when(announcementSearchMapper.toSearchResponseList(List.of(), Set.of())).thenReturn(List.of());
+
+        assertThat(service.openListings(ownerId, viewerId)).isEmpty();
+    }
+
     @Test
     void requestsWithPastDesiredDate_areDropped_flexibleOnesStay() {
         PackageRequestEntity expired = request(LocalDate.now(ZoneOffset.UTC).minusDays(1),

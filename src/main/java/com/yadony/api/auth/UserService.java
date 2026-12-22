@@ -396,9 +396,17 @@ public class UserService {
         return user;
     }
 
-    // Story 9.8 — Finalisation RGPD à J+30 (appelé par le scheduler)
+    /**
+     * Finalisation RGPD à J+30 (appelée par le scheduler). Un compte en délai de grâce garde ses droits : il a pu
+     * accepter ou payer un colis depuis sa demande. Même garde que les trois autres chemins de suppression : tant qu'un
+     * séquestre l'engage, la finalisation est reportée au passage suivant, sinon le colis perdait son voyageur.
+     */
     @Transactional
     public void finalizeGdprDeletion(UserEntity user) {
+        if (hasActiveEscrow(user.getId())) {
+            log.warn("Suppression du compte {} reportée : un paiement en séquestre l'engage encore", user.getId());
+            return;
+        }
         accountFinalizationService.finalize(user, FinalizationReason.SOFT_GRACE_EXPIRED);
     }
 

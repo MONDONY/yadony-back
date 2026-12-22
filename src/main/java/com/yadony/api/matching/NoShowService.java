@@ -28,6 +28,8 @@ import java.util.UUID;
 public class NoShowService {
 
     private static final Logger log = LoggerFactory.getLogger(NoShowService.class);
+    /** Source du passage automatique ({@link NoShowScheduler}) : seule à sanctionner le voyageur. */
+    static final String SOURCE_SCHEDULER = "scheduler";
     private static final int RECURRING_NO_SHOW_THRESHOLD = 2;
 
     /**
@@ -122,7 +124,7 @@ public class NoShowService {
     }
 
     /**
-     * Marque un bid NO_SHOW (voyageur absent), incrémente le compteur du voyageur et
+     * Marque un bid NO_SHOW (voyageur absent), incrémente le compteur du voyageur (passage automatique seulement) et
      * publie {@link VoyageurNoShowEvent} (→ remboursement escrow). Idempotent : no-op si
      * le bid n'est plus ACCEPTED (déjà traité par le cron ou un signalement concurrent).
      *
@@ -150,12 +152,18 @@ public class NoShowService {
         UserEntity traveler = userRepository.findById(announcement.getTravelerId()).orElse(null);
         if (traveler == null) return;
 
-        int newCount = traveler.getNoShowCount() + 1;
-        traveler.setNoShowCount(newCount);
-        userRepository.save(traveler);
+        // Signalement de l'expéditeur : sa seule parole rembourse, elle ne sanctionne pas. Le voyageur n'a aucun moyen de
+        // contester ; seul le passage automatique (trajet parti, grâce écoulée, aucun scan) compte une absence.
+        boolean penalized = SOURCE_SCHEDULER.equals(source);
+        int newCount = traveler.getNoShowCount() + (penalized ? 1 : 0);
+        if (penalized) {
+            traveler.setNoShowCount(newCount);
+            userRepository.save(traveler);
+        }
 
         auditService.log("BID", bid.getId(), "BID_NO_SHOW", traveler.getId(),
-                Map.of("noShowCount", newCount, "senderId", bid.getSenderId().toString(), "source", source));
+                Map.of("noShowCount", newCount, "senderId", bid.getSenderId().toString(), "source", source,
+                        "penalized", penalized));
 
         // VoyageurNoShowEvent triggers: notification to sender + escrow refund (via PaymentNoShowListener)
         eventPublisher.publishEvent(new VoyageurNoShowEvent(
@@ -164,7 +172,7 @@ public class NoShowService {
         log.info("No-show recorded for bid={} traveler={} noShowCount={} source={}",
                 bid.getId(), traveler.getId(), newCount, source);
 
-        if (newCount >= RECURRING_NO_SHOW_THRESHOLD) {
+        if (penalized && newCount >= RECURRING_NO_SHOW_THRESHOLD) {
             auditService.log("USER", traveler.getId(), "ADMIN_ALERT_RECURRING_NO_SHOW", traveler.getId(),
                     Map.of("noShowCount", newCount, "bidId", bid.getId().toString()));
             log.warn("Recurring no-show alert for traveler {}: count={}", traveler.getId(), newCount);

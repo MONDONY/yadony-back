@@ -299,4 +299,24 @@ class CancellationServiceNoShowTest {
         assertThat(CancellationService.handoverDeadlinePassed(
                 bid(BidStatus.ACCEPTED, PaymentMethod.CASH, null))).isFalse();
     }
+
+    /** Le voyageur a déjà déclaré l'expéditeur absent : 409, ni remboursement ni pénalité ; verrou pris d'abord. */
+    @Test
+    void reportTravelerNoShow_senderAlreadyReportedAbsent_conflict() {
+        when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(
+                bid(BidStatus.ACCEPTED, PaymentMethod.STRIPE, utcNowPlusMinutes(-30))));
+        when(cancellationRepository.existsByBidIdAndNoShowStatusIn(BID_ID, java.util.List.of(
+                CancellationStatus.PENDING_CONFIRMATION, CancellationStatus.CONTESTED, CancellationStatus.CONFIRMED)))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.reportTravelerNoShow(BID_ID, SENDER_ID))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getErrorCode()).isEqualTo("noshow-already-reported");
+                });
+        var order = org.mockito.Mockito.inOrder(bidRepository);
+        order.verify(bidRepository).lockForUpdate(BID_ID);
+        order.verify(bidRepository).findById(BID_ID);
+        verify(eventPublisher, never()).publishEvent(any());
+    }
 }

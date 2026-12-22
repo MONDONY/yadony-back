@@ -191,6 +191,10 @@ public class ThreadAcceptedBidListener {
             eventPublisher.publishEvent(new com.yadony.api.matching.events.TripVolumeOverbookedEvent(
                     saved.getAnnouncementId(), saved.getId(), saved.getVolumeM3(), saved.getCapacityReservedVolumeM3()));
         }
+        if (TripCapacity.overbookedKg(saved)) {
+            eventPublisher.publishEvent(new com.yadony.api.matching.events.TripWeightOverbookedEvent(
+                    saved.getAnnouncementId(), saved.getId(), saved.getWeightKg(), saved.getCapacityReservedKg()));
+        }
 
         // Rachat (redeem) du code promo appliqué au paiement, si présent — le bid_id vient
         // d'être créé, c'est le SEUL point où promo_redemptions (UNIQUE(promo_code_id, bid_id))
