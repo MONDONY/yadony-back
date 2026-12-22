@@ -375,11 +375,26 @@ class AdminRewardStatsServiceIT {
         redeem(bid("EUR", "10", "20.00", "0.010000", b -> b.setWeightKg(null)), PromoCodeOrigin.REFERRAL_REWARD);
         redeem(bid("XAF", "10", "13120", "0.010000", b -> { }), PromoCodeOrigin.REFERRAL_REWARD);
         redeem(bid200("0.010000"), PromoCodeOrigin.REFERRAL_REWARD);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+                new ch.qos.logback.core.read.ListAppender<>();
+        logs.start();
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AdminRewardStatsService.class);
+        logger.addAppender(logs);
 
-        RewardStatsResponse stats = service.stats(month);
+        RewardStatsResponse stats;
+        try {
+            stats = service.stats(month);
+        } finally {
+            logger.detachAppender(logs);
+        }
 
         assertThat(stats.waivedFeesEur()).isEqualByComparingTo("8.00");
         assertThat(stats.codesUsed()).isEqualTo(3);
+        // Le WARN récapitulatif porte la première exception comme cause (taux de change absent).
+        assertThat(logs.list).filteredOn(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN)
+                .singleElement()
+                .satisfies(e -> assertThat(e.getThrowableProxy()).isNotNull());
     }
 
     // ── Mois et comptages ────────────────────────────────────────────────────

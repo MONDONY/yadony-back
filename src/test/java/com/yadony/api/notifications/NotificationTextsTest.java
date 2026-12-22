@@ -1,10 +1,10 @@
 package com.yadony.api.notifications;
 
-import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.common.i18n.AppLanguage;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.TestMessages;
 import com.yadony.api.matching.AnnouncementRemovalReason;
+import com.yadony.api.promo.PromoDiscountKind;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,7 +32,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class NotificationTextsTest {
     private static final PromoDiscountKind PRICE = PromoDiscountKind.PRICE_PERCENT;
     private static final PromoDiscountKind FEE = PromoDiscountKind.COMMISSION_PERCENT;
-
 
     private static final String NOM = "Kouassi-Konan Ahouansou";          // → « Kouassi-Konan A. », 16
     private static final String DEPART = "Charleville-Mézières";           // 20

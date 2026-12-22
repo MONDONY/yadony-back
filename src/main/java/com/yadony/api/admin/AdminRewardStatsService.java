@@ -129,6 +129,7 @@ public class AdminRewardStatsService {
 
         BigDecimal total = BigDecimal.ZERO;
         List<UUID> skipped = new ArrayList<>();
+        RuntimeException firstFailure = null;
         for (UUID bidId : bidIds) {
             try {
                 BidEntity bid = bidById.get(bidId);
@@ -142,11 +143,14 @@ public class AdminRewardStatsService {
                 total = total.add(waivedEur(bid, net, override));
             } catch (RuntimeException e) {
                 skipped.add(bidId);
+                if (firstFailure == null) {
+                    firstFailure = e;
+                }
             }
         }
         if (!skipped.isEmpty()) {
             log.warn("Suivi des récompenses : frais abandonnés incalculables pour {} colis, ignorés : {}",
-                    skipped.size(), skipped);
+                    skipped.size(), skipped, firstFailure);
         }
         return total.setScale(2, RoundingMode.HALF_UP);
     }

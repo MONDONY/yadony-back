@@ -94,6 +94,7 @@ class AdminRewardControllerTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("$.code").value("reward-settings-invalid"))
+                .andExpect(jsonPath("$.title").value("Réglage des récompenses invalide"))
                 .andExpect(jsonPath("$.field").value("discountPercent"));
     }
 
