@@ -4,12 +4,15 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.rewards.ReferralTerms;
+import com.yadony.api.common.rewards.ReferralTermsProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.yadony.api.common.PageResponse;
 import com.yadony.api.promo.PromoCodeEntity;
 import com.yadony.api.promo.PromoCodeOrigin;
 import com.yadony.api.promo.PromoDiscount;
+import com.yadony.api.promo.PromoDiscountKind;
 import com.yadony.api.promo.PromoService;
 import com.yadony.api.referral.events.ReferralWalletRewardChosenEvent;
 import com.yadony.api.referral.events.ReferralWelcomeCodeCreatedEvent;
@@ -69,6 +72,7 @@ public class ReferralService {
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final ReferralConfig config;
+    private final ReferralTermsProvider termsProvider;
     private final com.yadony.api.voucher.CommissionVoucherService voucherService;
     private final com.yadony.api.voucher.VoucherConfig voucherConfig;
     private final PromoService promoService;
@@ -80,6 +84,7 @@ public class ReferralService {
                            UserRepository userRepository,
                            AuditService auditService,
                            ReferralConfig config,
+                           ReferralTermsProvider termsProvider,
                            com.yadony.api.voucher.CommissionVoucherService voucherService,
                            com.yadony.api.voucher.VoucherConfig voucherConfig,
                            PromoService promoService,
@@ -89,6 +94,7 @@ public class ReferralService {
         this.userRepository = userRepository;
         this.auditService = auditService;
         this.config = config;
+        this.termsProvider = termsProvider;
         this.voucherService = voucherService;
         this.voucherConfig = voucherConfig;
         this.promoService = promoService;
@@ -157,13 +163,14 @@ public class ReferralService {
         java.math.BigDecimal voucherFactor = voucherConfig.getFactor();
 
         boolean hasBeenReferred = referralInvitationRepository.existsByRefereeUserId(userId);
+        ReferralTerms terms = termsProvider.current();
 
         return new MyReferralResponse(
                 code, shareUrl,
                 (int) totalInvited, (int) signedUp, (int) rewarded,
                 hasBeenReferred, activeVouchers.size(), voucherFactor, nextVoucherExpiresAt,
                 (int) firstDelivery, (int) pendingRewards,
-                config.getRewardWalletAmount(), REWARD_WALLET_CURRENCY, config.getRewardDiscountPercent()
+                terms.walletAmount(), REWARD_WALLET_CURRENCY, terms.discountPercent()
         );
     }
 
@@ -202,10 +209,11 @@ public class ReferralService {
         // Code de bienvenue du filleul : créé dans la même transaction que l'invitation (toutes
         // les vérifications ont déjà réussi) ; la notification part après la validation
         // (écouteur AFTER_COMMIT).
-        BigDecimal welcomePercent = BigDecimal.valueOf(config.getWelcomeDiscountPercent()).movePointLeft(2);
+        // Conditions en vigueur à la saisie du code : le filleul reçoit ce que le réglage dit maintenant.
+        ReferralTerms terms = termsProvider.current();
         PromoCodeEntity welcome = promoService.createReferralWelcomeCode(referee.getId(), referee.getFirstName(),
-                PromoDiscount.pricePercent(welcomePercent),
-                LocalDateTime.now(ZoneOffset.UTC).plusMonths(config.getWelcomeValidityMonths()));
+                discount(terms.welcomeKind(), terms.welcomePercent()),
+                LocalDateTime.now(ZoneOffset.UTC).plusMonths(terms.codeValidityMonths()));
 
         ReferralInvitationEntity invitation = new ReferralInvitationEntity();
         invitation.setReferrerUserId(referrerId);
@@ -326,8 +334,10 @@ public class ReferralService {
         details.put("refereeId", String.valueOf(inv.getRefereeUserId()));
         PromoCodeEntity promo = null;
 
+        // Les conditions promises au déblocage, pas le barème d'aujourd'hui.
+        FrozenRewardTerms frozen = FrozenRewardTerms.of(inv);
         if (choice == ReferralRewardChoice.WALLET_CREDIT) {
-            BigDecimal amount = config.getRewardWalletAmount();
+            BigDecimal amount = frozen.walletAmount();
             inv.setCreditAmountCents(amount.movePointRight(2).intValueExact());
             details.put("amount", amount.toPlainString());
             details.put("currency", REWARD_WALLET_CURRENCY);
@@ -336,10 +346,9 @@ public class ReferralService {
             eventPublisher.publishEvent(new ReferralWalletRewardChosenEvent(
                     inv.getId(), user.getId(), amount, REWARD_WALLET_CURRENCY));
         } else {
-            BigDecimal percent = BigDecimal.valueOf(config.getRewardDiscountPercent()).movePointLeft(2);
             promo = promoService.createPersonalCode(user.getId(), personalCodePrefix(user),
-                    PromoDiscount.pricePercent(percent),
-                    now.plusMonths(config.getRewardDiscountValidityMonths()), PromoCodeOrigin.REFERRAL_REWARD);
+                    discount(frozen.discountKind(), frozen.discountPercent()),
+                    now.plusMonths(frozen.validityMonths()), PromoCodeOrigin.REFERRAL_REWARD);
             inv.setRewardPromoCodeId(promo.getId());
             details.put("promoCodeId", promo.getId().toString());
             details.put("code", promo.getCode());
@@ -361,6 +370,11 @@ public class ReferralService {
         return toRefereeResponse(inv, referee, promo);
     }
 
+    /** Remise d'un code de parrainage : {@code percent} pourcent (80 = 0.80) dans le sens {@code kind}. */
+    private static PromoDiscount discount(PromoDiscountKind kind, int percent) {
+        return new PromoDiscount(kind, BigDecimal.valueOf(percent).movePointLeft(2));
+    }
+
     private ReferralRefereeResponse toRefereeResponse(ReferralInvitationEntity inv, UserEntity referee,
                                                       PromoCodeEntity promo) {
         boolean wallet = inv.getRewardChoice() == ReferralRewardChoice.WALLET_CREDIT;
@@ -379,7 +393,8 @@ public class ReferralService {
                 referee == null ? null : referee.publicDisplayName(),
                 inv.getCreatedAt(),
                 inv.getStatus(),
-                inv.getRewardStatus(),
+                // CAPPED n'est pas encore connu de l'application : elle reçoit NONE (tâche 4 : champ dédié).
+                inv.getRewardStatus() == ReferralRewardStatus.CAPPED ? ReferralRewardStatus.NONE : inv.getRewardStatus(),
                 inv.getRewardChoice(),
                 inv.getRewardAvailableAt(),
                 inv.getRewardChosenAt(),

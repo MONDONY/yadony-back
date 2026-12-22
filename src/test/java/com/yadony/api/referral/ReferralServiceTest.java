@@ -41,6 +41,11 @@ class ReferralServiceTest {
     @Mock private ApplicationEventPublisher eventPublisher;
 
     private ReferralConfig config;
+    /** Conditions en vigueur, modifiables par un test : le service les relit à chaque appel. */
+    private final java.util.concurrent.atomic.AtomicReference<com.yadony.api.common.rewards.ReferralTerms> terms =
+            new java.util.concurrent.atomic.AtomicReference<>(new com.yadony.api.common.rewards.ReferralTerms(
+                    new java.math.BigDecimal("5.00"), "EUR", PromoDiscountKind.PRICE_PERCENT, 5,
+                    PromoDiscountKind.PRICE_PERCENT, 5, 6, 50));
 
     private ReferralService referralService;
 
@@ -53,13 +58,12 @@ class ReferralServiceTest {
     @BeforeEach
     void setUp() {
         config = new ReferralConfig();
-        config.setMaxInvitationsPerUser(50);
         config.setCodeRegenerationCooldownDays(30);
         com.yadony.api.voucher.VoucherConfig voucherConfig = new com.yadony.api.voucher.VoucherConfig();
         voucherConfig.setFactor(new java.math.BigDecimal("0.50"));
         referralService = new ReferralService(
                 referralCodeRepository, referralInvitationRepository,
-                userRepository, auditService, config, voucherService, voucherConfig,
+                userRepository, auditService, config, terms::get, voucherService, voucherConfig,
                 promoService, eventPublisher);
     }
 
@@ -303,6 +307,28 @@ class ReferralServiceTest {
         ArgumentCaptor<ReferralInvitationEntity> inv = ArgumentCaptor.forClass(ReferralInvitationEntity.class);
         verify(referralInvitationRepository, atLeastOnce()).save(inv.capture());
         assertThat(inv.getValue().getWelcomePromoCodeId()).isEqualTo(promo.getId());
+    }
+
+    @Test
+    @DisplayName("redeem_welcomeCodeFollowsCurrentTerms — 100 % des frais, 3 mois : relus à chaque saisie")
+    void redeem_welcomeCodeFollowsCurrentTerms() {
+        terms.set(new com.yadony.api.common.rewards.ReferralTerms(new java.math.BigDecimal("5.00"), "EUR",
+                PromoDiscountKind.COMMISSION_PERCENT, 80, PromoDiscountKind.COMMISSION_PERCENT, 100, 3, 50));
+        UserEntity referee = userWithName(USER_ID, FIREBASE_UID, "Amina", "Diallo");
+        when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(referee));
+        when(referralCodeRepository.findByCode(CODE)).thenReturn(Optional.of(codeEntity(REFERRER_ID, CODE)));
+        when(referralInvitationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        stubWelcomeCode("AMINA100");
+
+        referralService.redeemCode(FIREBASE_UID, CODE);
+
+        ArgumentCaptor<PromoDiscount> discount = ArgumentCaptor.forClass(PromoDiscount.class);
+        ArgumentCaptor<LocalDateTime> validTo = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(promoService).createReferralWelcomeCode(eq(USER_ID), eq("Amina"), discount.capture(), validTo.capture());
+        assertThat(discount.getValue().kind()).isEqualTo(PromoDiscountKind.COMMISSION_PERCENT);
+        assertThat(discount.getValue().value()).isEqualByComparingTo("1.00");
+        assertThat(validTo.getValue()).isAfter(LocalDateTime.now(ZoneOffset.UTC).plusMonths(3).minusMinutes(1))
+                .isBefore(LocalDateTime.now(ZoneOffset.UTC).plusMonths(3).plusMinutes(1));
     }
 
     @Test
