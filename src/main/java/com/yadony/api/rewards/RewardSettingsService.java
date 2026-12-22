@@ -50,6 +50,7 @@ public class RewardSettingsService implements ReferralTermsProvider {
     static final String WALLET_CURRENCY = "EUR";
     private static final BigDecimal MIN_WALLET_EUR = new BigDecimal("0.50");
     private static final BigDecimal MAX_WALLET_EUR = new BigDecimal("50");
+    private static final BigDecimal MAX_BUDGET_EUR = new BigDecimal("1000000");
     private static final int MAX_PERCENT_PRICE = 20;
     private static final int MAX_PERCENT_FEE = 100;
     private static final int MIN_VALIDITY_MONTHS = 1;
@@ -190,8 +191,11 @@ public class RewardSettingsService implements ReferralTermsProvider {
                 "codeValidityMonths", "[" + MIN_VALIDITY_MONTHS + ", " + MAX_VALIDITY_MONTHS + "]");
         require(inRange(u.maxRewardedReferees(), MIN_REFEREES, MAX_REFEREES),
                 "maxRewardedReferees", "[" + MIN_REFEREES + ", " + MAX_REFEREES + "]");
-        require(u.monthlyBudgetEur() == null || u.monthlyBudgetEur().signum() > 0,
-                "monthlyBudgetEur", "> 0");
+        // Validé sur la valeur arrondie à 2 décimales, celle qui sera écrite : 0.004 deviendrait 0.00 (CHECK > 0).
+        BigDecimal budget = u.monthlyBudgetEur() == null
+                ? null : u.monthlyBudgetEur().setScale(2, RoundingMode.HALF_UP);
+        require(budget == null || (budget.signum() > 0 && budget.compareTo(MAX_BUDGET_EUR) <= 0),
+                "monthlyBudgetEur", "]0, " + MAX_BUDGET_EUR.toPlainString() + "]");
         require(inRange(u.budgetAlertPercent(), 1, MAX_ALERT_PERCENT),
                 "budgetAlertPercent", "[1, " + MAX_ALERT_PERCENT + "]");
     }

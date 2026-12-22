@@ -13,6 +13,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -144,6 +146,8 @@ class RewardSettingsServiceTest {
                 Arguments.of("maxRewardedReferees", with(b -> b.referees(501))),
                 Arguments.of("monthlyBudgetEur", with(b -> b.budget("0"))),
                 Arguments.of("monthlyBudgetEur", with(b -> b.budget("-10"))),
+                Arguments.of("monthlyBudgetEur", with(b -> b.budget("0.004"))),
+                Arguments.of("monthlyBudgetEur", with(b -> b.budget("1000001"))),
                 Arguments.of("budgetAlertPercent", with(b -> b.alert(0))),
                 Arguments.of("budgetAlertPercent", with(b -> b.alert(101))),
                 Arguments.of("feeDiscountEnabled", with(b -> b.fee(null))));
@@ -174,6 +178,34 @@ class RewardSettingsServiceTest {
 
         assertThat(row.getFeeDiscountEnabled()).isTrue();
         assertThat(row.getDiscountPercent()).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("update : budget mensuel à 1 000 000 EUR accepté (borne incluse)")
+    void update_acceptsBudgetAtUpperBound() {
+        service.update(with(b -> b.budget("1000000")), ADMIN);
+
+        assertThat(row.getMonthlyBudgetEur()).isEqualByComparingTo("1000000");
+    }
+
+    @Test
+    @DisplayName("update : le cache garde l'ancienne valeur jusqu'à afterCommit, puis est vidé")
+    void update_evictsCacheOnlyAfterCommit() {
+        assertThat(service.current().discountPercent()).isEqualTo(5);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.update(with(b -> b.discount(10)), ADMIN);
+
+            // Avant le commit : un lecteur concurrent voit encore l'ancienne valeur en cache.
+            assertThat(service.current().discountPercent()).isEqualTo(5);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+            assertThat(cacheManager.getCache("reward-settings").get("terms")).isNull();
+            assertThat(service.current().discountPercent()).isEqualTo(10);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test
