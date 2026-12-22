@@ -305,6 +305,54 @@ class MobileMoneyBidPricingTest {
         assertThat(b.getCommissionRate()).isEqualByComparingTo("0.01656");
     }
 
+    /** Bid à grille 5 % plat, minimums par défaut (650 FCFA, l'équivalent XOF du minimum de 1 €). */
+    private BidEntity flatFivePercentGridBid(BigDecimal weight) {
+        BidEntity b = bid(weight);
+        UUID gridId = UUID.randomUUID();
+        b.setCommissionGridId(gridId);
+        when(gridService.require(gridId)).thenReturn(new CommissionGrid(gridId, LocalDateTime.of(2026, 10, 1, 0, 0),
+                List.of(new CommissionTier(BigDecimal.ZERO, new BigDecimal("0.05"))),
+                CommissionGridService.defaultMinimums()));
+        return b;
+    }
+
+    @Test
+    void price_grid_commissionPercent_effective_isAppliedAtTheMinimum() {
+        AnnouncementEntity a = xof(new BigDecimal("10000"));
+        BidEntity b = flatFivePercentGridBid(new BigDecimal("5"));
+        b.setPromoCode("FRAIS80");
+        when(gridItems.findByBidId(b.getId())).thenReturn(List.of());
+        when(rates.reductions(a.getTravelerId(), b.getSenderId(), "FRAIS80", b.getSenderId(), b.getId()))
+                .thenReturn(new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        MobileMoneyBidPricing.Quote quote = pricing.price(b, a);
+
+        // 50 000 FCFA à 5 % = 2 500 ; 20 % de 2 500 = 500, relevé au minimum : 650. Le net reste entier.
+        assertThat(quote.price().net()).isEqualByComparingTo("50000");
+        assertThat(quote.price().commission()).isEqualByComparingTo("650");
+        assertThat(quote.price().gross()).isEqualByComparingTo("50650");
+        assertThat(quote.promoApplied()).isTrue();
+        assertThat(quote.promoEffective()).isTrue();
+        assertThat(b.getCommissionRate()).isEqualByComparingTo("0.013");
+    }
+
+    @Test
+    void price_grid_commissionPercent_absorbedByMinimum_isNotApplied() {
+        AnnouncementEntity a = xof(new BigDecimal("2000"));
+        BidEntity b = flatFivePercentGridBid(new BigDecimal("5"));
+        b.setPromoCode("FRAIS80");
+        when(gridItems.findByBidId(b.getId())).thenReturn(List.of());
+        when(rates.reductions(a.getTravelerId(), b.getSenderId(), "FRAIS80", b.getSenderId(), b.getId()))
+                .thenReturn(new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        MobileMoneyBidPricing.Quote quote = pricing.price(b, a);
+
+        // 10 000 FCFA à 5 % = 500, avec le code 100 : les deux relevés au minimum de 650, rien de gagné.
+        assertThat(quote.price().commission()).isEqualByComparingTo("650");
+        assertThat(quote.promoApplied()).isFalse();
+        assertThat(quote.promoEffective()).isFalse();
+    }
+
     @Test
     void price_grid_redeemedPromo_isNotRevalidated() {
         // Code déjà racheté pour ce bid (essai précédent) : sa remise est relue sans revalidation,

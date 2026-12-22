@@ -442,6 +442,56 @@ class CashCommissionServiceGridTest {
                 argThat(r -> r.compareTo(new BigDecimal("0.05")) == 0));
     }
 
+    /** Grille à 5 % plat, minimum par défaut (1,00 €), figée sur le bid. */
+    private UUID flatFivePercentGrid() {
+        UUID id = UUID.randomUUID();
+        lenient().when(commissionGridService.require(id)).thenReturn(new CommissionGrid(id,
+                LocalDateTime.of(2026, 10, 1, 0, 0),
+                List.of(new CommissionTier(BigDecimal.ZERO, new BigDecimal("0.05"))),
+                CommissionGridService.defaultMinimums()));
+        return id;
+    }
+
+    @Test
+    void acceptCashBid_commissionPercent_effective_lockedAndRedeemed() {
+        BidEntity bid = bid("1", flatFivePercentGrid());
+        bid.setPromoCode(CODE);
+        AnnouncementEntity ann = announcement("50.00", "EUR");
+        stubAcceptance(bid, ann);
+        stubReductions(bid, CODE, new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+        UUID promoId = UUID.randomUUID();
+        when(promoService.lockForRedemption(CODE, senderId, bid.getId())).thenReturn(promoId);
+
+        AcceptBidResponse resp = service.acceptCashBid(bid.getId(), travelerId, CommissionSource.WALLET_FIRST);
+
+        assertThat(resp.status()).isEqualTo(AcceptanceStatusDto.ACCEPTED);
+        // 50 € à 5 % = 2,50 € ; 20 % de 2,50 € = 0,50 €, relevé au minimum : 1,00 € (le net du voyageur reste 50,00 €).
+        verify(walletService).debit(eq(travelerId), eq("EUR"), argThat(a -> a.compareTo(new BigDecimal("1.00")) == 0),
+                eq(WalletTransactionType.COMMISSION_DEDUCTED), any());
+        verify(promoService).lockForRedemption(CODE, senderId, bid.getId());
+        verify(promoService).recordGrantedRedemption(eq(CODE), eq(senderId), eq(bid.getId()),
+                argThat(r -> r.compareTo(new BigDecimal("0.02")) == 0));
+    }
+
+    @Test
+    void acceptCashBid_commissionPercent_absorbedByMinimum_notLocked() {
+        BidEntity bid = bid("1", flatFivePercentGrid());
+        bid.setPromoCode(CODE);
+        AnnouncementEntity ann = announcement("20.00", "EUR");
+        stubAcceptance(bid, ann);
+        // 20 € à 5 % = 1,00 € ; avec le code 0,20 €, relevé au même minimum de 1,00 € : rien de gagné.
+        stubReductions(bid, CODE, new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        AcceptBidResponse resp = service.acceptCashBid(bid.getId(), travelerId, CommissionSource.WALLET_FIRST);
+
+        assertThat(resp.status()).isEqualTo(AcceptanceStatusDto.ACCEPTED);
+        verify(walletService).debit(eq(travelerId), eq("EUR"), argThat(a -> a.compareTo(new BigDecimal("1.00")) == 0),
+                eq(WalletTransactionType.COMMISSION_DEDUCTED), any());
+        verify(promoService, never()).lockForRedemption(any(), any(), any());
+        verify(promoService, never()).recordGrantedRedemption(any(), any(), any(), any());
+        assertThat(bid.getPromoCodeId()).isNull();
+    }
+
     // --- fil de demande ---
 
     @Test

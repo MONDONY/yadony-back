@@ -371,6 +371,12 @@ class ReferralServiceTest {
         assertThat(discount.getValue().value()).isEqualByComparingTo("1.00");
         assertThat(validTo.getValue()).isAfter(LocalDateTime.now(ZoneOffset.UTC).plusMonths(3).minusMinutes(1))
                 .isBefore(LocalDateTime.now(ZoneOffset.UTC).plusMonths(3).plusMinutes(1));
+        // La notification doit dire la même chose que le code créé.
+        ArgumentCaptor<Object> evt = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher).publishEvent(evt.capture());
+        var welcome = (com.yadony.api.referral.events.ReferralWelcomeCodeCreatedEvent) evt.getValue();
+        assertThat(welcome.discountKind()).isEqualTo(PromoDiscountKind.COMMISSION_PERCENT);
+        assertThat(welcome.discountPercent()).isEqualTo(100);
     }
 
     @Test
@@ -394,7 +400,7 @@ class ReferralServiceTest {
         ArgumentCaptor<Object> evt = ArgumentCaptor.forClass(Object.class);
         verify(eventPublisher).publishEvent(evt.capture());
         assertThat(evt.getValue()).isEqualTo(new com.yadony.api.referral.events.ReferralWelcomeCodeCreatedEvent(
-                USER_ID, REFERRER_ID, "Jean", "AMINA05"));
+                USER_ID, REFERRER_ID, "Jean", "AMINA05", PromoDiscountKind.PRICE_PERCENT, 5));
     }
 
     @Test

@@ -246,7 +246,8 @@ public class ReferralService {
         String referrerFirstName = userRepository.findById(referrerId)
                 .map(UserEntity::getFirstName).orElse(null);
         eventPublisher.publishEvent(new ReferralWelcomeCodeCreatedEvent(
-                referee.getId(), referrerId, referrerFirstName, welcome.getCode()));
+                referee.getId(), referrerId, referrerFirstName, welcome.getCode(),
+                terms.welcomeKind(), terms.welcomePercent()));
 
         log.info("Referral code redeemed: referee={} referrer={} code={}",
                 referee.getId(), referrerId, code);

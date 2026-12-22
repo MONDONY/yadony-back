@@ -204,6 +204,52 @@ class BidQuoteServiceGridTest {
         assertThat(resp.minimumApplied()).isTrue();
     }
 
+    /** Devis au poids (1 kg) sur une grille à 5 % plat, minimum par défaut (1,00 €). */
+    private BidQuoteResponse quoteOnFlatFivePercentGrid(String pricePerKg, String promoCode) {
+        CommissionGrid flat = new CommissionGrid(UUID.randomUUID(), LocalDateTime.of(2026, 10, 1, 0, 0),
+                List.of(new CommissionTier(BigDecimal.ZERO, new BigDecimal("0.05"))),
+                CommissionGridService.defaultMinimums());
+        lenient().when(commissionGridService.require(flat.id())).thenReturn(flat);
+        when(userRepository.findByFirebaseUid(SENDER_UID)).thenReturn(Optional.of(sender()));
+        when(announcementRepository.findById(ANN_ID)).thenReturn(Optional.of(announcement(pricePerKg)));
+        when(commissionGridService.current()).thenReturn(Optional.of(flat));
+        return bidService.quote(SENDER_UID, new BidQuoteRequest(ANN_ID, BigDecimal.ONE, promoCode, null));
+    }
+
+    @Test
+    @DisplayName("code 80 % des frais, grille 5 % : colis à 50 €, frais 1,00 €, net voyageur 50,00 €, code appliqué")
+    void quote_commissionPercent_effective_applied() {
+        when(commissionRateResolver.reductions(TRAVELER_ID, SENDER_ID, "FRAIS80", SENDER_ID, null))
+                .thenReturn(new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        BidQuoteResponse resp = quoteOnFlatFivePercentGrid("50.00", "FRAIS80");
+
+        // 50 € à 5 % = 2,50 € ; 20 % de 2,50 € = 0,50 €, relevé au minimum : 1,00 €.
+        assertThat(resp.netEur()).isEqualByComparingTo("50.00");
+        // Le devis montre la commission de base (2,50 €) ; le total réduit donne les frais payés : 51,00 − 50,00 = 1,00 €.
+        assertThat(resp.commissionEur()).isEqualByComparingTo("2.50");
+        assertThat(resp.totalEur()).isEqualByComparingTo("51.00");
+        assertThat(resp.promoApplied()).isTrue();
+        assertThat(resp.promoIneffectiveReason()).isNull();
+        assertThat(resp.minimumApplied()).isTrue();
+    }
+
+    @Test
+    @DisplayName("code 80 % des frais, grille 5 % : colis à 20 €, frais 1,00 €, non appliqué, raison COMMISSION_MINIMUM")
+    void quote_commissionPercent_absorbedByMinimum_reasonCommissionMinimum() {
+        when(commissionRateResolver.reductions(TRAVELER_ID, SENDER_ID, "FRAIS80", SENDER_ID, null))
+                .thenReturn(new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        BidQuoteResponse resp = quoteOnFlatFivePercentGrid("20.00", "FRAIS80");
+
+        // 20 € à 5 % = 1,00 € ; avec le code 0,20 €, relevé au même minimum : rien de gagné.
+        assertThat(resp.commissionEur()).isEqualByComparingTo("1.00");
+        assertThat(resp.totalEur()).isEqualByComparingTo("21.00");
+        assertThat(resp.promoApplied()).isFalse();
+        assertThat(resp.promoLabel()).isNull();
+        assertThat(resp.promoIneffectiveReason()).isEqualTo("COMMISSION_MINIMUM");
+    }
+
     @Test
     @DisplayName("code promo sans effet hors minimum (commission déjà nulle) : aucune raison COMMISSION_MINIMUM")
     void quote_promoWithoutEffect_noMinimum_noReason() {

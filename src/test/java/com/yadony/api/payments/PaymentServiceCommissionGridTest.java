@@ -270,6 +270,58 @@ class PaymentServiceCommissionGridTest {
         assertThat(bid.getPromoCodeId()).isEqualTo(promoCodeId);
     }
 
+    /** Grille à 5 % plat, minimum par défaut (1,00 €), figée sur le bid. */
+    private UUID flatFivePercentGrid() {
+        UUID id = UUID.randomUUID();
+        when(gridService.require(id)).thenReturn(new CommissionGrid(id, LocalDateTime.of(2026, 10, 1, 0, 0),
+                List.of(new CommissionTier(BigDecimal.ZERO, new BigDecimal("0.05"))),
+                CommissionGridService.defaultMinimums()));
+        return id;
+    }
+
+    @Test
+    @DisplayName("code 80 % des frais, grille 5 % : colis à 50 €, frais 1,00 €, net voyageur 50,00 €, code consommé")
+    void createEscrow_commissionPercent_effective_redeemed() {
+        BidEntity bid = bid("10", flatFivePercentGrid());
+        bid.setPromoCode("FRAIS80");
+        reductions("FRAIS80", bidId, new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+        PromoRedemptionEntity redemption = mock(PromoRedemptionEntity.class);
+        UUID promoCodeId = UUID.randomUUID();
+        when(redemption.getPromoCodeId()).thenReturn(promoCodeId);
+        when(promoService.redeem(eq("FRAIS80"), eq(senderId), eq(bidId), any())).thenReturn(redemption);
+
+        PaymentResponse[] response = new PaymentResponse[1];
+        PaymentIntentCreateParams params = withStripe(() -> response[0] = service.createEscrow(request(), "uid-sender"));
+
+        // 50,00 € à 5 % = 2,50 € ; 20 % de 2,50 € = 0,50 €, relevé au minimum : 1,00 €. Le net ne bouge pas.
+        assertThat(params.getAmount()).isEqualTo(5100L);
+        PaymentEntity payment = savedPayment();
+        assertThat(payment.getCommissionAmount()).isEqualByComparingTo("1.00");
+        assertThat(payment.getAmount().subtract(payment.getCommissionAmount())).isEqualByComparingTo("50.00");
+        assertThat(response[0].isPromoApplied()).isTrue();
+        ArgumentCaptor<BigDecimal> rate = ArgumentCaptor.forClass(BigDecimal.class);
+        verify(promoService).redeem(eq("FRAIS80"), eq(senderId), eq(bidId), rate.capture());
+        assertThat(rate.getValue()).isEqualByComparingTo("0.02");
+        assertThat(bid.getPromoCodeId()).isEqualTo(promoCodeId);
+    }
+
+    @Test
+    @DisplayName("code 80 % des frais, grille 5 % : colis à 20 €, le minimum de 1,00 € s'applique avec ou sans code, code non consommé")
+    void createEscrow_commissionPercent_absorbedByMinimum_notRedeemed() {
+        BidEntity bid = bid("4", flatFivePercentGrid());
+        bid.setPromoCode("FRAIS80");
+        reductions("FRAIS80", bidId, new CommissionReductions(null, PromoDiscount.commissionPercent(new BigDecimal("0.80")), null));
+
+        PaymentResponse[] response = new PaymentResponse[1];
+        PaymentIntentCreateParams params = withStripe(() -> response[0] = service.createEscrow(request(), "uid-sender"));
+
+        assertThat(params.getAmount()).isEqualTo(2100L);
+        assertThat(savedPayment().getCommissionAmount()).isEqualByComparingTo("1.00");
+        assertThat(response[0].isPromoApplied()).isFalse();
+        verify(promoService, never()).redeem(anyString(), any(), any(), any());
+        assertThat(bid.getPromoCodeId()).isNull();
+    }
+
     @Test
     @DisplayName("code promo devenu invalide : repli sans code, sans rachat, comme le chemin hérité")
     void createEscrow_promoInvalid_fallsBackWithoutPromo() {

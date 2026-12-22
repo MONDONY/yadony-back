@@ -1,16 +1,19 @@
 ---
 id: code-bienvenue-parrainage
-title: Welcome code for referred friends (up to 5% off a shipment)
-keywords: welcome code, referral promo code, referred, sponsored, 5%, discount shipment, referral code screen, skip, sponsor code
+title: Welcome code for referred friends (discount on the first shipment)
+keywords: welcome code, referral promo code, referred, sponsored, discount shipment, fee discount, minimum fee, referral code screen, skip, sponsor code
 routes:
   - path: /profile/referral
     label: Open referrals
   - path: /parcels/send-intro
     label: Send a parcel
 ---
-When you apply a friend's sponsor code, you receive a personal promo code: up to 5% off your shipment, capped at the Yadony service fee, single use, valid for 6 months.
+When you apply a friend's sponsor code, you receive a personal promo code: a discount on your first shipment, single use. The percentage and the validity period are set by Yadony and can change: the exact values of your code are shown on the Referral screen, and the welcome notification repeats them.
+Depending on the setting, the discount applies to the Yadony service fees (the notification then says "up to X% off the Yadony fees") or to the price of the shipment. It never exceeds the service fees: the traveler always receives their full amount.
+When the code applies to the fees, the minimum fees of the pricing grid still apply after the discount. On a small parcel, the real discount can therefore be lower than the announced percentage, and if the code would save you nothing, it is not used: it stays available for a bigger parcel.
+If the shipment is cancelled, the code is given back to you.
 You can apply the code at sign-up (the optional "Referral code" screen right after you create your account, which you can skip), by opening an invitation link, or later in Profile › My benefits › Referrals.
-Your code is your first name in capitals, without accents, truncated to 10 letters, followed by 05 (for example AMINA05). If your first name has fewer than 2 letters or that code is already taken, it takes the form YADO-XXXX. A welcome notification tells you what it is.
+Your code is your first name in capitals, without accents, truncated to 10 letters, followed by the value of the discount (for example AMINA05). If your first name has fewer than 2 letters or that code is already taken, it takes the form YADO-XXXX. A welcome notification tells you what it is.
 Enter it when you create your shipment, like any promo code. It is reserved for your account.
 You can only be referred once, you cannot use your own code, and an unknown code is refused.
-Your sponsor keeps their reward: 5 EUR on their balance or a 5% code, once your first parcel is delivered.
+Your sponsor keeps their reward (a balance or a discount code, their choice) once your first parcel is delivered.
