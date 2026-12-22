@@ -936,12 +936,12 @@ class KnowledgeBaseFichesTest {
     void achatEnLigne_existeEnFrEtEn_memeIdEtRoute_sansTauxNiMontant_etLesFichesVoisinesLaMentionnent() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
-                "fr", List.of("« Ajouter à ma sélection »", "avant de répondre",
+                "fr", List.of("« Ajouter »", "avant de répondre",
                         "N'achetez rien tant qu'il n'a pas accepté",
                         "par carte ou Mobile Money, ou en espèces à la livraison si l'app vous le propose",
                         "Dès qu'il a accepté", "son adresse s'affiche", "2 jours avant le départ", "reporté",
                         "sans frais", "60 jours", "jamais « absent »"),
-                "en", List.of("\"Add to my selection\"", "before answering",
+                "en", List.of("\"Add\"", "before answering",
                         "Do not buy anything until they have accepted",
                         "by card or Mobile Money, or cash on delivery when the app offers it",
                         "As soon as they have accepted", "their address appears", "2 days before departure",
@@ -973,11 +973,11 @@ class KnowledgeBaseFichesTest {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> parcours = Map.of(
                 "fr", List.of("partie Shopping de l'accueil", "choisissez une boutique",
-                        "« Ajouter à ma sélection », puis cherchez un voyageur",
+                        "« Ajouter », puis « Réserver »",
                         "N'achetez rien tant qu'il n'a pas accepté",
                         "Commandez alors chez le marchand en faisant livrer à cette adresse"),
                 "en", List.of("Shopping section of the home screen", "choose a shop",
-                        "\"Add to my selection\", then look for a traveler",
+                        "\"Add\", then \"Book\"",
                         "Do not buy anything until they have accepted",
                         "Then order from the merchant, with delivery to that address"));
         for (String locale : List.of("fr", "en")) {
@@ -1003,12 +1003,12 @@ class KnowledgeBaseFichesTest {
     void achatEnLigne_laSelectionRemplaceLeLienDuPanier_etLeTransportSePaieAussiEnEspecesALaLivraison() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> selection = Map.of(
-                "fr", List.of("Sur la page de chaque article, touchez « Ajouter à ma sélection »",
+                "fr", List.of("Sur la page de chaque article, touchez « Ajouter »",
                         "Le voyageur voit la photo, le nom, le prix et le lien de chaque article avant de répondre",
                         "Vous pouvez aussi joindre une capture de votre panier.",
                         "Le transport se paie après l'accord sur le prix, par carte ou Mobile Money, ou en espèces à "
                                 + "la livraison si l'app vous le propose."),
-                "en", List.of("On each item's page, tap \"Add to my selection\"",
+                "en", List.of("On each item's page, tap \"Add\"",
                         "The traveler sees the photo, name, price and link of each item before answering",
                         "You can also attach a screenshot of your cart.",
                         "Transport is paid after the price is agreed, by card or Mobile Money, or cash on delivery "
@@ -1039,22 +1039,27 @@ class KnowledgeBaseFichesTest {
     void selectionShopping_existeEnFrEtEn_memeIdEtRoute_avecLesBornesDuBack_sousLaLimite() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
-                "fr", List.of("« Ajouter à ma sélection »", "le lien de la page ouverte", "au titre de la page",
+                "fr", List.of("« Ajouter »", "le lien de la page ouverte", "au titre de la page",
                         "la quantité (1 à 99)", "120 caractères au plus", "« Passer »",
-                        "« Déjà dans ma sélection »", "« Ajouter une autre taille »", "une ligne à part", "« ≈ »",
+                        "« Ajouté »", "« Ajouter une autre taille »", "une ligne à part", "« ≈ »",
                         "le marchand facture dans sa devise", "« Continuer vos achats »",
-                        "sans perdre votre sélection", "une seule boutique", "« Trouver un voyageur »",
-                        "après l'accord du voyageur"),
-                "en", List.of("\"Add to my selection\"", "the link of the open page", "under the page title",
+                        "sans perdre votre liste", "une seule boutique", "« Réserver »",
+                        "après l'accord du voyageur",
+                        // Shopping en 3 étapes, lot 1 : la liste survit à la fermeture de l'app.
+                        "gardée 7 jours sur ce téléphone, même si l'app est fermée",
+                        "« Attendez avant de payer »"),
+                "en", List.of("\"Add\"", "the link of the open page", "under the page title",
                         "the quantity (1 to 99)", "120 characters at most", "\"Skip\"",
-                        "\"Already in my selection\"", "\"Add another size\"", "a separate line", "\"≈\"",
+                        "\"Added\"", "\"Add another size\"", "a separate line", "\"≈\"",
                         "the merchant charges in their currency", "\"Keep shopping\"",
-                        "without losing your selection", "a single shop", "\"Find a traveler\"",
-                        "once the traveler has accepted"));
+                        "without losing your list", "a single shop", "\"Book\"",
+                        "once the traveler has accepted",
+                        "kept for 7 days on this phone, even if the app is closed",
+                        "\"Wait before you pay\""));
         Map<String, List<String>> keywords = Map.of(
-                "fr", List.of("sélection", "Ma sélection", "quantité", "taille", "couleur", "précisions",
+                "fr", List.of("Ma liste", "sélection", "Ma sélection", "quantité", "taille", "couleur", "précisions",
                         "autre taille", "devise", "changer de boutique"),
-                "en", List.of("selection", "My selection", "quantity", "size", "color", "details", "another size",
+                "en", List.of("My list", "selection", "My selection", "quantity", "size", "color", "details", "another size",
                         "currency", "change shop"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
@@ -1066,7 +1071,8 @@ class KnowledgeBaseFichesTest {
             assertThat(fiche.screens()).as(locale).isEmpty();
             assertThat(fiche.keywords()).as(locale).containsAll(keywords.get(locale));
             assertThat(fiche.body()).as(locale).contains(faits.get(locale))
-                    .doesNotContain("Ajouter à la main", "Add manually", "€", "EUR", "%");
+                    .doesNotContain("Ajouter à la main", "Add manually", "€", "EUR", "%")
+                    .doesNotContain("elle disparaît", "it is gone", "Ma sélection", "My selection");
             assertThat(fiche.body().length()).as(locale).isBetween(200, 2000);
         }
         assertThat(productionKb().routeWhitelist()).contains("/shopping");
@@ -1076,6 +1082,8 @@ class KnowledgeBaseFichesTest {
     void lesQuestionsSurLaSelectionShoppingTrouventSaFiche() {
         KnowledgeBase kb = productionKb();
         assertThat(kb.search("fr", "Comment indiquer la taille et la couleur d'un article de ma sélection ?", null, 4))
+                .extracting(h -> h.article().id()).contains("selection-shopping");
+        assertThat(kb.search("fr", "Où est ma liste d'articles Shopping ?", null, 4))
                 .extracting(h -> h.article().id()).contains("selection-shopping");
         assertThat(kb.search("fr", "Comment ajouter une autre taille du même article ?", null, 4))
                 .extracting(h -> h.article().id()).contains("selection-shopping");
@@ -1132,7 +1140,7 @@ class KnowledgeBaseFichesTest {
             KbArticle achat = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("achat-en-ligne")).findFirst().orElseThrow();
             assertThat(achat.body()).as(locale).contains(locale.equals("fr")
-                    ? "« Trouver un voyageur »" : "\"Find a traveler\"");
+                    ? "« Réserver »" : "\"Book\"");
             assertThat(achat.body().length()).as(locale).isLessThan(2000);
         }
         assertThat(body("fr", "negocier-prix")).contains("sans limite de propositions").contains("7 jours");
@@ -1223,8 +1231,8 @@ class KnowledgeBaseFichesTest {
         assertThat(body("fr", "recevoir-un-colis")).contains("Si un montant en espèces est affiché")
                 .contains("préparez-le");
         assertThat(body("en", "recevoir-un-colis")).contains("If a cash amount is shown").contains("have it ready");
-        assertThat(body("fr", "selection-shopping")).contains("si le téléphone ferme l'app, elle disparaît");
-        assertThat(body("en", "selection-shopping")).contains("if the phone closes the app, it is gone");
+        assertThat(body("fr", "selection-shopping")).contains("Elle s'efface à la déconnexion");
+        assertThat(body("en", "selection-shopping")).contains("It is erased when you sign out");
         assertThat(body("fr", "achat-en-ligne")).contains("« Reprendre chez … »").contains("« Commander chez … »");
         assertThat(body("en", "achat-en-ligne")).contains("\"Resume at …\"").contains("\"Order from …\"");
     }

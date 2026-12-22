@@ -1,7 +1,7 @@
 ---
 id: achat-en-ligne
 title: Online-purchase parcel, delivered to the traveler
-keywords: online purchase, shopping, Shein, Zara, Amazon, delivered to the traveler, traveler's address, cart, selection, item, Add to my selection, Find a traveler, Offer my order, cart screenshot, postponed parcel
+keywords: online purchase, shopping, Shein, Zara, Amazon, delivered to the traveler, traveler's address, cart, list, My list, selection, item, Add, Add to my selection, Book, Find a traveler, Offer my order, cart screenshot, postponed parcel
 routes:
   - path: /envois
     label: My parcels
@@ -9,7 +9,7 @@ routes:
     label: Shopping
 ---
 An "online purchase" parcel is something an online merchant delivers to the traveler, who brings it to you by plane. Yadony never handles the money for the item: you pay the merchant yourself.
-In the Shopping section of the home screen, choose a shop. On each item's page, tap "Add to my selection", then look for a traveler: "Find a traveler" shows the trips that fit, "Offer my order" opens the discussion. At the top of Shopping, "In progress": "Resume at …" for your selection, "Order from …" for an accepted parcel.
+In the Shopping section of the home screen, choose a shop. On each item's page, tap "Add", then "Book": the trips that fit appear, "Offer my order" opens the discussion. The screens follow three steps: Choose, Book, Order. At the top of Shopping, "In progress": "Resume at …" for your list, "Order from …" for an accepted parcel.
 The traveler sees the photo, name, price and link of each item before answering. You can also attach a screenshot of your cart. Do not buy anything until they have accepted: their address only appears then.
 Transport is paid after the price is agreed, by card or Mobile Money, or cash on delivery when the app offers it. In cash, the person receiving the parcel pays the traveler.
 To accept, the traveler gives the address where to receive the parcel and the name to write on it. As soon as they have accepted (transport paid, or service fee settled in cash), their address appears on the parcel page. Then order from the merchant, with delivery to that address, and record the order.
