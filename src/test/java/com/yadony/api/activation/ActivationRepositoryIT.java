@@ -31,6 +31,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class ActivationRepositoryIT {
 
+    /**
+     * Code pays réservé (ISO 3166 « usage privé ») : la base H2 est partagée entre classes, une demande vers le Sénégal
+     * laissée par une autre classe faussait les comptes selon l'ordre d'exécution.
+     */
+    private static final String TEST_COUNTRY = "ZZ";
+
     @Autowired ActivationRepository repository;
     @Autowired UserRepository userRepository;
     @Autowired AnnouncementRepository announcementRepository;
@@ -128,7 +134,7 @@ class ActivationRepositoryIT {
     void packagesTowards_resolveCountryThroughCities_openOnly() {
         UUID me = verifiedUser();
         UUID other = verifiedUser();
-        data.city("Thies-test", "SN");
+        data.city("Thies-test", TEST_COUNTRY);
         UUID open = data.packageRequest(other, "Paris", "Thies-test", LocalDate.now().plusDays(4), PackageRequestStatus.OPEN);
         data.packageRequest(other, "Paris", "Thies-test", LocalDate.now().plusDays(6), PackageRequestStatus.NEGOTIATING);
         data.packageRequest(other, "Paris", "Thies-test", LocalDate.now().plusDays(6), PackageRequestStatus.CANCELLED);
@@ -136,8 +142,8 @@ class ActivationRepositoryIT {
 
         LocalDate from = LocalDate.now();
         LocalDate to = from.plusDays(15);
-        assertThat(repository.countPackagesTowards("SN", from, to, me)).isEqualTo(2);
-        var rows = repository.findPackagesTowards("SN", from, to, me, 3);
+        assertThat(repository.countPackagesTowards(TEST_COUNTRY, from, to, me)).isEqualTo(2);
+        var rows = repository.findPackagesTowards(TEST_COUNTRY, from, to, me, 3);
         assertThat(rows).hasSize(2);
         assertThat(rows.get(0).getWeightKg().doubleValue()).isEqualTo(2.0);
         assertThat(UUID.fromString(rows.get(0).getId())).isEqualTo(open);
@@ -147,14 +153,14 @@ class ActivationRepositoryIT {
     void packagesTowards_includeFlexibleDateRequests_sortedLast() {
         UUID me = verifiedUser();
         UUID other = verifiedUser();
-        data.city("Thies-flex", "SN");
+        data.city("Thies-flex", TEST_COUNTRY);
         UUID flexible = data.packageRequest(other, "Paris", "Thies-flex", null, PackageRequestStatus.OPEN);
         UUID dated = data.packageRequest(other, "Paris", "Thies-flex", LocalDate.now().plusDays(4), PackageRequestStatus.OPEN);
 
         LocalDate from = LocalDate.now();
         LocalDate to = from.plusDays(15);
-        assertThat(repository.countPackagesTowards("SN", from, to, me)).isEqualTo(2);
-        var rows = repository.findPackagesTowards("SN", from, to, me, 3);
+        assertThat(repository.countPackagesTowards(TEST_COUNTRY, from, to, me)).isEqualTo(2);
+        var rows = repository.findPackagesTowards(TEST_COUNTRY, from, to, me, 3);
         // « Date flexible » : compte dans la fenêtre, mais passe après les demandes datées.
         assertThat(rows).extracting(r -> UUID.fromString(r.getId())).containsExactly(dated, flexible);
         assertThat(rows.get(1).getDesiredDate()).isNull();
