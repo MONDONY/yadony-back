@@ -63,7 +63,14 @@ class AdminPermissionsLotDTest {
     }
 
     @Test
-    void enumHolds40Permissions() {
+    void rewardManage_grantedToAdminAndSuperAdmin_neverToSupport() {
+        assertThat(AdminPermissions.effective(AdminRole.ADMIN, Map.of())).contains(AdminPermission.REWARD_MANAGE);
+        assertThat(AdminPermissions.effective(AdminRole.SUPER_ADMIN, Map.of())).contains(AdminPermission.REWARD_MANAGE);
+        assertThat(AdminPermissions.effective(AdminRole.SUPPORT, Map.of())).doesNotContain(AdminPermission.REWARD_MANAGE);
+    }
+
+    @Test
+    void enumHolds42Permissions() {
         // USER_DELETE ajoutee en tache 3 (feature/suppression-compte-admin) — 29 → 30.
         // USER_PRO_GRANT ajoutee en tache 2 du lot billing (feature/pro-saas-abonnement) — 30 → 31.
         // SUPPORT_TICKET_VIEW + SUPPORT_TICKET_MANAGE (messagerie support) — 31 → 33.
@@ -74,6 +81,7 @@ class AdminPermissionsLotDTest {
         // ASSISTANT_MANAGE (fournisseurs d'IA de l'assistant) — 37 → 38.
         // GP_PRO_REVIEW — 38 → 39. DAC7_REPORT (déclaration DAC7, lot 3b) — 39 → 40.
         // USER_PHONE_VERIFY (validation d'un numéro déclaré) — 40 → 41.
-        assertThat(AdminPermission.values()).hasSize(41);
+        // REWARD_MANAGE (récompenses de parrainage) — 41 → 42.
+        assertThat(AdminPermission.values()).hasSize(42);
     }
 }

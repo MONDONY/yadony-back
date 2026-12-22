@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +23,21 @@ public interface PromoRedemptionRepository extends JpaRepository<PromoRedemption
 
     /** Rachats actifs d'un bid — candidats à la libération. */
     List<PromoRedemptionEntity> findByBidIdAndReleasedAtIsNull(UUID bidId);
+
+    /**
+     * Rachats ACTIFS de codes de parrainage (récompense ou bienvenue) faits entre {@code from} inclus et
+     * {@code to} exclu. Requête native : un code supprimé depuis a tout de même réduit la commission, or le
+     * {@code @Where} de {@link PromoCodeEntity} l'écarterait.
+     */
+    @Query(value = """
+            SELECT r.* FROM promo_redemptions r
+            JOIN promo_codes c ON c.id = r.promo_code_id
+            WHERE r.released_at IS NULL
+              AND c.origin IN ('REFERRAL_REWARD', 'REFERRAL_WELCOME')
+              AND r.redeemed_at >= :from AND r.redeemed_at < :to
+            """, nativeQuery = true)
+    List<PromoRedemptionEntity> findActiveReferralRedemptions(@Param("from") LocalDateTime from,
+                                                              @Param("to") LocalDateTime to);
 
     /**
      * Libération conditionnelle : n'écrit que si la ligne est encore active. Renvoie 1 pour

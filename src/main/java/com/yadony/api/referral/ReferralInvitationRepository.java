@@ -69,4 +69,19 @@ public interface ReferralInvitationRepository extends JpaRepository<ReferralInvi
 
     /** Récompenses déjà accordées ou à choisir (le plafond de filleuls récompensés). */
     long countByReferrerUserIdAndRewardStatusIn(UUID referrerUserId, Collection<ReferralRewardStatus> rewardStatuses);
+
+    /** Filleuls inscrits avec un code de parrainage dans l'intervalle ({@code to} exclu). */
+    @Query("SELECT COUNT(i) FROM ReferralInvitationEntity i WHERE i.refereeUserId IS NOT NULL "
+            + "AND i.createdAt >= :from AND i.createdAt < :to")
+    long countRefereesSignedUp(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /**
+     * Filleuls dont le premier envoi a été livré dans l'intervalle ({@code to} exclu), plafonnés compris. Une
+     * invitation plafonnée n'a pas de {@code rewardAvailableAt} : son passage en {@code CAPPED}, dernier
+     * changement de la ligne, est daté par {@code updatedAt} ({@link #markRewardCappedIfSignedUp}).
+     */
+    @Query("SELECT COUNT(i) FROM ReferralInvitationEntity i WHERE i.status IN ('FIRST_DELIVERY', 'REWARDED') "
+            + "AND COALESCE(i.rewardAvailableAt, i.rewardedAt, i.updatedAt) >= :from "
+            + "AND COALESCE(i.rewardAvailableAt, i.rewardedAt, i.updatedAt) < :to")
+    long countFirstDeliveries(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 }

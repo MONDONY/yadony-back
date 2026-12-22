@@ -14,6 +14,9 @@ public interface AdminAlertRepository extends JpaRepository<AdminAlertEntity, UU
 
     List<AdminAlertEntity> findByTypeAndResolved(String type, boolean resolved);
 
+    /** Une alerte de ce type a-t-elle déjà été levée, même résolue depuis ? */
+    boolean existsByType(String type);
+
     /**
      * Alertes non résolues qui citent un identifiant : dans leur {@code payload} (même correspondance
      * textuelle que {@code EscrowScheduler}) ou n'importe où dans leur {@code type}

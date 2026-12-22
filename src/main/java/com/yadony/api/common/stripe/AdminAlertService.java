@@ -102,6 +102,12 @@ public class AdminAlertService {
      */
     public static final String PREFIXE_KYC_EN_ATTENTE = "KYC_PENDING_";
 
+    /**
+     * Préfixe des alertes « budget des récompenses atteint » ({@code admin/RewardBudgetAlertJob}), suffixé du
+     * mois et du seuil : un réglage à revoir, aucun argent perdu. Avertissement, jamais un incident.
+     */
+    public static final String PREFIXE_BUDGET_RECOMPENSES = "reward-budget-threshold-";
+
     /** Préfixe des alertes nées d'un webhook Sentry. Voir {@link #raise}. */
     private static final String PREFIXE_SENTRY = "SENTRY_ISSUE_";
 
@@ -223,6 +229,7 @@ public class AdminAlertService {
         if (code.startsWith(PREFIXE_CARTON_ORPHELIN)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_KYC_ABANDONNE)) return Gravite.INFO;
         if (code.startsWith(PREFIXE_KYC_EN_ATTENTE)) return Gravite.AVERTISSEMENT;
+        if (code.startsWith(PREFIXE_BUDGET_RECOMPENSES)) return Gravite.AVERTISSEMENT;
         return Gravite.INCIDENT;
     }
 

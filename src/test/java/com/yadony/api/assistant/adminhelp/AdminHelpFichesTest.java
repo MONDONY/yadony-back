@@ -39,6 +39,7 @@ class AdminHelpFichesTest {
             "changer mon mot de passe | changer-mot-de-passe",
             "répondre à un ticket support | support-repondre-ticket",
             "comment je crée un code promo | codes-promo",
+            "régler le budget des récompenses de parrainage | recompenses",
             "mettre l'app en maintenance | mettre-en-maintenance",
             "valider une identité | verifications-identite",
             "exporter les transactions | exports",

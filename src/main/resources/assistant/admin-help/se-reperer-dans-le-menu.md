@@ -25,7 +25,7 @@ Les domaines et leurs pages, dans l'ordre du menu :
 
 - **Accueil** : la page **Vue d'ensemble**.
 - **Comptes** : **Utilisateurs**, **Vérifications d'identité**, **GP Pro**, **Demandes RGPD**.
-- **Argent** : **Transactions**, **Codes promo**, **Codes de recharge**, **Corrections à approuver**, **Tarification**, **Déclaration DAC7**.
+- **Argent** : **Transactions**, **Codes promo**, **Codes de recharge**, **Récompenses**, **Corrections à approuver**, **Tarification**, **Déclaration DAC7**.
 - **Activité** : **Colis**, **Incidents**, **Alertes**, **Signalements**.
 - **Support** (titre du panneau : **Support & communauté**) : **Support**, **Modération**, **Assistant IA**, **Communications**, **Modals**.
 - **Système** : **Audit**, **Exports**, **Paramètres**, **Administrateurs**.

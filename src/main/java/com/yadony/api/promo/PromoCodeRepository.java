@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import jakarta.persistence.LockModeType;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +24,11 @@ public interface PromoCodeRepository extends JpaRepository<PromoCodeEntity, UUID
      */
     @Query(value = "SELECT EXISTS (SELECT 1 FROM promo_codes WHERE code = :code)", nativeQuery = true)
     boolean existsByCodeIncludingDeleted(@Param("code") String code);
+
+    /** Codes de parrainage (récompense ou bienvenue) créés dans l'intervalle, y compris ceux supprimés depuis. */
+    @Query(value = "SELECT COUNT(*) FROM promo_codes WHERE origin IN ('REFERRAL_REWARD', 'REFERRAL_WELCOME') "
+            + "AND created_at >= :from AND created_at < :to", nativeQuery = true)
+    long countReferralCodesCreated(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
     /** Verrou pessimiste pour incrémenter redeemedCount sans race. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

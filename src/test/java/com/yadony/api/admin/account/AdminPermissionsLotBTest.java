@@ -47,7 +47,8 @@ class AdminPermissionsLotBTest {
     // SUPPORT_TICKET_VIEW et SUPPORT_TICKET_MANAGE. Passe a 34 avec REPORT_DELETE, puis a 35
     // avec WALLET_ADJUST (correction de solde wallet), puis a 36 avec KYC_DECIDE, puis a 37 avec TOPUP_CODE_MANAGE, puis a 38 avec ASSISTANT_MANAGE.
     // GP_PRO_REVIEW — 38 → 39. DAC7_REPORT (déclaration DAC7, lot 3b) — 39 → 40. USER_PHONE_VERIFY — 40 → 41.
-    void enumHasExactlyThirtyNineValues() {
-        assertThat(AdminPermission.values()).hasSize(41);
+    // REWARD_MANAGE (récompenses de parrainage) — 41 → 42.
+    void enumHasExactly42Values() {
+        assertThat(AdminPermission.values()).hasSize(42);
     }
 }
