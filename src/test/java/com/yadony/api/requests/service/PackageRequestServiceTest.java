@@ -1208,7 +1208,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("OPEN → met à jour les champs, reste OPEN, audit UPDATED")
         void update_open_updatesAndStaysOpen() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
             when(threadRepository.findByPackageRequestId(entity.getId())).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -1245,7 +1245,7 @@ class PackageRequestServiceTest {
                 entity.setHeightCm(40);
                 entity.setVolumeM3(new BigDecimal("0.096"));
             }
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
             when(threadRepository.findByPackageRequestId(entity.getId())).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
             return entity;
@@ -1293,7 +1293,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("update() qui retire la date → « Date flexible », tolérance nulle")
         void update_removesDesiredDate_becomesFlexible() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
             when(threadRepository.findByPackageRequestId(entity.getId())).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -1313,7 +1313,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("update() avec une date à plus de 90 jours → 422 date-too-far")
         void update_dateTooFar_throws422() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
 
             var req = new PackageRequestCreateRequest(
                 "Paris", "Dakar", LocalDate.now().plusDays(120), 3,
@@ -1330,7 +1330,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("update() : contentCategory legacy ('Hi-fi') → persisté normalisé")
         void update_legacyContentCategory_isNormalizedOnWrite() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
             when(threadRepository.findByPackageRequestId(entity.getId())).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -1345,10 +1345,32 @@ class PackageRequestServiceTest {
             assertThat(entity.getContentCategory()).isEqualTo("Téléphone & électronique");
         }
 
+        /** Prix accepté, règlement en attente : les termes vus par le voyageur ne bougent plus, rien n'est écrit. */
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.EnumSource(value = NegotiationThreadStatus.class,
+            names = {"AWAITING_TRIP", "AWAITING_PAYMENT", "AWAITING_COMMISSION", "AWAITING_DEPOSIT"})
+        void update_priceAlreadyAccepted_409NothingWritten(NegotiationThreadStatus status) {
+            PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.NEGOTIATING);
+            BigDecimal weight = entity.getWeightKg();
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
+            NegotiationThreadEntity open = new NegotiationThreadEntity();
+            open.setStatus(NegotiationThreadStatus.OPEN);
+            NegotiationThreadEntity agreed = new NegotiationThreadEntity();
+            agreed.setStatus(status);
+            when(threadRepository.findByPackageRequestId(entity.getId())).thenReturn(List.of(open, agreed));
+
+            assertThatThrownBy(() -> service.update(SENDER_ID, entity.getId(), validRequest()))
+                .hasMessageContaining("request/not-editable");
+
+            assertThat(entity.getWeightKg()).isEqualTo(weight);
+            assertThat(open.getStatus()).isEqualTo(NegotiationThreadStatus.OPEN);
+            verify(repository, never()).save(any(PackageRequestEntity.class));
+        }
+
         @Test @DisplayName("NEGOTIATING → rejette les offres OPEN et repasse OPEN")
         void update_negotiating_rejectsOpenThreads() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.NEGOTIATING);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
             NegotiationThreadEntity thread = new NegotiationThreadEntity();
             thread.setStatus(NegotiationThreadStatus.OPEN);
             when(threadRepository.findByPackageRequestId(entity.getId()))
@@ -1365,7 +1387,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("ACCEPTED → 409 not-editable")
         void update_accepted_throws409() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.ACCEPTED);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
 
             assertThatThrownBy(() -> service.update(SENDER_ID, entity.getId(), validRequest()))
                 .isInstanceOf(ResponseStatusException.class)
@@ -1376,7 +1398,7 @@ class PackageRequestServiceTest {
         void update_notOwner_throws403() {
             UUID other = UUID.randomUUID();
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
 
             assertThatThrownBy(() -> service.update(other, entity.getId(), validRequest()))
                 .isInstanceOf(ResponseStatusException.class)
@@ -1386,7 +1408,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("prix ferme sans budget → 422")
         void update_firmWithoutBudget_throws422() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
 
             var req = new PackageRequestCreateRequest(
                 "Paris", "Dakar", LocalDate.now().plusDays(7), 2,
@@ -1402,7 +1424,7 @@ class PackageRequestServiceTest {
         void update_budgetAboveCurrencyCeiling_throws422() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
             entity.setCurrency("XOF");
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
 
             assertThatThrownBy(() -> service.update(SENDER_ID, entity.getId(), requestWithBudget("400000", "XOF")))
                 .isInstanceOf(ResponseStatusException.class)
@@ -1412,7 +1434,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("prix négociable sans budget → 422")
         void update_negotiableWithoutBudget_throws422() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
 
             var req = new PackageRequestCreateRequest(
                 "Paris", "Dakar", LocalDate.now().plusDays(7), 2,
@@ -1427,7 +1449,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("corridor invalide (mêmes villes) → 422")
         void update_sameCorridor_throws422() {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
 
             var req = new PackageRequestCreateRequest(
                 "Paris", "Paris", LocalDate.now().plusDays(7), 2,
@@ -2415,7 +2437,7 @@ class PackageRequestServiceTest {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
             entity.setTransportMode(current);
             entity.setWeightKg(new BigDecimal(weight));
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
             lenient().when(threadRepository.findByPackageRequestId(entity.getId())).thenReturn(List.of());
             lenient().when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
             return entity;
@@ -2498,7 +2520,7 @@ class PackageRequestServiceTest {
             PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
             entity.setTransportMode(current);
             entity.setItemSize(size);
-            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(repository.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
             lenient().when(threadRepository.findByPackageRequestId(entity.getId())).thenReturn(List.of());
             lenient().when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
             return entity;
@@ -3272,7 +3294,7 @@ class PackageRequestServiceTest {
             setId(e, id);
             e.setSenderId(SENDER_ID);
             e.setStatus(PackageRequestStatus.DRAFT);
-            when(repository.findById(id)).thenReturn(Optional.of(e));
+            when(repository.findByIdForUpdate(id)).thenReturn(Optional.of(e));
             when(threadRepository.findByPackageRequestId(id)).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -3293,7 +3315,7 @@ class PackageRequestServiceTest {
             setId(e, id);
             e.setSenderId(SENDER_ID);
             e.setStatus(PackageRequestStatus.NEGOTIATING);
-            when(repository.findById(id)).thenReturn(Optional.of(e));
+            when(repository.findByIdForUpdate(id)).thenReturn(Optional.of(e));
             when(threadRepository.findByPackageRequestId(id)).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -3347,7 +3369,7 @@ class PackageRequestServiceTest {
         }
 
         private void stubEditable(PackageRequestEntity e) {
-            when(repository.findById(e.getId())).thenReturn(Optional.of(e));
+            when(repository.findByIdForUpdate(e.getId())).thenReturn(Optional.of(e));
             when(threadRepository.findByPackageRequestId(e.getId())).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));
         }
@@ -3588,7 +3610,7 @@ class PackageRequestServiceTest {
         @Test @DisplayName("édition d'une demande publiée : valeur portée au-delà de 500 € → case exigée (422), puis acceptée signée")
         void update_valueRaisedAboveThreshold_requiresAck() {
             PackageRequestEntity e = storedWithValue(PackageRequestStatus.OPEN, "300", "EUR", "300.0000", null);
-            when(repository.findById(e.getId())).thenReturn(Optional.of(e));
+            when(repository.findByIdForUpdate(e.getId())).thenReturn(Optional.of(e));
 
             assertCustomsRefusal(() -> service.update(SENDER_ID, e.getId(),
                 withParcelValue(null, null, "650", null, null)));
@@ -3596,7 +3618,7 @@ class PackageRequestServiceTest {
             assertThat(e.getParcelValueAmount()).isEqualByComparingTo("300");
             assertThat(e.getParcelValueEur()).isEqualByComparingTo("300.0000");
             verify(repository, never()).save(any());
-            verifyNoInteractions(threadRepository);
+            verify(threadRepository, never()).save(any());
 
             when(threadRepository.findByPackageRequestId(e.getId())).thenReturn(List.of());
             when(repository.save(any(PackageRequestEntity.class))).thenAnswer(i -> i.getArgument(0));

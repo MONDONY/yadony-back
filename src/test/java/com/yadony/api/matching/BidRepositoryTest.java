@@ -71,4 +71,28 @@ class BidRepositoryTest {
         newBid(announcementId, BidStatus.CANCELLED);
         return announcementId;
     }
+
+    private UUID parcelWithDepart(com.yadony.api.tracking.ScanMethod method) {
+        BidEntity b = new BidEntity();
+        b.setAnnouncementId(newAnnouncement(UUID.randomUUID()));
+        b.setSenderId(UUID.randomUUID());
+        b.setStatus(BidStatus.ARRIVED);
+        UUID id = em.persistAndFlush(b).getId();
+        var depart = new com.yadony.api.tracking.TrackingEventEntity();
+        depart.setBidId(id);
+        depart.setEventType(com.yadony.api.tracking.TrackingEventType.DEPART);
+        depart.setScannedAt(java.time.LocalDateTime.of(2026, 8, 15, 8, 0));
+        depart.setScanMethod(method);
+        em.persistAndFlush(depart);
+        return id;
+    }
+
+    /** Seule une remise reconnue par les deux parties (ou l'admin) prouve la détention, jamais le scan du voyageur. */
+    @Test
+    void isHandoverProven_onlyWithAnAgreedHandover() {
+        assertThat(bidRepository.isHandoverProven(parcelWithDepart(com.yadony.api.tracking.ScanMethod.DECLARATION))).isTrue();
+        assertThat(bidRepository.isHandoverProven(parcelWithDepart(com.yadony.api.tracking.ScanMethod.QR))).isFalse();
+        assertThat(bidRepository.isHandoverProven(parcelWithDepart(com.yadony.api.tracking.ScanMethod.MANUAL))).isFalse();
+        assertThat(bidRepository.isHandoverProven(parcelWithDepart(null))).isFalse();
+    }
 }

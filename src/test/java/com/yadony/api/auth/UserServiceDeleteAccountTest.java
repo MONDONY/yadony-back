@@ -515,6 +515,17 @@ class UserServiceDeleteAccountTest {
     class FinalizeGdpr {
 
         @Test
+        @DisplayName("séquestre actif : finalisation reportée, rien n'est anonymisé")
+        void activeEscrow_isPostponed() {
+            UserEntity user = makeUser(UserStatus.PENDING_DELETION);
+            when(paymentRepository.hasActiveEscrowForUser(user.getId())).thenReturn(true);
+
+            userService.finalizeGdprDeletion(user);
+
+            org.mockito.Mockito.verifyNoInteractions(accountFinalizationService);
+        }
+
+        @Test
         @DisplayName("délègue à AccountFinalizationService avec SOFT_GRACE_EXPIRED")
         void delegatesToFinalizationService() {
             UserEntity user = makeUser(UserStatus.PENDING_DELETION);

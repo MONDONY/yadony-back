@@ -385,7 +385,7 @@ class PackageRequestBoatTest {
             e.setHeightCm(cm);
             e.setVolumeM3(new BigDecimal("0.096"));
         }
-        when(repository.findById(e.getId())).thenReturn(Optional.of(e));
+        when(repository.findByIdForUpdate(e.getId())).thenReturn(Optional.of(e));
         return e;
     }
 

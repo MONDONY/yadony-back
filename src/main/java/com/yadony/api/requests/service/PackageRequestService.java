@@ -525,7 +525,7 @@ public class PackageRequestService {
     /**
      * Modifie une demande tant qu'aucun accord n'a été conclu avec un voyageur
      * (statut {@code DRAFT}, {@code OPEN} ou {@code NEGOTIATING}). Une fois {@code ACCEPTED} ou
-     * terminée → 409 {@code request/not-editable}.
+     * terminée, ou dès qu'un fil attend son trajet ou son règlement → 409 {@code request/not-editable}.
      *
      * <p>Les termes de la demande changent : toute offre en cours ({@code OPEN})
      * est automatiquement rejetée ({@code AUTO_REJECTED}) — les voyageurs devront
@@ -534,7 +534,8 @@ public class PackageRequestService {
      */
     @Transactional
     public PackageRequestResponse update(UUID callerUid, UUID requestId, PackageRequestCreateRequest req) {
-        PackageRequestEntity entity = repository.findById(requestId)
+        // Verrou de la demande, le même que l'accord de prix et le paiement : la modification et l'accord se sérialisent.
+        PackageRequestEntity entity = repository.findByIdForUpdate(requestId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "request/not-found"));
 
         if (!entity.getSenderId().equals(callerUid)) {
@@ -543,6 +544,13 @@ public class PackageRequestService {
         if (entity.getStatus() != PackageRequestStatus.DRAFT
             && entity.getStatus() != PackageRequestStatus.OPEN
             && entity.getStatus() != PackageRequestStatus.NEGOTIATING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "request/not-editable");
+        }
+        // Prix déjà accepté par un voyageur (trajet, paiement, dépôt ou commission en attente) : il vaut pour les termes
+        // qu'il a vus. La demande reste NEGOTIATING jusqu'au paiement, son statut seul ne suffit donc pas : l'expéditeur
+        // pouvait alourdir le colis au prix convenu. Il annule d'abord l'accord s'il veut changer la demande.
+        if (threadRepository.findByPackageRequestId(requestId).stream().anyMatch(t ->
+                t.getStatus() != NegotiationThreadStatus.OPEN && t.getStatus().isActive())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "request/not-editable");
         }
         rejectMobileMoneyMethods(req.acceptedPaymentMethods());

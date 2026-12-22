@@ -5422,6 +5422,23 @@ class AnnouncementServiceTest {
         }
 
         @Test
+        @DisplayName("un trajet dédié à une négociation privée n'apparaît pas sur la fiche voyageur publique")
+        void getTravelerAnnouncements_hidesDedicatedTrips() {
+            UUID travelerId = UUID.randomUUID();
+            UserEntity traveler = buildTraveler();
+            setId(traveler, travelerId);
+            AnnouncementEntity dedicated = buildAnnouncement(traveler);
+            dedicated.setStatus(AnnouncementStatus.ACTIVE);
+            dedicated.setLinkedPackageRequestId(UUID.randomUUID());
+            when(announcementRepository.findByTravelerIdAndStatus(eq(travelerId), eq(AnnouncementStatus.ACTIVE), any()))
+                    .thenReturn(new PageImpl<>(List.of(dedicated)));
+            when(announcementRepository.findByTravelerIdAndStatus(eq(travelerId), eq(AnnouncementStatus.FULL), any()))
+                    .thenReturn(new PageImpl<>(List.of()));
+
+            assertThat(announcementService.getTravelerAnnouncements(null, travelerId)).isEmpty();
+        }
+
+        @Test
         @DisplayName("un trajet caché par son voyageur n'apparaît plus sur la fiche voyageur publique")
         void getTravelerAnnouncements_hidesHiddenTrips() {
             UUID travelerId = UUID.randomUUID();

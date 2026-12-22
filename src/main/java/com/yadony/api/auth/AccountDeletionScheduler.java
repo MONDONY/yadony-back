@@ -36,6 +36,13 @@ public class AccountDeletionScheduler {
                 .findByStatusAndDeletionRequestedAtBefore(UserStatus.PENDING_DELETION, cutoff);
 
         log.info("Account deletion scheduler: {} account(s) to finalize", toDelete.size());
-        toDelete.forEach(userService::finalizeGdprDeletion);
+        for (UserEntity user : toDelete) {
+            try {
+                userService.finalizeGdprDeletion(user);
+            } catch (RuntimeException e) {
+                // Un compte en échec n'empêche pas les suivants ; il est repris au prochain passage.
+                log.error("Account deletion scheduler: finalisation du compte {} en échec", user.getId(), e);
+            }
+        }
     }
 }

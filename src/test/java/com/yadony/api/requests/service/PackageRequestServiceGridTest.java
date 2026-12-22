@@ -242,7 +242,7 @@ class PackageRequestServiceGridTest {
 
         private PackageRequestEntity stubUpdate(UUID gridId) {
             PackageRequestEntity e = entity(gridId, "EUR", "50.00");
-            when(repository.findById(e.getId())).thenReturn(Optional.of(e));
+            when(repository.findByIdForUpdate(e.getId())).thenReturn(Optional.of(e));
             lenient().when(threadRepository.findByPackageRequestId(e.getId())).thenReturn(List.of());
             lenient().when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
             // Une grille plus récente est en vigueur : elle ne doit pas s'appliquer.

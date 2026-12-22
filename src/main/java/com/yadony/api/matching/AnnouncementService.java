@@ -3529,8 +3529,9 @@ public class AnnouncementService {
         Instant now = Instant.now();
         return java.util.stream.Stream.concat(active.stream(), full.stream())
             .filter(a -> !a.isHandoverDeadlinePassed(now))
-            // Trajet caché par son voyageur : absent de la fiche voyageur publique.
-            .filter(a -> !a.isHidden())
+            // Trajet caché, ou dédié à une négociation privée sans surplus ouvert (son prix est le montant négocié) :
+            // absent de la fiche voyageur publique, même règle que la recherche.
+            .filter(AnnouncementEntity::isPubliclyVisible)
             .map(a -> new com.yadony.api.matching.dto.TravelerAnnouncementResponse(
                 a.getId(), a.getDepartureCity(), a.getArrivalCity(),
                 a.getDepartureDate(), a.getPricePerKg(), a.getAvailableKg(), a.getStatus().name(),

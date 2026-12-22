@@ -70,6 +70,7 @@ class UnclaimedParcelSchedulerTest {
         bid.setAnnouncementId(annId);
         bid.setStatus(status);
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        lenient().when(bidRepository.isHandoverProven(bidId)).thenReturn(true);
         return bid;
     }
 
@@ -170,5 +171,37 @@ class UnclaimedParcelSchedulerTest {
 
         verify(cancellationRepository, never()).markUnclaimed(any(), any());
         verifyNoInteractions(eventPublisher);
+    }
+
+    /** Remise attestée par le seul voyageur : aucun versement, l'admin tranche. */
+    @Test
+    void remiseNonProuvee_ouvreUnLitigeSansVersement() {
+        stubBid(BidStatus.ARRIVED);
+        stubAnnouncement();
+        when(bidRepository.isHandoverProven(bidId)).thenReturn(false);
+
+        scheduler.run();
+
+        var captor = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        org.assertj.core.api.Assertions.assertThat(captor.getValue()).isInstanceOfSatisfying(
+                com.yadony.api.disputes.events.DisputeOpenedEvent.class, e -> {
+                    org.assertj.core.api.Assertions.assertThat(e.getBidId()).isEqualTo(bidId);
+                    org.assertj.core.api.Assertions.assertThat(e.getType()).isEqualTo(DisputeTypes.DELIVERY_UNCONFIRMED);
+                });
+        verify(cancellationRepository, never()).markUnclaimed(any(), any());
+    }
+
+    /** Espèces : aucun séquestre à protéger, le parcours ne change pas. */
+    @Test
+    void remiseNonProuvee_especes_passeNonReclame() {
+        stubBid(BidStatus.ARRIVED).setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        stubAnnouncement();
+        when(cancellationRepository.markUnclaimed(hold.getId(), NOW_ODT)).thenReturn(1);
+
+        scheduler.run();
+
+        verify(bidRepository, never()).isHandoverProven(any());
+        verify(eventPublisher).publishEvent(any(ParcelUnclaimedEvent.class));
     }
 }

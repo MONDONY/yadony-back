@@ -571,6 +571,18 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
     List<BidEntity> findBidsNeedingH2Alert(@Param("now") LocalDateTime now,
                                             @Param("threshold") LocalDateTime threshold);
 
+    /**
+     * La remise du colis est-elle attestée par autre chose que le seul scan du voyageur ? Déclaration acceptée par les
+     * deux parties ou décision de l'admin ({@code DECLARATION}), réception d'un achat en ligne, ou dépôt payé (jeton
+     * secret du QR et photo exigés). Un DEPART scanné ou saisi ne prouve rien : le numéro de suivi est public.
+     */
+    @Query("SELECT COUNT(b) > 0 FROM BidEntity b WHERE b.id = :bidId AND (" +
+           "b.payoutTrigger = com.yadony.api.matching.PayoutTrigger.DEPOSIT " +
+           "OR b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING " +
+           "OR EXISTS (SELECT t FROM TrackingEventEntity t WHERE t.bidId = b.id AND t.eventType = 'DEPART' " +
+           "AND t.scanMethod = com.yadony.api.tracking.ScanMethod.DECLARATION))")
+    boolean isHandoverProven(@Param("bidId") UUID bidId);
+
     // Colis achat en ligne exclus : il n'a pas de remise à scanner, le voyageur le reçoit chez lui. Un achat non reçu
     // au départ est reporté (ShoppingDepartureListener), jamais déclaré en absence ni remboursé d'office.
     // No-show detection: ACCEPTED bids with handoverDeadline before :cutoff, no DEPART scan, not yet marked NO_SHOW.

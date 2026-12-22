@@ -100,4 +100,19 @@ class AccountDeletionSchedulerTest {
         Instant cutoff = captor.getValue();
         assertThat(cutoff).isBetween(before.minusSeconds(5), after.plusSeconds(5));
     }
+
+    @Test
+    @DisplayName("un compte en échec n'empêche pas les suivants")
+    void oneFailure_doesNotStopTheOthers() {
+        Instant expired = Instant.now().minus(31, ChronoUnit.DAYS);
+        UserEntity broken = makeUser(UUID.randomUUID(), expired);
+        UserEntity next = makeUser(UUID.randomUUID(), expired);
+        when(userRepository.findByStatusAndDeletionRequestedAtBefore(
+                eq(UserStatus.PENDING_DELETION), any(Instant.class))).thenReturn(List.of(broken, next));
+        org.mockito.Mockito.doThrow(new IllegalStateException("boom")).when(userService).finalizeGdprDeletion(broken);
+
+        scheduler.finalizeExpiredDeletions();
+
+        verify(userService).finalizeGdprDeletion(next);
+    }
 }
