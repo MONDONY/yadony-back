@@ -178,7 +178,9 @@ public class ReferralService {
                 legacyPricePercent(terms.discountKind(), terms.discountPercent()),
                 feePercentOrNull(terms.discountKind(), terms.discountPercent()),
                 feePercentOrNull(terms.welcomeKind(), terms.welcomePercent()),
-                terms.maxRewardedReferees()
+                terms.maxRewardedReferees(),
+                terms.codeValidityMonths(),
+                legacyPricePercent(terms.welcomeKind(), terms.welcomePercent())
         );
     }
 
@@ -435,7 +437,9 @@ public class ReferralService {
                 discountCode,
                 available ? feePercentOrNull(frozen.discountKind(), frozen.discountPercent()) : null,
                 available ? frozen.walletAmount() : null,
-                inv.getRewardStatus() == ReferralRewardStatus.CAPPED);
+                inv.getRewardStatus() == ReferralRewardStatus.CAPPED,
+                available ? legacyPricePercent(frozen.discountKind(), frozen.discountPercent()) : null,
+                available ? frozen.validityMonths() : null);
     }
 
     /** {@code MERCI-ABOU} : jusqu'à 4 lettres du prénom, sans accents. */

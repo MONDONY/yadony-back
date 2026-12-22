@@ -366,6 +366,9 @@ class ReferralRewardChoiceServiceTest {
         // Le figé, pas le barème courant (2,00 EUR et 50 %).
         assertThat(r.offeredFeeDiscountPercent()).isEqualTo(80);
         assertThat(r.offeredWalletAmount()).isEqualByComparingTo("7.50");
+        // 80 × 0,05 / 1,05 = 3,8, arrondi vers le bas ; validité figée à 6 mois (le barème dit 12).
+        assertThat(r.offeredDiscountPercent()).isEqualTo(3);
+        assertThat(r.offeredValidityMonths()).isEqualTo(6);
         assertThat(r.capped()).isFalse();
         // walletAmount garde son sens historique : rempli seulement quand le solde a été choisi.
         assertThat(r.walletAmount()).isNull();
@@ -384,6 +387,26 @@ class ReferralRewardChoiceServiceTest {
 
         assertThat(r.offeredFeeDiscountPercent()).isNull();
         assertThat(r.offeredWalletAmount()).isEqualByComparingTo("5.00");
+        assertThat(r.offeredDiscountPercent()).isEqualTo(5);
+        assertThat(r.offeredValidityMonths()).isEqualTo(6);
+    }
+
+    @Test
+    void referees_availableReward_frozenTermsWinOverTheCurrentScale() {
+        // Figé : 5 % du prix sur 6 mois. Barème courant : 10 % du prix sur 2 mois.
+        terms.set(new com.yadony.api.common.rewards.ReferralTerms(new BigDecimal("2.00"), "EUR",
+                PromoDiscountKind.PRICE_PERCENT, 10, PromoDiscountKind.PRICE_PERCENT, 10, 2, 50));
+        ReferralInvitationEntity inv = invitation(referrerId, ReferralRewardStatus.AVAILABLE);
+        Pageable pageable = PageRequest.of(0, 20);
+        when(invitationRepository.findByReferrerUserIdOrderByCreatedAtDesc(referrerId, pageable))
+                .thenReturn(new PageImpl<>(List.of(inv), pageable, 1));
+        when(userRepository.findAllById(any())).thenReturn(List.of(user(refereeId, "Awa", "Diop")));
+        when(promoService.findAllByIds(any())).thenReturn(List.of());
+
+        ReferralRefereeResponse r = service.getReferees(UID, 0, 20).content().getFirst();
+
+        assertThat(r.offeredDiscountPercent()).isEqualTo(5);
+        assertThat(r.offeredValidityMonths()).isEqualTo(6);
     }
 
     @Test
@@ -403,6 +426,9 @@ class ReferralRewardChoiceServiceTest {
 
         assertThat(r.offeredFeeDiscountPercent()).isNull();
         assertThat(r.offeredWalletAmount()).isEqualByComparingTo("5.00");
+        // Repli historique : 5 % du prix, 6 mois.
+        assertThat(r.offeredDiscountPercent()).isEqualTo(5);
+        assertThat(r.offeredValidityMonths()).isEqualTo(6);
     }
 
     @Test
@@ -420,6 +446,8 @@ class ReferralRewardChoiceServiceTest {
         assertThat(r.capped()).isFalse();
         assertThat(r.offeredFeeDiscountPercent()).isNull();
         assertThat(r.offeredWalletAmount()).isNull();
+        assertThat(r.offeredDiscountPercent()).isNull();
+        assertThat(r.offeredValidityMonths()).isNull();
     }
 
     @Test

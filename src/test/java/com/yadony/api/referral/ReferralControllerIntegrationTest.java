@@ -226,6 +226,9 @@ class ReferralControllerIntegrationTest {
                 .andExpect(jsonPath("$.rewardFeeDiscountPercent").value(80))
                 .andExpect(jsonPath("$.rewardDiscountPercent").value(8))
                 .andExpect(jsonPath("$.welcomeFeeDiscountPercent").value(60))
+                // 60 × 0,12 / 1,12 = 6,43 arrondi à 6.
+                .andExpect(jsonPath("$.welcomeDiscountPercent").value(6))
+                .andExpect(jsonPath("$.codeValidityMonths").value(6))
                 .andExpect(jsonPath("$.maxRewardedReferees").value(50));
     }
 
@@ -237,6 +240,8 @@ class ReferralControllerIntegrationTest {
                 .andExpect(jsonPath("$.rewardDiscountPercent").value(5))
                 .andExpect(jsonPath("$.rewardFeeDiscountPercent").doesNotExist())
                 .andExpect(jsonPath("$.welcomeFeeDiscountPercent").doesNotExist())
+                .andExpect(jsonPath("$.welcomeDiscountPercent").value(5))
+                .andExpect(jsonPath("$.codeValidityMonths").value(6))
                 .andExpect(jsonPath("$.maxRewardedReferees").value(50));
     }
 
@@ -250,6 +255,8 @@ class ReferralControllerIntegrationTest {
                 .andExpect(jsonPath("$.content[0].rewardStatus").value("NONE"))
                 .andExpect(jsonPath("$.content[0].capped").value(true))
                 .andExpect(jsonPath("$.content[0].offeredFeeDiscountPercent").doesNotExist())
+                .andExpect(jsonPath("$.content[0].offeredDiscountPercent").doesNotExist())
+                .andExpect(jsonPath("$.content[0].offeredValidityMonths").doesNotExist())
                 .andExpect(jsonPath("$.content[0].offeredWalletAmount").doesNotExist());
     }
 
@@ -263,6 +270,9 @@ class ReferralControllerIntegrationTest {
                 .andExpect(jsonPath("$.content[0].rewardStatus").value("AVAILABLE"))
                 .andExpect(jsonPath("$.content[0].capped").value(false))
                 .andExpect(jsonPath("$.content[0].offeredFeeDiscountPercent").value(80))
+                // 80 × 0,12 / 1,12 = 8,57 arrondi à 8 (taux global du profil de test).
+                .andExpect(jsonPath("$.content[0].offeredDiscountPercent").value(8))
+                .andExpect(jsonPath("$.content[0].offeredValidityMonths").value(6))
                 .andExpect(jsonPath("$.content[0].offeredWalletAmount").value(5.0));
     }
 
@@ -274,6 +284,8 @@ class ReferralControllerIntegrationTest {
         mockMvc.perform(get("/me/referral/referees").with(authentication(asSender(FIREBASE_UID_REFERRER))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].offeredFeeDiscountPercent").doesNotExist())
+                .andExpect(jsonPath("$.content[0].offeredDiscountPercent").value(5))
+                .andExpect(jsonPath("$.content[0].offeredValidityMonths").value(6))
                 .andExpect(jsonPath("$.content[0].offeredWalletAmount").value(5.0));
     }
 }

@@ -28,6 +28,11 @@ import java.util.UUID;
  * @param capped           {@code true} si le premier envoi est livré mais que le parrain avait atteint son
  *                         plafond de filleuls : aucune récompense. {@code rewardStatus} vaut alors
  *                         {@code NONE} (les versions publiées de l'app ne connaissent pas {@code CAPPED}).
+ * @param offeredDiscountPercent remise du code « récompense » promise, en pourcentage du prix (équivalent
+ *                         honnête en remise sur les frais), depuis les conditions figées ; seulement pour
+ *                         {@code AVAILABLE}, sinon {@code null}.
+ * @param offeredValidityMonths validité du code promis, en mois (conditions figées) ; seulement pour
+ *                         {@code AVAILABLE}, sinon {@code null}.
  */
 public record ReferralRefereeResponse(
         UUID invitationId,
@@ -43,7 +48,9 @@ public record ReferralRefereeResponse(
         DiscountCode discountCode,
         Integer offeredFeeDiscountPercent,
         BigDecimal offeredWalletAmount,
-        boolean capped
+        boolean capped,
+        Integer offeredDiscountPercent,
+        Integer offeredValidityMonths
 ) {
 
     /**

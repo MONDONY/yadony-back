@@ -162,6 +162,26 @@ class ReferralServiceTest {
         assertThat(response.rewardFeeDiscountPercent()).isEqualTo(80);
         assertThat(response.welcomeFeeDiscountPercent()).isEqualTo(100);
         assertThat(response.maxRewardedReferees()).isEqualTo(30);
+        // Filleul à 100 % des frais : 100 × 0,05 / 1,05 = 4,76, arrondi vers le bas.
+        assertThat(response.welcomeDiscountPercent()).isEqualTo(4);
+        assertThat(response.codeValidityMonths()).isEqualTo(6);
+    }
+
+    @Test
+    @DisplayName("getMyReferral_priceMode — barème courant (10 % du prix, 2 mois) : pourcentage tel quel et validité du barème")
+    void getMyReferral_priceMode_exposesCurrentScale() {
+        terms.set(new com.yadony.api.common.rewards.ReferralTerms(new java.math.BigDecimal("5.00"), "EUR",
+                PromoDiscountKind.PRICE_PERCENT, 10, PromoDiscountKind.PRICE_PERCENT, 8, 2, 50));
+        UserEntity user = userWithName(USER_ID, FIREBASE_UID, "Jean", "Dupont");
+        when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+        when(referralCodeRepository.findByUserId(USER_ID)).thenReturn(Optional.of(codeEntity(USER_ID, "JEAN9999")));
+        when(voucherService.listActive(USER_ID)).thenReturn(java.util.List.of());
+
+        MyReferralResponse response = referralService.getMyReferral(FIREBASE_UID);
+
+        assertThat(response.rewardDiscountPercent()).isEqualTo(10);
+        assertThat(response.welcomeDiscountPercent()).isEqualTo(8);
+        assertThat(response.codeValidityMonths()).isEqualTo(2);
     }
 
     @Test

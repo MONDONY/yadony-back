@@ -55,5 +55,12 @@ public record MyReferralResponse(
         /** Part des frais Yadony offerte par le code de bienvenue du filleul ; {@code null} en mode prix. */
         Integer welcomeFeeDiscountPercent,
         /** Nombre maximal de filleuls récompensés par parrain (réglage admin). */
-        Integer maxRewardedReferees
+        Integer maxRewardedReferees,
+        /** Validité des codes (parrain et filleul) du barème courant, en mois. */
+        Integer codeValidityMonths,
+        /**
+         * Remise du code de bienvenue du filleul, en pourcentage du prix payé (même lecture que
+         * {@code rewardDiscountPercent} : équivalent honnête en mode « frais »).
+         */
+        Integer welcomeDiscountPercent
 ) {}
