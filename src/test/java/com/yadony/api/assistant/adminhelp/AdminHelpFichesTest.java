@@ -66,6 +66,9 @@ class AdminHelpFichesTest {
         String body = index.all().stream().filter(a -> a.id().equals("recompenses")).findFirst().orElseThrow().body();
         assertThat(body).contains("Arrêter immédiatement").contains("Roue en or").contains("litige").contains("Objectifs")
                 .contains("Affichage").contains("rappel").contains("Autorisation requise").contains("À vérifier")
+                .contains("après le premier gain, code ou solde, donc dès la roue normale")
+                .contains("dès le tour suivant").contains("contestation bancaire").contains("même en partie")
+                .contains("Si un budget est réglé").contains("premier colis confirmé")
                 .contains("ancienne version du serveur").contains("borne seulement le solde de la roue")
                 .doesNotContain("\u2014");
     }

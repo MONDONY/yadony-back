@@ -1336,6 +1336,15 @@ class KnowledgeBaseFichesTest {
                 .contains("« Règles et chances de gain »").contains("seulement dans Yadony").contains("frais minimum");
         assertThat(body("en", "roue-recompenses")).contains("free").contains("no stake").contains("every country")
                 .contains("\"Rules and odds\"").contains("only inside Yadony").contains("minimum fees");
+        // Ce qui donne des chances, et ce qui les retire : jamais la seule création d'un trajet.
+        assertThat(body("fr", "roue-recompenses")).contains("premier colis de votre trajet est confirmé")
+                .contains("Créer un trajet ne suffit pas").contains("annulé ou remboursé").contains("est désactivé")
+                .contains("garde sa remise").contains("litige ou de paiement contesté").contains("vous sont rendues")
+                .contains("« Frais offerts »");
+        assertThat(body("en", "roue-recompenses")).contains("first parcel of your trip is confirmed")
+                .contains("Creating a trip is not enough").contains("cancelled or refunded").contains("is disabled")
+                .contains("keeps its discount").contains("contested with the bank").contains("You get them back")
+                .contains("\"No fees\"").doesNotContain("\"Free\"");
         assertThat(body("fr", "parrainage")).contains("Si la roue en or est ouverte");
         assertThat(body("en", "parrainage")).contains("If the golden wheel is open");
         assertThat(body("fr", "supprimer-compte")).contains("codes gagnés à la roue");
