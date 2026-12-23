@@ -570,6 +570,11 @@ public class UserEntity extends BaseEntity {
     public java.time.OffsetDateTime getUsernameChangedAt() { return usernameChangedAt; }
     public void setUsernameChangedAt(java.time.OffsetDateTime usernameChangedAt) { this.usernameChangedAt = usernameChangedAt; }
 
+    /** Prénom et nom renseignés. Répond à la question sans exposer ni recomposer le nom. */
+    public boolean hasFullName() {
+        return firstName != null && !firstName.isBlank() && lastName != null && !lastName.isBlank();
+    }
+
     /**
      * Nom affiché à une contrepartie : « Prénom N. », ou le {@link #getUsername() username}
      * si le compte n'a pas de prénom.

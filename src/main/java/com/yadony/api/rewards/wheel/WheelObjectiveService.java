@@ -109,7 +109,7 @@ public class WheelObjectiveService {
      */
     void accountCompleted(UserEntity user, WheelPlayer player, LocalDateTime now) {
         try {
-            if (user.getKycStatus() != KycStatus.VERIFIED || blank(user.getFirstName()) || blank(user.getLastName())
+            if (user.getKycStatus() != KycStatus.VERIFIED || !user.hasFullName()
                     || WheelEligibility.gate(player, config.normal(), now) != WheelStatus.READY) {
                 return;
             }
@@ -145,10 +145,6 @@ public class WheelObjectiveService {
 
     private static String tripReference(Parcel p) {
         return p.tripId() + ":" + p.bidId();
-    }
-
-    private static boolean blank(String s) {
-        return s == null || s.isBlank();
     }
 
     // ── Annuler ──────────────────────────────────────────────────────────────────
