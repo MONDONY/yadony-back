@@ -7,11 +7,11 @@ routes:
     label: Shopping
 ---
 En tête de Shopping, « Livrer à » donne votre ville. « Changer » en prend une autre.
-« Qui vous l'apporte ? » montre les voyageurs qui partent de France en avion vers cette ville, le départ le plus proche d'abord. Le premier est choisi d'office : touchez-en un autre pour changer.
+« Qui vous l'apporte ? » montre les voyageurs qui partent de France en avion vers cette ville, le départ le plus proche d'abord. Le premier est choisi d'office : touchez-en un autre pour changer. Un voyageur qui part plusieurs fois tient sur une ligne : touchez la date voulue.
 « Où voulez-vous acheter ? » montre ensuite les boutiques qui livrent avant son départ, avec le dernier jour pour commander, par exemple « Avant le 27 déc. ». Ce jour se calcule ainsi : la date du départ, moins 2 jours, moins le délai le plus long de la boutique.
-Une boutique trop lente est marquée « Trop tard », avec un raccourci vers un voyageur qui part plus tard.
+Une boutique trop lente est marquée « Trop tard », avec un raccourci vers un départ plus tardif.
 « Un article » sert à coller le lien d'un article vu ailleurs. L'app dit avant d'ouvrir le site si la boutique livre à temps. Pour un site qu'elle ne connaît pas, elle compte 25 jours.
 Si le voyageur n'accepte que les profils vérifiés et que le vôtre ne l'est pas, l'app le dit ici et propose « Vérifier ».
-Votre voyageur vous suit sur le site de la boutique. « Réserver » vérifie qu'il est toujours disponible, puis ouvre la proposition avec lui. S'il est complet, parti ou trop proche du départ, l'app vous le dit et montre les autres, sans toucher à votre liste.
+Votre voyageur vous suit sur le site de la boutique. « Réserver » vérifie qu'il est toujours disponible, puis ouvre la proposition avec lui. S'il est complet ou parti, ou si la boutique livre trop tard pour lui, l'app vous le dit et montre les autres, sans toucher à votre liste.
 Personne ne part vers votre ville ? « Créer une alerte » vous prévient dès qu'un trajet est publié. « Préparer ma liste » ouvre quand même les boutiques.
 Votre ville et votre voyageur s'effacent de ce téléphone à la déconnexion.
