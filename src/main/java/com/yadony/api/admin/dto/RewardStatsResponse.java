@@ -3,8 +3,9 @@ package com.yadony.api.admin.dto;
 import java.math.BigDecimal;
 
 /**
- * Suivi des récompenses de parrainage sur un mois calendaire, heure de Paris. Chaque nombre est rattaché au
+ * Suivi des récompenses sur un mois calendaire, heure de Paris. Chaque nombre est rattaché au
  * mois de son événement : crédit, utilisation du code, création du code, inscription, premier envoi livré.
+ * Les montants comptent le parrainage et la roue ; les nombres de codes et de filleuls, le parrainage seul.
  *
  * @param month            mois au format {@code 2027-01}
  * @param budgetEur        budget mensuel réglé aujourd'hui, nul sans budget

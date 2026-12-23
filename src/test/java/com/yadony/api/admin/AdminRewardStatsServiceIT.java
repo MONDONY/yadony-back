@@ -300,6 +300,25 @@ class AdminRewardStatsServiceIT {
     }
 
     @Test
+    @DisplayName("roue : codes utilisés et soldes gagnés comptés dans la dépense ; nombres du parrainage inchangés")
+    void wheelIsPartOfTheSpending() {
+        redeem(bid200("0.010000"), PromoCodeOrigin.WHEEL);
+        redeem(bid200("0.010000"), PromoCodeOrigin.WHEEL_GOLD);
+        jdbc.update("""
+                INSERT INTO reward_grants (id, user_id, source, reference, type, amount, currency, prize, obtained_at)
+                VALUES (gen_random_uuid(), ?, 'WHEEL_GOLD', ?, 'WALLET', 2.00, 'EUR', '{}', ?)""", sender.getId(),
+                UUID.randomUUID().toString(), month.atDay(15).atTime(12, 0));
+
+        RewardStatsResponse stats = service.stats(month);
+
+        assertThat(stats.waivedFeesEur()).isEqualByComparingTo("16.00");
+        assertThat(stats.walletGrantedEur()).isEqualByComparingTo("2.00");
+        assertThat(stats.spentEur()).isEqualByComparingTo("18.00");
+        assertThat(stats.codesUsed()).isZero();
+        assertThat(stats.codesIssued()).isZero();
+    }
+
+    @Test
     @DisplayName("un code supprimé après usage a tout de même coûté ses frais")
     void deletedCode_stillCounts() {
         PromoRedemptionEntity r = redeem(bid200("0.010000"), PromoCodeOrigin.REFERRAL_REWARD);
@@ -379,7 +398,7 @@ class AdminRewardStatsServiceIT {
                 new ch.qos.logback.core.read.ListAppender<>();
         logs.start();
         ch.qos.logback.classic.Logger logger =
-                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AdminRewardStatsService.class);
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(com.yadony.api.rewards.RewardBudgetService.class);
         logger.addAppender(logs);
 
         RewardStatsResponse stats;

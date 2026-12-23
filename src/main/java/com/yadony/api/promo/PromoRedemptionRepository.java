@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,19 +26,31 @@ public interface PromoRedemptionRepository extends JpaRepository<PromoRedemption
     List<PromoRedemptionEntity> findByBidIdAndReleasedAtIsNull(UUID bidId);
 
     /**
-     * Rachats ACTIFS de codes de parrainage (récompense ou bienvenue) faits entre {@code from} inclus et
-     * {@code to} exclu. Requête native : un code supprimé depuis a tout de même réduit la commission, or le
+     * Rachats ACTIFS de codes de ces origines ({@link PromoCodeOrigin}, en texte) faits entre {@code from} inclus
+     * et {@code to} exclu. Requête native : un code supprimé depuis a tout de même réduit la commission, or le
      * {@code @Where} de {@link PromoCodeEntity} l'écarterait.
      */
     @Query(value = """
             SELECT r.* FROM promo_redemptions r
             JOIN promo_codes c ON c.id = r.promo_code_id
             WHERE r.released_at IS NULL
-              AND c.origin IN ('REFERRAL_REWARD', 'REFERRAL_WELCOME')
+              AND c.origin IN (:origins)
               AND r.redeemed_at >= :from AND r.redeemed_at < :to
             """, nativeQuery = true)
-    List<PromoRedemptionEntity> findActiveReferralRedemptions(@Param("from") LocalDateTime from,
-                                                              @Param("to") LocalDateTime to);
+    List<PromoRedemptionEntity> findActiveRedemptions(@Param("origins") Collection<String> origins,
+                                                      @Param("from") LocalDateTime from,
+                                                      @Param("to") LocalDateTime to);
+
+    /** Nombre de rachats que rendrait {@link #findActiveRedemptions}. */
+    @Query(value = """
+            SELECT COUNT(*) FROM promo_redemptions r
+            JOIN promo_codes c ON c.id = r.promo_code_id
+            WHERE r.released_at IS NULL
+              AND c.origin IN (:origins)
+              AND r.redeemed_at >= :from AND r.redeemed_at < :to
+            """, nativeQuery = true)
+    long countActiveRedemptions(@Param("origins") Collection<String> origins, @Param("from") LocalDateTime from,
+                                @Param("to") LocalDateTime to);
 
     /**
      * Libération conditionnelle : n'écrit que si la ligne est encore active. Renvoie 1 pour

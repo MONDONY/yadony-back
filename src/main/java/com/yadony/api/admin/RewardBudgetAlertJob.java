@@ -18,7 +18,7 @@ import java.util.TreeSet;
 /**
  * Prévient l'équipe quand les récompenses du mois atteignent le seuil réglé, puis 100 % du budget. Une alerte
  * par mois et par seuil ({@code reward-budget-threshold-2027-01-80}), même si la première a été résolue. Le
- * budget n'est qu'un repère : aucune récompense de parrainage n'est bloquée.
+ * budget ne bloque aucune récompense de parrainage ; la roue, elle, n'offre plus un solde plus grand que le reste.
  */
 @Component
 public class RewardBudgetAlertJob {
@@ -77,8 +77,8 @@ public class RewardBudgetAlertJob {
         context.put("thresholdPercent", threshold);
         context.put("spentEur", month.spentEur().toPlainString());
         context.put("budgetEur", budget.toPlainString());
-        alerts.raiseOnce(type, "Récompenses de parrainage : " + month.spentEur().toPlainString() + " € utilisés sur "
+        alerts.raiseOnce(type, "Récompenses (parrainage et roue) : " + month.spentEur().toPlainString() + " € utilisés sur "
                 + budget.toPlainString() + " € en " + month.month() + ", seuil de " + threshold
-                + " % atteint. Les récompenses continuent d'être accordées.", context);
+                + " % atteint. Le parrainage continue ; la roue ne donne plus de solde au-delà du budget.", context);
     }
 }
