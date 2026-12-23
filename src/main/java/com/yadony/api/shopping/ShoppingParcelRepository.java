@@ -184,4 +184,25 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
             + "AND p.deferredAt IS NOT NULL AND p.deferredAt < :cutoff "
             + "ORDER BY b.id")
     List<UUID> findExpiredDeferralBidIds(@Param("cutoff") LocalDateTime cutoff, Pageable page);
+
+    /**
+     * RGPD : efface l'adresse et le nom de réception des achats dont le voyageur a supprimé son compte : tout de suite
+     * si l'adresse n'a jamais été montrée au client ou si le colis est livré, sinon quand le compte est supprimé depuis
+     * {@code cutoff}. Native : fiches, offres et trajets supprimés en douceur compris. Rend le nombre de fiches vidées.
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE shopping_parcels
+            SET reception_label = NULL, reception_street = NULL, reception_extra = NULL, reception_postal_code = NULL,
+                reception_city = NULL, reception_country = NULL, reception_recipient_name = NULL
+            WHERE (reception_street IS NOT NULL OR reception_recipient_name IS NOT NULL)
+              AND EXISTS (
+                SELECT 1 FROM bids b
+                JOIN announcements a ON a.id = b.announcement_id
+                JOIN users u ON u.id = a.traveler_id
+                WHERE b.id = shopping_parcels.bid_id AND u.deleted_at IS NOT NULL
+                  AND (shopping_parcels.address_revealed_at IS NULL OR b.status = 'COMPLETED'
+                       OR u.deleted_at < :cutoff))
+            """, nativeQuery = true)
+    int eraseReceptionOfDeletedTravelers(@Param("cutoff") LocalDateTime cutoff);
 }
