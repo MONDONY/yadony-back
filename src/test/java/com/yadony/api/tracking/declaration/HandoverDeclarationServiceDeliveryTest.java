@@ -107,6 +107,9 @@ class HandoverDeclarationServiceDeliveryTest {
         traveler = user(travelerId, "uid-traveler", "Moussa Traoré");
 
         lenient().when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
+        // Remise prouvée par défaut (déclaration acceptée par les deux parties) : les tests du silence à 48 h lisent la
+        // règle de l'app de l'expéditeur ; la preuve de remise a ses propres tests.
+        lenient().when(bidRepository.isHandoverProven(bidId)).thenReturn(true);
         lenient().when(announcementRepository.findById(annId)).thenReturn(Optional.of(announcement));
         lenient().when(announcementRepository.findTimezoneByCityName("Dakar", "SN"))
                 .thenReturn(Optional.of("Africa/Dakar"));
@@ -513,6 +516,37 @@ class HandoverDeclarationServiceDeliveryTest {
         verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("DELIVERY_AUTO_CONFIRMED"), eq(null),
                 anyMap());
         verify(eventPublisher, never()).publishEvent(any(DisputeOpenedEvent.class));
+    }
+
+    /** Remise attestée par le seul voyageur : le silence de l'expéditeur ne paie pas, l'admin tranche. */
+    @Test
+    void autoConfirm_handoverNotProven_opensDeliveryUnconfirmedDispute_noPayout() {
+        sender.setPendingConfirmationsSeenAt(NOW_UTC.minusDays(3));
+        when(bidRepository.isHandoverProven(bidId)).thenReturn(false);
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        verify(parcelTransitions, never()).markDelivered(any());
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.CONTESTED);
+        assertDisputeOpened(DisputeTypes.DELIVERY_UNCONFIRMED);
+        assertThat(bid.getStatus()).isEqualTo(BidStatus.IN_TRANSIT);
+    }
+
+    /** Espèces : aucun séquestre à protéger, la validation d'office reste celle d'avant. */
+    @Test
+    void autoConfirm_cashParcel_handoverNotProven_stillAutoConfirms() {
+        sender.setPendingConfirmationsSeenAt(NOW_UTC.minusDays(3));
+        bid.setPaymentMethod(com.yadony.api.payments.cash.PaymentMethod.CASH);
+        HandoverDeclarationEntity pending = duePending();
+        when(declarations.findById(declId)).thenReturn(Optional.of(pending));
+
+        service.autoConfirmOrEscalate(declId, NOW);
+
+        verify(bidRepository, never()).isHandoverProven(any());
+        verify(parcelTransitions).markDelivered(any());
+        assertThat(pending.getStatus()).isEqualTo(DeclarationStatus.AUTO_CONFIRMED);
     }
 
     @Test
