@@ -21,9 +21,9 @@ public final class PushCollapseKey {
     static final int MAX_BYTES = 64;
 
     /**
-     * Identifiants de conversation Firestore ({@code conv_<bidId>}, 41 caractères, et ceux du
-     * destinataire, plus longs) : même règle que la Cloud Function (dony-functions,
-     * CONVERSATION_ID). La limite de 64 octets s'applique ensuite à la clé entière.
+     * Identifiant de conversation : l'id en base (UUID) depuis que le push NEW_MESSAGE le porte.
+     * La forme reste large pour accepter aussi un identifiant Firestore ({@code conv_<bidId>}).
+     * La limite de 64 octets s'applique ensuite à la clé entière.
      */
     private static final Pattern SAFE_ID = Pattern.compile("^[A-Za-z0-9_-]{1,128}$");
 
