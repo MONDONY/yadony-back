@@ -58,6 +58,20 @@ class PushQuietHoursTest {
         assertThat(quiet.usersWithHeldPushes()).isEmpty();
     }
 
+    /** Rappel de la roue : le job tient sa propre plage (9 h à 21 h, indicatif), et un push retenu serait perdu. */
+    @Test
+    void wheelReady_hasItsOwnHours_andIsNeverHeldNorCounted() {
+        UserEntity awa = user("SN");
+        PushQuietHours night = at("2026-07-10T01:00:00Z");
+        assertThat(night.hold(awa, NotificationTypes.WHEEL_READY)).isFalse();
+        assertThat(night.usersWithHeldPushes()).isEmpty();
+        PushQuietHours day = at("2026-07-10T12:00:00Z");
+        for (int i = 0; i <= PushQuietHours.DAILY_CAP; i++) {
+            day.hold(awa, "NEW_MESSAGE");
+        }
+        assertThat(day.hold(awa, NotificationTypes.WHEEL_READY)).isFalse();
+    }
+
     @Test
     void daytime_capsAtTenNonCriticalPushes() {
         PushQuietHours quiet = at("2026-07-10T12:00:00Z");

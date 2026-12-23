@@ -65,6 +65,23 @@ public interface WalletTransactionRepository extends JpaRepository<WalletTransac
     List<MissedCredit> findChosenReferralRewardsWithoutCredit(@Param("before") java.time.LocalDateTime before,
                                                              @Param("after") java.time.LocalDateTime after);
 
+    /**
+     * Gains de roue en solde obtenus entre {@code after} et {@code before} sans ligne au grand livre (clé
+     * {@code wheel-reward:<gain>}). Un compte supprimé n'est jamais crédité : son solde vient d'être perdu.
+     */
+    @Query(value = """
+            SELECT g.id AS "id", g.user_id AS "userId", g.currency AS "currency", g.amount AS "amount"
+            FROM reward_grants g JOIN users u ON u.id = g.user_id AND u.deleted_at IS NULL
+            WHERE g.type = 'WALLET'
+              AND g.obtained_at < :before AND g.obtained_at >= :after
+              AND NOT EXISTS (SELECT 1 FROM wallet_transactions t
+                              WHERE t.idempotency_key = 'wheel-reward:' || CAST(g.id AS VARCHAR))
+            ORDER BY g.obtained_at
+            LIMIT 100
+            """, nativeQuery = true)
+    List<MissedCredit> findWheelRewardsWithoutCredit(@Param("before") java.time.LocalDateTime before,
+                                                     @Param("after") java.time.LocalDateTime after);
+
     /** Recharge rattachée à un PaymentIntent Stripe (litige sur une recharge, cf. WalletDisputeService). */
     List<WalletTransactionEntity> findByPaymentRefAndType(String paymentRef, WalletTransactionType type);
 

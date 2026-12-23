@@ -53,9 +53,14 @@ public class AdminRewardController {
      */
     @GetMapping("/stats")
     public RewardStatsResponse stats(@RequestParam(required = false) YearMonth month) {
+        requireSupported(month);
+        return stats.stats(month);
+    }
+
+    /** Mois absent ou entre 2020 et 2100, sinon 400 {@code bad-parameter} ; partagé avec le suivi des roues. */
+    static void requireSupported(YearMonth month) {
         if (month != null && (month.getYear() < MIN_YEAR || month.getYear() > MAX_YEAR)) {
             throw new MethodArgumentTypeMismatchException(month.toString(), YearMonth.class, "month", null, null);
         }
-        return stats.stats(month);
     }
 }

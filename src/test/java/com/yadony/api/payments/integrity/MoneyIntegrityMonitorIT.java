@@ -479,6 +479,20 @@ class MoneyIntegrityMonitorIT {
     }
 
     @Test
+    void creditDeRoueNulEstSignale_etNegatifRefuseParLaBase() {
+        UUID userId = persistUser();
+        String insert = "INSERT INTO wallet_transactions (id, user_id, currency, type, amount, balance_after, "
+                + "created_at) VALUES (gen_random_uuid(), ?, 'EUR', 'WHEEL_REWARD', ?, 0, now())";
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> jdbcTemplate.update(insert, userId, new BigDecimal("-1.00")))
+                .hasMessageContaining("chk_wallet_tx_sign_matches_type");
+
+        jdbcTemplate.update(insert, userId, BigDecimal.ZERO);
+
+        assertThat(monitor.runAll()).containsEntry("INV-03", 1L);
+    }
+
+    @Test
     void inspectReExecuteLaRegleEtRendLesLignesEnFaute() {
         UUID userId = persistUser();
         WalletAccountEntity wallet = new WalletAccountEntity();

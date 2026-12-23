@@ -46,8 +46,8 @@ public class AdminPromoController {
     private final AuditService auditService;
     private final UserRepository userRepository;
 
-    /** Filtre de la liste : {@code REFERRAL} regroupe les codes de récompense et de bienvenue. */
-    public enum OriginFilter { ADMIN, REFERRAL }
+    /** Filtre de la liste : {@code REFERRAL} regroupe récompense et bienvenue, {@code WHEEL} les deux roues. */
+    public enum OriginFilter { ADMIN, REFERRAL, WHEEL }
 
     public AdminPromoController(PromoCodeRepository promoCodeRepository,
                                 AuditService auditService,
@@ -83,15 +83,14 @@ public class AdminPromoController {
 
     @GetMapping
     public List<PromoCodeResponse> list(@RequestParam(required = false) OriginFilter origin) {
-        List<PromoCodeEntity> codes;
-        if (origin == null) {
-            codes = promoCodeRepository.findAll();
-        } else if (origin == OriginFilter.ADMIN) {
-            codes = promoCodeRepository.findByOriginIn(List.of(PromoCodeOrigin.ADMIN));
-        } else {
-            codes = promoCodeRepository.findByOriginIn(
+        List<PromoCodeEntity> codes = switch (origin) {
+            case null -> promoCodeRepository.findAll();
+            case ADMIN -> promoCodeRepository.findByOriginIn(List.of(PromoCodeOrigin.ADMIN));
+            case REFERRAL -> promoCodeRepository.findByOriginIn(
                     List.of(PromoCodeOrigin.REFERRAL_REWARD, PromoCodeOrigin.REFERRAL_WELCOME));
-        }
+            case WHEEL -> promoCodeRepository.findByOriginIn(
+                    List.of(PromoCodeOrigin.WHEEL, PromoCodeOrigin.WHEEL_GOLD));
+        };
         List<UUID> ownerIds = codes.stream().map(PromoCodeEntity::getOwnerUserId)
                 .filter(Objects::nonNull).distinct().toList();
         Map<UUID, String> firstNames = new HashMap<>();

@@ -1382,6 +1382,11 @@ public final class NotificationTexts {
         return new NotificationText(m.get("notification.referral-reward-available.title"), body);
     }
 
+    /** Rappel choisi par la personne : l'attente de la roue est finie. */
+    public static NotificationText wheelReady(Messages m) {
+        return new NotificationText(m.get("notification.wheel-ready.title"), m.get("notification.wheel-ready.body"));
+    }
+
     /**
      * Bienvenue du filleul parrainé : son code promo de bienvenue. Le texte suit le code réel : remise
      * sur le prix (« -5 % de réduction ») ou sur les frais Yadony (« jusqu'à -80 % sur les frais »,

@@ -124,7 +124,7 @@ class MobileMoneyAccountServiceTest {
         PawapayProviderResolver resolver = new PawapayProviderResolver(client);
         MobileMoneyPayoutAccountService payoutAccounts = new MobileMoneyPayoutAccountService(userRepository,
                 accountRepository, new MobileMoneyPayoutAccounts(accountRepository, TestMessages.resolver()), resolver, audit, props(enabled),
-                TestMessages.resolver());
+                TestMessages.resolver(), org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class));
         return new MobileMoneyAccountService(userRepository, firebaseContact, resolver, payoutAccounts, props(enabled),
                 TestMessages.resolver());
     }

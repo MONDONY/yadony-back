@@ -83,6 +83,7 @@ yadony:
   # Aucune alerte de budget planifiée : RewardBudgetAlertJobTest appelle run() directement.
   rewards:
     budget-alert-cron: "-"
+    wheel-reminder-cron: "-"
   # Rattrapage horaire du report des achats en ligne : jamais pendant un test.
   shopping:
     catch-up-cron: "-"

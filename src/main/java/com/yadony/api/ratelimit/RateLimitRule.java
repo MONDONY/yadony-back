@@ -160,6 +160,19 @@ public enum RateLimitRule {
      * reste loin de 60 par minute. Sans borne, un script parcourrait l'annuaire deux lettres à la fois.
      */
     NAME_SEARCH(Key.ACCOUNT, Set.of("GET"), List.of("/travelers/search", "/package-requests/authors/search"), 60,
+            Duration.ofMinutes(1)),
+
+    /**
+     * Tours de roue ({@code POST /me/wheels/{normal|gold}/spins}) par compte : une série a 10 chances au plus et
+     * l'animation dure plusieurs secondes, 20 par minute couvre aussi les réessais réseau.
+     */
+    WHEEL_SPIN(Key.ACCOUNT, Set.of("POST"), List.of("/me/wheels/*/spins"), 20, Duration.ofMinutes(1)),
+
+    /**
+     * Fenêtres montrées ({@code POST /me/wheels/displays}) et rappel ({@code PUT /me/wheels/reminder}) par compte : une
+     * fenêtre fait trois appels au plus, quelques-unes par jour.
+     */
+    WHEEL_WRITE(Key.ACCOUNT, Set.of("POST", "PUT"), List.of("/me/wheels/displays", "/me/wheels/reminder"), 30,
             Duration.ofMinutes(1));
 
     /** Ce qui identifie le demandeur pour une règle. */

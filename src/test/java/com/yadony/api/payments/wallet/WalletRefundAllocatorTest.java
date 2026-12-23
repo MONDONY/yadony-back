@@ -284,6 +284,17 @@ class WalletRefundAllocatorTest {
     }
 
     @Test
+    void soldeGagneALaRoue_jamaisRemboursable_perduALaSuppression() {
+        topup("40.00");
+        tx(WalletTransactionType.WHEEL_REWARD, "2.00", null);
+        assertThat(allocate("42.00").refundableTotal()).isEqualByComparingTo("40.00");
+        assertThat(allocate("42.00").nonRefundable()).isEqualByComparingTo("2.00");
+
+        tx(WalletTransactionType.FORFEITED_ON_DELETION, "-2.00", null);
+        assertThat(allocate("40.00").nonRefundable()).isEqualByComparingTo("0");
+    }
+
+    @Test
     void forfeitedOnDeletion_consommeLeNonCash() {
         tx(WalletTransactionType.REFERRAL_REWARD, "5.00", null);
         tx(WalletTransactionType.FORFEITED_ON_DELETION, "-5.00", null);

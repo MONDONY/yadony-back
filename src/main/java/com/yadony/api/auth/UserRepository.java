@@ -174,6 +174,10 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
     @Query("UPDATE UserEntity u SET u.status = u.status WHERE u.id = :id")
     int lockForUpdate(@Param("id") UUID id);
 
+    /** Statut lu en base (jamais l'entité déjà chargée) : à relire sous {@link #lockForUpdate}. */
+    @Query("SELECT u.status FROM UserEntity u WHERE u.id = :id")
+    Optional<UserStatus> findStatusById(@Param("id") UUID id);
+
     /**
      * Loads a UserEntity with a pessimistic write lock to prevent concurrent
      * Stripe Connect account creation (race condition guard in createConnectAccount).

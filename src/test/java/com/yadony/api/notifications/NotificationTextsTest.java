@@ -359,6 +359,7 @@ class NotificationTextsTest {
         map.put("bidAmendmentRefunded commission", NotificationTexts.bidAmendmentRefunded(m, pireMontant, true));
         map.put("referralRewardAvailable", NotificationTexts.referralRewardAvailable(m, NOM));
         map.put("referralRewardAvailable sans prénom", NotificationTexts.referralRewardAvailable(m, null));
+        map.put("wheelReady", NotificationTexts.wheelReady(m));
         map.put("supportReply", NotificationTexts.supportReply(m));
         map.put("supportStarted", NotificationTexts.supportStarted(m,
                 "Votre vérification d'identité doit être refaite avant votre prochain envoi vers Dakar"));

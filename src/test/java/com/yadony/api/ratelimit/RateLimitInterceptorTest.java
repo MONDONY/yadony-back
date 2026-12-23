@@ -304,6 +304,36 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    @DisplayName("fenêtres et rappel de la roue : 30 par minute et par compte, sans toucher aux tours")
+    void wheelWritesPerAccount() {
+        loggedInAs("uid-wheel-3");
+        for (int i = 0; i < 30; i++) {
+            assertThat(pass(i % 2 == 0 ? request("POST", "/me/wheels/displays", "8.8.8.8")
+                    : request("PUT", "/me/wheels/reminder", "8.8.8.8"))).isTrue();
+        }
+        assertThatThrownBy(() -> pass(request("POST", "/me/wheels/displays", "9.9.9.9")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("POST", "/me/wheels/normal/spins", "8.8.8.8"))).isTrue();
+        loggedInAs("uid-wheel-4");
+        assertThat(pass(request("POST", "/me/wheels/displays", "8.8.8.8"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("tours de roue : 20 par minute et par compte, les deux roues ensemble, pas la lecture")
+    void wheelSpinPerAccount() {
+        String gold = "/me/wheels/gold/spins";
+        loggedInAs("uid-wheel-1");
+        for (int i = 0; i < 20; i++) {
+            assertThat(pass(request("POST", i % 2 == 0 ? "/me/wheels/normal/spins" : gold, "8.8.8." + i))).isTrue();
+        }
+        assertThatThrownBy(() -> pass(request("POST", gold, "9.9.9.9")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", "/me/wheels", "8.8.8.8"))).isTrue();
+        loggedInAs("uid-wheel-2");
+        assertThat(pass(request("POST", gold, "8.8.8.8"))).isTrue();
+    }
+
+    @Test
     @DisplayName("supplément et avenant : création et paiement comptés, devis et options libres")
     void supplementAndAmendmentWrites() {
         limit(properties, RateLimitRule.PAYMENT_MINUTE, 3);

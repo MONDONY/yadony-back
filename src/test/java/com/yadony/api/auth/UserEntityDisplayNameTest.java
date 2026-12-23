@@ -23,6 +23,16 @@ class UserEntityDisplayNameTest {
     }
 
     @Test
+    @DisplayName("hasFullName : prénom et nom tous deux renseignés")
+    void hasFullName_needsBoth() {
+        assertThat(user("Amara", "Diallo").hasFullName()).isTrue();
+        assertThat(user("Amara", null).hasFullName()).isFalse();
+        assertThat(user("Amara", "   ").hasFullName()).isFalse();
+        assertThat(user(null, "Diallo").hasFullName()).isFalse();
+        assertThat(user(" ", "Diallo").hasFullName()).isFalse();
+    }
+
+    @Test
     @DisplayName("prénom seul → prénom")
     void firstOnly_returnsFirstName() {
         assertThat(user("Amara", null).publicDisplayName()).isEqualTo("Amara");

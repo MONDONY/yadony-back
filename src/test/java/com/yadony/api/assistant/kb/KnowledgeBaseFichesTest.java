@@ -1318,4 +1318,40 @@ class KnowledgeBaseFichesTest {
         assertThat(body("en", "demande-en-attente")).contains("never cancelled").contains("trip departs")
                 .contains("increase the trip's capacity").contains("takes no space");
     }
+
+    /**
+     * Roue des récompenses : gratuite, sans mise, pas ouverte partout, gains utiles dans Yadony seulement. Aucun chiffre :
+     * tout se règle dans l'admin, les chances de gain sont dans les règles de l'app.
+     */
+    @Test
+    void roueRecompenses_gratuiteEtSansChiffre() {
+        KnowledgeBase kb = productionKb();
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = article(locale, "roue-recompenses").orElseThrow();
+            assertThat(fiche.routes()).as(locale).extracting(KbRoute::path)
+                    .containsExactly("/profile/wheel", "/profile/rewards");
+            assertThat(fiche.title() + fiche.body()).as(locale).doesNotContainPattern("[0-9%€]");
+        }
+        assertThat(body("fr", "roue-recompenses")).contains("gratuite").contains("sans mise").contains("tous les pays")
+                .contains("« Règles et chances de gain »").contains("seulement dans Yadony").contains("frais minimum");
+        assertThat(body("en", "roue-recompenses")).contains("free").contains("no stake").contains("every country")
+                .contains("\"Rules and odds\"").contains("only inside Yadony").contains("minimum fees");
+        // Ce qui donne des chances, et ce qui les retire : jamais la seule création d'un trajet.
+        assertThat(body("fr", "roue-recompenses")).contains("premier colis de votre trajet est confirmé")
+                .contains("Créer un trajet ne suffit pas").contains("annulé ou remboursé").contains("est désactivé")
+                .contains("garde sa remise").contains("litige ou de paiement contesté").contains("vous sont rendues")
+                .contains("« Frais offerts »");
+        assertThat(body("en", "roue-recompenses")).contains("first parcel of your trip is confirmed")
+                .contains("Creating a trip is not enough").contains("cancelled or refunded").contains("is disabled")
+                .contains("keeps its discount").contains("contested with the bank").contains("You get them back")
+                .contains("\"No fees\"").doesNotContain("\"Free\"");
+        assertThat(body("fr", "parrainage")).contains("Si la roue en or est ouverte");
+        assertThat(body("en", "parrainage")).contains("If the golden wheel is open");
+        assertThat(body("fr", "supprimer-compte")).contains("codes gagnés à la roue");
+        assertThat(body("en", "supprimer-compte")).contains("codes won on the wheel");
+        assertThat(firstHit(kb, "fr", "Comment tourner la roue des récompenses ?")).isEqualTo("roue-recompenses");
+        assertThat(firstHit(kb, "en", "How do I spin the rewards wheel?")).isEqualTo("roue-recompenses");
+        assertThat(firstHit(kb, "fr", "Où est le code gagné à la roue ?")).isEqualTo("roue-recompenses");
+        assertThat(kb.routeWhitelist()).contains("/profile/wheel", "/profile/rewards");
+    }
 }

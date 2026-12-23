@@ -7,5 +7,9 @@ public enum PromoCodeOrigin {
     /** Code personnel offert au parrain en récompense (V321). */
     REFERRAL_REWARD,
     /** Code de bienvenue offert au filleul à l'inscription. */
-    REFERRAL_WELCOME
+    REFERRAL_WELCOME,
+    /** Gagné à la roue normale (V444). */
+    WHEEL,
+    /** Gagné à la roue en or (V444). */
+    WHEEL_GOLD
 }

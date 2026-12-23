@@ -153,6 +153,16 @@ public class CacheConfig {
                         .recordStats()
                         .build());
 
+        // wheel-config : reglages versionnes de la roue (WheelConfigService), une entree par section (6).
+        // Videe apres chaque ecriture validee ; TTL 30 s = filet multi-instances. registerCustomCache et NON
+        // setCacheNames, cf. l'avertissement de platform-settings plus haut.
+        manager.registerCustomCache("wheel-config",
+                Caffeine.newBuilder()
+                        .maximumSize(16)
+                        .expireAfterWrite(30, TimeUnit.SECONDS)
+                        .recordStats()
+                        .build());
+
         // Standard caches that use the default spec
         manager.setCacheNames(java.util.List.of(
                 "announcements-search",

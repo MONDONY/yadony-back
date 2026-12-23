@@ -1,5 +1,6 @@
 package com.yadony.api.payments.mobilemoney;
 
+import com.yadony.api.payments.events.PaymentMethodAddedEvent;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
@@ -28,6 +29,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,11 +65,12 @@ public class MobileMoneyPayoutAccountService {
     private final AuditService audit;
     private final PawapayProperties props;
     private final MessagesResolver messagesResolver;
+    private final ApplicationEventPublisher events;
 
     public MobileMoneyPayoutAccountService(UserRepository userRepository, MobileMoneyPayoutAccountRepository repository,
                                            MobileMoneyPayoutAccounts accounts, PawapayProviderResolver providers,
                                            AuditService audit, PawapayProperties props,
-                                           MessagesResolver messagesResolver) {
+                                           MessagesResolver messagesResolver, ApplicationEventPublisher events) {
         this.userRepository = userRepository;
         this.repository = repository;
         this.accounts = accounts;
@@ -75,6 +78,7 @@ public class MobileMoneyPayoutAccountService {
         this.audit = audit;
         this.props = props;
         this.messagesResolver = messagesResolver;
+        this.events = events;
     }
 
     /** Numéro et code validés par pawaPay : {@code msisdn} en clair, à ne jamais loguer. */
@@ -226,6 +230,7 @@ public class MobileMoneyPayoutAccountService {
         audit.log("USER", user.getId(), ADDED, user.getId(), Map.of("accountId", account.getId(),
                 "provider", account.getProvider(), "country", account.getCountry(), "currency", account.getCurrency(),
                 "msisdnMasked", account.getMsisdnMasked(), "source", source));
+        events.publishEvent(new PaymentMethodAddedEvent(user.getId()));
         return view(account);
     }
 

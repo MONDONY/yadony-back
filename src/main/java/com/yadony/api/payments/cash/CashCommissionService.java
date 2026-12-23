@@ -396,6 +396,7 @@ public class CashCommissionService {
             user.setCommissionCardExpMonth(pm.getCard().getExpMonth().intValue());
             user.setCommissionCardExpYear(pm.getCard().getExpYear().intValue());
             userRepo.save(user);
+            events.publishEvent(new com.yadony.api.payments.events.PaymentMethodAddedEvent(userId));
         } catch (StripeException e) {
             throw new RuntimeException("Impossible de récupérer les données Stripe", e);
         }
