@@ -7,10 +7,13 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface RewardGrantRepository extends JpaRepository<RewardGrantEntity, UUID> {
+
+    List<RewardGrantEntity> findByUserIdOrderByObtainedAt(UUID userId);
 
     /** {@code reference} : l'id du tour gagnant. */
     Optional<RewardGrantEntity> findByReference(String reference);

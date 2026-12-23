@@ -1,6 +1,7 @@
 package com.yadony.api.common.rewards;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -10,6 +11,9 @@ import java.util.UUID;
 public interface WheelReminderPreference {
 
     boolean isWheelReminderEnabled(UUID userId);
+
+    /** Date du choix (UTC) ; vide si le rappel est éteint. */
+    Optional<LocalDateTime> wheelReminderSince(UUID userId);
 
     /** Idempotent : rallumer un rappel déjà allumé garde sa date. {@code now} : heure UTC. */
     void setWheelReminder(UUID userId, boolean enabled, LocalDateTime now);

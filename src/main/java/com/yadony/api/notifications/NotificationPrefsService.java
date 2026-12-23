@@ -441,6 +441,12 @@ public class NotificationPrefsService implements WheelReminderPreference {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<LocalDateTime> wheelReminderSince(UUID userId) {
+        return repository.findById(userId).map(NotificationPrefsEntity::getWheelReminderSince);
+    }
+
+    @Override
     public void setWheelReminder(UUID userId, boolean enabled, LocalDateTime now) {
         NotificationPrefsEntity entity = repository.findById(userId)
                 .orElseGet(() -> {

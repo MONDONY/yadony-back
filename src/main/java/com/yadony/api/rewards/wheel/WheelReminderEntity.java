@@ -26,4 +26,7 @@ public class WheelReminderEntity {
     protected WheelReminderEntity() {
         // Hibernate
     }
+
+    public UUID getSeriesId() { return seriesId; }
+    public LocalDateTime getClaimedAt() { return claimedAt; }
 }

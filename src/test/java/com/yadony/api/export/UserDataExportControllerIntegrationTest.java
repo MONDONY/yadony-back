@@ -34,6 +34,10 @@ class UserDataExportControllerIntegrationTest {
     @Autowired UserRepository userRepository;
     @Autowired RecipientRepository recipientRepository;
 
+    /** Tables de comptage de la roue absentes de H2 (aucune entité) : couvert par WheelPersonalDataPostgresIT. */
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.yadony.api.rewards.wheel.WheelPersonalDataService wheelData;
+
     private static final String SENDER_UID = "firebase-export-sender";
 
     private static UsernamePasswordAuthenticationToken asSender(String firebaseUid) {

@@ -29,6 +29,13 @@ public interface WheelSeriesRepository extends JpaRepository<WheelSeriesEntity, 
             + " ORDER BY s.id")
     List<WheelSeriesEntity> lockOpen(@Param("userId") UUID userId, @Param("wheel") WheelKind wheel);
 
+    /** Séries ouvertes d'un compte, les deux roues, dans l'ordre des ids comme {@link #lockOpen}. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM WheelSeriesEntity s WHERE s.userId = :userId AND " + OPEN + " ORDER BY s.id")
+    List<WheelSeriesEntity> lockAllOpen(@Param("userId") UUID userId);
+
+    List<WheelSeriesEntity> findByUserIdOrderByCreatedAt(UUID userId);
+
     /**
      * Séries ouvertes nées d'un même fait, toutes sources en UNE requête et dans l'ordre des ids, celui de
      * {@link #lockOpen} : un compte peut en avoir deux pour un colis (voyageur et parrain).

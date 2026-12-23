@@ -123,6 +123,7 @@ public class NotificationPrefsEntity {
 
     public boolean isSearchSuggestions() { return searchSuggestions; }
     public void setSearchSuggestions(boolean v) { this.searchSuggestions = v; }
+    public LocalDateTime getWheelReminderSince() { return wheelReminderSince; }
     public boolean isWheelReminder() { return wheelReminderSince != null; }
     /** Rallumer un rappel déjà allumé garde sa date. */
     public void setWheelReminder(boolean enabled, LocalDateTime now) {

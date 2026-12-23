@@ -42,6 +42,8 @@ public interface WheelReminderRepository extends JpaRepository<WheelReminderEnti
     List<Due> findDue(@Param("now") LocalDateTime now, @Param("monthStart") LocalDateTime monthStart,
                       @Param("seriesId") UUID seriesId);
 
+    List<WheelReminderEntity> findByUserIdOrderByClaimedAt(UUID userId);
+
     /** Réserve le rappel de cette attente : 1 pour l'appel qui l'obtient, 0 pour tous les autres. */
     @Modifying(flushAutomatically = true)
     @Query(value = "INSERT INTO reward_wheel_reminders (series_id, user_id, claimed_at) "

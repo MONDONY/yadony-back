@@ -13,6 +13,7 @@ import com.yadony.api.addressbook.recipient.RecipientEntity;
 import com.yadony.api.addressbook.recipient.RecipientRepository;
 import com.yadony.api.addressbook.recipient.dto.RecipientDto;
 import com.yadony.api.auth.UserEntity;
+import com.yadony.api.common.rewards.WheelPersonalDataSource;
 import com.yadony.api.export.dto.UserDataExportDto;
 import com.yadony.api.export.dto.UserDataExportDto.FavoriteExport;
 import com.yadony.api.export.dto.UserDataExportDto.KycExport;
@@ -39,6 +40,7 @@ public class UserDataExportService {
     private final FirebaseContactService firebaseContact;
     private final SearchInterestRepository searchInterestRepository;
     private final TripLikeRepository tripLikeRepository;
+    private final WheelPersonalDataSource wheelData;
 
     public UserDataExportService(RecipientRepository recipientRepository,
                                   PickupAddressRepository pickupAddressRepository,
@@ -47,7 +49,8 @@ public class UserDataExportService {
                                   KycRepository kycRepository,
                                   FirebaseContactService firebaseContact,
                                   SearchInterestRepository searchInterestRepository,
-                                  TripLikeRepository tripLikeRepository) {
+                                  TripLikeRepository tripLikeRepository,
+                                  WheelPersonalDataSource wheelData) {
         this.recipientRepository = recipientRepository;
         this.pickupAddressRepository = pickupAddressRepository;
         this.deliveryAddressRepository = deliveryAddressRepository;
@@ -56,6 +59,7 @@ public class UserDataExportService {
         this.firebaseContact = firebaseContact;
         this.searchInterestRepository = searchInterestRepository;
         this.tripLikeRepository = tripLikeRepository;
+        this.wheelData = wheelData;
     }
 
     public UserDataExportDto export(UserEntity user) {
@@ -132,6 +136,7 @@ public class UserDataExportService {
                 favorites,
                 tripLikes,
                 searchInterests,
+                wheelData.export(user.getId()),
                 LocalDateTime.now(ZoneOffset.UTC)
         );
     }
