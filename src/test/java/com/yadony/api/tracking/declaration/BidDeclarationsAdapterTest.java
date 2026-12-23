@@ -105,7 +105,7 @@ class BidDeclarationsAdapterTest {
     // ── Aides ────────────────────────────────────────────────────────────────
 
     private BidDeclarationsAdapter newAdapter(boolean enabled) {
-        DeclarationProperties props = new DeclarationProperties(enabled, null, null, 0, null, LocalTime.of(22, 0),
+        DeclarationProperties props = new DeclarationProperties(enabled, null, null, null, null, LocalTime.of(22, 0),
                 LocalTime.of(7, 0), null, null, null, null);
         return new BidDeclarationsAdapter(declarations, props, Clock.fixed(NOW, ZoneOffset.UTC));
     }

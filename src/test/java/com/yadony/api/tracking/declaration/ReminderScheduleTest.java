@@ -10,7 +10,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Rythme des relances (§ 5.7) : 2 h ×5, puis 1 h, pause de nuit 22 h → 7 h à l'heure locale. */
+/** Rythme des relances (§ 5.7) : la question, trois rappels, puis plus rien ; pause de nuit 22 h → 7 h à l'heure locale. */
 class ReminderScheduleTest {
 
     private static final ZoneId PARIS = ZoneId.of("Europe/Paris");
@@ -20,33 +20,53 @@ class ReminderScheduleTest {
     private static final LocalTime QUIET_END = LocalTime.of(7, 0);
 
     private static final DeclarationProperties PROPS = new DeclarationProperties(true,
-            Duration.ofHours(2), Duration.ofHours(2), 5, Duration.ofHours(1),
+            Duration.ofHours(2), List.of(Duration.ofHours(2), Duration.ofHours(4), Duration.ofHours(18)),
+            List.of(Duration.ofHours(24), Duration.ofHours(24), Duration.ofHours(24)), Duration.ofHours(24),
             LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
             List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
 
     @Test
-    void firstFiveRemindersAreTwoHoursApart() {
-        // 08:00 UTC en juin = 10:00 à Paris : loin de la pause de nuit.
+    void handover_threeRemindersCloserAndCloserToTheDeparture_thenOneDayToAnswer() {
+        // 06:00 UTC en juin = 08:00 à Paris : +2 h et +4 h restent loin de la pause de nuit.
+        LocalDateTime last = LocalDateTime.of(2026, 6, 10, 6, 0);
+        assertThat(ReminderSchedule.afterSent(last, 1, DeclarationStage.HANDOVER, PROPS, PARIS))
+                .isEqualTo(last.plusHours(2));
+        assertThat(ReminderSchedule.afterSent(last, 2, DeclarationStage.HANDOVER, PROPS, PARIS))
+                .isEqualTo(last.plusHours(4));
+        // + 18 h = 02:00 à Paris le lendemain : 07:00.
+        assertThat(ReminderSchedule.afterSent(last, 3, DeclarationStage.HANDOVER, PROPS, PARIS))
+                .isEqualTo(LocalDateTime.of(2026, 6, 11, 5, 0));
+        // Dernier rappel parti : un jour pour répondre avant de constater le silence.
+        assertThat(ReminderSchedule.afterSent(last, 4, DeclarationStage.HANDOVER, PROPS, PARIS))
+                .isEqualTo(last.plusHours(24));
+    }
+
+    @Test
+    void deliveryQuestion_oneReminderADay() {
         LocalDateTime last = LocalDateTime.of(2026, 6, 10, 8, 0);
-        for (int sent = 0; sent < 5; sent++) {
-            assertThat(ReminderSchedule.nextAfter(last, sent, PROPS, PARIS))
-                    .as("relance %d → %d", sent, sent + 1)
-                    .isEqualTo(last.plusHours(2));
+        for (int sent = 1; sent <= 4; sent++) {
+            assertThat(ReminderSchedule.afterSent(last, sent, DeclarationStage.DELIVERY, PROPS, PARIS))
+                    .as("après l'envoi n° %d", sent)
+                    .isEqualTo(last.plusHours(24));
         }
     }
 
     @Test
-    void fromSixthReminderOnIntervalIsOneHour() {
-        LocalDateTime last = LocalDateTime.of(2026, 6, 10, 8, 0);
-        assertThat(ReminderSchedule.nextAfter(last, 5, PROPS, PARIS)).isEqualTo(last.plusHours(1));
-        assertThat(ReminderSchedule.nextAfter(last, 12, PROPS, PARIS)).isEqualTo(last.plusHours(1));
+    void exhausted_onlyOnceTheQuestionAndItsThreeRemindersAreSent() {
+        for (DeclarationStage stage : DeclarationStage.values()) {
+            assertThat(ReminderSchedule.exhausted(0, stage, PROPS)).isFalse();
+            assertThat(ReminderSchedule.exhausted(3, stage, PROPS)).isFalse();
+            assertThat(ReminderSchedule.exhausted(4, stage, PROPS)).isTrue();
+            // Déclaration relancée sans fin par l'ancien rythme.
+            assertThat(ReminderSchedule.exhausted(60, stage, PROPS)).isTrue();
+        }
     }
 
     @Test
     void reminderFallingAt2330Paris_movesTo0700NextDay() {
         // 20:30 UTC en janvier = 21:30 Paris ; + 2 h = 23:30 Paris → 07:00 Paris le lendemain = 06:00 UTC.
         LocalDateTime last = LocalDateTime.of(2026, 1, 15, 20, 30);
-        assertThat(ReminderSchedule.nextAfter(last, 0, PROPS, PARIS))
+        assertThat(ReminderSchedule.nextAfter(last, Duration.ofHours(2), PROPS, PARIS))
                 .isEqualTo(LocalDateTime.of(2026, 1, 16, 6, 0));
         // Appel direct : 22:30 UTC en janvier = 23:30 Paris.
         assertThat(ReminderSchedule.outOfQuietHours(LocalDateTime.of(2026, 1, 15, 22, 30), PARIS,
@@ -150,15 +170,15 @@ class ReminderScheduleTest {
     @Test
     void nextAfter_acrossParisDstChanges_followsLocalTime() {
         // Printemps : dernière relance 21:30 CET (20:30 UTC) le 28/03, +2 h = 23:30 CET → 07:00 CEST = 05:00 UTC.
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 28, 20, 30), 0, PROPS, PARIS))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 28, 20, 30), Duration.ofHours(2), PROPS, PARIS))
                 .isEqualTo(LocalDateTime.of(2026, 3, 29, 5, 0));
         // Rythme d'1 h (6e relance et suivantes) : 21:45 CET + 1 h = 22:45 CET → même heure locale le lendemain.
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 28, 20, 45), 5, PROPS, PARIS))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 28, 20, 45), Duration.ofHours(1), PROPS, PARIS))
                 .isEqualTo(LocalDateTime.of(2026, 3, 29, 5, 0));
         // Automne : 21:30 CEST (19:30 UTC) le 24/10, +2 h = 23:30 CEST → 07:00 CET = 06:00 UTC.
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 24, 19, 30), 0, PROPS, PARIS))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 24, 19, 30), Duration.ofHours(2), PROPS, PARIS))
                 .isEqualTo(LocalDateTime.of(2026, 10, 25, 6, 0));
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 24, 20, 45), 5, PROPS, PARIS))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 24, 20, 45), Duration.ofHours(1), PROPS, PARIS))
                 .isEqualTo(LocalDateTime.of(2026, 10, 25, 6, 0));
     }
 
@@ -203,26 +223,28 @@ class ReminderScheduleTest {
     @Test
     void nextAfter_acrossNewYorkDstChanges_followsLocalTime() {
         // Automne : 20:30 EDT (00:30 UTC le 01/11) + 2 h = 22:30 EDT → 07:00 EST = 12:00 UTC.
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 11, 1, 0, 30), 0, PROPS, NEW_YORK))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 11, 1, 0, 30), Duration.ofHours(2), PROPS, NEW_YORK))
                 .isEqualTo(LocalDateTime.of(2026, 11, 1, 12, 0));
         // Hors pause : 19:45 EDT + 2 h = 21:45 EDT, la relance part à l'heure.
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 31, 23, 45), 0, PROPS, NEW_YORK))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 10, 31, 23, 45), Duration.ofHours(2), PROPS, NEW_YORK))
                 .isEqualTo(LocalDateTime.of(2026, 11, 1, 1, 45));
         // Printemps : 20:30 EST le 07/03 (01:30 UTC le 08/03) + 2 h = 22:30 EST → 07:00 EDT = 11:00 UTC.
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 8, 1, 30), 0, PROPS, NEW_YORK))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 8, 1, 30), Duration.ofHours(2), PROPS, NEW_YORK))
                 .isEqualTo(LocalDateTime.of(2026, 3, 8, 11, 0));
-        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 8, 2, 15), 5, PROPS, NEW_YORK))
+        assertThat(ReminderSchedule.nextAfter(LocalDateTime.of(2026, 3, 8, 2, 15), Duration.ofHours(1), PROPS, NEW_YORK))
                 .isEqualTo(LocalDateTime.of(2026, 3, 8, 11, 0));
     }
 
     @Test
     void properties_missingValues_fallBackToSpecDefaults() {
-        DeclarationProperties p = new DeclarationProperties(false, null, null, 0, null, null, null, null,
+        DeclarationProperties p = new DeclarationProperties(false, null, null, null, null, null, null, null,
                 null, null, null);
         assertThat(p.firstAskBeforeDeadline()).isEqualTo(Duration.ofHours(2));
-        assertThat(p.slowInterval()).isEqualTo(Duration.ofHours(2));
-        assertThat(p.slowCount()).isEqualTo(5);
-        assertThat(p.fastInterval()).isEqualTo(Duration.ofHours(1));
+        assertThat(p.handoverReminderGaps())
+                .containsExactly(Duration.ofHours(2), Duration.ofHours(4), Duration.ofHours(18));
+        assertThat(p.deliveryQuestionGaps())
+                .containsExactly(Duration.ofHours(24), Duration.ofHours(24), Duration.ofHours(24));
+        assertThat(p.unansweredAfter()).isEqualTo(Duration.ofHours(24));
         assertThat(p.quietStart()).isEqualTo(LocalTime.of(22, 0));
         assertThat(p.quietEnd()).isEqualTo(LocalTime.of(7, 0));
         assertThat(p.autoConfirmAfter()).isEqualTo(Duration.ofHours(48));

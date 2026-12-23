@@ -23,6 +23,7 @@ import com.yadony.api.tracking.TrackingEventRepository;
 import com.yadony.api.tracking.TrackingEventType;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
 import com.yadony.api.tracking.declaration.events.DeclarationDisputeWithdrawnEvent;
+import com.yadony.api.tracking.declaration.events.DeliveryQuestionUnansweredEvent;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -158,7 +159,8 @@ public class HandoverDeclarationService {
 
     /**
      * « J'ai donné mon colis », spontané ou en réponse à la question : déclaration {@code PENDING}, voyageur
-     * prévenu et relancé tout de suite. Idempotent : une déclaration déjà faite est rendue telle quelle.
+     * prévenu tout de suite, puis relancé selon le rythme (§ 5.7). Idempotent : une déclaration déjà faite est rendue
+     * telle quelle.
      */
     public HandoverDeclarationEntity declareHandedOver(UUID bidId, String senderFirebaseUid) {
         requireEnabled();
@@ -185,9 +187,10 @@ public class HandoverDeclarationService {
         d.setDeclaredAt(now);
         // Un « Pas encore » antérieur ne vaut pas réponse du voyageur.
         d.setRespondedAt(null);
-        d.setReminderCount(0);
-        d.setNextReminderAt(ReminderSchedule.outOfQuietHours(now, zoneOf(announcement),
-                properties.quietStart(), properties.quietEnd()));
+        // La notification envoyée ci-dessous est la première : la tâche n'a plus que les rappels à envoyer.
+        d.setReminderCount(1);
+        d.setNextReminderAt(ReminderSchedule.afterSent(now, 1, DeclarationStage.HANDOVER, properties,
+                zoneOf(announcement)));
         d = declarations.save(d);
         audit(d, "HANDOVER_DECLARED", sender.getId(), Map.of());
         changed(d, sender.getId());
@@ -200,8 +203,9 @@ public class HandoverDeclarationService {
     }
 
     /**
-     * « Pas encore » : la question reste posée, prochaine relance selon le rythme (§ 5.7). {@code respondedAt} note le
-     * report : la liste « à confirmer » rend alors {@code snoozedUntil} jusqu'à cette relance.
+     * « Pas encore » : la question reste posée et repart avec tous ses rappels devant elle, puisque la personne répond
+     * (§ 5.7). {@code respondedAt} note le report : la liste « à confirmer » rend alors {@code snoozedUntil} jusqu'à
+     * cette relance.
      */
     public void answerNotYet(UUID declarationId, String firebaseUid) {
         requireEnabled();
@@ -215,7 +219,9 @@ public class HandoverDeclarationService {
         AnnouncementEntity announcement = loadAnnouncement(bid);
         LocalDateTime now = now();
         d.setRespondedAt(now);
-        d.setNextReminderAt(ReminderSchedule.nextAfter(now, d.getReminderCount(), properties, zoneOf(announcement)));
+        d.setReminderCount(1);
+        d.setNextReminderAt(ReminderSchedule.afterSent(now, 1, DeclarationStage.HANDOVER, properties,
+                zoneOf(announcement)));
         declarations.save(d);
         audit(d, "HANDOVER_NOT_YET", sender.getId(), Map.of());
         changed(d, sender.getId());
@@ -508,7 +514,8 @@ public class HandoverDeclarationService {
         AnnouncementEntity announcement = loadAnnouncement(loadBid(bidId));
         LocalDateTime now = now();
         d.setRespondedAt(now);
-        d.setNextReminderAt(ReminderSchedule.nextAfter(now, d.getReminderCount(), properties,
+        d.setReminderCount(1);
+        d.setNextReminderAt(ReminderSchedule.afterSent(now, 1, DeclarationStage.DELIVERY, properties,
                 deliveryZoneOf(announcement)));
         declarations.save(d);
         audit(d, "DELIVERY_NOT_YET", traveler.getId(), Map.of());
@@ -801,6 +808,22 @@ public class HandoverDeclarationService {
     /** Déclaration que la tâche des relances trouve sans objet (colis annulé, etc.) : close sans litige ni message. */
     public void closeObsolete(HandoverDeclarationEntity d) {
         supersede(d);
+    }
+
+    /**
+     * Première notification et rappels tous partis, délai de réponse passé : plus aucune relance. La déclaration garde
+     * son statut, l'app montre toujours la question. Livraison sans réponse : l'équipe est prévenue
+     * ({@link DeliveryQuestionUnansweredEvent}). Remise : rien de plus ici, le litige {@code HANDOVER_UNCONFIRMED}
+     * s'ouvre 24 h après le départ ({@link #escalateUnconfirmedHandover}). À appeler sous le verrou du colis.
+     */
+    public void stopReminders(HandoverDeclarationEntity d, UUID senderId, UUID travelerId) {
+        int sent = d.getReminderCount();
+        d.setNextReminderAt(null);
+        declarations.save(d);
+        if (d.getStage() == DeclarationStage.DELIVERY) {
+            audit(d, "DELIVERY_QUESTION_UNANSWERED", null, Map.of("notificationsSent", sent));
+            eventPublisher.publishEvent(new DeliveryQuestionUnansweredEvent(d.getBidId(), senderId, travelerId));
+        }
     }
 
     /** Dernier jour d'arrivée : date d'arrivée max (bateau), sinon d'arrivée, sinon celle du départ. */

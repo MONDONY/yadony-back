@@ -1,5 +1,6 @@
 package com.yadony.api.tracking.declaration;
 
+import com.yadony.api.admin.AdminAlertRepository;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -34,6 +35,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -46,6 +48,9 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -65,6 +70,7 @@ class DeclarationReminderRollbackIT {
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
     @Autowired CancellationRepository cancellationRepository;
+    @Autowired AdminAlertRepository adminAlerts;
     @MockBean NotificationDispatcher notificationDispatcher;
 
     private ListAppender<ILoggingEvent> logs;
@@ -143,6 +149,38 @@ class DeclarationReminderRollbackIT {
 
         assertThat(errorsAbout(bid)).isEmpty();
         assertThat(declarations.findOpenByBidIdAndStage(bid.getId(), DeclarationStage.DELIVERY)).isPresent();
+    }
+
+    /**
+     * Déclaration déjà relancée sans fin par l'ancien rythme (60 envois) : au premier passage après le correctif, plus
+     * rien ne part au voyageur, la question reste posée et l'équipe reçoit une seule alerte, même si la tâche repasse.
+     */
+    @Test
+    void deliveryQuestion_neverAnswered_stopsForGood_andRaisesOneAdminAlert() {
+        UserEntity sender = user("Awa", Role.SENDER);
+        UserEntity traveler = user("Moussa", Role.TRAVELER);
+        AnnouncementEntity announcement = announcement(traveler, LocalDate.now().minusDays(9), LocalDate.now().minusDays(8));
+        BidEntity bid = bid(announcement, sender, BidStatus.IN_TRANSIT);
+        HandoverDeclarationEntity asked = new HandoverDeclarationEntity();
+        asked.setBidId(bid.getId());
+        asked.setAnnouncementId(announcement.getId());
+        asked.setStage(DeclarationStage.DELIVERY);
+        asked.setDeclaredBy(DeclarationParty.TRAVELER);
+        asked.setStatus(DeclarationStatus.ASKED);
+        asked.setReminderCount(60);
+        asked.setNextReminderAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5));
+        UUID declarationId = declarations.saveAndFlush(asked).getId();
+
+        runner.remindDue(Instant.now());
+        runner.askTravelersDeliveryDue(Instant.now());
+        runner.remindDue(Instant.now().plus(Duration.ofDays(3)));
+
+        assertThat(errorsAbout(bid)).isEmpty();
+        verify(notificationDispatcher, never()).notifyUser(eq(traveler.getId()), any(), any(), any());
+        HandoverDeclarationEntity after = declarations.findById(declarationId).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(DeclarationStatus.ASKED);
+        assertThat(after.getNextReminderAt()).isNull();
+        assertThat(adminAlerts.findByTypeAndResolved("DELIVERY_UNANSWERED_" + bid.getId(), false)).hasSize(1);
     }
 
     /** Événements ERROR du runner qui concernent ce colis (la base de test est partagée avec d'autres tests). */

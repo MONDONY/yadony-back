@@ -90,6 +90,13 @@ public class AdminAlertService {
     public static final String PREFIXE_CARTON_ORPHELIN = "SHOPPING_STRAY_";
 
     /**
+     * Préfixe des alertes « voyageur sans réponse à la question de livraison »
+     * ({@code admin/DeliveryQuestionUnansweredAlertListener}), une par colis : quelqu'un à appeler, évènement métier
+     * normal. Info, jamais un incident (ni ERROR, ni Sentry).
+     */
+    public static final String PREFIXE_LIVRAISON_SANS_REPONSE = "DELIVERY_UNANSWERED_";
+
+    /**
      * Préfixe des alertes « vérification d'identité quittée avant la fin »
      * ({@code kyc/KycAbandonedAlerter}), une par utilisateur : un parcours à relancer par le
      * support, évènement métier normal. Info, jamais un incident (ni ERROR, ni Sentry).
@@ -227,6 +234,7 @@ public class AdminAlertService {
         if (CODES_AVERTISSEMENT.contains(code)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_REMISE_TARDIVE_NON_VERIFIEE)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_CARTON_ORPHELIN)) return Gravite.AVERTISSEMENT;
+        if (code.startsWith(PREFIXE_LIVRAISON_SANS_REPONSE)) return Gravite.INFO;
         if (code.startsWith(PREFIXE_KYC_ABANDONNE)) return Gravite.INFO;
         if (code.startsWith(PREFIXE_KYC_EN_ATTENTE)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_BUDGET_RECOMPENSES)) return Gravite.AVERTISSEMENT;

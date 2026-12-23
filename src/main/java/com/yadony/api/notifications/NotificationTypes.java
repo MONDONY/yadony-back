@@ -57,7 +57,7 @@ public final class NotificationTypes {
     public static final String EXTERNAL_DELIVERY_QUESTION = "EXTERNAL_DELIVERY_QUESTION";
 
     static final String KYC_ACTION_REQUIRED = "KYC_ACTION_REQUIRED";
-    static final String REMINDER_FLAG = "reminder";
+    public static final String REMINDER_FLAG = "reminder";
 
     /** Type des notifications du fil de négociation d'un trajet ({@code bids/{id}/negotiation}). */
     static final String BID_NEGOTIATION_MESSAGE = "bid_negotiation_message";
