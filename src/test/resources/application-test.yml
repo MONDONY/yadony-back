@@ -16,6 +16,9 @@ spring:
       ddl-auto: create
     database-platform: org.hibernate.dialect.H2Dialect
     show-sql: false
+    properties:
+      # Compte des requêtes SQL par fil, pour les tests anti N+1 (voir SqlRecorder).
+      hibernate.session_factory.statement_inspector: com.yadony.api.testsupport.SqlRecorder
 
   flyway:
     enabled: false

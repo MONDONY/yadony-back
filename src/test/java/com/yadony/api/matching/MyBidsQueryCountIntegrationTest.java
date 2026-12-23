@@ -15,9 +15,7 @@ import com.yadony.api.matching.reception.BidRecipientLinkEntity;
 import com.yadony.api.matching.reception.BidRecipientLinkRepository;
 import com.yadony.api.ratings.RatingEntity;
 import com.yadony.api.ratings.RatingRepository;
-import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
+import com.yadony.api.testsupport.SqlRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -86,7 +84,6 @@ class MyBidsQueryCountIntegrationTest {
     }
 
     @Autowired MockMvc mockMvc;
-    @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired CacheManager cacheManager;
     @Autowired TransactionTemplate transactionTemplate;
     @Autowired BidService bidService;
@@ -100,14 +97,11 @@ class MyBidsQueryCountIntegrationTest {
     @Autowired BidRecipientLinkRepository recipientLinkRepository;
     @MockitoSpyBean StorageService storageService;
 
-    private Statistics statistics;
     private UserEntity sender;
     private UserEntity traveler;
 
     @BeforeEach
     void setUp() {
-        statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        statistics.setStatisticsEnabled(true);
         // URL présignée déterministe : la comparaison des réponses ne dépend pas de l'heure.
         doAnswer(inv -> "https://r2.test/" + inv.getArgument(0))
                 .when(storageService).generatePresignedUrl(anyString(), any(Duration.class));
@@ -192,8 +186,10 @@ class MyBidsQueryCountIntegrationTest {
     }
 
     private long measure(String url, UserEntity caller, String lengthPath, int expectedItems) throws Exception {
-        // Premier appel à blanc : caches applicatifs (réglages, taux de change…) chauds ;
-        // puis les caches de ces listes vidés, pour mesurer une vraie lecture.
+        // Premier appel à blanc : caches applicatifs (réglages, maintenance…) chauds, et remplis à
+        // l'instant pour ne pas expirer pendant la mesure ; puis les caches de ces listes vidés,
+        // pour mesurer une vraie lecture.
+        cacheManager.getCacheNames().forEach(name -> cacheManager.getCache(name).clear());
         mockMvc.perform(get(url).with(authentication(as(caller)))).andExpect(status().isOk());
         List.of("bids-me", "traveler-bids-me").forEach(name -> {
             var cache = cacheManager.getCache(name);
@@ -201,11 +197,9 @@ class MyBidsQueryCountIntegrationTest {
                 cache.clear();
             }
         });
-        statistics.clear();
-        mockMvc.perform(get(url).with(authentication(as(caller))))
+        return SqlRecorder.record(() -> mockMvc.perform(get(url).with(authentication(as(caller))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath(lengthPath).value(expectedItems));
-        return statistics.getPrepareStatementCount();
+                .andExpect(jsonPath(lengthPath).value(expectedItems))).size();
     }
 
     /** Colis accepté avec tout ce qui coûtait une requête par colis. */
