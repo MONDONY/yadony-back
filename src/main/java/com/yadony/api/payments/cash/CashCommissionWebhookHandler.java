@@ -68,6 +68,7 @@ public class CashCommissionWebhookHandler {
                     user.setCommissionCardExpMonth(pm.getCard().getExpMonth().intValue());
                     user.setCommissionCardExpYear(pm.getCard().getExpYear().intValue());
                     userRepo.save(user);
+                    events.publishEvent(new com.yadony.api.payments.events.PaymentMethodAddedEvent(user.getId()));
                     log.info("Commission PM saved for customer {}: {} ****{}",
                             customerId, pm.getCard().getBrand(), pm.getCard().getLast4());
                 });

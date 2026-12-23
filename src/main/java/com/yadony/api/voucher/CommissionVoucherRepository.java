@@ -15,6 +15,9 @@ public interface CommissionVoucherRepository extends JpaRepository<CommissionVou
     // de l'expéditeur ET celui du voyageur), (bidId) seul les confondrait.
     Optional<CommissionVoucherEntity> findByConsumedOnBidIdAndUserId(UUID bidId, UUID userId);
 
+    /** Bons consommés pour ces colis, expéditeurs et voyageurs confondus. */
+    java.util.List<CommissionVoucherEntity> findByConsumedOnBidIdIn(java.util.Collection<UUID> bidIds);
+
     /** Le plus ancien bon encore disponible pour ce détenteur (FIFO — règle "un bon = une transaction"). */
     @Query("SELECT v FROM CommissionVoucherEntity v "
             + "WHERE v.userId = :userId AND v.consumedAt IS NULL AND v.expiresAt > :now "

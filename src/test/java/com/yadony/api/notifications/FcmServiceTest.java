@@ -251,6 +251,18 @@ class FcmServiceTest {
             Map.of("type", "KYC_ACTION_REQUIRED", "reminder", "true", "reminderNumber", "1");
     private static final Map<String, String> VRAI_REFUS = Map.of("type", "KYC_ACTION_REQUIRED");
 
+    /** Rappel de la roue réservé, puis retiré par la personne avant l'envoi : relu ici, rien ne part. */
+    @Test
+    void fcm_rappelDeLaRoue_relitLaPreferenceAvantDEnvoyer() {
+        NotificationPrefsJpaRepository prefsRepository = mock(NotificationPrefsJpaRepository.class);
+        when(prefsRepository.findById(USER_ID)).thenReturn(Optional.of(new NotificationPrefsEntity()));
+        FcmService real = realChain(prefsRepository, new PushQuietHours(false));
+
+        assertThat(real.sendToUser(USER_ID, "La roue est prête", "Corps",
+                Map.of("type", NotificationTypes.WHEEL_READY))).isFalse();
+        verifyNoInteractions(userRepository);
+    }
+
     @Test
     void fcm_relance_couperParPushRemindersTips() throws Exception {
         NotificationPrefsJpaRepository prefsRepository = mock(NotificationPrefsJpaRepository.class);

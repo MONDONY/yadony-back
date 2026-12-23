@@ -125,7 +125,7 @@ class DeliveryConfirmedReferralListenerTest {
 
         verify(auditService).log(eq("REFERRAL_INVITATION"), eq(INV_ID), eq("REFERRAL_REWARD_AVAILABLE"),
                 eq(REFERRER_ID), anyMap());
-        verify(eventPublisher).publishEvent(new ReferralRewardAvailableEvent(INV_ID, REFERRER_ID, "Awa D."));
+        verify(eventPublisher).publishEvent(new ReferralRewardAvailableEvent(INV_ID, REFERRER_ID, "Awa D.", BID_ID));
     }
 
     // ── 2a. conditions figées, plafond ────────────────────────────────────────

@@ -3,6 +3,7 @@ package com.yadony.api.export.dto;
 import com.yadony.api.addressbook.delivery.dto.DeliveryAddressDto;
 import com.yadony.api.addressbook.pickup.dto.PickupAddressDto;
 import com.yadony.api.addressbook.recipient.dto.RecipientDto;
+import com.yadony.api.common.rewards.WheelPersonalData;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -24,6 +25,7 @@ public record UserDataExportDto(
         List<FavoriteExport> favorites,
         List<TripLikeExport> tripLikes,
         List<SearchInterestExport> searchInterests,
+        WheelPersonalData rewardWheel,
         LocalDateTime generatedAt
 ) {
     /**

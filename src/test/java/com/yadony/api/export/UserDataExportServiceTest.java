@@ -43,6 +43,8 @@ class UserDataExportServiceTest {
     @Mock private com.yadony.api.auth.FirebaseContactService firebaseContact;
     @Mock private com.yadony.api.alerts.SearchInterestRepository searchInterestRepository;
 
+    @Mock private com.yadony.api.common.rewards.WheelPersonalDataSource wheelData;
+
     private UserDataExportService service() {
         // L'export RGPD lit les coordonnées dans Firebase, elles ne sont plus en base
         org.mockito.Mockito.lenient()
@@ -52,7 +54,7 @@ class UserDataExportServiceTest {
         return new UserDataExportService(
                 recipientRepository, pickupAddressRepository, deliveryAddressRepository,
                 favoriteRepository, kycRepository, firebaseContact, searchInterestRepository,
-                tripLikeRepository);
+                tripLikeRepository, wheelData);
     }
 
     private static void setId(Object entity, UUID id) {
@@ -134,7 +136,13 @@ class UserDataExportServiceTest {
         search.setLastSearchedAt(java.time.LocalDateTime.of(2026, 11, 5, 10, 0));
         when(searchInterestRepository.findAllByUserIdOrderByLastSearchedAtDesc(userId)).thenReturn(List.of(search));
 
+        var wheel = new com.yadony.api.common.rewards.WheelPersonalData(null, null, List.of(), List.of(), List.of(),
+                List.of(), List.of(), 1, null);
+        when(wheelData.export(userId)).thenReturn(wheel);
+
         UserDataExportDto export = service().export(user);
+
+        assertThat(export.rewardWheel()).isSameAs(wheel);
 
         assertThat(export.profile().id()).isEqualTo(userId);
         assertThat(export.profile().firstName()).isEqualTo("Aïssatou");
@@ -256,7 +264,7 @@ class UserDataExportServiceTest {
         UserDataExportDto.ProfileExport profile = new UserDataExportService(
                 recipientRepository, pickupAddressRepository, deliveryAddressRepository,
                 favoriteRepository, kycRepository, firebaseContact, searchInterestRepository,
-                tripLikeRepository).export(user).profile();
+                tripLikeRepository, wheelData).export(user).profile();
 
         assertThat(profile.phoneNumber()).isNull();
         assertThat(profile.declaredPhoneNumber()).isEqualTo("+224621234567");

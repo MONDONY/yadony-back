@@ -155,7 +155,7 @@ public class DeliveryConfirmedReferralListener {
 
         String refereeName = userRepository.findById(senderId).map(UserEntity::publicDisplayName).orElse(null);
         eventPublisher.publishEvent(
-                new ReferralRewardAvailableEvent(inv.getId(), inv.getReferrerUserId(), refereeName));
+                new ReferralRewardAvailableEvent(inv.getId(), inv.getReferrerUserId(), refereeName, event.getBidId()));
 
         log.info("Referral reward available: referrer={} referee={} invitation={}",
                 inv.getReferrerUserId(), senderId, inv.getId());

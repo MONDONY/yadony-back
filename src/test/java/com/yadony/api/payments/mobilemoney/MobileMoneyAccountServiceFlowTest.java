@@ -75,7 +75,8 @@ class MobileMoneyAccountServiceFlowTest {
         doAnswer(inv -> userRepository.findById(inv.getArgument(0))).when(users).findByIdForUpdate(any());
         PawapayProviderResolver resolver = new PawapayProviderResolver(client);
         MobileMoneyPayoutAccountService payoutAccounts = new MobileMoneyPayoutAccountService(users, repository, accounts,
-                resolver, audit, props, messagesResolver);
+                resolver, audit, props, messagesResolver,
+                org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class));
         service = new MobileMoneyAccountService(users, mock(FirebaseContactService.class), resolver, payoutAccounts,
                 props, messagesResolver);
 

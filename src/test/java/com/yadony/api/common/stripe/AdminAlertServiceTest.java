@@ -314,6 +314,7 @@ class AdminAlertServiceTest {
         assertThat(AdminAlertService.graviteDe("reward-budget-threshold-2027-01-80"))
                 .isEqualTo(AdminAlertService.Gravite.AVERTISSEMENT);
         assertThat(AdminAlertService.severityOf("reward-budget-threshold-2027-01-100")).isEqualTo("WARN");
+        assertThat(AdminAlertService.severityOf("reward-spending-unknown-2027-01-10")).isEqualTo("WARN");
     }
 
     @Test

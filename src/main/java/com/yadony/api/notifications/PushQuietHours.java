@@ -46,8 +46,11 @@ public class PushQuietHours {
      * Types qui ont leur propre pause de nuit et ne sont donc jamais retenus de 22 h à 8 h : les relances de remise et
      * de livraison ({@code tracking.declaration}) se taisent déjà de 22 h à 7 h dans le fuseau du trajet, et la
      * relance de 7 h doit sonner (validation ou litige à 48 h). Ils échappent aussi au plafond ({@link #NOT_CAPPED}).
+     * Le rappel de la roue ne part que de 9 h à 21 h dans le pays de l'indicatif ({@code WheelReminderHours}) ; il n'a
+     * pas de ligne dans le feed, le retenir le perdrait et compterait un message introuvable dans le récapitulatif.
      */
-    static final Set<String> OWN_QUIET_HOURS = Set.of(NotificationTypes.HANDOVER_CONFIRMATION_PENDING);
+    static final Set<String> OWN_QUIET_HOURS =
+            Set.of(NotificationTypes.HANDOVER_CONFIRMATION_PENDING, NotificationTypes.WHEEL_READY);
 
     /** Récapitulatif du matin : il part à l'heure où le calme s'arrête, jamais retenu. */
     public static final String NIGHT_DIGEST_TYPE = "NIGHT_DIGEST";

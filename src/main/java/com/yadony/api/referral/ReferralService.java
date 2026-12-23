@@ -26,12 +26,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -65,7 +63,7 @@ public class ReferralService {
     private static final String SHARE_URL_PREFIX = "https://yadony.com/r/";
     /** Le crédit de solde du parrainage est toujours en euros (décision produit V321). */
     static final String REWARD_WALLET_CURRENCY = "EUR";
-    private static final String PERSONAL_CODE_PREFIX = "MERCI-";
+    private static final String PERSONAL_CODE_LABEL = "MERCI";
     private static final int MAX_REFEREES_PAGE_SIZE = 50;
 
     private final ReferralCodeRepository referralCodeRepository;
@@ -357,7 +355,8 @@ public class ReferralService {
             eventPublisher.publishEvent(new ReferralWalletRewardChosenEvent(
                     inv.getId(), user.getId(), amount, REWARD_WALLET_CURRENCY));
         } else {
-            promo = promoService.createPersonalCode(user.getId(), personalCodePrefix(user),
+            promo = promoService.createPersonalCode(user.getId(),
+                    PromoService.personalCodePrefix(PERSONAL_CODE_LABEL, user.getFirstName()),
                     discount(frozen.discountKind(), frozen.discountPercent()),
                     now.plusMonths(frozen.validityMonths()), PromoCodeOrigin.REFERRAL_REWARD);
             inv.setRewardPromoCodeId(promo.getId());
@@ -440,18 +439,6 @@ public class ReferralService {
                 inv.getRewardStatus() == ReferralRewardStatus.CAPPED,
                 available ? legacyPricePercent(frozen.discountKind(), frozen.discountPercent()) : null,
                 available ? frozen.validityMonths() : null);
-    }
-
-    /** {@code MERCI-ABOU} : jusqu'à 4 lettres du prénom, sans accents. */
-    private static String personalCodePrefix(UserEntity user) {
-        String firstName = user.getFirstName() == null ? "" : user.getFirstName();
-        String letters = Normalizer.normalize(firstName, Normalizer.Form.NFD)
-                .replaceAll("[^A-Za-z]", "")
-                .toUpperCase(Locale.ROOT);
-        if (letters.isEmpty()) {
-            letters = "YADO";
-        }
-        return PERSONAL_CODE_PREFIX + letters.substring(0, Math.min(4, letters.length()));
     }
 
     // ── Internal helpers ─────────────────────────────────────────────────────

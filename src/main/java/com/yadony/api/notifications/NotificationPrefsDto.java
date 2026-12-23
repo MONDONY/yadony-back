@@ -23,6 +23,9 @@ package com.yadony.api.notifications;
  *
  * <p>V362 : {@code searchSuggestions} règle les suggestions de trajets selon les recherches
  * (push et e-mail) ; {@code null} en écriture laisse la valeur stockée.
+ *
+ * <p>V446 : {@code wheelReminder} règle le rappel « roue prête », seul réglage éteint tant que la personne ne l'a pas
+ * choisi avec {@code pushPromo}. Même valeur que {@code PUT /me/wheels/reminder} ; {@code null} : inchangé.
  */
 public record NotificationPrefsDto(
     boolean pushActivityBids,
@@ -38,8 +41,23 @@ public record NotificationPrefsDto(
     Boolean pushRecipientParcels,
     Boolean emailRecaps,
     Boolean emailAlertsTips,
-    Boolean searchSuggestions
+    Boolean searchSuggestions,
+    Boolean wheelReminder
 ) {
+    /** Forme V362 à quatorze champs : le rappel de la roue (V446) reste inchangé. */
+    public NotificationPrefsDto(boolean pushActivityBids, boolean pushActivityNegotiations,
+                                boolean pushMessages, boolean pushTripReminder,
+                                boolean pushPromo, boolean pushCorridorAlerts,
+                                Boolean pushMissedCalls, Boolean pushTravelerAutomations,
+                                Boolean pushRemindersTips, Boolean pushMyTrips,
+                                Boolean pushRecipientParcels, Boolean emailRecaps,
+                                Boolean emailAlertsTips, Boolean searchSuggestions) {
+        this(pushActivityBids, pushActivityNegotiations, pushMessages, pushTripReminder,
+                pushPromo, pushCorridorAlerts, pushMissedCalls, pushTravelerAutomations,
+                pushRemindersTips, pushMyTrips, pushRecipientParcels, emailRecaps, emailAlertsTips,
+                searchSuggestions, null);
+    }
+
     /** Forme V342 à treize champs : les suggestions selon les recherches (V362) restent inchangées. */
     public NotificationPrefsDto(boolean pushActivityBids, boolean pushActivityNegotiations,
                                 boolean pushMessages, boolean pushTripReminder,
@@ -86,6 +104,6 @@ public record NotificationPrefsDto(
 
     public static NotificationPrefsDto defaults() {
         return new NotificationPrefsDto(true, true, true, true, false, true, true, true, true,
-                true, true, true, true, true);
+                true, true, true, true, true, false);
     }
 }

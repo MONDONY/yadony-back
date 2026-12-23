@@ -657,4 +657,54 @@ class NotificationPrefsServiceTest {
         assertThat(NotificationPrefsService.FEED_ONLY).hasSize(13)
                 .noneMatch(NotificationTypes::isCritical);
     }
+
+    // ── Rappel « roue prête » (V446) ─────────────────────────────────────────
+
+    private static final java.time.LocalDateTime CHOSEN = java.time.LocalDateTime.of(2026, 12, 23, 10, 0);
+
+    /** Seul type éteint quand le compte n'a aucune ligne de préférence : tous les autres partent. */
+    @Test
+    void rappelDeLaRoue_eteintParDefaut_memeSansLigne() {
+        when(repository.findById(USER_ID)).thenReturn(Optional.empty());
+        assertThat(service.isAllowed(USER_ID, NotificationTypes.WHEEL_READY)).isFalse();
+        assertThat(service.isWheelReminderEnabled(USER_ID)).isFalse();
+        assertThat(service.isAllowed(USER_ID, "RATING_REMINDER")).isTrue();
+        assertThat(service.getPrefs(FIREBASE_UID).wheelReminder()).isFalse();
+        assertThat(NotificationPrefsService.isAlwaysOn(NotificationTypes.WHEEL_READY)).isFalse();
+    }
+
+    @Test
+    void rappelDeLaRoue_allumePuisEteint_sansToucherLeReste() {
+        NotificationPrefsEntity entity = new NotificationPrefsEntity();
+        when(repository.findById(USER_ID)).thenReturn(Optional.of(entity));
+
+        service.setWheelReminder(USER_ID, true, CHOSEN);
+        assertThat(service.isAllowed(USER_ID, NotificationTypes.WHEEL_READY)).isTrue();
+        assertThat(service.isWheelReminderEnabled(USER_ID)).isTrue();
+        assertThat(service.getPrefs(FIREBASE_UID).wheelReminder()).isTrue();
+        assertThat(service.getPrefs(FIREBASE_UID).pushMessages()).isTrue();
+        assertThat(service.getPrefs(FIREBASE_UID).pushPromo()).isFalse();
+        service.setWheelReminder(USER_ID, true, CHOSEN.plusDays(1));
+        assertThat(ReflectionTestUtils.getField(entity, "wheelReminderSince")).isEqualTo(CHOSEN);
+
+        service.setWheelReminder(USER_ID, false, CHOSEN);
+        assertThat(service.isAllowed(USER_ID, NotificationTypes.WHEEL_READY)).isFalse();
+    }
+
+    @Test
+    void rappelDeLaRoue_parLesReglages_absentInchange() {
+        NotificationPrefsEntity entity = new NotificationPrefsEntity();
+        entity.setUserId(USER_ID);
+        entity.setWheelReminder(true, CHOSEN);
+        when(repository.findById(USER_ID)).thenReturn(Optional.of(entity));
+
+        service.upsert(FIREBASE_UID, new NotificationPrefsDto(true, true, true, true, false, true));
+        assertThat(entity.isWheelReminder()).isTrue();
+        service.upsert(FIREBASE_UID, new NotificationPrefsDto(true, true, true, true, false, true, null, null, null,
+                null, null, null, null, null, false));
+        assertThat(entity.isWheelReminder()).isFalse();
+        service.upsert(FIREBASE_UID, new NotificationPrefsDto(true, true, true, true, false, true, null, null, null,
+                null, null, null, null, null, true));
+        assertThat(entity.isWheelReminder()).isTrue();
+    }
 }

@@ -73,4 +73,10 @@ public enum WalletTransactionType {
     ,
     /** Litige gagné : ce qu'avait repris {@link #TOPUP_DISPUTED} est rendu au portefeuille. */
     TOPUP_DISPUTE_REVERSED
+    ,
+    /**
+     * Solde gagné à la roue ({@code payment_ref} = id du gain, clé {@code wheel-reward:<gain>}). Même traitement que
+     * {@link #REFERRAL_REWARD} : non-cash, jamais remboursable, perdu à la suppression du compte.
+     */
+    WHEEL_REWARD
 }
