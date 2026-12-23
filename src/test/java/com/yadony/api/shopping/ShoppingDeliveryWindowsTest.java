@@ -2,6 +2,8 @@ package com.yadony.api.shopping;
 
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
+import com.yadony.api.matching.dto.ShoppingShopDelay;
+import com.yadony.api.shopping.dto.ShoppingMerchantResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
 
@@ -217,5 +219,27 @@ class ShoppingDeliveryWindowsTest {
         ShoppingDeliveryWindow w = window(List.of("amazon"));
 
         assertThat(ShoppingDeliveryWindows.check(w, null)).isEqualTo(w.max());
+    }
+
+    /** Dates limites de l'accueil : chaque boutique active avec sa fin de fourchette, puis « Autre site ». */
+    @Test
+    void shopDelaysFollowTheCatalogThenOtherSite() {
+        ShoppingGateAdapter gate = new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 7, 14, true, true),
+                null, null, null, CATALOG, uid -> true);
+
+        List<ShoppingShopDelay> delays = gate.shopDelays();
+
+        assertThat(delays).hasSize(CATALOG.active().size() + 1);
+        assertThat(delays).contains(new ShoppingShopDelay("zara", 7, "FR"), new ShoppingShopDelay("shein", 14, "FR"));
+        assertThat(delays.getLast()).isEqualTo(new ShoppingShopDelay("other", 14, "FR"));
+    }
+
+    @Test
+    void aShopWithoutRangeCountsAsOtherSite() {
+        ShoppingMerchantResponse unknown = new ShoppingMerchantResponse("neuve", "Neuve", "https://neuve.fr/",
+                List.of("fashion"), null, null, null, "BE", 1);
+
+        assertThat(ShoppingDeliveryWindows.shopDelays(List.of(unknown), 25)).containsExactly(
+                new ShoppingShopDelay("neuve", 25, "FR"), new ShoppingShopDelay("other", 25, "FR"));
     }
 }

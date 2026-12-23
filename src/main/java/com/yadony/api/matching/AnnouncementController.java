@@ -39,6 +39,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.yadony.api.matching.dto.CorridorDto;
+import com.yadony.api.matching.dto.ShoppingDeparturesResponse;
 import com.yadony.api.matching.dto.ShoppingTripsResponse;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -146,7 +147,8 @@ public class AnnouncementController {
     /**
      * Trajets compatibles avec une commande en ligne (lot 3 shopping) : boutiques de la commande ({@code merchantCodes},
      * 0 à 10, aucune = « Autre site »), date de livraison choisie (facultative, fin de fourchette par défaut), pays
-     * d'arrivée (facultatif, pays du profil par défaut), trajets en espèces seules ({@code includeCash}, lot 4 : vrai
+     * d'arrivée (facultatif, pays du profil par défaut), ville d'arrivée et trajet précis ({@code arrivalCity},
+     * {@code tripId}, facultatifs : revérifier le voyageur choisi), trajets en espèces seules ({@code includeCash}, lot 4 : vrai
      * pour l'app qui sait proposer les espèces à la livraison ; absent = liste du lot 3). Authentifié (règle finale de
      * la sécurité, invités exclus) ; 404 {@code feature-disabled} drapeau éteint ; 422 {@code shopping-delivery-fixed}
      * (date antérieure à la fin du délai, lot 4) ou {@code invalid-request} (plus de 10 boutiques). Voir
@@ -157,12 +159,31 @@ public class AnnouncementController {
             @RequestParam(required = false) List<String> merchantCodes,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate deliveryDate,
             @RequestParam(required = false) String arrivalCountry,
+            @RequestParam(required = false) String arrivalCity,
+            @RequestParam(required = false) UUID tripId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "false") boolean includeCash) {
         String firebaseUid = requireFirebaseUid();
-        return ResponseEntity.ok(shoppingTripSearch.search(firebaseUid, merchantCodes, deliveryDate, arrivalCountry,
-                page, size, includeCash));
+        return ResponseEntity.ok(shoppingTripSearch.search(firebaseUid, merchantCodes, deliveryDate,
+                new ShoppingTripSearch.Arrival(arrivalCountry, arrivalCity), tripId, page, size, includeCash));
+    }
+
+    /**
+     * Prochains départs vers une ville (Shopping en 3 étapes, lot 2), avec le dernier jour pour commander dans chaque
+     * boutique : l'accueil Shopping fait choisir le voyageur avant la boutique. Mêmes trajets et mêmes gardes que
+     * {@code /shopping-trips} (404 {@code feature-disabled}, 401 sans compte) ; un trajet sans aucune boutique à temps
+     * n'est pas renvoyé. Voir {@link ShoppingTripSearch#departures}.
+     */
+    @GetMapping("/shopping-departures")
+    public ResponseEntity<ShoppingDeparturesResponse> searchShoppingDepartures(
+            @RequestParam(required = false) String arrivalCountry,
+            @RequestParam(required = false) String arrivalCity,
+            @RequestParam(defaultValue = "false") boolean includeCash,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return ResponseEntity.ok(shoppingTripSearch.departures(requireFirebaseUid(),
+                new ShoppingTripSearch.Arrival(arrivalCountry, arrivalCity), page, size, includeCash));
     }
 
     /**

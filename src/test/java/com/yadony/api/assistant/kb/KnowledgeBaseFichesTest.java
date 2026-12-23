@@ -1078,6 +1078,29 @@ class KnowledgeBaseFichesTest {
         assertThat(productionKb().routeWhitelist()).contains("/shopping");
     }
 
+    /** Shopping en 3 étapes, lot 2 : la ville, le voyageur, puis la boutique avec son dernier jour pour commander. */
+    @Test
+    void accueilShopping_expliqueLaVilleLeVoyageurEtLaDateLimite_enFrEtEn() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, List<String>> faits = Map.of(
+                "fr", List.of("« Livrer à »", "« Qui vous l'apporte ? »", "moins 2 jours", "« Trop tard »", "25 jours",
+                        "« Créer une alerte »", "« Préparer ma liste »", "« Vérifier »"),
+                "en", List.of("\"Deliver to\"", "\"Who brings it to you?\"", "minus 2 days", "\"Too late\"", "25 days",
+                        "\"Create an alert\"", "\"Prepare my list\"", "\"Verify\""));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("accueil-shopping")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/shopping");
+            assertThat(fiche.body()).as(locale).contains(faits.get(locale)).doesNotContain("\u2014");
+            assertThat(fiche.body().length()).as(locale).isLessThanOrEqualTo(2000);
+        }
+        KnowledgeBase kb = productionKb();
+        assertThat(kb.search("fr", "Comment changer de ville de livraison dans Shopping ?", null, 4))
+                .extracting(h -> h.article().id()).contains("accueil-shopping");
+        assertThat(kb.search("en", "What is the last day to order from a shop?", null, 4))
+                .extracting(h -> h.article().id()).contains("accueil-shopping");
+    }
+
     @Test
     void lesQuestionsSurLaSelectionShoppingTrouventSaFiche() {
         KnowledgeBase kb = productionKb();

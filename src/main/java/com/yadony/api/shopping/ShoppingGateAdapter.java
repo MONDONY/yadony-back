@@ -9,6 +9,7 @@ import com.yadony.api.matching.TransportMode;
 import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
 import com.yadony.api.matching.dto.ShoppingItemRequest;
+import com.yadony.api.matching.dto.ShoppingShopDelay;
 import com.yadony.api.matching.dto.ShoppingView;
 import com.yadony.api.payments.cash.PaymentMethod;
 import org.springframework.http.HttpStatus;
@@ -85,6 +86,11 @@ public class ShoppingGateAdapter implements ShoppingGate {
     public ShoppingDeliveryWindow deliveryWindow(Collection<String> merchantCodes, LocalDate today) {
         return ShoppingDeliveryWindows.window(merchantCodes, merchantCatalog::byCode,
                 properties.unknownMerchantDaysMin(), properties.unknownMerchantDaysMax(), today);
+    }
+
+    @Override
+    public List<ShoppingShopDelay> shopDelays() {
+        return ShoppingDeliveryWindows.shopDelays(merchantCatalog.active(), properties.unknownMerchantDaysMax());
     }
 
     @Override

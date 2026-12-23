@@ -1,7 +1,9 @@
 package com.yadony.api.shopping;
 
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.matching.ShoppingGate;
 import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
+import com.yadony.api.matching.dto.ShoppingShopDelay;
 import com.yadony.api.shopping.dto.ShoppingMerchantResponse;
 import org.springframework.http.HttpStatus;
 
@@ -23,7 +25,10 @@ import java.util.function.Function;
  */
 final class ShoppingDeliveryWindows {
 
-    static final String DEFAULT_COUNTRY = "FR";
+    static final String DEFAULT_COUNTRY = ShoppingGate.DEFAULT_DEPARTURE_COUNTRY;
+
+    /** Code d'un site hors vitrine (« Autre site »), le même que dans l'app. */
+    static final String OTHER_SITE_CODE = "other";
 
     private ShoppingDeliveryWindows() {
     }
@@ -61,6 +66,21 @@ final class ShoppingDeliveryWindows {
                 ? DEFAULT_COUNTRY : slowest.merchant().deliveryCountry();
         String slowestCode = slowest.merchant() == null ? null : slowest.merchant().code();
         return new ShoppingDeliveryWindow(today.plusDays(min), today.plusDays(max), slow, country, slowestCode);
+    }
+
+    /**
+     * Délai maximum de chaque boutique, dans l'ordre reçu, puis « Autre site ». Une boutique sans fourchette compte comme
+     * « Autre site », comme dans {@link #window}.
+     */
+    static List<ShoppingShopDelay> shopDelays(List<ShoppingMerchantResponse> merchants, int unknownDaysMax) {
+        List<ShoppingShopDelay> delays = new ArrayList<>();
+        for (ShoppingMerchantResponse merchant : merchants) {
+            boolean known = merchant.deliveryDaysMax() != null;
+            delays.add(new ShoppingShopDelay(merchant.code(), known ? merchant.deliveryDaysMax() : unknownDaysMax,
+                    known && merchant.deliveryCountry() != null ? merchant.deliveryCountry() : DEFAULT_COUNTRY));
+        }
+        delays.add(new ShoppingShopDelay(OTHER_SITE_CODE, unknownDaysMax, DEFAULT_COUNTRY));
+        return List.copyOf(delays);
     }
 
     /**

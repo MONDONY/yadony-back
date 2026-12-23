@@ -370,6 +370,9 @@ yadony:
     # shopping-cash-not-allowed à la proposition et trajets espèces seules absents de /announcements/shopping-trips.
     # Création seulement : une discussion ou un accord en cours continue.
     cash-allowed: ${YADONY_SHOPPING_CASH_ALLOWED:false}
+    # Logos des boutiques dans l'app (GET /config/shopping-enabled, logosEnabled). ÉTEINT par défaut : l'app écrit le nom
+    # seul. Permet de retirer les logos sans publier de nouvelle version.
+    logos-enabled: ${YADONY_SHOPPING_LOGOS_ENABLED:false}
     # Shopping réservé, interrupteur allumé, aux comptes du drapeau PostHog « shopping-achat-en-ligne » (conditions sur
     # le distinct_id = UID Firebase, la liste qui décide déjà de ce que l'app montre). ÉTEINT par défaut : tout compte,
     # aucun appel à PostHog. Allumé : création d'un colis achat en ligne et recherche des voyageurs (GET
