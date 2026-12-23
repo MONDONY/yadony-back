@@ -156,6 +156,10 @@ public class PromoService {
      * refuser proprement AVANT tout prélèvement, puis d'enregistrer le rachat après le
      * prélèvement dans la même transaction sans qu'un rachat concurrent ne s'intercale.
      *
+     * <p>Un code déjà rattaché à CE colis par un essai resté sans prélèvement (portefeuille insuffisant, carte
+     * refusée, 3DS abandonnée) reste admis même désactivé depuis : sa remise est dans le prix annoncé, et la refuser
+     * rendrait le colis inacceptable pour toujours. Les limites, elles, valent toujours.
+     *
      * @return l'identifiant du code promo.
      * @throws YadonyBusinessException {@code promo-limit-reached} (422) si une limite est atteinte,
      *                                 {@code promo-expired} (422) si le code vient d'être désactivé,
@@ -168,7 +172,9 @@ public class PromoService {
         PromoCodeEntity locked = promoCodeRepository.findByIdForUpdate(promo.getId()).orElseThrow();
         PromoCodeStatus status = refreshStatus(locked);
         if (!redemptionRepository.existsByPromoCodeIdAndBidIdAndReleasedAtIsNull(locked.getId(), bidId)) {
-            requireActive(status);
+            if (!redemptionRepository.isAttachedToBid(locked.getId(), bidId)) {
+                requireActive(status);
+            }
             String exceeded = exceededLimit(locked, userId);
             if (exceeded != null) {
                 throw limitReached(exceeded);
@@ -313,7 +319,11 @@ public class PromoService {
      * ({@link #discountOfRedeemed} et le rachat enregistré ne lisent pas le statut) ; si cet envoi est annulé plus
      * tard, {@link #releaseForBid} rend le rachat sans ranimer le code. Sans effet s'il n'est plus actif.
      *
-     * @return vrai si le code vient d'être désactivé ET ne servait à aucun envoi
+     * <p>Seul un rachat écrit compte comme un usage. Un code seulement rattaché à un colis espèces en attente
+     * ({@link #lockForRedemption}) est donc vu comme inutilisé, alors que ce colis peut encore s'accepter avec sa
+     * remise. Voulu : la remise est servie une fois au plus, les limites étant relues à ce moment-là.
+     *
+     * @return vrai si le code vient d'être désactivé ET n'était racheté par aucun envoi
      */
     @Transactional
     public boolean disable(UUID promoCodeId, String reason) {

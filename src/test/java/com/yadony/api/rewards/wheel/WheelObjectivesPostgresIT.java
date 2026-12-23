@@ -36,6 +36,9 @@ import com.yadony.api.payments.PaymentStatus;
 import com.yadony.api.payments.cash.CashCommissionService;
 import com.yadony.api.payments.cash.CommissionSource;
 import com.yadony.api.payments.cash.PaymentMethod;
+import com.yadony.api.payments.cash.StripeCashGateway;
+import com.yadony.api.payments.cash.dto.AcceptBidResponse;
+import com.yadony.api.payments.cash.dto.AcceptanceStatusDto;
 import com.yadony.api.payments.events.AdminPaymentRefundedEvent;
 import com.yadony.api.payments.events.MobileMoneyPaymentConfirmedEvent;
 import com.yadony.api.payments.events.MobileMoneyPaymentExpiredEvent;
@@ -64,6 +67,9 @@ import com.yadony.api.rewards.wheel.config.WheelSection;
 import com.yadony.api.rewards.wheel.dto.MyRewardResponse;
 import com.yadony.api.rewards.wheel.dto.WheelSpinResponse;
 import com.yadony.api.rewards.wheel.dto.WheelStateResponse;
+import com.stripe.model.PaymentIntent;
+import com.stripe.net.RequestOptions;
+import com.stripe.param.PaymentIntentCreateParams;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -74,6 +80,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
@@ -108,6 +115,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -122,6 +131,8 @@ class WheelObjectivesPostgresIT {
 
     private static final int WIN = 0;
     private static final int LOSE = 9_999;
+
+    private static final UUID GRID = UUID.nameUUIDFromBytes("objectives-it-grid".getBytes());
 
     private static EmbeddedPostgres postgres;
 
@@ -160,7 +171,9 @@ class WheelObjectivesPostgresIT {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired JdbcTemplate jdbc;
 
+
     @MockitoBean FirebaseContactService firebaseContact;
+    @MockitoBean StripeCashGateway stripe;
 
     private volatile int roll;
 
@@ -433,6 +446,20 @@ class WheelObjectivesPostgresIT {
         }
     }
 
+    /** Attend qu'une autre transaction tienne ce colis en partage (une simple clé étrangère ne compte pas). */
+    private void awaitHeld(UUID bidId) {
+        TransactionTemplate probe = new TransactionTemplate(transactionManager);
+        probe.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        for (int i = 0; i < 5_000; i++) {
+            boolean free = Boolean.TRUE.equals(probe.execute(tx -> !jdbc.queryForList(
+                    "select id from bids where id = ? for no key update skip locked", bidId).isEmpty()));
+            if (!free) {
+                return;
+            }
+        }
+        throw new AssertionError("Colis jamais tenu par la roue");
+    }
+
     /** Écrit une ligne sans valider, lance les appels, attend qu'ils soient bloqués, puis valide. */
     private List<Future<?>> holding(String update, UUID id, Supplier<List<Future<?>>> calls, int blocked) {
         return new TransactionTemplate(transactionManager).execute(tx -> {
@@ -651,13 +678,19 @@ class WheelObjectivesPostgresIT {
         AnnouncementEntity trip = trip(traveler);
         UUID bidId = bid(trip, sender, PaymentMethod.CASH, BidStatus.ACCEPTED);
         Future<?>[] grant = new Future<?>[1];
+        long[] waited = new long[1];
         new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
             jdbc.update("update users set city = city where id = ?", sender.getId());
             grant[0] = async(() -> publish(
                     new BidAcceptedEvent(bidId, sender.getId(), traveler.getId(), trip.getId())));
-            awaitBlocked(1);
+            // La roue tient le colis et attend le compte ; cette transaction tient le compte et veut le colis.
+            awaitHeld(bidId);
+            long start = System.nanoTime();
             jdbc.update("update bids set description = description where id = ?", bidId);
+            waited[0] = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         });
+        assertThat(waited[0]).as("verrou obtenu quand la roue cède (500 ms), avant la détection d'interblocage (1 s)")
+                .isBetween(1L, 999L);
         grant[0].get(30, TimeUnit.SECONDS);
         assertThat(earned(sender)).hasSize(1);
         assertThat(earned(traveler)).hasSize(1);
@@ -866,6 +899,138 @@ class WheelObjectivesPostgresIT {
         assertThat(revocations(sender)).isEqualTo(1);
         assertThat(states.mine(sender.getFirebaseUid()).normal().status()).isEqualTo(WheelStatus.MONTHLY_CAP);
         assertRefused(sender, 409, "wheel-monthly-cap");
+    }
+
+    /** Un colis espèces en attente, à grille, avec un code déjà gagné à la roue par l'expéditeur. */
+    private UUID pendingCash(AnnouncementEntity trip, UserEntity sender, String code) {
+        jdbc.update("""
+                INSERT INTO commission_grids (id, effective_from, tiers, minimums, created_by, created_at, updated_at)
+                VALUES (?, now() - interval '1 day', '[{"fromEur":"0","rate":"0.07"}]'::jsonb,
+                        '{"EUR":"1.00","XOF":"650","XAF":"650","USD":"1.10","CAD":"1.50","GBP":"0.90","CHF":"0.95"}'::jsonb,
+                        ?, now(), now()) ON CONFLICT DO NOTHING""", GRID, UUID.randomUUID());
+        BidEntity b = bidRepository.findById(bid(trip, sender, PaymentMethod.CASH, BidStatus.PENDING)).orElseThrow();
+        b.setCommissionGridId(GRID);
+        b.setPromoCode(code);
+        return bidRepository.saveAndFlush(b).getId();
+    }
+
+    private void wallet(UserEntity owner, String balance) {
+        WalletAccountEntity wallet = new WalletAccountEntity();
+        wallet.setUserId(owner.getId());
+        wallet.setCurrency("EUR");
+        wallet.setBalance(new BigDecimal(balance));
+        walletAccountRepository.saveAndFlush(wallet);
+    }
+
+    private BigDecimal balance(UserEntity owner) {
+        return jdbc.queryForObject("select balance from wallet_accounts where user_id = ?", BigDecimal.class,
+                owner.getId());
+    }
+
+    /** Gagne un code avec un colis ; {@link Won#cancelOrigin} annule ce colis, donc désactive le code. */
+    private record Won(String code, Runnable cancelOrigin) {
+    }
+
+    private Won wonCode(UserEntity sender) {
+        UserEntity traveler = user();
+        AnnouncementEntity trip = trip(traveler);
+        UUID origin = confirm(trip, traveler, sender);
+        roll = WIN;
+        String code = spin(sender).reward().code();
+        return new Won(code, () -> {
+            cancelStatus(origin);
+            end(Ending.BID_REJECTED, origin, trip.getId(), sender.getId(), traveler.getId());
+            assertThat(promoCodeRepository.findByCode(code).orElseThrow().getStatus())
+                    .isEqualTo(PromoCodeStatus.DISABLED);
+        });
+    }
+
+    @Test
+    @DisplayName("espèces : portefeuille insuffisant, code retiré, recharge : le même colis s'accepte avec la même "
+            + "remise ; un nouveau colis n'en profite pas")
+    void attachedCodeSurvivesItsWithdrawal() {
+        UserEntity sender = user(KycStatus.PENDING, "Diallo");
+        UserEntity traveler = user();
+        wallet(traveler, "0.01");
+        AnnouncementEntity trip = trip(traveler);
+        Won won = wonCode(sender);
+        UUID bidId = pendingCash(trip, sender, won.code());
+        AcceptBidResponse first = cashCommissionService.acceptCashBid(bidId, traveler.getId(),
+                CommissionSource.WALLET_FIRST);
+        assertThat(first.status()).isEqualTo(AcceptanceStatusDto.INSUFFICIENT_WALLET);
+        assertThat(bidRepository.findById(bidId).orElseThrow().getPromoCodeId()).isNotNull();
+
+        won.cancelOrigin().run();
+        jdbc.update("update wallet_accounts set balance = 500 where user_id = ?", traveler.getId());
+
+        assertThat(cashCommissionService.acceptCashBid(bidId, traveler.getId(), CommissionSource.WALLET_FIRST).status())
+                .isEqualTo(AcceptanceStatusDto.ACCEPTED);
+        assertThat(balance(traveler)).isEqualByComparingTo(new BigDecimal("500").subtract(first.requiredCommission()));
+        UUID promoId = bidRepository.findById(bidId).orElseThrow().getPromoCodeId();
+        assertThat(redemptionRepository.existsByPromoCodeIdAndBidIdAndReleasedAtIsNull(promoId, bidId)).isTrue();
+        assertThat(promoCodeRepository.findByCode(won.code()).orElseThrow().getStatus())
+                .isEqualTo(PromoCodeStatus.DISABLED);
+
+        // Nouveau colis avec ce code retiré : accepté au plein tarif, jamais rattaché.
+        BigDecimal before = balance(traveler);
+        UUID other = pendingCash(trip, sender, won.code());
+        cashCommissionService.acceptCashBid(other, traveler.getId(), CommissionSource.WALLET_FIRST);
+        assertThat(bidRepository.findById(other).orElseThrow().getPromoCodeId()).isNull();
+        assertThat(before.subtract(balance(traveler))).isGreaterThan(first.requiredCommission());
+    }
+
+    @Test
+    @DisplayName("espèces : code retiré avant tout essai : même rattaché de force à un autre colis, il est refusé")
+    void withdrawnCodeCannotBeAttached() {
+        UserEntity sender = user(KycStatus.PENDING, "Diallo");
+        AnnouncementEntity trip = trip(user());
+        Won won = wonCode(sender);
+        UUID attached = pendingCash(trip, sender, won.code());
+        UUID other = pendingCash(trip, sender, won.code());
+        jdbc.update("update bids set promo_code_id = (select id from promo_codes where code = ?) where id = ?",
+                won.code(), attached);
+        won.cancelOrigin().run();
+
+        assertThat(promoService.lockForRedemption(won.code(), sender.getId(), attached)).isNotNull();
+        assertThatThrownBy(() -> promoService.lockForRedemption(won.code(), sender.getId(), other))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("promo-expired"));
+
+        // Les limites, elles, valent toujours : servi ailleurs entre-temps, le code rattaché est refusé.
+        promoService.recordGrantedRedemption(won.code(), sender.getId(), other, new BigDecimal("0.02"));
+        assertThatThrownBy(() -> promoService.lockForRedemption(won.code(), sender.getId(), attached))
+                .isInstanceOfSatisfying(YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("promo-limit-reached"));
+    }
+
+    @Test
+    @DisplayName("espèces : 3DS abandonnée, code retiré, nouvel essai carte : même clé Stripe, même montant")
+    void abandoned3dsKeepsItsAmount() throws Exception {
+        UserEntity sender = user(KycStatus.PENDING, "Diallo");
+        UserEntity traveler = user();
+        traveler.setStripeCustomerId("cus_it");
+        traveler.setCommissionPaymentMethodId("pm_it");
+        userRepository.saveAndFlush(traveler);
+        PaymentIntent pending = mock(PaymentIntent.class);
+        when(pending.getId()).thenReturn("pi_it_" + UUID.randomUUID());
+        when(pending.getStatus()).thenReturn("requires_action");
+        when(stripe.createPaymentIntent(any(), any())).thenReturn(pending);
+        Won won = wonCode(sender);
+        UUID bidId = pendingCash(trip(traveler), sender, won.code());
+
+        assertThat(cashCommissionService.acceptCashBid(bidId, traveler.getId(), CommissionSource.CARD).status())
+                .isEqualTo(AcceptanceStatusDto.REQUIRES_3DS);
+        won.cancelOrigin().run();
+        assertThat(cashCommissionService.acceptCashBid(bidId, traveler.getId(), CommissionSource.CARD).status())
+                .isEqualTo(AcceptanceStatusDto.REQUIRES_3DS);
+
+        ArgumentCaptor<PaymentIntentCreateParams> params = ArgumentCaptor.forClass(PaymentIntentCreateParams.class);
+        ArgumentCaptor<RequestOptions> options = ArgumentCaptor.forClass(RequestOptions.class);
+        verify(stripe, times(2)).createPaymentIntent(params.capture(), options.capture());
+        assertThat(params.getAllValues()).extracting(PaymentIntentCreateParams::getAmount).doesNotContainNull()
+                .containsOnly(params.getAllValues().get(0).getAmount());
+        assertThat(options.getAllValues()).extracting(RequestOptions::getIdempotencyKey)
+                .containsOnly("bid_accept_" + bidId + "_v0");
     }
 
     /** Lit le code, puis le désactive depuis une autre transaction avant l'appel : la lecture est périmée. */

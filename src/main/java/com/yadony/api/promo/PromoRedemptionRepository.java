@@ -71,6 +71,14 @@ public interface PromoRedemptionRepository extends JpaRepository<PromoRedemption
     @Query(value = "SELECT b.payment_method FROM bids b WHERE b.id = :bidId", nativeQuery = true)
     Optional<String> findBidPaymentMethod(@Param("bidId") UUID bidId);
 
+    /**
+     * Ce code est déjà rattaché à ce bid ({@code bids.promo_code_id}, écrit par le serveur seul quand il a pris le
+     * code dans un prix), qu'un rachat soit écrit ou non.
+     */
+    @Query(value = "SELECT COUNT(*) > 0 FROM bids b WHERE b.id = :bidId AND b.promo_code_id = :promoCodeId",
+            nativeQuery = true)
+    boolean isAttachedToBid(@Param("promoCodeId") UUID promoCodeId, @Param("bidId") UUID bidId);
+
     /** Bid(s) matérialisé(s) depuis un fil de négociation ({@code bids.linked_negotiation_thread_id}). */
     @Query(value = "SELECT b.id FROM bids b WHERE b.linked_negotiation_thread_id = :threadId", nativeQuery = true)
     List<UUID> findBidIdsByNegotiationThreadId(@Param("threadId") UUID threadId);
