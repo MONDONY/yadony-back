@@ -38,6 +38,8 @@ import org.springframework.http.HttpStatus;
  *                               masque). Vide, filtre allumé : tout compte est refusé
  * @param posthogHost            hôte de l'API PostHog ({@code YADONY_POSTHOG_HOST}, européen par défaut), sans barre
  *                               finale ; vide = hôte européen
+ * @param logosEnabled           logos des boutiques montrés par l'app ({@code YADONY_SHOPPING_LOGOS_ENABLED}). Faux par
+ *                               défaut : l'app écrit alors le nom seul, sans nouvelle version à publier
  */
 @ConfigurationProperties(prefix = "yadony.shopping")
 public record ShoppingProperties(@DefaultValue("false") boolean enabled,
@@ -50,7 +52,8 @@ public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                                  @DefaultValue("false") boolean cashAllowed,
                                  @DefaultValue("false") boolean posthogGateEnabled,
                                  String posthogProjectKey,
-                                 @DefaultValue(ShoppingProperties.DEFAULT_POSTHOG_HOST) String posthogHost) {
+                                 @DefaultValue(ShoppingProperties.DEFAULT_POSTHOG_HOST) String posthogHost,
+                                 @DefaultValue("false") boolean logosEnabled) {
 
     /** Marge maximale (en jours) entre la livraison et le départ : au-delà, un réglage manifestement faux. */
     static final int MAX_MIN_DAYS_BEFORE_DEPARTURE = 365;
@@ -83,6 +86,16 @@ public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                 unknownMerchantDaysMax, classicPathEnabled, cashAllowed, false, "", DEFAULT_POSTHOG_HOST);
     }
 
+    /** Arité d'avant l'interrupteur des logos : logos éteints. */
+    public ShoppingProperties(boolean enabled, int minDaysBeforeDeparture, int deferralMaxDays, int strayPickupDays,
+                              int unknownMerchantDaysMin, int unknownMerchantDaysMax, boolean classicPathEnabled,
+                              boolean cashAllowed, boolean posthogGateEnabled, String posthogProjectKey,
+                              String posthogHost) {
+        this(enabled, minDaysBeforeDeparture, deferralMaxDays, strayPickupDays, unknownMerchantDaysMin,
+                unknownMerchantDaysMax, classicPathEnabled, cashAllowed, posthogGateEnabled, posthogProjectKey,
+                posthogHost, false);
+    }
+
     /** Interrupteur éteint : 404 {@code feature-disabled}, à la création d'un colis achat en ligne seulement. */
     public void requireEnabled() {
         if (!enabled) {
@@ -107,6 +120,7 @@ public record ShoppingProperties(@DefaultValue("false") boolean enabled,
                 + ", unknownMerchantDaysMin=" + unknownMerchantDaysMin + ", unknownMerchantDaysMax="
                 + unknownMerchantDaysMax + ", classicPathEnabled=" + classicPathEnabled + ", cashAllowed="
                 + cashAllowed + ", posthogGateEnabled=" + posthogGateEnabled + ", posthogProjectKey="
-                + (posthogProjectKey.isEmpty() ? "<absente>" : "<masquée>") + ", posthogHost=" + posthogHost + "]";
+                + (posthogProjectKey.isEmpty() ? "<absente>" : "<masquée>") + ", posthogHost=" + posthogHost
+                + ", logosEnabled=" + logosEnabled + "]";
     }
 }

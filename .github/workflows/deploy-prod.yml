@@ -244,6 +244,9 @@ jobs:
           # GitHub restait sans effet (application.yml ouvre le formulaire classique et ferme les espèces).
           YADONY_SHOPPING_CLASSIC_PATH_ENABLED=${{ vars.YADONY_SHOPPING_CLASSIC_PATH_ENABLED || 'false' }}
           YADONY_SHOPPING_CASH_ALLOWED=${{ vars.YADONY_SHOPPING_CASH_ALLOWED || 'false' }}
+          # Logos des boutiques dans l'app : éteints par défaut (nom seul). Sans cette ligne, la variable posée dans
+          # GitHub resterait sans effet.
+          YADONY_SHOPPING_LOGOS_ENABLED=${{ vars.YADONY_SHOPPING_LOGOS_ENABLED || 'false' }}
           # Shopping réservé aux comptes du drapeau PostHog « shopping-achat-en-ligne » (tests en production) : éteint
           # par défaut (tout compte quand YADONY_SHOPPING_ENABLED est vrai). Allumé, il exige la clé de projet PostHog
           # de production ; sans elle, ou PostHog injoignable, tout compte est refusé (404 feature-disabled).

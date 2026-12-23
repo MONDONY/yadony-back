@@ -30,7 +30,7 @@ class ShoppingConfigControllerTest {
         mockMvc.perform(get("/config/shopping-enabled"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false))
-                .andExpect(jsonPath("$.length()").value(5));
+                .andExpect(jsonPath("$.length()").value(6));
     }
 
     /**
@@ -44,6 +44,14 @@ class ShoppingConfigControllerTest {
                 .andExpect(jsonPath("$.cashAllowed").value(false));
     }
 
+    /** Logos retirés par défaut : un déploiement sans la variable n'en montre aucun. */
+    @Test
+    void logosEnabledIsServed_offByDefault() throws Exception {
+        mockMvc.perform(get("/config/shopping-enabled"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.logosEnabled").value(false));
+    }
+
     /** L'app lit les réglages pour ses textes et son choix de date : jamais de valeur en dur côté client. */
     @Test
     void settingsAreServedWithTheFlag() throws Exception {
@@ -55,7 +63,8 @@ class ShoppingConfigControllerTest {
     }
 
     @Nested
-    @TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true"})
+    @TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.cash-allowed=true",
+            "yadony.shopping.logos-enabled=true"})
     class Enabled {
 
         // MockMvc propre au contexte de la classe imbriquée (celui de la classe englobante a le drapeau éteint).
@@ -74,6 +83,13 @@ class ShoppingConfigControllerTest {
             enabledMockMvc.perform(get("/config/shopping-enabled"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.cashAllowed").value(true));
+        }
+
+        @Test
+        void logosEnabledIsServed_whenPropertyIsTrue() throws Exception {
+            enabledMockMvc.perform(get("/config/shopping-enabled"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.logosEnabled").value(true));
         }
     }
 }
