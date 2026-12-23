@@ -129,9 +129,12 @@ public class MessagingNotifyController {
 
         // participantAId() : expéditeur ou destinataire selon le type. Le dispatcher ne fait
         // que choisir « l'autre » participant, et son texte (« Message de … ») est neutre.
+        // Le push porte l'id en base, celui de GET /conversations/{id}, comme CALL_MISSED : l'app
+        // n'ouvre une conversation que sur un UUID et retombait sur la liste des messages avec
+        // l'identifiant Firestore (conv_…).
         String recipientFirebaseUid = notificationDispatcher.sendMessageNotification(
                 conv.participantAId(), conv.getTravelerId(),
-                request.senderFirebaseUid(), preview, conv.getFirestoreConversationId(), pushMuted);
+                request.senderFirebaseUid(), preview, conv.getId().toString(), pushMuted);
 
         return ResponseEntity.ok(new NotifyMessageResponse(recipientFirebaseUid));
     }
