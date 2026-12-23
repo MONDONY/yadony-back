@@ -393,8 +393,8 @@ yadony:
     # Adresse de réception des voyageurs au compte supprimé, effacée au plus tard stray-pickup-days jours après
     # (ShoppingReceptionErasure), chaque jour ; « - » = jamais.
     address-erasure-cron: "0 45 3 * * *"
-  # Carnet d'adresses des comptes supprimés avant son effacement à la finalisation (PickupAddressErasure), repris chaque
-  # jour ; « - » = jamais.
+  # Carnet (adresses, destinataires) des comptes supprimés avant son effacement à la finalisation (AddressBookErasure),
+  # repris chaque jour ; « - » = jamais.
   addressbook:
     erasure-cron: "0 50 3 * * *"
   # Numéro de suivi saisi par le voyageur à la remise du colis (DEPART, FLUTTER-BC). Vérifié dès

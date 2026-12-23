@@ -1,8 +1,5 @@
 package com.yadony.api.shopping;
 
-import com.yadony.api.addressbook.pickup.PickupAddressEntity;
-import com.yadony.api.addressbook.pickup.PickupAddressErasure;
-import com.yadony.api.addressbook.pickup.PickupAddressRepository;
 import com.yadony.api.auth.AccountFinalizationService;
 import com.yadony.api.auth.FinalizationReason;
 import com.yadony.api.auth.UserRepository;
@@ -29,8 +26,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import static com.yadony.api.shopping.ShoppingBidFixtures.proposal;
@@ -38,15 +33,15 @@ import static com.yadony.api.shopping.ShoppingBidFixtures.shopping;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * RGPD : compte supprimé pour de bon, ses adresses quittent la base. Le carnet tout de suite, l'adresse gardée sur ses
- * achats en ligne tout de suite ou à la fin du délai de retrait d'un carton. Par la vraie finalisation, sur PostgreSQL
- * avec toutes les migrations.
+ * RGPD : compte supprimé pour de bon, l'adresse et le nom du voyageur gardés sur ses achats en ligne quittent la base,
+ * tout de suite ou à la fin du délai de retrait d'un carton. Par la vraie finalisation, sur PostgreSQL avec toutes les
+ * migrations.
  */
 @SpringBootTest
 @ActiveProfiles("e2e")
 @TestPropertySource(properties = "yadony.shopping.enabled=true")
-@DisplayName("Compte supprimé : adresses effacées (Postgres)")
-class AccountDeletionAddressErasureIT {
+@DisplayName("Compte supprimé : adresse de réception effacée des achats en ligne (Postgres)")
+class ShoppingReceptionErasureIT {
 
     private static EmbeddedPostgres postgres;
 
@@ -54,8 +49,6 @@ class AccountDeletionAddressErasureIT {
     @Autowired UserRepository users;
     @Autowired AnnouncementRepository announcements;
     @Autowired BidNegotiationService negotiations;
-    @Autowired PickupAddressRepository pickupAddresses;
-    @Autowired PickupAddressErasure pickupErasure;
     @Autowired ShoppingReceptionErasure erasure;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
@@ -92,21 +85,6 @@ class AccountDeletionAddressErasureIT {
 
     // ── Décor ────────────────────────────────────────────────────────────────
 
-    private UUID address(UUID userId, boolean isDefault) {
-        PickupAddressEntity a = new PickupAddressEntity();
-        a.setUserId(userId);
-        a.setLabel("Chez Awa");
-        a.setStreet("12 rue des Lilas");
-        a.setFloorApartment("Code 45B12");
-        a.setInstructions("Sonner chez Diallo");
-        a.setPostalCode("75019");
-        a.setCity("Paris");
-        a.setLatitude(48.88);
-        a.setLongitude(2.39);
-        a.setDefault(isDefault);
-        return pickupAddresses.saveAndFlush(a).getId();
-    }
-
     /** Achat en ligne de {@code traveler}, son adresse et son nom sur la fiche, dans l'état voulu. */
     private UUID parcel(ShoppingBidFixtures traveler, String bidStatus, boolean revealed) {
         UUID bidId = negotiations.propose(traveler.planeTrip(10).getId(), traveler.sender().uid(),
@@ -127,10 +105,6 @@ class AccountDeletionAddressErasureIT {
                 FinalizationReason.HARD_IMMEDIATE));
     }
 
-    private Map<String, Object> pickup(UUID id) {
-        return jdbc.queryForMap("SELECT * FROM pickup_addresses WHERE id = ?", id);
-    }
-
     private void assertReception(UUID bidId, String street, String name) {
         assertThat(jdbc.queryForMap("SELECT * FROM shopping_parcels WHERE bid_id = ?", bidId))
                 .containsEntry("reception_street", street)
@@ -139,62 +113,6 @@ class AccountDeletionAddressErasureIT {
                 .containsEntry("reception_extra", street == null ? null : "Bât. B")
                 .containsEntry("reception_postal_code", street == null ? null : "75019")
                 .containsEntry("reception_city", street == null ? null : "Paris");
-    }
-
-    // ── Carnet ───────────────────────────────────────────────────────────────
-
-    @Test
-    @DisplayName("carnet : tout est vidé, adresse déjà retirée comprise ; celui des autres reste")
-    void pickupAddressesAreErased() {
-        UUID kept = address(fx.travelerId, true);
-        UUID removed = address(fx.travelerId, false);
-        jdbc.update("UPDATE pickup_addresses SET deleted_at = '2026-01-02 03:04:05' WHERE id = ?", removed);
-        ShoppingBidFixtures other = new ShoppingBidFixtures(jdbc, announcements);
-        UUID others = address(other.travelerId, true);
-
-        finalizeAccount(fx.travelerId);
-
-        for (UUID id : List.of(kept, removed)) {
-            assertThat(pickup(id)).containsEntry("label", "").containsEntry("street", "")
-                    .containsEntry("postal_code", "").containsEntry("city", "")
-                    .containsEntry("floor_apartment", null).containsEntry("instructions", null)
-                    .containsEntry("latitude", null).containsEntry("longitude", null)
-                    .containsEntry("is_default", false);
-            assertThat(pickup(id).get("deleted_at")).isNotNull();
-        }
-        // La date du retrait d'origine reste.
-        assertThat(pickup(removed).get("deleted_at").toString()).startsWith("2026-01-02 03:04:05");
-        assertThat(pickup(others)).containsEntry("street", "12 rue des Lilas").containsEntry("deleted_at", null);
-        assertThat(pickupAddresses.findByUserIdOrderByIsDefaultDescUpdatedAtDesc(fx.travelerId)).isEmpty();
-
-        String audit = jdbc.queryForObject("""
-                SELECT payload::text FROM audit_log WHERE entity_id = ? AND action = 'PICKUP_ADDRESS_GDPR_ERASED'
-                """, String.class, fx.travelerId);
-        assertThat(audit).contains("2").doesNotContain("Lilas", "Diallo", "75019");
-    }
-
-    @Test
-    @DisplayName("compte supprimé avant cette règle : le balayage vide son carnet, jamais celui d'un compte vivant")
-    void leftoversOfDeletedAccountsAreErased() {
-        UUID left = address(fx.travelerId, true);
-        jdbc.update("UPDATE users SET deleted_at = NOW() WHERE id = ?", fx.travelerId);
-        ShoppingBidFixtures other = new ShoppingBidFixtures(jdbc, announcements);
-        UUID alive = address(other.travelerId, true);
-
-        pickupErasure.eraseLeftovers();
-
-        assertThat(pickup(left)).containsEntry("street", "").containsEntry("instructions", null);
-        assertThat(pickup(left).get("deleted_at")).isNotNull();
-        assertThat(pickup(alive)).containsEntry("street", "12 rue des Lilas").containsEntry("deleted_at", null);
-    }
-
-    @Test
-    @DisplayName("carnet vide : la suppression passe, sans trace inutile")
-    void emptyAddressBook() {
-        finalizeAccount(fx.travelerId);
-        assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM audit_log WHERE entity_id = ? AND action = 'PICKUP_ADDRESS_GDPR_ERASED'
-                """, Integer.class, fx.travelerId)).isZero();
     }
 
     // ── Achats en ligne ──────────────────────────────────────────────────────
