@@ -65,6 +65,9 @@ class WalletCreditRecoveryJobTest {
                 .thenReturn(List.of(missed(op, user, "XOF", "10000")));
         when(walletTransactionRepository.findChosenReferralRewardsWithoutCredit(any(), any()))
                 .thenReturn(List.of(missed(invitation, referrer, "EUR", "5.00")));
+        UUID grant = UUID.randomUUID();
+        when(walletTransactionRepository.findWheelRewardsWithoutCredit(any(), any()))
+                .thenReturn(List.of(missed(grant, user, "EUR", "2.00")));
 
         job.recoverMissedCredits();
 
@@ -74,6 +77,9 @@ class WalletCreditRecoveryJobTest {
                 invitation.toString(), "referral-reward:" + invitation);
         verify(adminAlertService).raise(eq("wallet-topup-credit-recovered"), anyString(), any());
         verify(adminAlertService).raise(eq("referral-reward-recovered"), anyString(), any());
+        verify(walletService).credit(user, "EUR", new BigDecimal("2.00"), WalletTransactionType.WHEEL_REWARD,
+                grant.toString(), "wheel-reward:" + grant);
+        verify(adminAlertService).raise(eq("wheel-reward-recovered"), anyString(), any());
     }
 
     @Test
@@ -86,6 +92,8 @@ class WalletCreditRecoveryJobTest {
         verify(walletTransactionRepository).findCompletedWalletTopupsWithoutCredit(
                 OffsetDateTime.parse("2026-10-28T11:45:00Z"), OffsetDateTime.parse("2026-10-21T12:00:00Z"));
         verify(walletTransactionRepository).findChosenReferralRewardsWithoutCredit(
+                LocalDateTime.of(2026, 10, 28, 11, 45), LocalDateTime.of(2026, 9, 28, 12, 0));
+        verify(walletTransactionRepository).findWheelRewardsWithoutCredit(
                 LocalDateTime.of(2026, 10, 28, 11, 45), LocalDateTime.of(2026, 9, 28, 12, 0));
         verifyNoInteractions(walletService, adminAlertService);
     }
