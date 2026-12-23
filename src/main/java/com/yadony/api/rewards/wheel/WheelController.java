@@ -6,6 +6,8 @@ import com.yadony.api.rewards.wheel.config.WheelKind;
 import com.yadony.api.rewards.wheel.dto.MyRewardResponse;
 import com.yadony.api.rewards.wheel.dto.MyWheelsResponse;
 import com.yadony.api.rewards.wheel.dto.WheelAgeConfirmationRequest;
+import com.yadony.api.rewards.wheel.dto.WheelDisplayRequest;
+import com.yadony.api.rewards.wheel.dto.WheelReminderRequest;
 import com.yadony.api.rewards.wheel.dto.WheelRulesResponse;
 import com.yadony.api.rewards.wheel.dto.WheelSpinRequest;
 import com.yadony.api.rewards.wheel.dto.WheelSpinResponse;
@@ -26,7 +28,8 @@ import java.util.Arrays;
 
 /**
  * La roue et les récompenses du compte connecté, toujours lu depuis le jeton. {@code POST .../spins} est limité
- * à 20 par minute et par compte ({@code RateLimitRule.WHEEL_SPIN}).
+ * à 20 par minute et par compte ({@code RateLimitRule.WHEEL_SPIN}), les affichages et le rappel à 30
+ * ({@code WHEEL_WRITE}).
  */
 @RestController
 @PreAuthorize("hasAnyRole('SENDER', 'TRAVELER')")
@@ -36,13 +39,18 @@ public class WheelController {
     private final WheelSpinService spinService;
     private final MyRewardsService rewardsService;
     private final WheelAgeService ageService;
+    private final WheelReminderService reminderService;
+    private final WheelDisplayService displayService;
 
     public WheelController(WheelStateService stateService, WheelSpinService spinService,
-                           MyRewardsService rewardsService, WheelAgeService ageService) {
+                           MyRewardsService rewardsService, WheelAgeService ageService,
+                           WheelReminderService reminderService, WheelDisplayService displayService) {
         this.stateService = stateService;
         this.spinService = spinService;
         this.rewardsService = rewardsService;
         this.ageService = ageService;
+        this.reminderService = reminderService;
+        this.displayService = displayService;
     }
 
     @GetMapping("/me/wheels")
@@ -66,6 +74,20 @@ public class WheelController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void confirmAge(Authentication auth, @Valid @RequestBody WheelAgeConfirmationRequest request) {
         ageService.confirm(auth.getName(), request.adult());
+    }
+
+    /** Rappel « roue prête », éteint par défaut. 204, idempotent. */
+    @PutMapping("/me/wheels/reminder")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void reminder(Authentication auth, @Valid @RequestBody WheelReminderRequest request) {
+        reminderService.setEnabled(auth.getName(), request.enabled());
+    }
+
+    /** Compte une fenêtre montrée et ce qu'elle est devenue ; 422 {@code wheel-display-invalid} avec {@code field}. */
+    @PostMapping("/me/wheels/displays")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void display(Authentication auth, @RequestBody WheelDisplayRequest request) {
+        displayService.record(auth.getName(), request.moment(), request.action());
     }
 
     @GetMapping("/me/rewards")

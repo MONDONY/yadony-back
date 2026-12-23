@@ -115,14 +115,22 @@ public class WheelEligibility {
         return Period.between(birthDate, WheelClock.parisDate(now)).getYears() >= settings.minAge();
     }
 
-    /** Le plus long indicatif réglé qui commence le numéro décide ; aucun indicatif connu : fermé. */
+    /** Pays de l'indicatif du numéro vérifié ; vide sans numéro ou hors des pays réglés. Peut appeler Firebase. */
+    Optional<CountryConfig> country(UserEntity user) {
+        return verifiedPhone(user, false).flatMap(phone -> country(phone, config.countries()));
+    }
+
+    /** Aucun indicatif connu : fermé. */
     static boolean countryOpen(String phone, List<CountryConfig> countries) {
+        return country(phone, countries).map(c -> Boolean.TRUE.equals(c.open())).orElse(false);
+    }
+
+    /** Le plus long indicatif réglé qui commence le numéro décide. */
+    private static Optional<CountryConfig> country(String phone, List<CountryConfig> countries) {
         String digits = phone.replaceAll("\\D", "");
         return countries.stream()
                 .filter(c -> digits.startsWith(c.callingCode()))
-                .max(Comparator.comparingInt(c -> c.callingCode().length()))
-                .map(c -> Boolean.TRUE.equals(c.open()))
-                .orElse(false);
+                .max(Comparator.comparingInt(c -> c.callingCode().length()));
     }
 
     private static boolean active(WheelSettings settings) {

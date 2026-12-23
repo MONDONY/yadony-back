@@ -2,6 +2,7 @@ package com.yadony.api.rewards.wheel;
 
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.common.commission.CommissionGridService;
+import com.yadony.api.common.rewards.WheelReminderPreference;
 import com.yadony.api.payments.currency.SupportedCurrency;
 import com.yadony.api.rewards.wheel.config.ObjectiveConfig;
 import com.yadony.api.rewards.wheel.config.PrizeConfig;
@@ -49,6 +50,8 @@ public class WheelStateService {
     private final CommissionGridService commissionGrid;
     private final BigDecimal fallbackMinimumFee;
     private final WheelObjectiveService objectives;
+    private final WheelDisplayService displays;
+    private final WheelReminderPreference reminder;
     private final WheelClock clock;
 
     public WheelStateService(WheelConfigService config, WheelEligibility eligibility, WheelSeriesService seriesService,
@@ -56,7 +59,8 @@ public class WheelStateService {
                              WheelPrizeFilter prizeFilter, MyRewardsService rewards,
                              CommissionGridService commissionGrid,
                              @Value("${yadony.commission.minimum-amount:1.00}") BigDecimal fallbackMinimumFee,
-                             WheelObjectiveService objectives, WheelClock clock) {
+                             WheelObjectiveService objectives, WheelDisplayService displays,
+                             WheelReminderPreference reminder, WheelClock clock) {
         this.config = config;
         this.eligibility = eligibility;
         this.seriesService = seriesService;
@@ -67,6 +71,8 @@ public class WheelStateService {
         this.commissionGrid = commissionGrid;
         this.fallbackMinimumFee = fallbackMinimumFee;
         this.objectives = objectives;
+        this.displays = displays;
+        this.reminder = reminder;
         this.clock = clock;
     }
 
@@ -76,10 +82,12 @@ public class WheelStateService {
         UUID userId = player.userId();
         LocalDateTime now = clock.now();
         objectives.accountCompleted(user, player, now);
-        return new MyWheelsResponse(WheelClock.instant(now), false, rewards.countToUse(userId, now),
-                rewards.hasAny(userId, now), false, List.of(),
-                toResponse(userId, read(player, WheelKind.NORMAL, now)),
-                toResponse(userId, read(player, WheelKind.GOLD, now)));
+        WheelStateResponse normal = toResponse(userId, read(player, WheelKind.NORMAL, now));
+        WheelStateResponse gold = toResponse(userId, read(player, WheelKind.GOLD, now));
+        WheelDisplayService.Offer offer = displays.offer(userId, normal, gold, now);
+        return new MyWheelsResponse(WheelClock.instant(now), reminder.isWheelReminderEnabled(userId),
+                rewards.countToUse(userId, now), rewards.hasAny(userId, now), offer.modalAllowed(), offer.moments(),
+                normal, gold);
     }
 
     /** Lisibles même roue fermée ou en attente ; n'écrit jamais rien. */
@@ -140,7 +148,7 @@ public class WheelStateService {
         return drawn(prizes, kind, status, series, now);
     }
 
-    private boolean monthlyCapReached(UUID userId, WheelKind kind, WheelSettings settings, LocalDateTime now) {
+    boolean monthlyCapReached(UUID userId, WheelKind kind, WheelSettings settings, LocalDateTime now) {
         return spinRepository.countWins(userId, kind, WheelClock.parisMonthStart(now, 0),
                 WheelClock.parisMonthStart(now, 1)) >= settings.monthlyWinCap();
     }

@@ -830,8 +830,13 @@ class WheelPostgresIT {
             UserEntity user = adult();
             mockMvc.perform(as(user, get("/me/wheels"))).andExpect(status().isOk()).andExpect(content().json("""
                     {"serverTime":"2026-12-23T10:00:00Z","reminderEnabled":false,"rewardsToUse":0,"hasRewards":false,
-                     "modalAllowed":false,
-                     "moments":[],
+                     "modalAllowed":true,
+                     "moments":[
+                       {"moment":"APP_OPEN","content":"NORMAL","delaySeconds":3,"frequency":"DAILY"},
+                       {"moment":"PARCEL_ACCEPTED","content":"NORMAL","delaySeconds":2,"frequency":"ALWAYS"},
+                       {"moment":"KYC_VERIFIED","content":"NORMAL","delaySeconds":2,"frequency":"ALWAYS"},
+                       {"moment":"TRIP_PUBLISHED","content":"OBJECTIVE","delaySeconds":1,"frequency":"DAILY"},
+                       {"moment":"REQUEST_PUBLISHED","content":"OBJECTIVE","delaySeconds":1,"frequency":"DAILY"}],
                      "normal":{"status":"READY","chancesLeft":2,"chancesTotal":2,"seriesSource":"COOLDOWN",
                        "segments":[{"type":"FEE_CODE","percent":80},{"type":"NONE"},{"type":"NONE"},{"type":"NONE"},
                          {"type":"NONE"},{"type":"FEE_CODE","percent":20},{"type":"NONE"},{"type":"NONE"},

@@ -522,6 +522,8 @@ yadony:
   rewards:
     # Alerte admin quand les récompenses de parrainage du mois atteignent le seuil du budget.
     budget-alert-cron: ${YADONY_REWARDS_BUDGET_ALERT_CRON:0 25 * * * *}
+    # Rappel « roue prête », de 9 h à 21 h dans le pays du compte. Sans effet tant que la roue est éteinte.
+    wheel-reminder-cron: ${YADONY_REWARDS_WHEEL_REMINDER_CRON:0 */10 * * * *}
   exchange-rates:
     # Synchronisation quotidienne des taux flottants (USD/CAD/GBP/CHF) depuis les
     # taux de référence BCE — EUR (pivot) et XOF/XAF (parité fixe par traité) ne
