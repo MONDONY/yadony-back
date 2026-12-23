@@ -319,11 +319,11 @@ public class PromoService {
      * ({@link #discountOfRedeemed} et le rachat enregistré ne lisent pas le statut) ; si cet envoi est annulé plus
      * tard, {@link #releaseForBid} rend le rachat sans ranimer le code. Sans effet s'il n'est plus actif.
      *
-     * <p>Seul un rachat écrit compte comme un usage. Un code seulement rattaché à un colis espèces en attente
-     * ({@link #lockForRedemption}) est donc vu comme inutilisé, alors que ce colis peut encore s'accepter avec sa
-     * remise. Voulu : la remise est servie une fois au plus, les limites étant relues à ce moment-là.
+     * <p>Compte comme un usage : un rachat écrit, ou un rattachement à un colis non terminé. Un colis espèces en
+     * attente peut en effet encore s'accepter avec la remise de son code ({@link #lockForRedemption}). Rattaché
+     * seulement à des colis terminés (annulés, refusés, livrés), le code n'a plus rien à servir : inutilisé.
      *
-     * @return vrai si le code vient d'être désactivé ET n'était racheté par aucun envoi
+     * @return vrai si le code vient d'être désactivé ET ne servait, ni ne pouvait encore servir, à aucun envoi
      */
     @Transactional
     public boolean disable(UUID promoCodeId, String reason) {
@@ -331,7 +331,8 @@ public class PromoService {
         if (locked == null || refreshStatus(locked) != PromoCodeStatus.ACTIVE) {
             return false;
         }
-        boolean inUse = promoCodeRepository.findRedeemedCountById(promoCodeId) > 0;
+        boolean inUse = promoCodeRepository.findRedeemedCountById(promoCodeId) > 0
+                || redemptionRepository.isAttachedToUnfinishedBid(promoCodeId);
         locked.setStatus(PromoCodeStatus.DISABLED);
         promoCodeRepository.save(locked);
         auditService.log("PROMO", promoCodeId, "PROMO_CODE_DISABLED", locked.getOwnerUserId(),

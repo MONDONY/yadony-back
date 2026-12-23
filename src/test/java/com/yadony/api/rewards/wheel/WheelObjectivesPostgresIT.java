@@ -429,9 +429,9 @@ class WheelObjectivesPostgresIT {
         }
     }
 
-    /** Attend que {@code count} connexions soient bloquées sur un verrou ; rend la main après 3 s sinon. */
+    /** Attend que {@code count} connexions soient bloquées sur un verrou ; échoue après 5 s sinon : le test ne prouverait rien. */
     private void awaitBlocked(int count) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
             Integer blocked = jdbc.queryForObject("select count(*) from pg_stat_activity where wait_event_type = 'Lock'",
                     Integer.class);
@@ -444,6 +444,7 @@ class WheelObjectivesPostgresIT {
                 throw new IllegalStateException(e);
             }
         }
+        throw new AssertionError("Moins de " + count + " connexions bloquées");
     }
 
     /** Attend qu'une autre transaction tienne ce colis en partage (une simple clé étrangère ne compte pas). */
@@ -690,7 +691,7 @@ class WheelObjectivesPostgresIT {
             waited[0] = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         });
         assertThat(waited[0]).as("verrou obtenu quand la roue cède (500 ms), avant la détection d'interblocage (1 s)")
-                .isBetween(1L, 999L);
+                .isBetween(1L, 800L);
         grant[0].get(30, TimeUnit.SECONDS);
         assertThat(earned(sender)).hasSize(1);
         assertThat(earned(traveler)).hasSize(1);
@@ -977,6 +978,37 @@ class WheelObjectivesPostgresIT {
         cashCommissionService.acceptCashBid(other, traveler.getId(), CommissionSource.WALLET_FIRST);
         assertThat(bidRepository.findById(other).orElseThrow().getPromoCodeId()).isNull();
         assertThat(before.subtract(balance(traveler))).isGreaterThan(first.requiredCommission());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("code du trajet rattaché à un colis en attente, sans rachat écrit : compté comme utilisé, le trajet ne "
+            + "regagne rien ; si ce colis est déjà annulé : inutilisé, le trajet regagne")
+    void attachedCodeCountsAsUsed(boolean finished) {
+        UserEntity owner = user(KycStatus.PENDING, "Diallo");
+        AnnouncementEntity trip = trip(owner);
+        UUID origin = confirm(trip, owner, user());
+        roll = WIN;
+        String code = spin(owner).reward().code();
+        UserEntity carrier = user();
+        wallet(carrier, "0.01");
+        UUID attached = pendingCash(trip(carrier), owner, code);
+        assertThat(cashCommissionService.acceptCashBid(attached, carrier.getId(), CommissionSource.WALLET_FIRST)
+                .status()).isEqualTo(AcceptanceStatusDto.INSUFFICIENT_WALLET);
+        if (finished) {
+            cancelStatus(attached);
+        }
+
+        cancelStatus(origin);
+        end(Ending.BID_REJECTED, origin, trip.getId(), null, owner.getId());
+
+        assertThat(promoCodeRepository.findByCode(code).orElseThrow().getStatus()).isEqualTo(PromoCodeStatus.DISABLED);
+        assertThat(jdbc.queryForObject("select payload::text from audit_log where action = 'PROMO_CODE_DISABLED' and "
+                + "entity_id = (select id from promo_codes where code = ?)", String.class, code))
+                .containsPattern("\"inUse\": ?" + !finished);
+        assertThat(revocations(owner)).isEqualTo(finished ? 1 : 0);
+        confirm(trip, owner, user());
+        assertThat(earned(owner)).hasSize(finished ? 2 : 1);
     }
 
     @Test

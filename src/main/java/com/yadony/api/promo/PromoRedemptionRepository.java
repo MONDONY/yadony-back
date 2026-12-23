@@ -79,6 +79,18 @@ public interface PromoRedemptionRepository extends JpaRepository<PromoRedemption
             nativeQuery = true)
     boolean isAttachedToBid(@Param("promoCodeId") UUID promoCodeId, @Param("bidId") UUID bidId);
 
+    /**
+     * Ce code est rattaché à un bid qui peut encore servir sa remise : ni livré, ni annulé, ni refusé, ni expiré.
+     * Vrai aussi sans rachat écrit (colis espèces en attente d'un nouvel essai).
+     */
+    @Query(value = """
+            SELECT COUNT(*) > 0 FROM bids b
+            WHERE b.promo_code_id = :promoCodeId AND b.deleted_at IS NULL
+              AND b.status NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED', 'NO_SHOW', 'PARCEL_REFUSED',
+                                   'NEGOTIATION_CLOSED')
+            """, nativeQuery = true)
+    boolean isAttachedToUnfinishedBid(@Param("promoCodeId") UUID promoCodeId);
+
     /** Bid(s) matérialisé(s) depuis un fil de négociation ({@code bids.linked_negotiation_thread_id}). */
     @Query(value = "SELECT b.id FROM bids b WHERE b.linked_negotiation_thread_id = :threadId", nativeQuery = true)
     List<UUID> findBidIdsByNegotiationThreadId(@Param("threadId") UUID threadId);
