@@ -1,5 +1,6 @@
 package com.yadony.api.rewards.wheel.config;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -7,15 +8,24 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.type.TypeFactory;
 import com.yadony.api.common.AuditService;
-import org.springframework.beans.factory.annotation.Value;
+import com.yadony.api.common.YadonyBusinessException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.support.JdbcUtils;
+import org.springframework.jdbc.support.MetaDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import javax.sql.DataSource;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.sql.DatabaseMetaData;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -48,20 +58,42 @@ public class WheelConfigService {
     private record Loaded(UUID versionId, Object value) {
     }
 
+    private static final Logger log = LoggerFactory.getLogger(WheelConfigService.class);
+
+    static final String CONFLICT_CODE = "reward-settings-conflict";
+    private static final String CONFLICT_KEY = "problem.reward-settings-conflict";
+
     private final RewardConfigVersionRepository repository;
     private final AuditService auditService;
     private final CacheManager cacheManager;
+    /** Lit et écrit les réglages : champs inconnus ignorés quel que soit le réglage du mapper global. */
     private final ObjectMapper mapper;
-    private final boolean postgres;
+    private final DataSource dataSource;
+    private volatile Boolean postgres;
 
     public WheelConfigService(RewardConfigVersionRepository repository, AuditService auditService,
-                              CacheManager cacheManager, ObjectMapper mapper,
-                              @Value("${spring.datasource.url:}") String jdbcUrl) {
+                              CacheManager cacheManager, ObjectMapper mapper, DataSource dataSource) {
         this.repository = repository;
         this.auditService = auditService;
         this.cacheManager = cacheManager;
-        this.mapper = mapper;
-        this.postgres = jdbcUrl != null && jdbcUrl.startsWith("jdbc:postgresql:");
+        this.mapper = mapper.copy().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        this.dataSource = dataSource;
+    }
+
+    /** Vrai si la base réelle est PostgreSQL (verrou consultatif disponible) ; décidé sur le produit, pas sur l'URL. */
+    private boolean isPostgres() {
+        Boolean known = postgres;
+        if (known == null) {
+            try {
+                String product = JdbcUtils.extractDatabaseMetaData(dataSource, DatabaseMetaData::getDatabaseProductName);
+                known = "PostgreSQL".equalsIgnoreCase(product);
+            } catch (MetaDataAccessException e) {
+                log.warn("Produit de la base illisible, pas de verrou consultatif : {}", e.getMessage());
+                known = false;
+            }
+            postgres = known;
+        }
+        return known;
     }
 
     // ── Lecture ──────────────────────────────────────────────────────────────────
@@ -170,7 +202,7 @@ public class WheelConfigService {
         WheelConfigValidator.validate(section, value);
         Object next = normalize(section, value);
 
-        if (postgres) {
+        if (isPostgres()) {
             repository.lockSection(section.path());
         }
         Optional<RewardConfigVersionEntity> latest = repository.findFirstBySectionOrderByVersionDesc(section.path());
@@ -180,8 +212,15 @@ public class WheelConfigService {
         }
 
         int version = latest.map(RewardConfigVersionEntity::getVersion).orElse(0) + 1;
-        RewardConfigVersionEntity saved = repository.save(
-                RewardConfigVersionEntity.of(section.path(), version, toStored(next), adminId));
+        RewardConfigVersionEntity saved;
+        try {
+            // saveAndFlush : une violation d'unicité (autre instance, base sans verrou) sort ici, pas au commit.
+            saved = repository.saveAndFlush(
+                    RewardConfigVersionEntity.of(section.path(), version, toStored(next), adminId));
+        } catch (DataIntegrityViolationException e) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, CONFLICT_CODE, CONFLICT_KEY,
+                    Map.of("section", section.path()), section.path());
+        }
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("section", section.path());
@@ -196,7 +235,10 @@ public class WheelConfigService {
 
     // ── Normalisation et stockage ────────────────────────────────────────────────
 
-    /** Attribue les id de lot, retire les champs de l'autre type de lot, complète les pays. */
+    /**
+     * Forme d'enregistrement : id de lot attribués, champs de l'autre type de lot retirés, pays complétés,
+     * listes immuables (la valeur est partagée par le cache : personne ne doit pouvoir la modifier).
+     */
     @SuppressWarnings("unchecked")
     private static Object normalize(WheelSection section, Object value) {
         return switch (section) {
@@ -212,7 +254,11 @@ public class WheelConfigService {
             }
             case COUNTRIES -> ((List<CountryConfig>) value).stream()
                     .map(c -> CountryConfig.of(c.callingCode(), c.open())).toList();
-            case OBJECTIVES, GOLD_SOURCES, DISPLAY -> value;
+            case OBJECTIVES, GOLD_SOURCES -> List.copyOf((List<?>) value);
+            case DISPLAY -> {
+                DisplayConfig d = (DisplayConfig) value;
+                yield new DisplayConfig(d.maxPerDay(), d.laterBeforePause(), d.pauseDays(), List.copyOf(d.moments()));
+            }
         };
     }
 
@@ -236,16 +282,110 @@ public class WheelConfigService {
         return stored.toString();
     }
 
+    /**
+     * Relit une version. Tolérant : un champ absent prend la valeur par défaut de la section, un lot ou une
+     * ligne incomplète est ignoré. Une version illisible ne fait jamais échouer l'appelant : journal ERROR et
+     * valeurs par défaut (roues éteintes), le tirage ne s'ouvre donc pas sur des règles inconnues.
+     */
     private Object fromStored(WheelSection section, String raw) {
         try {
             // Sous H2 (tests) le jsonb est relu comme un texte JSON : une couche de guillemets à retirer.
             String json = raw.startsWith("\"") ? mapper.readValue(raw, String.class) : raw;
-            Object value = mapper.readerFor(javaType(section)).readValue(mapper.readTree(json).get(VALUE_KEY));
-            // Les montants relus d'un jsonb perdent leur échelle (1.0) : on la rétablit.
-            return section == WheelSection.NORMAL || section == WheelSection.GOLD ? normalize(section, value) : value;
-        } catch (IOException e) {
-            throw new IllegalStateException("Version de réglage illisible pour la section " + section.path(), e);
+            JsonNode stored = mapper.readTree(json).get(VALUE_KEY);
+            Object value = switch (section) {
+                case NORMAL, GOLD, DISPLAY -> readObject(section, stored);
+                case OBJECTIVES, GOLD_SOURCES, COUNTRIES -> readList(section, stored);
+            };
+            return normalize(section, value);
+        } catch (IOException | RuntimeException e) {
+            log.error("Version de réglage illisible pour la section {} : valeurs par défaut, roue éteinte", section.path(), e);
+            return defaults(section);
         }
+    }
+
+    /** Valeur par défaut recouverte champ par champ par les champs présents de la version stockée. */
+    private Object readObject(WheelSection section, JsonNode stored) throws IOException {
+        if (stored == null || stored.isNull()) {
+            return defaults(section);
+        }
+        if (!stored.isObject()) {
+            throw new IOException("objet attendu");
+        }
+        ObjectNode merged = (ObjectNode) mapper.valueToTree(defaults(section));
+        stored.fields().forEachRemaining(e -> {
+            if (!e.getValue().isNull()) {
+                merged.set(e.getKey(), e.getValue());
+            }
+        });
+        JsonNode prizes = merged.get("prizes");
+        if (prizes != null && prizes.isArray()) {
+            for (int i = 0; i < prizes.size(); i++) {
+                if (prizes.get(i).isObject() && prizes.get(i).path("id").isMissingNode()) {
+                    // Id stable d'une lecture à l'autre pour un lot stocké sans id.
+                    ((ObjectNode) prizes.get(i)).put("id", UUID.nameUUIDFromBytes(
+                            ("stored-prize-" + section.path() + "-" + i).getBytes(StandardCharsets.UTF_8)).toString());
+                }
+            }
+        }
+        Object value = mapper.readerFor(javaType(section)).readValue(merged);
+        return switch (section) {
+            case NORMAL -> {
+                WheelConfig c = (WheelConfig) value;
+                yield new WheelConfig(c.active(), c.chances(), c.cooldownMinutes(), c.monthlyWinCap(), c.minAge(),
+                        c.chancesExpiryDays(), usablePrizes(c.prizes(), false));
+            }
+            case GOLD -> {
+                GoldWheelConfig c = (GoldWheelConfig) value;
+                yield new GoldWheelConfig(c.active(), c.chances(), c.monthlyWinCap(), c.monthlyWalletWinCap(),
+                        c.minAge(), c.chancesExpiryDays(), usablePrizes(c.prizes(), true));
+            }
+            default -> completeMoments((DisplayConfig) value);
+        };
+    }
+
+    private static List<PrizeConfig> usablePrizes(List<PrizeConfig> prizes, boolean gold) {
+        return prizes.stream().filter(p -> WheelConfigValidator.prizeUsable(p, gold)).toList();
+    }
+
+    /** Un moment dont un champ manque reprend celui du moment par défaut ; sans moment par défaut il est ignoré. */
+    private static DisplayConfig completeMoments(DisplayConfig d) {
+        Map<DisplayConfig.Moment, DisplayConfig.MomentConfig> defaults = new java.util.EnumMap<>(DisplayConfig.Moment.class);
+        DisplayConfig.defaults().moments().forEach(m -> defaults.put(m.moment(), m));
+        List<DisplayConfig.MomentConfig> moments = new ArrayList<>();
+        for (DisplayConfig.MomentConfig m : d.moments()) {
+            if (m == null || m.moment() == null) {
+                continue;
+            }
+            DisplayConfig.MomentConfig fallback = defaults.get(m.moment());
+            DisplayConfig.Content content = m.content() != null ? m.content() : fallback == null ? null : fallback.content();
+            Integer delay = m.delaySeconds() != null ? m.delaySeconds() : fallback == null ? null : fallback.delaySeconds();
+            DisplayConfig.Frequency frequency = m.frequency() != null ? m.frequency()
+                    : fallback == null ? null : fallback.frequency();
+            Boolean active = m.active() != null ? m.active() : fallback == null ? null : fallback.active();
+            if (content != null && delay != null && frequency != null && active != null) {
+                moments.add(new DisplayConfig.MomentConfig(m.moment(), content, delay, frequency, active));
+            }
+        }
+        return new DisplayConfig(d.maxPerDay(), d.laterBeforePause(), d.pauseDays(), moments);
+    }
+
+    /** Section en tableau : absente = valeurs par défaut ; une ligne incomplète est ignorée. */
+    @SuppressWarnings("unchecked")
+    private Object readList(WheelSection section, JsonNode stored) throws IOException {
+        if (stored == null || stored.isNull()) {
+            return defaults(section);
+        }
+        if (!stored.isArray()) {
+            throw new IOException("tableau attendu");
+        }
+        List<Object> rows = mapper.readerFor(javaType(section)).readValue(stored);
+        return rows.stream().filter(row -> switch (row) {
+            case ObjectiveConfig o -> o.type() != null && o.chances() != null && o.active() != null;
+            case GoldSourceConfig g -> g.type() != null && g.chances() != null && g.active() != null;
+            case CountryConfig c -> c.callingCode() != null && CountryConfig.KNOWN.containsKey(c.callingCode())
+                    && c.open() != null;
+            case null, default -> false;
+        }).toList();
     }
 
     private JavaType javaType(WheelSection section) {

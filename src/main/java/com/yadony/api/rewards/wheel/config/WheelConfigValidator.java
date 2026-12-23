@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Bornes des réglages de la roue. Toute valeur refusée donne un 422 {@code reward-settings-invalid} dont la
@@ -54,18 +55,35 @@ final class WheelConfigValidator {
         range(c.chances(), 1, 10, "chances");
         range(c.monthlyWinCap(), 1, 100, "monthlyWinCap");
         range(c.monthlyWalletWinCap(), 1, 100, "monthlyWalletWinCap");
+        require(c.monthlyWalletWinCap() <= c.monthlyWinCap(), "monthlyWalletWinCap", "au plus monthlyWinCap");
         range(c.minAge(), 18, 99, "minAge");
         range(c.chancesExpiryDays(), 1, 365, "chancesExpiryDays");
         validatePrizes(c.prizes(), true);
     }
 
+    /** Faux si le lot est incomplet ou hors bornes : à la relecture d'une version, un tel lot est ignoré. */
+    static boolean prizeUsable(PrizeConfig prize, boolean gold) {
+        try {
+            validatePrize(prize, "prize", gold);
+            return true;
+        } catch (YadonyBusinessException e) {
+            return false;
+        }
+    }
+
     private static void validatePrizes(List<PrizeConfig> prizes, boolean gold) {
         require(prizes != null, "prizes", "liste");
+        Set<UUID> ids = new HashSet<>();
         for (int i = 0; i < prizes.size(); i++) {
             validatePrize(prizes.get(i), "prizes[" + i + "]", gold);
+            UUID id = prizes.get(i).id();
+            require(id == null || ids.add(id), "prizes[" + i + "].id", "identifiant unique dans la section");
         }
-        long active = prizes.stream().filter(PrizeConfig::enabled).count();
-        require(active <= MAX_ACTIVE_PRIZES, "prizes", "au plus " + MAX_ACTIVE_PRIZES + " lots actifs");
+        for (WheelAudience audience : List.of(WheelAudience.SENDER, WheelAudience.TRAVELER)) {
+            // 9 lots actifs au plus pour chaque public : les lots ALL comptent dans les deux.
+            long active = prizes.stream().filter(PrizeConfig::enabled).filter(p -> p.appliesTo(audience)).count();
+            require(active <= MAX_ACTIVE_PRIZES, "prizes", "au plus " + MAX_ACTIVE_PRIZES + " lots actifs par public");
+        }
         // Les lots ALL comptent dans la somme de chaque public ; un lot inactif n'est pas tirable.
         for (WheelAudience audience : List.of(WheelAudience.SENDER, WheelAudience.TRAVELER)) {
             int sum = prizes.stream().filter(PrizeConfig::enabled).filter(p -> p.appliesTo(audience))

@@ -45,8 +45,23 @@ class WheelConfigServiceTest {
         auditService = mock(AuditService.class);
         cacheManager = new ConcurrentMapCacheManager(WheelConfigService.CACHE);
         when(repository.findFirstBySectionOrderByVersionDesc(any())).thenReturn(Optional.empty());
-        when(repository.save(any(RewardConfigVersionEntity.class))).thenAnswer(i -> i.getArgument(0));
-        service = new WheelConfigService(repository, auditService, cacheManager, mapper, "jdbc:h2:mem:x");
+        when(repository.saveAndFlush(any(RewardConfigVersionEntity.class))).thenAnswer(i -> i.getArgument(0));
+        service = new WheelConfigService(repository, auditService, cacheManager, mapper, dataSource("H2"));
+    }
+
+    /** Un DataSource dont la base se présente sous ce nom (seul le produit réel décide du verrou). */
+    static javax.sql.DataSource dataSource(String product) {
+        try {
+            javax.sql.DataSource ds = mock(javax.sql.DataSource.class);
+            java.sql.Connection connection = mock(java.sql.Connection.class);
+            java.sql.DatabaseMetaData metaData = mock(java.sql.DatabaseMetaData.class);
+            when(ds.getConnection()).thenReturn(connection);
+            when(connection.getMetaData()).thenReturn(metaData);
+            when(metaData.getDatabaseProductName()).thenReturn(product);
+            return ds;
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     // ── Valeurs par défaut (aucune version) ─────────────────────────────────────────
@@ -203,7 +218,7 @@ class WheelConfigServiceTest {
         assertThat(saved.prizes().get(0).id()).isNotNull();
         assertThat(saved.prizes().get(1).id()).isEqualTo(kept);
         ArgumentCaptor<RewardConfigVersionEntity> row = ArgumentCaptor.forClass(RewardConfigVersionEntity.class);
-        verify(repository).save(row.capture());
+        verify(repository).saveAndFlush(row.capture());
         assertThat(row.getValue().getSection()).isEqualTo("normal");
         assertThat(row.getValue().getVersion()).isEqualTo(1);
         assertThat(row.getValue().getCreatedBy()).isEqualTo(ADMIN);
@@ -228,7 +243,7 @@ class WheelConfigServiceTest {
         service.update(WheelSection.NORMAL, new WheelConfig(true, 3, 300, 2, 18, 30, WheelConfig.defaults().prizes()), ADMIN);
 
         ArgumentCaptor<RewardConfigVersionEntity> row = ArgumentCaptor.forClass(RewardConfigVersionEntity.class);
-        verify(repository).save(row.capture());
+        verify(repository).saveAndFlush(row.capture());
         assertThat(row.getValue().getVersion()).isEqualTo(8);
     }
 
@@ -237,7 +252,7 @@ class WheelConfigServiceTest {
     void unchangedWritesNothing() {
         service.update(WheelSection.NORMAL, WheelConfig.defaults(), ADMIN);
 
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
         verify(auditService, never()).log(any(), any(), any(), any(), anyMap());
     }
 
@@ -252,7 +267,7 @@ class WheelConfigServiceTest {
                     assertThat(e.getErrorCode()).isEqualTo("reward-settings-invalid");
                     assertThat(e.getProperties()).containsEntry("field", "chances");
                 });
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -266,7 +281,7 @@ class WheelConfigServiceTest {
     @DisplayName("update sur Postgres : le verrou consultatif de la section est pris avant la lecture de la dernière version")
     void takesAdvisoryLockOnPostgres() {
         WheelConfigService pg = new WheelConfigService(repository, auditService, cacheManager, mapper,
-                "jdbc:postgresql://localhost/dony");
+                dataSource("PostgreSQL"));
 
         pg.update(WheelSection.NORMAL, new WheelConfig(true, 3, 300, 2, 18, 30, WheelConfig.defaults().prizes()), ADMIN);
 
@@ -400,5 +415,175 @@ class WheelConfigServiceTest {
                 WheelAudience.ALL, true);
 
         assertThat(WheelOdds.of(List.of(traveler, all), WheelAudience.ALL).prizes()).containsExactly(all);
+    }
+
+    // ── Corrections de la revue ─────────────────────────────────────────────────────
+
+    private void stored(WheelSection section, String json) {
+        when(repository.findFirstBySectionOrderByVersionDesc(section.path()))
+                .thenReturn(Optional.of(RewardConfigVersionEntity.of(section.path(), 1, json, ADMIN)));
+    }
+
+    @Test
+    @DisplayName("lecture : champs absents = valeurs par défaut de la section (NORMAL et GOLD), sans exception")
+    void incompleteStoredVersionTakesDefaults() {
+        stored(WheelSection.NORMAL, "{\"value\":{\"active\":true}}");
+        stored(WheelSection.GOLD, "{\"value\":{\"active\":true}}");
+
+        WheelConfig normal = service.normal();
+        GoldWheelConfig gold = service.gold();
+
+        assertThat(normal.active()).isTrue();
+        assertThat(normal.chances()).isEqualTo(3);
+        assertThat(normal.cooldownMinutes()).isEqualTo(300);
+        assertThat(normal.prizes()).isEqualTo(WheelConfig.defaults().prizes());
+        assertThat(gold.active()).isTrue();
+        assertThat(gold.monthlyWalletWinCap()).isEqualTo(2);
+        assertThat(gold.prizes()).isEqualTo(GoldWheelConfig.defaults().prizes());
+    }
+
+    @Test
+    @DisplayName("lecture : un lot WALLET sans montant est ignoré, les lots complets restent")
+    void incompletePrizeIsIgnored() {
+        stored(WheelSection.GOLD, """
+                {"value":{"prizes":[
+                 {"type":"WALLET","probabilityBp":500,"audience":"TRAVELER","active":true},
+                 {"type":"FEE_CODE","percent":80,"validityDays":30,"probabilityBp":900,"audience":"ALL","active":true}]}}""");
+
+        GoldWheelConfig gold = service.gold();
+
+        assertThat(gold.prizes()).hasSize(1);
+        assertThat(gold.prizes().get(0).type()).isEqualTo(PrizeType.FEE_CODE);
+        assertThat(gold.prizes().get(0).id()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("lecture : version illisible = valeurs par défaut, roue ÉTEINTE, jamais d'exception")
+    void unreadableVersionFallsBackToDefaultsWithWheelOff() {
+        stored(WheelSection.NORMAL, "{\"value\":{\"active\":true,\"prizes\":[{\"type\":\"NOPE\"}]}}");
+        stored(WheelSection.GOLD, "pas du json");
+        stored(WheelSection.OBJECTIVES, "{\"value\":42}");
+
+        assertThat(service.normal().active()).isFalse();
+        assertThat(service.normal().prizes()).isEqualTo(WheelConfig.defaults().prizes());
+        assertThat(service.gold().active()).isFalse();
+        assertThat(service.objectives()).isEqualTo(ObjectiveConfig.defaults());
+    }
+
+    @Test
+    @DisplayName("lecture : un champ vraiment inconnu est ignoré, même avec un mapper strict")
+    void unknownFieldIgnoredOnRead() {
+        ObjectMapper strict = new ObjectMapper();
+        strict.enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        WheelConfigService strictService = new WheelConfigService(repository, auditService, cacheManager, strict,
+                dataSource("H2"));
+        stored(WheelSection.NORMAL, "{\"value\":{\"active\":true,\"chances\":5,\"champInconnu\":1}}");
+
+        assertThat(strictService.normal().chances()).isEqualTo(5);
+        assertThat(strictService.normal().active()).isTrue();
+    }
+
+    @Test
+    @DisplayName("PUT : un champ vraiment inconnu est ignoré, même avec un mapper strict")
+    void unknownFieldIgnoredOnParse() throws Exception {
+        ObjectMapper strict = new ObjectMapper();
+        strict.enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        WheelConfigService strictService = new WheelConfigService(repository, auditService, cacheManager, strict,
+                dataSource("H2"));
+
+        WheelConfig parsed = (WheelConfig) strictService.parse(WheelSection.NORMAL,
+                mapper.readTree("{\"active\":true,\"chances\":4,\"champInconnu\":\"x\",\"prizes\":[{\"zzz\":1}]}"));
+
+        assertThat(parsed.chances()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("les listes lues (objectifs, sources, pays, moments, lots) sont immuables")
+    void cachedListsAreImmutable() {
+        stored(WheelSection.NORMAL, service.toStored(WheelConfig.defaults()));
+        stored(WheelSection.GOLD, service.toStored(GoldWheelConfig.defaults()));
+        stored(WheelSection.OBJECTIVES, service.toStored(ObjectiveConfig.defaults()));
+        stored(WheelSection.GOLD_SOURCES, service.toStored(GoldSourceConfig.defaults()));
+        stored(WheelSection.COUNTRIES, service.toStored(CountryConfig.defaults()));
+        stored(WheelSection.DISPLAY, service.toStored(DisplayConfig.defaults()));
+
+        assertThatThrownBy(() -> service.normal().prizes().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> service.gold().prizes().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> service.objectives().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> service.goldSources().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> service.countries().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> service.display().moments().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    @DisplayName("update : les listes rendues sont immuables aussi")
+    void updatedListsAreImmutable() {
+        List<?> countries = (List<?>) service.update(WheelSection.COUNTRIES,
+                new java.util.ArrayList<>(List.of(new CountryConfig("33", null, true, null))), ADMIN);
+
+        assertThatThrownBy(countries::clear).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    @DisplayName("update : une violation d'unicité (deux enregistrements simultanés) → 409 reward-settings-conflict")
+    void uniqueViolationIsConflict() {
+        when(repository.saveAndFlush(any(RewardConfigVersionEntity.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("uq"));
+
+        assertThatThrownBy(() -> service.update(WheelSection.NORMAL,
+                new WheelConfig(true, 3, 300, 2, 18, 30, WheelConfig.defaults().prizes()), ADMIN))
+                .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getErrorCode()).isEqualTo("reward-settings-conflict");
+                });
+    }
+
+    @Test
+    @DisplayName("update : le cache garde l'ancienne valeur jusqu'à afterCommit, puis est vidé")
+    void evictsCacheOnlyAfterCommit() {
+        assertThat(service.normal().active()).isFalse();
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            RewardConfigVersionEntity[] written = new RewardConfigVersionEntity[1];
+            when(repository.saveAndFlush(any(RewardConfigVersionEntity.class))).thenAnswer(i -> {
+                written[0] = i.getArgument(0);
+                return written[0];
+            });
+            service.update(WheelSection.NORMAL,
+                    new WheelConfig(true, 3, 300, 2, 18, 30, WheelConfig.defaults().prizes()), ADMIN);
+            when(repository.findFirstBySectionOrderByVersionDesc("normal")).thenReturn(Optional.of(written[0]));
+
+            assertThat(service.normal().active()).isFalse();
+
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+
+            assertThat(service.normal().active()).isTrue();
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("update : un lot WALLET envoyé avec percent et validityDays est enregistré sans eux")
+    void walletPrizeDropsPercent() {
+        GoldWheelConfig input = new GoldWheelConfig(true, 3, 4, 2, 18, 30, List.of(
+                new PrizeConfig(null, PrizeType.WALLET, 50, new BigDecimal("2.5"), 14, 500, WheelAudience.TRAVELER, true)));
+
+        GoldWheelConfig saved = (GoldWheelConfig) service.update(WheelSection.GOLD, input, ADMIN);
+
+        PrizeConfig prize = saved.prizes().get(0);
+        assertThat(prize.percent()).isNull();
+        assertThat(prize.validityDays()).isNull();
+        assertThat(prize.amount()).isEqualByComparingTo("2.50");
+    }
+
+    @Test
+    @DisplayName("update : une liste de pays sans la France est acceptée")
+    void countriesWithoutFranceAccepted() {
+        List<CountryConfig> saved = castList(service.update(WheelSection.COUNTRIES,
+                List.of(new CountryConfig("221", null, true, null)), ADMIN));
+
+        assertThat(saved).extracting(CountryConfig::callingCode).containsExactly("221");
     }
 }

@@ -286,4 +286,64 @@ class WheelConfigValidatorTest {
         assertRejected(WheelSection.OBJECTIVES, null, "objectives");
         assertRejected(WheelSection.NORMAL, normal(c -> new WheelConfig(true, 3, 300, 2, 18, 30, null)), "prizes");
     }
+
+    @Test
+    @DisplayName("identifiants de lot : un doublon dans la section → 422 sur le second lot")
+    void duplicatePrizeIdRejected() {
+        UUID id = UUID.randomUUID();
+        PrizeConfig a = new PrizeConfig(id, PrizeType.FEE_CODE, 50, null, 14, 1000, WheelAudience.ALL, true);
+        PrizeConfig b = new PrizeConfig(id, PrizeType.FEE_CODE, 20, null, 14, 1000, WheelAudience.ALL, true);
+        assertRejected(WheelSection.NORMAL, normalPrizes(List.of(a, b)), "prizes[1].id");
+        assertThatCode(() -> WheelConfigValidator.validate(WheelSection.NORMAL,
+                normalPrizes(List.of(a, new PrizeConfig(null, PrizeType.FEE_CODE, 20, null, 14, 1000,
+                        WheelAudience.ALL, true), new PrizeConfig(null, PrizeType.FEE_CODE, 10, null, 14, 1000,
+                        WheelAudience.ALL, true))))).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("9 lots actifs au plus PAR PUBLIC : ALL compte dans chacun, des lots de publics distincts s'additionnent pas")
+    void maxNineActivePerAudience() {
+        List<PrizeConfig> fiveSender = new ArrayList<>();
+        List<PrizeConfig> all = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            fiveSender.add(new PrizeConfig(null, PrizeType.FEE_CODE, 10 + i, null, 14, 100, WheelAudience.SENDER, true));
+            all.add(code(30 + i, 100));
+        }
+        List<PrizeConfig> fiveTraveler = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            fiveTraveler.add(new PrizeConfig(null, PrizeType.FEE_CODE, 50 + i, null, 14, 100, WheelAudience.TRAVELER, true));
+        }
+        // 5 SENDER + 5 TRAVELER : 10 lots au total, mais 5 par public : accepté.
+        List<PrizeConfig> split = new ArrayList<>(fiveSender);
+        split.addAll(fiveTraveler);
+        assertThatCode(() -> WheelConfigValidator.validate(WheelSection.NORMAL, normalPrizes(split)))
+                .doesNotThrowAnyException();
+        // 5 ALL + 5 SENDER : 10 pour l'expéditeur : refusé.
+        List<PrizeConfig> tooManyForSender = new ArrayList<>(all);
+        tooManyForSender.addAll(fiveSender);
+        assertRejected(WheelSection.NORMAL, normalPrizes(tooManyForSender), "prizes");
+    }
+
+    @Test
+    @DisplayName("monthlyWalletWinCap au plus égal à monthlyWinCap")
+    void walletCapNotAboveWinCap() {
+        assertRejected(WheelSection.GOLD, new GoldWheelConfig(true, 3, 2, 3, 18, 30, List.of()), "monthlyWalletWinCap");
+        assertThatCode(() -> WheelConfigValidator.validate(WheelSection.GOLD,
+                new GoldWheelConfig(true, 3, 2, 2, 18, 30, List.of()))).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("lot WALLET envoyé avec percent et validityDays : accepté (champs ignorés)")
+    void walletWithPercentAccepted() {
+        assertThatCode(() -> WheelConfigValidator.validate(WheelSection.GOLD, goldPrizes(List.of(
+                new PrizeConfig(null, PrizeType.WALLET, 80, new BigDecimal("1.00"), 30, 100, WheelAudience.TRAVELER,
+                        true))))).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("une liste de pays sans la France est acceptée")
+    void countriesWithoutFrance() {
+        assertThatCode(() -> WheelConfigValidator.validate(WheelSection.COUNTRIES,
+                List.of(new CountryConfig("221", null, false, null)))).doesNotThrowAnyException();
+    }
 }
