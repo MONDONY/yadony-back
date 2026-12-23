@@ -14,6 +14,7 @@ import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.DepartureRules;
 import com.yadony.api.matching.TripTimezones;
 import com.yadony.api.notifications.NotificationDispatcher;
+import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.notifications.NotificationText;
 import com.yadony.api.notifications.NotificationTexts;
 import com.yadony.api.tracking.AbsenceReportLookup;
@@ -631,7 +632,8 @@ public class HandoverDeclarationService {
     /**
      * Échéance d'une livraison déclarée restée sans réponse (tâche des relances). Si l'app de l'expéditeur a déjà
      * lu ses confirmations en attente ({@code users.pending_confirmations_seen_at}), elle savait afficher l'écran
-     * 7 : livraison validée d'office ({@code AUTO_CONFIRMED}, mêmes effets que le code). Sinon (app jamais vue, litige
+     * 7 : livraison validée d'office ({@code AUTO_CONFIRMED}, mêmes effets que le code), à condition que la remise du
+     * colis soit prouvée ({@code BidRepository#isHandoverProven}, espèces exceptées). Sinon (remise non prouvée, app jamais vue, litige
      * de livraison déjà ouvert, ou litige de livraison déjà tranché par l'admin sur ce colis : recette du 01/12, M-1),
      * litige {@code DELIVERY_UNCONFIRMED} (neuf, même si un litige de ce type a déjà été tranché) et aucun versement :
      * après une décision de l'admin, le silence de l'expéditeur ne vaut jamais accord. Un signalement
@@ -674,7 +676,13 @@ public class HandoverDeclarationService {
         boolean contested = hasContested(bid.getId(), DeclarationStage.DELIVERY);
         // Litige de livraison déjà tranché par l'admin : le versement ne se décide plus sur un silence.
         boolean decided = deliveryDisputeDecided(bid.getId());
-        if (senderAppSeen && !contested && !decided) {
+        // Remise attestée par le seul voyageur (DEPART scanné ou saisi, numéro de suivi public) : son « J'ai livré »
+        // suivi du silence de l'expéditeur ne prouve pas qu'il a eu le colis. Pas de versement d'office, l'admin
+        // tranche. Même règle que le versement « colis non réclamé » (UnclaimedParcelScheduler). Espèces : aucun
+        // séquestre à protéger.
+        boolean handoverProven = bid.getPaymentMethod() == PaymentMethod.CASH
+                || bidRepository.isHandoverProven(bid.getId());
+        if (senderAppSeen && !contested && !decided && handoverProven) {
             applyDelivered(d, bid, null, DeclarationStatus.AUTO_CONFIRMED, "DELIVERY_AUTO_CONFIRMED");
         } else {
             escalate(d, bid, null, "DELIVERY_UNCONFIRMED", DisputeTypes.DELIVERY_UNCONFIRMED);
