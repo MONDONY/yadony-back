@@ -1,5 +1,6 @@
 package com.yadony.api.rewards.wheel;
 
+import com.yadony.api.auth.UserEntity;
 import com.yadony.api.common.commission.CommissionGridService;
 import com.yadony.api.payments.currency.SupportedCurrency;
 import com.yadony.api.rewards.wheel.config.ObjectiveConfig;
@@ -45,6 +46,7 @@ public class WheelStateService {
     private final MyRewardsService rewards;
     private final CommissionGridService commissionGrid;
     private final BigDecimal fallbackMinimumFee;
+    private final WheelObjectiveService objectives;
     private final WheelClock clock;
 
     public WheelStateService(WheelConfigService config, WheelEligibility eligibility, WheelSeriesService seriesService,
@@ -52,7 +54,7 @@ public class WheelStateService {
                              WheelPrizeFilter prizeFilter, MyRewardsService rewards,
                              CommissionGridService commissionGrid,
                              @Value("${yadony.commission.minimum-amount:1.00}") BigDecimal fallbackMinimumFee,
-                             WheelClock clock) {
+                             WheelObjectiveService objectives, WheelClock clock) {
         this.config = config;
         this.eligibility = eligibility;
         this.seriesService = seriesService;
@@ -62,13 +64,16 @@ public class WheelStateService {
         this.rewards = rewards;
         this.commissionGrid = commissionGrid;
         this.fallbackMinimumFee = fallbackMinimumFee;
+        this.objectives = objectives;
         this.clock = clock;
     }
 
     public MyWheelsResponse mine(String firebaseUid) {
-        WheelPlayer player = eligibility.player(eligibility.user(firebaseUid));
+        UserEntity user = eligibility.user(firebaseUid);
+        WheelPlayer player = eligibility.player(user);
         UUID userId = player.userId();
         LocalDateTime now = clock.now();
+        objectives.accountCompleted(user, player, now);
         return new MyWheelsResponse(WheelClock.instant(now), false, rewards.countToUse(userId, now), false, List.of(),
                 toResponse(userId, read(player, WheelKind.NORMAL, now)),
                 toResponse(userId, read(player, WheelKind.GOLD, now)));

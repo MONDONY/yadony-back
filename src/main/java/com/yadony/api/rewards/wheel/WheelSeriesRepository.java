@@ -34,6 +34,19 @@ public interface WheelSeriesRepository extends JpaRepository<WheelSeriesEntity, 
     List<WheelSeriesEntity> lockOpenByReference(@Param("source") WheelSeriesSource source,
                                                 @Param("reference") String reference);
 
+    /** Séries gagnées de cette origine, verrouillées : leur code peut être retiré. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM WheelSeriesEntity s WHERE s.source = :source AND s.reference = :reference "
+            + "AND s.status = com.yadony.api.rewards.wheel.WheelSeriesStatus.WON ORDER BY s.id")
+    List<WheelSeriesEntity> lockWon(@Param("source") WheelSeriesSource source, @Param("reference") String reference);
+
+    /** Une série déjà donnée, et pas annulée depuis, dont la référence commence par {@code prefix}. */
+    @Query("SELECT COUNT(s) > 0 FROM WheelSeriesEntity s WHERE s.userId = :userId AND s.source = :source "
+            + "AND s.reference LIKE CONCAT(:prefix, '%') "
+            + "AND s.status <> com.yadony.api.rewards.wheel.WheelSeriesStatus.CANCELLED")
+    boolean existsNotCancelled(@Param("userId") UUID userId, @Param("source") WheelSeriesSource source,
+                               @Param("prefix") String prefix);
+
     Optional<WheelSeriesEntity> findByUserIdAndWheelAndSourceAndReference(
             UUID userId, WheelKind wheel, WheelSeriesSource source, String reference);
 

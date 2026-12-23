@@ -13,6 +13,9 @@ public interface WheelSpinRepository extends JpaRepository<WheelSpinEntity, UUID
 
     Optional<WheelSpinEntity> findByUserIdAndIdempotencyKey(UUID userId, UUID idempotencyKey);
 
+    /** Le tour gagnant d'une série : elle finit au premier gain, il est donc seul. */
+    Optional<WheelSpinEntity> findBySeriesIdAndWonTrue(UUID seriesId);
+
     /** Gains d'une roue entre {@code from} inclus et {@code to} exclu. */
     @Query("SELECT COUNT(s) FROM WheelSpinEntity s WHERE s.userId = :userId AND s.wheel = :wheel AND s.won = true "
             + "AND s.playedAt >= :from AND s.playedAt < :to")

@@ -301,6 +301,24 @@ public class PromoService {
     }
 
     /**
+     * Désactive un code jamais utilisé, ou rendu depuis. Un code déjà consommé par un envoi reste tel quel.
+     * L'audit revient à l'appelant, qui connaît le motif.
+     *
+     * @return vrai si ce code vient d'être désactivé
+     */
+    @Transactional
+    public boolean disableIfUnused(UUID promoCodeId) {
+        PromoCodeEntity locked = promoCodeRepository.findByIdForUpdate(promoCodeId).orElse(null);
+        if (locked == null || locked.getStatus() != PromoCodeStatus.ACTIVE
+                || promoCodeRepository.findRedeemedCountById(promoCodeId) > 0) {
+            return false;
+        }
+        locked.setStatus(PromoCodeStatus.DISABLED);
+        promoCodeRepository.save(locked);
+        return true;
+    }
+
+    /**
      * Limite atteinte pour un NOUVEAU rachat de {@code userId}, lue en base sous le verrou
      * déjà pris par l'appelant : {@code "max_redemptions"}, {@code "per_user_limit"} ou
      * {@code null} si le rachat est permis.
