@@ -616,7 +616,7 @@ class WheelPostgresIT {
         }
 
         @Test
-        @DisplayName("or : verrouillée sans série ; lots du public de la série ; solde non tirable ; jouée puis verrouillée")
+        @DisplayName("or : verrouillée sans série ; lots du public de la série, solde au voyageur seul ; jouée puis verrouillée")
         void goldFollowsTheSeriesAudience() {
             UserEntity traveler = adult();
             UserEntity sender = adult();
@@ -628,9 +628,9 @@ class WheelPostgresIT {
             grant(sender, WheelKind.GOLD, WheelSeriesSource.PARCEL_DELIVERED, parcel, WheelAudience.SENDER, 3);
 
             assertThat(goldOf(traveler).segments()).extracting(s -> s.type() + s.percent())
-                    .contains("FEE_CODE80").doesNotContain("FEE_CODE100").noneMatch(s -> s.startsWith("WALLET"));
+                    .contains("FEE_CODE80", "WALLETnull").doesNotContain("FEE_CODE100");
             assertThat(goldOf(sender).segments()).extracting(s -> s.type() + s.percent())
-                    .contains("FEE_CODE100").doesNotContain("FEE_CODE80");
+                    .contains("FEE_CODE100").doesNotContain("FEE_CODE80", "WALLETnull");
             assertThat(goldOf(sender).objectives()).isEmpty();
 
             roll = WIN;
@@ -891,8 +891,10 @@ class WheelPostgresIT {
                     .andExpect(jsonPath("$.cooldownMinutes").doesNotExist())
                     .andExpect(jsonPath("$.codeValidityDays").value(30))
                     .andExpect(jsonPath("$.odds[0].percent").value(80))
-                    .andExpect(jsonPath("$.odds[1].type").value("NONE"))
-                    .andExpect(jsonPath("$.odds[1].probabilityBp").value(8500));
+                    .andExpect(jsonPath("$.odds[1].amount").value(1.0))
+                    .andExpect(jsonPath("$.odds[1].currency").value("EUR"))
+                    .andExpect(jsonPath("$.odds[2].type").value("NONE"))
+                    .andExpect(jsonPath("$.odds[2].probabilityBp").value(7000));
         }
 
         private MockHttpServletRequestBuilder confirmAge(UserEntity user, String body) {

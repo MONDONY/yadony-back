@@ -19,6 +19,7 @@ import java.time.Period;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Qui a le droit de jouer : roue active, compte actif, pays ouvert selon l'indicatif du numéro vérifié, âge.
@@ -36,15 +37,17 @@ public class WheelEligibility {
     private final PhoneLookupService phoneLookup;
     private final WheelConfigService config;
     private final WheelAgeConfirmationRepository ageConfirmations;
+    private final WheelClock clock;
 
     public WheelEligibility(UserRepository userRepository, FirebaseContactService firebaseContact,
                             PhoneLookupService phoneLookup, WheelConfigService config,
-                            WheelAgeConfirmationRepository ageConfirmations) {
+                            WheelAgeConfirmationRepository ageConfirmations, WheelClock clock) {
         this.userRepository = userRepository;
         this.firebaseContact = firebaseContact;
         this.phoneLookup = phoneLookup;
         this.config = config;
         this.ageConfirmations = ageConfirmations;
+        this.clock = clock;
     }
 
     public UserEntity user(String firebaseUid) {
@@ -100,6 +103,12 @@ public class WheelEligibility {
     static boolean mayEarn(UserEntity user, WheelSettings settings, LocalDateTime now) {
         return user.getStatus() == UserStatus.ACTIVE
                 && (user.getBirthDate() == null || oldEnough(user.getBirthDate(), settings, now));
+    }
+
+    /** Prend le verrou du compte, puis le lit : suspendu ou supprimé entre-temps, il ne reçoit rien. */
+    boolean lockIfMayEarn(UUID userId, WheelKind kind) {
+        return userRepository.lockForUpdate(userId) == 1 && userRepository.findById(userId)
+                .filter(u -> mayEarn(u, config.wheel(kind), clock.now())).isPresent();
     }
 
     private static boolean oldEnough(LocalDate birthDate, WheelSettings settings, LocalDateTime now) {

@@ -1,5 +1,6 @@
 package com.yadony.api.rewards.wheel.dto;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -11,6 +12,8 @@ import java.util.UUID;
 public record WheelSpinResponse(UUID spinId, List<WheelPrizeResponse> segments, int segmentIndex, boolean won,
                                 WheelPrizeResponse prize, Reward reward, WheelStateResponse wheel) {
 
-    public record Reward(UUID id, String code, Integer feePercent, Instant expiresAt) {
+    /** Code ({@code code}, {@code feePercent}, {@code expiresAt}) ou solde ({@code amount}, {@code currency}). */
+    public record Reward(UUID id, String code, Integer feePercent, Instant expiresAt, BigDecimal amount,
+                         String currency) {
     }
 }

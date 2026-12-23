@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /** Ce que l'app affiche : état des deux roues, cases, objectifs, règles. */
 @Service
@@ -84,9 +85,11 @@ public class WheelStateService {
     public WheelRulesResponse rules(String firebaseUid, WheelKind kind) {
         UUID userId = eligibility.user(firebaseUid).getId();
         WheelSettings settings = config.wheel(kind);
-        WheelAudience audience = inPlayOrder(userId, kind, settings, seriesRepository.findOpen(userId, kind))
-                .stream().findFirst().map(WheelSeriesEntity::getAudience).orElse(WheelAudience.ALL);
-        WheelOdds odds = odds(userId, kind, settings, audience);
+        List<WheelSeriesEntity> open = seriesRepository.findOpen(userId, kind);
+        List<PrizeConfig> prizes = drawable(userId, kind, settings, open, clock.now());
+        WheelAudience audience = inPlayOrder(prizes, open).stream().findFirst().map(WheelSeriesEntity::getAudience)
+                .orElse(WheelAudience.ALL);
+        WheelOdds odds = WheelOdds.of(prizes, audience);
         List<WheelRulesResponse.Odd> lines = new ArrayList<>();
         odds.prizes().forEach(p -> lines.add(new WheelRulesResponse.Odd(p.type().name(), p.percent(), p.amount(),
                 currencyOf(p), p.probabilityBp())));
@@ -111,7 +114,7 @@ public class WheelStateService {
     WheelView view(UUID userId, WheelKind kind, WheelSettings settings, WheelStatus gate,
                    List<WheelSeriesEntity> open, LocalDateTime now) {
         if (gate == WheelStatus.AGE_REQUIRED) {
-            return drawn(userId, kind, settings, gate, null, now);
+            return drawn(drawable(userId, kind, settings, List.of(), now), kind, gate, null, now);
         }
         if (gate == WheelStatus.CLOSED) {
             return hidden(kind, WheelStatus.CLOSED, now);
@@ -119,7 +122,8 @@ public class WheelStateService {
         if (open.isEmpty()) {
             return hidden(kind, WheelStatus.LOCKED, now);
         }
-        List<WheelSeriesEntity> ordered = inPlayOrder(userId, kind, settings, open);
+        List<PrizeConfig> prizes = drawable(userId, kind, settings, open, now);
+        List<WheelSeriesEntity> ordered = inPlayOrder(prizes, open);
         if (ordered.isEmpty()) {
             return hidden(kind, WheelStatus.CLOSED, now);
         }
@@ -133,7 +137,7 @@ public class WheelStateService {
         } else {
             status = series.getStatus() == WheelSeriesStatus.SUSPENDED ? WheelStatus.SUSPENDED : WheelStatus.WAITING;
         }
-        return drawn(userId, kind, settings, status, series, now);
+        return drawn(prizes, kind, status, series, now);
     }
 
     private boolean monthlyCapReached(UUID userId, WheelKind kind, WheelSettings settings, LocalDateTime now) {
@@ -145,22 +149,34 @@ public class WheelStateService {
         return new WheelView(kind, status, null, null, now);
     }
 
-    private WheelView drawn(UUID userId, WheelKind kind, WheelSettings settings, WheelStatus status,
-                            WheelSeriesEntity series, LocalDateTime now) {
-        WheelOdds odds = odds(userId, kind, settings, series == null ? WheelAudience.ALL : series.getAudience());
+    private static WheelView drawn(List<PrizeConfig> prizes, WheelKind kind, WheelStatus status,
+                                   WheelSeriesEntity series, LocalDateTime now) {
+        WheelOdds odds = WheelOdds.of(prizes, series == null ? WheelAudience.ALL : series.getAudience());
         return odds.hasPrizes() ? new WheelView(kind, status, series, odds, now)
                 : hidden(kind, WheelStatus.CLOSED, now);
     }
 
     /** Séries où au moins un lot peut sortir, dans l'ordre de jeu : jamais un tour sans chance de gagner. */
-    private List<WheelSeriesEntity> inPlayOrder(UUID userId, WheelKind kind, WheelSettings settings,
-                                                List<WheelSeriesEntity> open) {
-        return open.stream().filter(s -> odds(userId, kind, settings, s.getAudience()).hasPrizes())
+    private static List<WheelSeriesEntity> inPlayOrder(List<PrizeConfig> prizes, List<WheelSeriesEntity> open) {
+        return open.stream().filter(s -> WheelOdds.of(prizes, s.getAudience()).hasPrizes())
                 .sorted(PLAY_ORDER).toList();
     }
 
-    private WheelOdds odds(UUID userId, WheelKind kind, WheelSettings settings, WheelAudience audience) {
-        return WheelOdds.of(prizeFilter.drawable(userId, kind, settings.prizes()), audience);
+    /** Lots encore gagnables, lus une fois pour toutes les séries : le reste du budget ne se calcule pas par série. */
+    private List<PrizeConfig> drawable(UUID userId, WheelKind kind, WheelSettings settings,
+                                       List<WheelSeriesEntity> open, LocalDateTime now) {
+        return prizeFilter.drawable(userId, kind, settings, concerning(settings, open).toList(), now);
+    }
+
+    /** Lots actifs que l'une de ces séries, ou une série pour tous, peut tirer. */
+    private static Stream<PrizeConfig> concerning(WheelSettings settings, List<WheelSeriesEntity> open) {
+        return settings.prizes().stream().filter(PrizeConfig::enabled).filter(p -> p.audience() == WheelAudience.ALL
+                || open.stream().anyMatch(s -> p.appliesTo(s.getAudience())));
+    }
+
+    /** Un tour sur ces séries peut donner du solde : le budget doit alors être verrouillé avant {@link #view}. */
+    static boolean mayPayWallet(WheelSettings settings, List<WheelSeriesEntity> open) {
+        return concerning(settings, open).anyMatch(p -> p.type() == PrizeType.WALLET);
     }
 
     WheelStateResponse toResponse(UUID userId, WheelView view) {

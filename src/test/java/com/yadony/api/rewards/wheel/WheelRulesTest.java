@@ -7,7 +7,10 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.promo.PromoService;
+import com.yadony.api.rewards.ParisMonth;
+import com.yadony.api.rewards.RewardBudgetService;
 import com.yadony.api.rewards.wheel.config.CountryConfig;
+import com.yadony.api.rewards.wheel.config.GoldWheelConfig;
 import com.yadony.api.rewards.wheel.config.LegalStatus;
 import com.yadony.api.rewards.wheel.config.PrizeConfig;
 import com.yadony.api.rewards.wheel.config.PrizeType;
@@ -27,6 +30,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -42,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -129,15 +134,41 @@ class WheelRulesTest {
         assertThatThrownBy(() -> WheelSegments.of(odds)).isInstanceOf(IllegalStateException.class);
     }
 
-    @Test
-    @DisplayName("un lot en solde n'est pas tirable tant que le budget n'existe pas")
-    void walletPrizesAreFilteredOut() {
-        PrizeConfig fee = code(80, 1500);
-        PrizeConfig wallet = new PrizeConfig(UUID.randomUUID(), PrizeType.WALLET, null, new BigDecimal("1.00"), null,
-                1500, WheelAudience.TRAVELER, true);
+    private static PrizeConfig wallet(String amount) {
+        return new PrizeConfig(UUID.randomUUID(), PrizeType.WALLET, null, new BigDecimal(amount), null, 100,
+                WheelAudience.TRAVELER, true);
+    }
 
-        assertThat(new CodesOnlyPrizeFilter().drawable(UUID.randomUUID(), WheelKind.GOLD, List.of(wallet, fee)))
-                .containsExactly(fee);
+    @ParameterizedTest(name = "reste {0}, gains en solde du mois {1} : {2} lots")
+    @CsvSource(value = {"null,0,4", "5.00,1,4", "4.99,0,3", "2.00,0,3", "1.99,0,2", "0,0,1", "-3,0,1", "null,2,1"},
+            nullValues = "null")
+    @DisplayName("lots en solde : retirés au-delà du reste ou du plafond mensuel ; un code jamais")
+    void walletPrizesFollowTheBudget(BigDecimal rest, long won, int left) {
+        RewardGrantRepository grants = mock(RewardGrantRepository.class);
+        RewardBudgetService budget = mock(RewardBudgetService.class);
+        when(grants.countWalletWins(any(), any(), any(), any())).thenReturn(won);
+        when(budget.remaining(any())).thenReturn(Optional.ofNullable(rest));
+        GoldWheelConfig gold = new GoldWheelConfig(true, 3, 4, 2, 18, 30, List.of());
+        List<PrizeConfig> prizes = List.of(code(80, 1500), wallet("1.00"), wallet("2.00"), wallet("5.00"));
+
+        assertThat(new BudgetPrizeFilter(grants, budget).drawable(UUID.randomUUID(), WheelKind.GOLD, gold, prizes,
+                LocalDateTime.of(2027, 1, 31, 23, 30))).isEqualTo(prizes.subList(0, left));
+        if (won < 2) {
+            // 00:30 le 1er février à Paris.
+            verify(budget).remaining(new ParisMonth(YearMonth.of(2027, 2)));
+        }
+    }
+
+    @Test
+    @DisplayName("sans lot en solde : ni budget ni gains lus")
+    void codesNeverReadTheBudget() {
+        RewardGrantRepository grants = mock(RewardGrantRepository.class);
+        RewardBudgetService budget = mock(RewardBudgetService.class);
+        List<PrizeConfig> prizes = List.of(code(80, 1500));
+
+        assertThat(new BudgetPrizeFilter(grants, budget).drawable(UUID.randomUUID(), WheelKind.NORMAL, null, prizes,
+                LocalDateTime.now())).isEqualTo(prizes);
+        verifyNoInteractions(grants, budget);
     }
 
     // ── Pays et âge ──────────────────────────────────────────────────────────────
@@ -192,7 +223,7 @@ class WheelRulesTest {
     private final PhoneLookupService phones = mock(PhoneLookupService.class);
     private final WheelConfigService config = mock(WheelConfigService.class);
     private final WheelEligibility eligibility = new WheelEligibility(users, contacts, phones, config,
-            mock(WheelAgeConfirmationRepository.class));
+            mock(WheelAgeConfirmationRepository.class), new WheelClock());
 
     private boolean allowed(UserStatus status, boolean normalActive, FirebaseContactService.Contact contact,
                             String trustedDeclared) {

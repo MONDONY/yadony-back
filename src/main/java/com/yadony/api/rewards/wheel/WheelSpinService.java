@@ -8,8 +8,8 @@ import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.promo.PromoCodeOrigin;
+import com.yadony.api.rewards.RewardBudgetService;
 import com.yadony.api.rewards.wheel.config.PrizeConfig;
-import com.yadony.api.rewards.wheel.config.PrizeType;
 import com.yadony.api.rewards.wheel.config.WheelConfigService;
 import com.yadony.api.rewards.wheel.config.WheelKind;
 import com.yadony.api.rewards.wheel.config.WheelSettings;
@@ -33,6 +33,12 @@ import java.util.random.RandomGenerator;
  * Un tour de roue. Tout se passe dans une transaction, sous le verrou de la ligne du compte puis de ses
  * séries : la clé, les chances et le plafond du mois sont relus sous ce verrou, donc deux tours simultanés
  * passent l'un après l'autre. Le tirage est fait ici, jamais par l'app.
+ *
+ * <p><b>Ordre des verrous de la roue</b>, à respecter partout : colis (en partage, {@link WheelParcels#lock}), compte,
+ * séries, puis réglages des récompenses ({@link RewardBudgetService#lock}). Le verrou des réglages est toujours le
+ * dernier : qui le tient n'attend plus personne. Il n'est pris que si du solde peut sortir. L'autre chemin qui le
+ * prend, l'enregistrement des réglages par l'admin, n'en prend aucun autre ; les annulations et les litiges s'arrêtent
+ * aux séries et aux codes promo. Le portefeuille est verrouillé après le commit, dans une autre transaction.
  */
 @Service
 public class WheelSpinService {
@@ -42,6 +48,7 @@ public class WheelSpinService {
     private final WheelSeriesService seriesService;
     private final WheelSpinRepository spinRepository;
     private final RewardGrantService grantService;
+    private final RewardBudgetService budget;
     private final UserRepository userRepository;
     private final WheelConfigService config;
     private final AuditService auditService;
@@ -53,16 +60,16 @@ public class WheelSpinService {
     @Autowired
     public WheelSpinService(WheelEligibility eligibility, WheelStateService stateService,
                             WheelSeriesService seriesService, WheelSpinRepository spinRepository,
-                            RewardGrantService grantService, UserRepository userRepository, WheelConfigService config,
-                            AuditService auditService, ObjectMapper mapper, WheelClock clock,
+                            RewardGrantService grantService, RewardBudgetService budget, UserRepository userRepository,
+                            WheelConfigService config, AuditService auditService, ObjectMapper mapper, WheelClock clock,
                             PlatformTransactionManager transactionManager) {
-        this(eligibility, stateService, seriesService, spinRepository, grantService, userRepository, config,
+        this(eligibility, stateService, seriesService, spinRepository, grantService, budget, userRepository, config,
                 auditService, mapper, clock, transactionManager, new SecureRandom());
     }
 
     WheelSpinService(WheelEligibility eligibility, WheelStateService stateService, WheelSeriesService seriesService,
                      WheelSpinRepository spinRepository, RewardGrantService grantService,
-                     UserRepository userRepository, WheelConfigService config, AuditService auditService,
+                     RewardBudgetService budget, UserRepository userRepository, WheelConfigService config, AuditService auditService,
                      ObjectMapper mapper, WheelClock clock, PlatformTransactionManager transactionManager,
                      RandomGenerator random) {
         this.eligibility = eligibility;
@@ -70,6 +77,7 @@ public class WheelSpinService {
         this.seriesService = seriesService;
         this.spinRepository = spinRepository;
         this.grantService = grantService;
+        this.budget = budget;
         this.userRepository = userRepository;
         this.config = config;
         this.auditService = auditService;
@@ -121,8 +129,12 @@ public class WheelSpinService {
         WheelConfigService.WheelVersion version = config.version(kind);
         WheelSettings settings = version.settings();
         WheelStatus gate = WheelEligibility.gate(player, settings, now);
-        WheelView view = stateService.view(userId, kind, settings, gate,
-                gate == WheelStatus.READY ? seriesService.refresh(userId, kind, settings, now) : List.of(), now);
+        List<WheelSeriesEntity> open =
+                gate == WheelStatus.READY ? seriesService.refresh(userId, kind, settings, now) : List.of();
+        if (WheelStateService.mayPayWallet(settings, open)) {
+            budget.lock();
+        }
+        WheelView view = stateService.view(userId, kind, settings, gate, open, now);
         if (view.status() != WheelStatus.READY) {
             throw refused(view.status());
         }
@@ -146,23 +158,32 @@ public class WheelSpinService {
 
     private WheelSpinResponse.Reward grant(WheelPlayer player, WheelKind kind, WheelSpinEntity spin,
                                            PrizeConfig prize, LocalDateTime now) {
-        if (prize.type() != PrizeType.FEE_CODE) {
-            throw new IllegalStateException("Lot non distribuable : " + prize.type());
-        }
         PromoCodeOrigin source = kind == WheelKind.GOLD ? PromoCodeOrigin.WHEEL_GOLD : PromoCodeOrigin.WHEEL;
-        RewardGrantService.GrantedCode granted = grantService.grantCode(player.userId(), player.firstName(), source,
-                spin.getId().toString(), prize, now);
+        String reference = spin.getId().toString();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("wheel", kind.path());
         payload.put("seriesId", spin.getSeriesId().toString());
         payload.put("configVersion", spin.getConfigVersion() == null ? null : spin.getConfigVersion().toString());
         payload.put("prizeType", prize.type().name());
-        payload.put("feePercent", prize.percent());
-        payload.put("code", granted.code());
-        payload.put("grantId", granted.grant().getId().toString());
+        WheelSpinResponse.Reward reward = switch (prize.type()) {
+            case FEE_CODE -> {
+                RewardGrantService.GrantedCode won =
+                        grantService.grantCode(player.userId(), player.firstName(), source, reference, prize, now);
+                payload.put("feePercent", prize.percent());
+                payload.put("code", won.code());
+                yield new WheelSpinResponse.Reward(won.grant().getId(), won.code(), prize.percent(),
+                        WheelClock.instant(won.grant().getExpiresAt()), null, null);
+            }
+            case WALLET -> {
+                RewardGrantEntity won = grantService.grantWallet(player.userId(), source, reference, prize, now);
+                payload.put("amount", won.getAmount().toPlainString());
+                payload.put("currency", won.getCurrency());
+                yield new WheelSpinResponse.Reward(won.getId(), null, null, null, won.getAmount(), won.getCurrency());
+            }
+        };
+        payload.put("grantId", reward.id().toString());
         auditService.log("REWARD_WHEEL_SPIN", spin.getId(), "WHEEL_WON", player.userId(), payload);
-        return new WheelSpinResponse.Reward(granted.grant().getId(), granted.code(), prize.percent(),
-                WheelClock.instant(granted.grant().getExpiresAt()));
+        return reward;
     }
 
     private static YadonyBusinessException refused(WheelStatus status) {

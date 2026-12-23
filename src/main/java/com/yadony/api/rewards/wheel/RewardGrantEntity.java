@@ -89,6 +89,21 @@ public class RewardGrantEntity {
         return g;
     }
 
+    /** Un solde offert : ni code, ni date de fin. */
+    static RewardGrantEntity wallet(UUID userId, PromoCodeOrigin source, String reference, BigDecimal amount,
+                                    String currency, String prize, LocalDateTime obtainedAt) {
+        RewardGrantEntity g = new RewardGrantEntity();
+        g.userId = userId;
+        g.source = source;
+        g.reference = reference;
+        g.type = PrizeType.WALLET;
+        g.amount = amount;
+        g.currency = currency;
+        g.prize = prize;
+        g.obtainedAt = obtainedAt;
+        return g;
+    }
+
     public UUID getId() { return id; }
     public UUID getUserId() { return userId; }
     public PromoCodeOrigin getSource() { return source; }

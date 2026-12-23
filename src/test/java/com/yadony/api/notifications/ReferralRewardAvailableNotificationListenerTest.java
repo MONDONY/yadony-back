@@ -32,7 +32,7 @@ class ReferralRewardAvailableNotificationListenerTest {
     void francais_nommeLeFilleul_etOuvreLEcranParrainage() {
         when(notificationDispatcher.messagesFor(referrerId)).thenReturn(TestMessages.fr());
 
-        listener.onRewardAvailable(new ReferralRewardAvailableEvent(invitationId, referrerId, "Awa D."));
+        listener.onRewardAvailable(new ReferralRewardAvailableEvent(invitationId, referrerId, "Awa D.", UUID.randomUUID()));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
@@ -48,7 +48,7 @@ class ReferralRewardAvailableNotificationListenerTest {
     void anglais_sansPrenom() {
         when(notificationDispatcher.messagesFor(referrerId)).thenReturn(TestMessages.en());
 
-        listener.onRewardAvailable(new ReferralRewardAvailableEvent(invitationId, referrerId, null));
+        listener.onRewardAvailable(new ReferralRewardAvailableEvent(invitationId, referrerId, null, UUID.randomUUID()));
 
         verify(notificationDispatcher).notifyUser(eq(referrerId), eq("Referral reward ready"),
                 eq("Your referee sent their first parcel: choose your reward."), any());
