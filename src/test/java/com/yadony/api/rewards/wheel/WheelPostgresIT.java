@@ -612,7 +612,6 @@ class WheelPostgresIT {
             assertThatThrownBy(() -> series.cancelUnplayed(List.of(WheelSeriesSource.COOLDOWN), "first"))
                     .hasMessageContaining("COOLDOWN");
             assertThatThrownBy(() -> series.suspend(List.of(WheelSeriesSource.COOLDOWN), "first")).hasMessageContaining("COOLDOWN");
-            assertThatThrownBy(() -> series.resume(List.of(WheelSeriesSource.COOLDOWN), "first")).hasMessageContaining("COOLDOWN");
         }
 
         @Test
@@ -655,8 +654,9 @@ class WheelPostgresIT {
             assertThat(goldOf(user).chancesLeft()).isEqualTo(3);
             assertRefused(user, WheelKind.GOLD, 409, "wheel-suspended");
 
-            assertThat(series.resume(List.of(WheelSeriesSource.PARCEL_DELIVERED), parcel)).isEqualTo(1);
-            assertThat(series.resume(List.of(WheelSeriesSource.PARCEL_DELIVERED), parcel)).isZero();
+            WheelSeriesEntity frozen = reload(gold);
+            frozen.resume(now);
+            seriesRepository.save(frozen);
             assertThat(reload(gold).getExpiresAt()).isEqualTo(T0.plusDays(70));
             assertThat(goldOf(user).status()).isEqualTo(WheelStatus.READY);
 

@@ -88,13 +88,6 @@ public class WheelSeriesService {
                 s -> s.suspend(now));
     }
 
-    /** Rend les chances gelées ; leur expiration est repoussée de la durée du litige. */
-    @Transactional
-    public int resume(Collection<WheelSeriesSource> sources, String reference) {
-        LocalDateTime now = clock.now();
-        return change(sources, reference, s -> s.getStatus() == WheelSeriesStatus.SUSPENDED, s -> s.resume(now));
-    }
-
     /**
      * Aligne les séries ouvertes d'un colis livré sur son état : gelées pendant un litige, rendues ensuite, annulées
      * si la livraison est perdue. L'état est relu APRÈS le verrou des séries : un litige enregistré plus tard annonce

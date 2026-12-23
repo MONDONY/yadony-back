@@ -94,8 +94,9 @@ public class WheelConfigService {
                 String product = JdbcUtils.extractDatabaseMetaData(dataSource, DatabaseMetaData::getDatabaseProductName);
                 known = "PostgreSQL".equalsIgnoreCase(product);
             } catch (MetaDataAccessException e) {
-                log.warn("Produit de la base illisible, pas de verrou consultatif : {}", e.getMessage());
-                known = false;
+                // Rien n'est retenu : une panne passagère ne doit pas priver de verrou toutes les écritures suivantes.
+                log.warn("Produit de la base illisible, pas de verrou consultatif cette fois : {}", e.getMessage());
+                return false;
             }
             postgres = known;
         }

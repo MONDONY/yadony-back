@@ -289,6 +289,26 @@ class WheelConfigServiceTest {
     }
 
     @Test
+    @DisplayName("produit de la base illisible une fois : rien n'est retenu, l'écriture suivante prend le verrou")
+    void metadataFailureIsNotRemembered() throws Exception {
+        javax.sql.DataSource flaky = mock(javax.sql.DataSource.class);
+        java.sql.Connection working = dataSource("PostgreSQL").getConnection();
+        when(flaky.getConnection()).thenThrow(new java.sql.SQLException("panne")).thenReturn(working);
+        WheelConfigService pg = new WheelConfigService(repository, auditService, cacheManager, mapper, flaky);
+
+        pg.update(WheelSection.NORMAL, new WheelConfig(true, 3, 300, 2, 18, 30, WheelConfig.defaults().prizes()), ADMIN);
+        verify(repository, never()).lockSection(any());
+        for (int chances : new int[]{4, 5}) {
+            pg.update(WheelSection.NORMAL, new WheelConfig(true, chances, 300, 2, 18, 30,
+                    WheelConfig.defaults().prizes()), ADMIN);
+        }
+
+        verify(repository, org.mockito.Mockito.times(2)).lockSection("normal");
+        // Une réponse sûre, elle, est retenue.
+        verify(flaky, org.mockito.Mockito.times(2)).getConnection();
+    }
+
+    @Test
     @DisplayName("update hors Postgres (H2) : aucun verrou consultatif")
     void noAdvisoryLockOnH2() {
         service.update(WheelSection.NORMAL, new WheelConfig(true, 3, 300, 2, 18, 30, WheelConfig.defaults().prizes()), ADMIN);
