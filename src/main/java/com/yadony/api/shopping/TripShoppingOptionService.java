@@ -83,7 +83,8 @@ public class TripShoppingOptionService {
     }
 
     /**
-     * Allume (ou change) l'option, ou l'éteint en gardant son réglage. Refus, en plus de ceux de {@link #get} : 409
+     * Allume (ou change) l'option, ou l'éteint en gardant son réglage. Éteinte sur un trajet jamais réglé (publication) :
+     * il reprend le dernier réglage du voyageur, éteint, qui devient le dernier choix ({@link #last}). Refus, en plus de ceux de {@link #get} : 409
      * {@code shopping-option-locked} (trajet parti ou clos). Pour allumer : 422 {@code shopping-air-only},
      * {@code shopping-store-trip-not-supported}, {@code shopping-reception-address-required} (sans adresse),
      * {@code validation} (nom vide ou porteur d'un caractère de contrôle) ; 404
@@ -103,6 +104,10 @@ public class TripShoppingOptionService {
         if (Boolean.TRUE.equals(request.enabled())) {
             enable(trip, travelerId, request, now);
         } else {
+            if (trip.getShoppingOptionAt() == null) {
+                announcements.findFirstByTravelerIdAndShoppingOptionAtIsNotNullOrderByShoppingOptionAtDesc(travelerId)
+                        .ifPresent(trip::copyShoppingOptionFrom);
+            }
             trip.disableShoppingOption(now);
         }
         announcements.save(trip);

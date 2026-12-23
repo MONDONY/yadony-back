@@ -42,6 +42,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -86,7 +90,8 @@ class TripShoppingOptionIT {
     @Autowired AnnouncementService announcementService;
     @Autowired TripSeriesService tripSeriesService;
     @Autowired PickupAddressRepository pickupAddresses;
-    @Autowired ShoppingOptionAccountFinalizedListener finalizedListener;
+    @Autowired org.springframework.context.ApplicationEventPublisher publisher;
+    @Autowired PlatformTransactionManager transactions;
     @Autowired BidService bidService;
     @Autowired BidCheckoutService bidCheckoutService;
     @Autowired BidNegotiationService bidNegotiationService;
@@ -218,6 +223,22 @@ class TripShoppingOptionIT {
     }
 
     @Test
+    @DisplayName("éteinte à la publication : le trajet garde l'adresse et le nom, et le trajet suivant repart éteint")
+    void switchedOffOnANewTripIsTheLastChoice() throws Exception {
+        saved(trip.getId(), on());
+        AnnouncementEntity next = fx.planeTrip(20);
+
+        JsonNode off = saved(next.getId(), Map.of("enabled", false));
+        assertThat(off.get("enabled").asBoolean()).isFalse();
+        assertThat(off.get("recipientName").asText()).isEqualTo("Awa Diallo");
+
+        mockMvc.perform(get("/announcements/shopping-option/last").with(as(fx.travelerUid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.address.city").value("Paris"));
+        assertThat(row(trip.getId())).containsEntry("shopping_enabled", true);
+    }
+
+    @Test
     @DisplayName("l'audit ne porte ni nom ni adresse")
     void auditWithoutPersonalData() throws Exception {
         saved(trip.getId(), on());
@@ -315,15 +336,24 @@ class TripShoppingOptionIT {
         saved(deleted.getId(), on());
         jdbc.update("UPDATE announcements SET deleted_at = NOW() WHERE id = ?", deleted.getId());
 
-        finalizedListener.onUserFinalized(new UserFinalizedEvent(fx.travelerId,
-                com.yadony.api.auth.FinalizationReason.values()[0]));
+        // Vidé dès le commit de la finalisation : l'annulation de ses trajets part au même instant, en parallèle, et
+        // réécrit toutes les colonnes d'un trajet lu après ce commit.
+        List<Map<String, Object>> atCommit = new java.util.ArrayList<>();
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            publisher.publishEvent(new UserFinalizedEvent(fx.travelerId,
+                    com.yadony.api.auth.FinalizationReason.values()[0]));
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    List.of(trip.getId(), deleted.getId()).forEach(id -> atCommit.add(row(id)));
+                }
+            });
+        });
 
-        for (UUID id : List.of(trip.getId(), deleted.getId())) {
-            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(() ->
-                    assertThat(row(id)).containsEntry("shopping_enabled", false)
-                            .containsEntry("shopping_recipient_name", null)
-                            .containsEntry("shopping_pickup_address_id", null));
-        }
+        assertThat(atCommit).hasSize(2).allSatisfy(row -> assertThat(row)
+                .containsEntry("shopping_enabled", false)
+                .containsEntry("shopping_recipient_name", null)
+                .containsEntry("shopping_pickup_address_id", null));
     }
 
     // ── Poids maximum ────────────────────────────────────────────────────────

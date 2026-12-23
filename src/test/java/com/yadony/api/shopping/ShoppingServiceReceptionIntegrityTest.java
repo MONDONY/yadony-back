@@ -75,7 +75,7 @@ class ShoppingServiceReceptionIntegrityTest {
         when(bids.findByIdForUpdate(bidId)).thenReturn(Optional.of(bid));
         when(announcements.findById(bid.getAnnouncementId())).thenReturn(Optional.of(trip));
         when(parcels.findByBidId(bidId)).thenReturn(Optional.of(parcel));
-        request = new ReceptionRequest(List.of("tracking/" + bidId + "/1.jpg"), new BigDecimal("2.5"), true, null, null);
+        request = new ReceptionRequest(List.of("tracking/" + bidId + "/1.jpg"), new BigDecimal("2.5"), true, null, null, null);
     }
 
     @Test
@@ -97,7 +97,7 @@ class ShoppingServiceReceptionIntegrityTest {
     @DisplayName("D6 : photo d'un autre colis : 422 invalid-photo-url, message sans jargon (ni « S3 » ni « bid ») en FR et EN")
     void foreignPhotoKeyMessageHasNoJargon() {
         ReceptionRequest foreign = new ReceptionRequest(List.of("tracking/" + UUID.randomUUID() + "/1.jpg"),
-                new BigDecimal("2.5"), true, null, null);
+                new BigDecimal("2.5"), true, null, null, null);
         com.yadony.api.common.i18n.Messages en = new com.yadony.api.common.i18n.Messages(
                 com.yadony.api.common.i18n.MessageSourceFactory.create(), com.yadony.api.common.i18n.AppLanguage.EN);
 
