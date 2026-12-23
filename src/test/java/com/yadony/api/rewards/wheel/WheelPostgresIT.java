@@ -829,7 +829,8 @@ class WheelPostgresIT {
         void wheelsJson() throws Exception {
             UserEntity user = adult();
             mockMvc.perform(as(user, get("/me/wheels"))).andExpect(status().isOk()).andExpect(content().json("""
-                    {"serverTime":"2026-12-23T10:00:00Z","reminderEnabled":false,"rewardsToUse":0,"modalAllowed":false,
+                    {"serverTime":"2026-12-23T10:00:00Z","reminderEnabled":false,"rewardsToUse":0,"hasRewards":false,
+                     "modalAllowed":false,
                      "moments":[],
                      "normal":{"status":"READY","chancesLeft":2,"chancesTotal":2,"seriesSource":"COOLDOWN",
                        "segments":[{"type":"FEE_CODE","percent":80},{"type":"NONE"},{"type":"NONE"},{"type":"NONE"},
@@ -1029,11 +1030,17 @@ class WheelPostgresIT {
             assertThat(byCode(rewards(user, "?status=EXPIRED"), won.reward().code()).get("status").asText())
                     .isEqualTo("EXPIRED");
 
+            assertThat(states.mine(user.getFirebaseUid()).hasRewards()).isTrue();
+
             // Désactivé par un admin ou une annulation : plus utilisable, donc plus à utiliser.
             PromoCodeEntity disabled = promoCodeRepository.findByCode(referral.getCode()).orElseThrow();
             disabled.setStatus(PromoCodeStatus.DISABLED);
             promoCodeRepository.saveAndFlush(disabled);
             assertThat(rewards(user, "?status=TO_USE").get("totalElements").asInt()).isZero();
+            when(firebaseContact.getContact(any())).thenReturn(FirebaseContactService.Contact.EMPTY);
+            assertThat(states.mine(user.getFirebaseUid()).normal().status()).isEqualTo(WheelStatus.CLOSED);
+            assertThat(states.mine(user.getFirebaseUid()).rewardsToUse()).isZero();
+            assertThat(states.mine(user.getFirebaseUid()).hasRewards()).isTrue();
         }
 
         @Test

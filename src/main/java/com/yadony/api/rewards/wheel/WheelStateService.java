@@ -74,7 +74,8 @@ public class WheelStateService {
         UUID userId = player.userId();
         LocalDateTime now = clock.now();
         objectives.accountCompleted(user, player, now);
-        return new MyWheelsResponse(WheelClock.instant(now), false, rewards.countToUse(userId, now), false, List.of(),
+        return new MyWheelsResponse(WheelClock.instant(now), false, rewards.countToUse(userId, now),
+                rewards.hasAny(userId, now), false, List.of(),
                 toResponse(userId, read(player, WheelKind.NORMAL, now)),
                 toResponse(userId, read(player, WheelKind.GOLD, now)));
     }

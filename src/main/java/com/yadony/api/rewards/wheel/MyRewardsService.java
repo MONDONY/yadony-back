@@ -94,6 +94,11 @@ public class MyRewardsService {
         return count(userId, Status.TO_USE, now);
     }
 
+    /** Au moins un gain, toutes origines et tous états confondus. */
+    boolean hasAny(UUID userId, LocalDateTime now) {
+        return count(userId, null, now) > 0;
+    }
+
     private long count(UUID userId, Status status, LocalDateTime now) {
         return query("SELECT COUNT(*) AS total " + REWARDS, userId, status, now)
                 .addScalar("total", Long.class).getSingleResult().get("total", Long.class);
