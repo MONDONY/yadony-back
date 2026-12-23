@@ -379,4 +379,23 @@ class ShoppingGateAdapterValidationTest {
         assertThatCode(() -> validate(details("zara", 7, null, List.of(item(null), item(null))),
                 PaymentMethod.STRIPE)).doesNotThrowAnyException();
     }
+
+    @Test
+    @DisplayName("dernier jour annoncé par l'accueil Shopping : la demande de ce jour-là passe, un départ la veille est refusé")
+    void theLastOrderDayOfEachShopIsAccepted() {
+        ShoppingMerchantCatalog catalog = new ShoppingMerchantCatalog(new DefaultResourceLoader());
+        for (var delay : gate.shopDelays()) {
+            // Départ dont le dernier jour pour commander est aujourd'hui : marge de 2 jours, puis le délai maximum.
+            int departure = gate.minDaysBeforeDeparture() + delay.maxDays();
+            String url = catalog.byCode(delay.merchantCode()).map(m -> m.startUrl() + "article-1")
+                    .orElse("https://boutique-inconnue.fr/article-1");
+            ShoppingDetailsRequest order = details(delay.merchantCode(), delay.maxDays(), null,
+                    List.of(item(delay.merchantCode(), url)));
+
+            assertThatCode(() -> gate.validateCreation(planeTrip(departure), order, VALUE, SENDER,
+                    PaymentMethod.STRIPE)).as(delay.merchantCode()).doesNotThrowAnyException();
+            assertRefusal(() -> gate.validateCreation(planeTrip(departure - 1), order, VALUE, SENDER,
+                    PaymentMethod.STRIPE), "shopping-delivery-too-late");
+        }
+    }
 }
