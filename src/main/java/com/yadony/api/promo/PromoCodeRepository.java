@@ -42,4 +42,8 @@ public interface PromoCodeRepository extends JpaRepository<PromoCodeEntity, UUID
      */
     @Query("SELECT p.redeemedCount FROM PromoCodeEntity p WHERE p.id = :id")
     int findRedeemedCountById(UUID id);
+
+    /** Statut lu directement en base, sous {@link #findByIdForUpdate} : même raison que {@link #findRedeemedCountById}. */
+    @Query("SELECT p.status FROM PromoCodeEntity p WHERE p.id = :id")
+    Optional<PromoCodeStatus> findStatusById(UUID id);
 }

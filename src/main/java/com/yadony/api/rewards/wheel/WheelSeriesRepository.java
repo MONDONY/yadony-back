@@ -40,11 +40,16 @@ public interface WheelSeriesRepository extends JpaRepository<WheelSeriesEntity, 
             + "AND s.status = com.yadony.api.rewards.wheel.WheelSeriesStatus.WON ORDER BY s.id")
     List<WheelSeriesEntity> lockWon(@Param("source") WheelSeriesSource source, @Param("reference") String reference);
 
-    /** Une série déjà donnée, et pas annulée depuis, dont la référence commence par {@code prefix}. */
+    /**
+     * Une série déjà donnée, dont la référence commence par {@code prefix}. Ne compte pas une série annulée
+     * intacte, ni annulée parce que son code a été retiré (elle a alors un tour gagnant) : l'objectif se regagne.
+     */
     @Query("SELECT COUNT(s) > 0 FROM WheelSeriesEntity s WHERE s.userId = :userId AND s.source = :source "
             + "AND s.reference LIKE CONCAT(:prefix, '%') "
-            + "AND s.status <> com.yadony.api.rewards.wheel.WheelSeriesStatus.CANCELLED")
-    boolean existsNotCancelled(@Param("userId") UUID userId, @Param("source") WheelSeriesSource source,
+            + "AND NOT (s.status = com.yadony.api.rewards.wheel.WheelSeriesStatus.CANCELLED "
+            + "AND (s.chancesLeft = s.chancesTotal OR EXISTS (SELECT t.id FROM WheelSpinEntity t "
+            + "WHERE t.seriesId = s.id AND t.won = true)))")
+    boolean existsNotGivenBack(@Param("userId") UUID userId, @Param("source") WheelSeriesSource source,
                                @Param("prefix") String prefix);
 
     Optional<WheelSeriesEntity> findByUserIdAndWheelAndSourceAndReference(

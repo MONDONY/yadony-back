@@ -11,6 +11,7 @@ import com.yadony.api.cancellation.CancellationReason;
 import com.yadony.api.cancellation.events.BidCancelledBeforePaymentEvent;
 import com.yadony.api.cancellation.events.CancellationConfirmedEvent;
 import com.yadony.api.cancellation.events.TripCancelledEvent;
+import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
@@ -24,6 +25,7 @@ import com.yadony.api.matching.events.BidAcceptedEvent;
 import com.yadony.api.matching.events.BidAwaitingPaymentAbandonedEvent;
 import com.yadony.api.matching.events.BidExpiredOnDepartureEvent;
 import com.yadony.api.matching.events.BidRejectedEvent;
+import com.yadony.api.matching.events.BidMaterializedEvent;
 import com.yadony.api.matching.events.HandoverExpiredEvent;
 import com.yadony.api.matching.events.ParcelRefusedEvent;
 import com.yadony.api.matching.events.VoyageurNoShowEvent;
@@ -42,8 +44,11 @@ import com.yadony.api.payments.events.StripeOnboardingCompletedEvent;
 import com.yadony.api.payments.mobilemoney.MobileMoneyBidPaymentService;
 import com.yadony.api.payments.wallet.WalletAccountEntity;
 import com.yadony.api.payments.wallet.WalletAccountRepository;
+import com.yadony.api.promo.PromoCodeOrigin;
 import com.yadony.api.promo.PromoCodeRepository;
 import com.yadony.api.promo.PromoCodeStatus;
+import com.yadony.api.promo.PromoDiscount;
+import com.yadony.api.promo.PromoRedemptionRepository;
 import com.yadony.api.promo.PromoService;
 import com.yadony.api.requests.event.PackageRequestAcceptedEvent;
 import com.yadony.api.rewards.wheel.config.CountryConfig;
@@ -68,6 +73,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
@@ -78,6 +84,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -90,14 +97,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -140,6 +148,7 @@ class WheelObjectivesPostgresIT {
     @Autowired UserRepository userRepository;
     @Autowired PromoCodeRepository promoCodeRepository;
     @Autowired PromoService promoService;
+    @Autowired PromoRedemptionRepository redemptionRepository;
     @Autowired BidService bidService;
     @Autowired CashCommissionService cashCommissionService;
     @Autowired MobileMoneyBidPaymentService mobileMoney;
@@ -374,6 +383,66 @@ class WheelObjectivesPostgresIT {
                 + "and actor_id = ?", Long.class, user.getId());
     }
 
+    private void assertRefused(UserEntity user, int http, String code) {
+        assertThatThrownBy(() -> spin(user)).isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(code);
+            assertThat(e.getStatus().value()).isEqualTo(http);
+        });
+    }
+
+    /** Un colis confirmé annoncé sans passer par le service : un compte suspendu n'y serait pas admis. */
+    private void confirmedNow(AnnouncementEntity trip, UserEntity traveler, UserEntity sender) {
+        UUID id = bid(trip, sender, PaymentMethod.CASH, BidStatus.ACCEPTED);
+        publish(new BidAcceptedEvent(id, sender.getId(), traveler.getId(), trip.getId()));
+    }
+
+    /** Une vraie panne : la base refuse toute nouvelle série de cette origine pendant l'appel. */
+    private <T> T whileRefusing(WheelSeriesSource source, Supplier<T> action) {
+        jdbc.execute("alter table reward_wheel_series add constraint it_down check (source <> '" + source
+                + "') not valid");
+        try {
+            return action.get();
+        } finally {
+            jdbc.execute("alter table reward_wheel_series drop constraint it_down");
+        }
+    }
+
+    private Future<?> async(Runnable action) {
+        ExecutorService one = Executors.newSingleThreadExecutor();
+        try {
+            return one.submit(action);
+        } finally {
+            one.shutdown();
+        }
+    }
+
+    /** Attend que {@code count} connexions soient bloquées sur un verrou ; rend la main après 3 s sinon. */
+    private void awaitBlocked(int count) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            Integer blocked = jdbc.queryForObject("select count(*) from pg_stat_activity where wait_event_type = 'Lock'",
+                    Integer.class);
+            if (blocked >= count) {
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    /** Écrit une ligne sans valider, lance les appels, attend qu'ils soient bloqués, puis valide. */
+    private List<Future<?>> holding(String update, UUID id, Supplier<List<Future<?>>> calls, int blocked) {
+        return new TransactionTemplate(transactionManager).execute(tx -> {
+            jdbc.update(update, id);
+            List<Future<?>> started = calls.get();
+            awaitBlocked(blocked);
+            return started;
+        });
+    }
+
     // ── Colis envoyé et premier colis du trajet ──────────────────────────────────
 
     @ParameterizedTest
@@ -401,6 +470,7 @@ class WheelObjectivesPostgresIT {
 
         publish(new BidAcceptedEvent(bidId, sender.getId(), traveler.getId(), trip.getId()));
         publish(new MobileMoneyPaymentConfirmedEvent(bidId, sender.getId(), traveler.getId(), BigDecimal.TEN, "EUR"));
+        publish(new BidMaterializedEvent(UUID.randomUUID(), bidId));
         assertThat(earned(sender)).hasSize(1);
         assertThat(earned(traveler)).hasSize(1);
     }
@@ -429,31 +499,19 @@ class WheelObjectivesPostgresIT {
         AnnouncementEntity trip = trip(traveler);
         List<UUID> bids = List.of(bid(trip, sender, PaymentMethod.MOBILE_MONEY, BidStatus.ACCEPTED),
                 bid(trip, sender, PaymentMethod.MOBILE_MONEY, BidStatus.ACCEPTED));
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            CountDownLatch start = new CountDownLatch(1);
-            List<Future<?>> calls = new ArrayList<>();
-            for (UUID id : bids) {
-                calls.add(pool.submit(() -> {
-                    start.await();
-                    publish(new MobileMoneyPaymentConfirmedEvent(id, sender.getId(), traveler.getId(),
-                            BigDecimal.TEN, "EUR"));
-                    return null;
-                }));
-            }
-            start.countDown();
-            for (Future<?> call : calls) {
-                call.get(60, TimeUnit.SECONDS);
-            }
-        } finally {
-            pool.shutdownNow();
+        // Le compte du voyageur est tenu ailleurs : les deux octrois se chevauchent à coup sûr.
+        List<Future<?>> calls = holding("update users set city = city where id = ?", traveler.getId(),
+                () -> bids.stream().<Future<?>>map(id -> async(() -> publish(new MobileMoneyPaymentConfirmedEvent(id,
+                        sender.getId(), traveler.getId(), BigDecimal.TEN, "EUR")))).toList(), 2);
+        for (Future<?> call : calls) {
+            call.get(60, TimeUnit.SECONDS);
         }
         assertThat(earned(traveler)).hasSize(1);
         assertThat(earned(sender)).hasSize(2);
     }
 
     @Test
-    @DisplayName("roue éteinte, objectif éteint, pays fermé ou mineur : rien, même une fois la roue ouverte ; "
+    @DisplayName("roue éteinte, objectif éteint, mineur ou compte suspendu : rien, même une fois la roue ouverte ; "
             + "nombre de chances du réglage du moment")
     void nothingWhenClosed() {
         UserEntity sender = user();
@@ -465,16 +523,16 @@ class WheelObjectivesPostgresIT {
         objectives(3, false);
         confirm(trip, traveler, sender);
         objectives(3, true);
-        phone("+221771234567");
-        confirm(trip, traveler, sender);
-        phone("+33612345678");
         jdbc.update("update users set birth_date = current_date - 3650 where id in (?, ?)", sender.getId(),
                 traveler.getId());
         confirm(trip, traveler, sender);
+        jdbc.update("update users set birth_date = '1990-01-01', status = 'SUSPENDED' where id in (?, ?)",
+                sender.getId(), traveler.getId());
+        confirmedNow(trip, traveler, sender);
         assertThat(earned(sender)).isEmpty();
         assertThat(earned(traveler)).isEmpty();
 
-        jdbc.update("update users set birth_date = '1990-01-01' where id in (?, ?)", sender.getId(), traveler.getId());
+        jdbc.update("update users set status = 'ACTIVE' where id in (?, ?)", sender.getId(), traveler.getId());
         objectives(5, true);
         confirm(trip, traveler, sender);
         assertThat(only(sender).getChancesTotal()).isEqualTo(5);
@@ -492,18 +550,116 @@ class WheelObjectivesPostgresIT {
     }
 
     @Test
-    @DisplayName("roue en panne : l'acceptation passe quand même, l'autre personne garde ses chances")
+    @DisplayName("pays fermé ou Firebase muet : chances données sans appel à Firebase, mais injouables")
+    void grantNeverReadsFirebase() {
+        UserEntity sender = user(KycStatus.PENDING, "Diallo");
+        UserEntity traveler = user(KycStatus.PENDING, "Diallo");
+        when(firebaseContact.getContact(any())).thenReturn(FirebaseContactService.Contact.EMPTY);
+        when(firebaseContact.readContactStrict(any())).thenReturn(Optional.empty());
+
+        confirm(trip(traveler), traveler, sender);
+
+        assertThat(earned(sender)).hasSize(1);
+        assertThat(earned(traveler)).hasSize(1);
+        assertRefused(sender, 503, "wheel-contact-unavailable");
+        phone("+221771234567");
+        assertRefused(sender, 403, "wheel-closed");
+        assertThat(states.mine(sender.getFirebaseUid()).normal().status()).isEqualTo(WheelStatus.CLOSED);
+        assertThat(only(sender).getChancesLeft()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("roue en panne en base : l'acceptation passe quand même, l'autre personne garde ses chances")
     void wheelFailureNeverBlocks() {
         UserEntity sender = user();
         UserEntity traveler = user();
-        // Firebase muet pour l'expéditeur : la roue répond 503, l'écouteur l'avale.
-        when(firebaseContact.getContact(sender.getFirebaseUid())).thenReturn(FirebaseContactService.Contact.EMPTY);
-        when(firebaseContact.readContactStrict(sender.getFirebaseUid())).thenReturn(Optional.empty());
 
-        UUID bidId = confirm(trip(traveler), traveler, sender);
+        UUID bidId = whileRefusing(WheelSeriesSource.PARCEL_SENT, () -> confirm(trip(traveler), traveler, sender));
 
         assertThat(bidRepository.findById(bidId).orElseThrow().getStatus()).isEqualTo(BidStatus.ACCEPTED);
         assertThat(earned(sender)).isEmpty();
+        assertThat(earned(traveler)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("mobile money : l'acceptation seule ne compte jamais, un colis non payé non plus ; colis déjà annulé : "
+            + "sa première acceptation publiée ne donne rien")
+    void eachGuardAlone() {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        AnnouncementEntity trip = trip(traveler);
+        UUID accepted = bid(trip, sender, PaymentMethod.MOBILE_MONEY, BidStatus.ACCEPTED);
+        publish(new BidAcceptedEvent(accepted, sender.getId(), traveler.getId(), trip.getId(), true));
+        for (BidStatus status : List.of(BidStatus.AWAITING_PAYMENT, BidStatus.CANCELLED)) {
+            UUID id = bid(trip, sender, PaymentMethod.MOBILE_MONEY, status);
+            publish(new BidAcceptedEvent(id, sender.getId(), traveler.getId(), trip.getId(), false));
+        }
+        assertThat(earned(sender)).isEmpty();
+        assertThat(earned(traveler)).isEmpty();
+    }
+
+    // ── Courses ──────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("annulation pas encore validée quand l'acceptation est traitée : la roue l'attend et ne donne rien")
+    void cancellationInFlight() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        AnnouncementEntity trip = trip(traveler);
+        UUID bidId = bid(trip, sender, PaymentMethod.CASH, BidStatus.ACCEPTED);
+
+        Future<?> grant = holding("update bids set status = 'CANCELLED' where id = ?", bidId, () -> List.of(
+                async(() -> publish(new BidAcceptedEvent(bidId, sender.getId(), traveler.getId(), trip.getId())))), 1)
+                .get(0);
+        grant.get(30, TimeUnit.SECONDS);
+
+        assertThat(earned(sender)).isEmpty();
+        assertThat(earned(traveler)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("annulation pendant l'octroi : jamais de chances jouables pour un colis annulé")
+    void cancellationDuringGrant() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        AnnouncementEntity trip = trip(traveler);
+        UUID bidId = bid(trip, sender, PaymentMethod.CASH, BidStatus.ACCEPTED);
+
+        List<Future<?>> calls = holding("update users set city = city where id = ?", sender.getId(), () -> {
+            Future<?> grant = async(() -> publish(
+                    new BidAcceptedEvent(bidId, sender.getId(), traveler.getId(), trip.getId())));
+            awaitBlocked(1);
+            Future<?> cancel = async(() -> {
+                cancelStatus(bidId);
+                end(Ending.BID_REJECTED, bidId, trip.getId(), sender.getId(), traveler.getId());
+            });
+            return List.of(grant, cancel);
+        }, 2);
+        for (Future<?> call : calls) {
+            call.get(30, TimeUnit.SECONDS);
+        }
+
+        assertThat(earned(sender)).noneMatch(s -> s.getStatus() == WheelSeriesStatus.ACTIVE);
+        assertThat(earned(traveler)).noneMatch(s -> s.getStatus() == WheelSeriesStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("ordre inverse (compte verrouillé, puis colis) : la roue cède, l'autre transaction n'échoue jamais")
+    void neverTheDeadlockThatKillsTheOther() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        AnnouncementEntity trip = trip(traveler);
+        UUID bidId = bid(trip, sender, PaymentMethod.CASH, BidStatus.ACCEPTED);
+        Future<?>[] grant = new Future<?>[1];
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            jdbc.update("update users set city = city where id = ?", sender.getId());
+            grant[0] = async(() -> publish(
+                    new BidAcceptedEvent(bidId, sender.getId(), traveler.getId(), trip.getId())));
+            awaitBlocked(1);
+            jdbc.update("update bids set description = description where id = ?", bidId);
+        });
+        grant[0].get(30, TimeUnit.SECONDS);
+        assertThat(earned(sender)).hasSize(1);
         assertThat(earned(traveler)).hasSize(1);
     }
 
@@ -625,24 +781,136 @@ class WheelObjectivesPostgresIT {
                 .singleElement().satisfies(s -> assertThat(s.getReference()).isEqualTo(trip.getId() + ":" + next));
     }
 
-    @Test
-    @DisplayName("code déjà utilisé : intact, non audité ; le trajet a eu ses chances, le colis suivant n'en redonne pas")
-    void usedCodeIsUntouched() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("code gagné avec un colis et utilisé sur un autre du même trajet, les deux annulés dans un ordre ou "
+            + "l'autre : le code ne revient jamais ; l'envoi qui s'en sert garde sa remise tant qu'il vit")
+    void usedCodeNeverComesBack(boolean originFirst) {
         UserEntity traveler = user(KycStatus.PENDING, "Diallo");
-        UserEntity sender = user();
+        UserEntity sender = user(KycStatus.PENDING, "Diallo");
+        AnnouncementEntity trip = trip(traveler);
+        UUID origin = confirm(trip, traveler, sender);
+        roll = WIN;
+        String code = spin(sender).reward().code();
+        UUID second = confirm(trip, traveler, sender);
+        UUID promoId = promoService.redeem(code, sender.getId(), second, new BigDecimal("0.02")).getPromoCodeId();
+
+        for (UUID bidId : originFirst ? List.of(origin, second) : List.of(second, origin)) {
+            cancelStatus(bidId);
+            if (originFirst && bidId.equals(second)) {
+                assertThat(promoCodeRepository.findByCode(code).orElseThrow().getStatus())
+                        .isEqualTo(PromoCodeStatus.DISABLED);
+                assertThat(redemptionRepository.existsByPromoCodeIdAndBidIdAndReleasedAtIsNull(promoId, second))
+                        .isTrue();
+                assertThat(promoService.discountOfRedeemed(promoId)).isPresent();
+            }
+            promoService.releaseForBid(bidId, "BID_CANCELLED");
+            end(Ending.BID_REJECTED, bidId, trip.getId(), sender.getId(), traveler.getId());
+        }
+
+        assertThat(promoCodeRepository.findByCode(code).orElseThrow().getStatus()).isEqualTo(PromoCodeStatus.DISABLED);
+        assertThat(rewards.list(sender.getFirebaseUid(), MyRewardResponse.Status.TO_USE, 0, 20).content()).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where action = 'PROMO_CODE_DISABLED' "
+                + "and entity_id = ?", Long.class, promoId)).isEqualTo(1);
+        assertThat(revocations(sender)).isEqualTo(originFirst ? 0 : 1);
+        assertThat(earned(sender)).filteredOn(s -> s.getReference().equals(origin.toString())).singleElement()
+                .satisfies(s -> assertThat(s.getStatus())
+                        .isEqualTo(originFirst ? WheelSeriesStatus.WON : WheelSeriesStatus.CANCELLED));
+    }
+
+    @Test
+    @DisplayName("trajet : regagné si ses chances étaient intactes ; pas si l'une a été jouée ou si le code a servi")
+    void tripIsGivenBackOnlyWhenIntact() {
+        UserEntity intact = user(KycStatus.PENDING, "Diallo");
+        AnnouncementEntity trip = trip(intact);
+        UUID first = confirm(trip, intact, user());
+        cancelStatus(first);
+        end(Ending.BID_REJECTED, first, trip.getId(), null, intact.getId());
+        confirm(trip, intact, user());
+        assertThat(earned(intact)).hasSize(2);
+
+        UserEntity played = user(KycStatus.PENDING, "Diallo");
+        trip = trip(played);
+        first = confirm(trip, played, user());
+        spin(played);
+        cancelStatus(first);
+        end(Ending.BID_REJECTED, first, trip.getId(), null, played.getId());
+        confirm(trip, played, user());
+        assertThat(only(played).getStatus()).isEqualTo(WheelSeriesStatus.CANCELLED);
+
+        UserEntity used = user(KycStatus.PENDING, "Diallo");
+        trip = trip(used);
+        first = confirm(trip, used, user());
+        roll = WIN;
+        promoService.redeem(spin(used).reward().code(), used.getId(), UUID.randomUUID(), new BigDecimal("0.02"));
+        cancelStatus(first);
+        end(Ending.BID_REJECTED, first, trip.getId(), null, used.getId());
+        confirm(trip, used, user());
+        assertThat(only(used).getStatus()).isEqualTo(WheelSeriesStatus.WON);
+    }
+
+    @Test
+    @DisplayName("un gain retiré compte toujours dans le plafond du mois")
+    void revokedWinStillCountsInTheCap() {
+        config.update(WheelSection.NORMAL, new WheelConfig(true, 2, 300, 1, 18, 30,
+                config.normal().prizes()), null);
+        UserEntity sender = user(KycStatus.PENDING, "Diallo");
+        UserEntity traveler = user();
         AnnouncementEntity trip = trip(traveler);
         UUID bidId = confirm(trip, traveler, sender);
         roll = WIN;
-        String code = spin(traveler).reward().code();
-        promoService.redeem(code, traveler.getId(), UUID.randomUUID(), new BigDecimal("0.02"));
+        spin(sender);
+        cancelStatus(bidId);
+        end(Ending.BID_REJECTED, bidId, trip.getId(), sender.getId(), traveler.getId());
 
-        end(Ending.PARCEL_REFUSED, bidId, trip.getId(), sender.getId(), traveler.getId());
+        assertThat(revocations(sender)).isEqualTo(1);
+        assertThat(states.mine(sender.getFirebaseUid()).normal().status()).isEqualTo(WheelStatus.MONTHLY_CAP);
+        assertRefused(sender, 409, "wheel-monthly-cap");
+    }
 
-        assertThat(promoCodeRepository.findByCode(code).orElseThrow().getStatus()).isEqualTo(PromoCodeStatus.ACTIVE);
-        assertThat(revocations(traveler)).isZero();
-        assertThat(only(traveler).getStatus()).isEqualTo(WheelSeriesStatus.WON);
-        confirm(trip, traveler, user());
-        assertThat(earned(traveler)).hasSize(1);
+    /** Lit le code, puis le désactive depuis une autre transaction avant l'appel : la lecture est périmée. */
+    private <T> T afterStaleRead(String code, Supplier<T> action) {
+        return new TransactionTemplate(transactionManager).execute(tx -> {
+            promoCodeRepository.findByCode(code).orElseThrow();
+            TransactionTemplate other = new TransactionTemplate(transactionManager);
+            other.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            other.executeWithoutResult(t -> jdbc.update("update promo_codes set status = 'DISABLED' where code = ?", code));
+            return action.get();
+        });
+    }
+
+    @Test
+    @DisplayName("code désactivé entre sa lecture et son verrou : refusé avant tout prélèvement ; déjà racheté pour ce "
+            + "colis ou argent déjà pris : accepté, sans jamais ranimer le code")
+    void disabledCodeUnderTheLock() {
+        UserEntity owner = user();
+        List<String> codes = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            codes.add(promoService.createPersonalCode(owner.getId(), "ROUE-AWA",
+                    PromoDiscount.commissionPercent(new BigDecimal("0.80")),
+                    LocalDateTime.now(ZoneOffset.UTC).plusDays(5), PromoCodeOrigin.WHEEL).getCode());
+        }
+        UUID bidId = UUID.randomUUID();
+        BigDecimal rate = new BigDecimal("0.02");
+        List<Supplier<Object>> refused = List.of(() -> promoService.redeem(codes.get(0), owner.getId(), bidId, rate),
+                () -> promoService.lockForRedemption(codes.get(1), owner.getId(), bidId));
+        for (int i = 0; i < refused.size(); i++) {
+            int index = i;
+            assertThatThrownBy(() -> afterStaleRead(codes.get(index), refused.get(index)))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo("promo-expired"));
+        }
+
+        promoService.redeem(codes.get(2), owner.getId(), bidId, rate);
+        assertThat(afterStaleRead(codes.get(2), () -> promoService.redeem(codes.get(2), owner.getId(), bidId, rate)))
+                .isNotNull();
+        assertThat(promoService.lockForRedemption(codes.get(2), owner.getId(), bidId)).isNotNull();
+        assertThat(afterStaleRead(codes.get(3),
+                () -> promoService.recordGrantedRedemption(codes.get(3), owner.getId(), bidId, rate))).isNotNull();
+        for (String code : codes) {
+            assertThat(promoCodeRepository.findByCode(code).orElseThrow().getStatus())
+                    .isEqualTo(PromoCodeStatus.DISABLED);
+        }
     }
 
     @Test
@@ -684,6 +952,20 @@ class WheelObjectivesPostgresIT {
             states.mine(incomplete.getFirebaseUid());
             assertThat(earned(incomplete)).isEmpty();
         }
+    }
+
+    @Test
+    @DisplayName("compte complet, panne en base : la roue s'affiche quand même, les chances viennent à la lecture suivante")
+    void accountCompletedFailure() {
+        UserEntity user = user();
+        WheelStateResponse state = whileRefusing(WheelSeriesSource.ACCOUNT_COMPLETED,
+                () -> states.mine(user.getFirebaseUid()).normal());
+        assertThat(state.status()).isEqualTo(WheelStatus.READY);
+        assertThat(state.seriesSource()).isEqualTo(WheelSeriesSource.COOLDOWN);
+        assertThat(earned(user)).isEmpty();
+
+        states.mine(user.getFirebaseUid());
+        assertThat(only(user).getSource()).isEqualTo(WheelSeriesSource.ACCOUNT_COMPLETED);
     }
 
     @Test

@@ -13,6 +13,7 @@ import com.yadony.api.rewards.wheel.config.WheelSettings;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
 import java.util.Comparator;
@@ -89,8 +90,20 @@ public class WheelEligibility {
             }
             return player.adultConfirmed() ? WheelStatus.READY : WheelStatus.AGE_REQUIRED;
         }
-        int age = Period.between(player.birthDate(), WheelClock.parisDate(now)).getYears();
-        return age >= settings.minAge() ? WheelStatus.READY : WheelStatus.CLOSED;
+        return oldEnough(player.birthDate(), settings, now) ? WheelStatus.READY : WheelStatus.CLOSED;
+    }
+
+    /**
+     * Peut recevoir des chances : compte actif, et pas trop jeune d'après une date de naissance connue. Le pays
+     * n'est pas regardé (il demande Firebase) : il l'est à chaque tour, et des chances injouables expirent.
+     */
+    static boolean mayEarn(UserEntity user, WheelSettings settings, LocalDateTime now) {
+        return user.getStatus() == UserStatus.ACTIVE
+                && (user.getBirthDate() == null || oldEnough(user.getBirthDate(), settings, now));
+    }
+
+    private static boolean oldEnough(LocalDate birthDate, WheelSettings settings, LocalDateTime now) {
+        return Period.between(birthDate, WheelClock.parisDate(now)).getYears() >= settings.minAge();
     }
 
     /** Le plus long indicatif réglé qui commence le numéro décide ; aucun indicatif connu : fermé. */

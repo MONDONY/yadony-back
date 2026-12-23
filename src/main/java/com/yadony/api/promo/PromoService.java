@@ -124,7 +124,8 @@ public class PromoService {
      * verrou pessimiste de la ligne {@code promo_codes} : {@link #validateAndGetDiscount} les lit
      * sans verrou, si bien que deux paiements concurrents du même code pouvaient tous deux
      * passer la validation puis tous deux racheter. Si la limite est atteinte à ce moment,
-     * lève {@code promo-limit-reached} (422) — à appeler AVANT que l'argent ne bouge (carte :
+     * lève {@code promo-limit-reached} (422), et {@code promo-expired} (422) s'il a été désactivé
+     * depuis sa validation — à appeler AVANT que l'argent ne bouge (carte :
      * avant la création du PaymentIntent ; mobile money : avant le dépôt).
      */
     @Transactional
@@ -157,6 +158,7 @@ public class PromoService {
      *
      * @return l'identifiant du code promo.
      * @throws YadonyBusinessException {@code promo-limit-reached} (422) si une limite est atteinte,
+     *                                 {@code promo-expired} (422) si le code vient d'être désactivé,
      *                                 {@code promo-not-found} (404) si le code n'existe plus.
      */
     @Transactional
@@ -164,7 +166,9 @@ public class PromoService {
         PromoCodeEntity promo = findOrThrow(code);
         assertOwner(promo, userId);
         PromoCodeEntity locked = promoCodeRepository.findByIdForUpdate(promo.getId()).orElseThrow();
+        PromoCodeStatus status = refreshStatus(locked);
         if (!redemptionRepository.existsByPromoCodeIdAndBidIdAndReleasedAtIsNull(locked.getId(), bidId)) {
+            requireActive(status);
             String exceeded = exceededLimit(locked, userId);
             if (exceeded != null) {
                 throw limitReached(exceeded);
@@ -203,6 +207,10 @@ public class PromoService {
             return redemptionRepository.findByPromoCodeIdAndBidId(locked.getId(), bidId).orElseThrow();
         }
 
+        PromoCodeStatus status = refreshStatus(locked);
+        if (enforceLimits) {
+            requireActive(status);
+        }
         String exceeded = exceededLimit(locked, userId);
         if (exceeded != null) {
             if (enforceLimits) {
@@ -301,21 +309,42 @@ public class PromoService {
     }
 
     /**
-     * Désactive un code jamais utilisé, ou rendu depuis. Un code déjà consommé par un envoi reste tel quel.
-     * L'audit revient à l'appelant, qui connaît le motif.
+     * Désactive un code pour de bon, qu'il ait servi ou non. Un envoi qui l'utilise déjà garde sa remise
+     * ({@link #discountOfRedeemed} et le rachat enregistré ne lisent pas le statut) ; si cet envoi est annulé plus
+     * tard, {@link #releaseForBid} rend le rachat sans ranimer le code. Sans effet s'il n'est plus actif.
      *
-     * @return vrai si ce code vient d'être désactivé
+     * @return vrai si le code vient d'être désactivé ET ne servait à aucun envoi
      */
     @Transactional
-    public boolean disableIfUnused(UUID promoCodeId) {
+    public boolean disable(UUID promoCodeId, String reason) {
         PromoCodeEntity locked = promoCodeRepository.findByIdForUpdate(promoCodeId).orElse(null);
-        if (locked == null || locked.getStatus() != PromoCodeStatus.ACTIVE
-                || promoCodeRepository.findRedeemedCountById(promoCodeId) > 0) {
+        if (locked == null || refreshStatus(locked) != PromoCodeStatus.ACTIVE) {
             return false;
         }
+        boolean inUse = promoCodeRepository.findRedeemedCountById(promoCodeId) > 0;
         locked.setStatus(PromoCodeStatus.DISABLED);
         promoCodeRepository.save(locked);
-        return true;
+        auditService.log("PROMO", promoCodeId, "PROMO_CODE_DISABLED", locked.getOwnerUserId(),
+                Map.of("code", locked.getCode(), "reason", reason, "inUse", inUse));
+        return !inUse;
+    }
+
+    /**
+     * Remet sur l'entité le statut relu en base, à appeler sous le verrou : elle a pu être chargée avant lui, et
+     * l'enregistrer telle quelle ranimerait un code désactivé entre-temps.
+     */
+    private PromoCodeStatus refreshStatus(PromoCodeEntity locked) {
+        PromoCodeStatus fresh = promoCodeRepository.findStatusById(locked.getId()).orElse(locked.getStatus());
+        locked.setStatus(fresh);
+        return fresh;
+    }
+
+    /** Refus d'un NOUVEAU rachat sur un code désactivé après sa validation. */
+    private static void requireActive(PromoCodeStatus status) {
+        if (status != PromoCodeStatus.ACTIVE) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "promo-expired",
+                    "problem.promo-expired.inactive");
+        }
     }
 
     /**

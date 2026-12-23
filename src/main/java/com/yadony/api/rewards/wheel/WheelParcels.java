@@ -25,11 +25,29 @@ class WheelParcels {
     }
 
     Optional<Parcel> find(UUID bidId) {
+        return query(bidId, "");
+    }
+
+    private Optional<Parcel> query(UUID bidId, String lock) {
         return jdbc.query("""
                 SELECT b.sender_id, a.traveler_id, a.id, b.status
-                  FROM bids b JOIN announcements a ON a.id = b.announcement_id WHERE b.id = ?""",
+                  FROM bids b JOIN announcements a ON a.id = b.announcement_id WHERE b.id = ?""" + lock,
                 (rs, i) -> new Parcel(bidId, rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getObject(3, UUID.class), "ACCEPTED".equals(rs.getString(4))), bidId).stream().findFirst();
+    }
+
+    /**
+     * Le colis s'il est toujours confirmé, sa ligne tenue en partage jusqu'à la fin de la transaction : une
+     * annulation en cours est attendue puis vue, une annulation à venir attend et trouvera la série écrite.
+     *
+     * <p>L'attente d'un verrou est ensuite bornée à 500 ms pour toute la transaction, sous le délai de détection
+     * d'interblocage de PostgreSQL (1 s) : certains chemins prennent le compte avant ses colis
+     * ({@code CarrierAssignmentService}, suppression de compte). En cas de croisement, c'est donc toujours la roue
+     * qui cède, jamais l'autre transaction ; l'appelant recommence.
+     */
+    Optional<Parcel> lockConfirmed(UUID bidId) {
+        jdbc.execute("SET LOCAL lock_timeout = '500ms'");
+        return query(bidId, " FOR SHARE OF b").filter(Parcel::confirmed);
     }
 
     /** Colis nés d'un fil de négociation. */

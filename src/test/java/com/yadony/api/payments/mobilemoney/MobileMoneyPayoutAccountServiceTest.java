@@ -398,6 +398,7 @@ class MobileMoneyPayoutAccountServiceTest {
         assertThat(account.getMsisdnMasked()).isEqualTo("+225 •••• 99");
         assertThat(account.getVerifiedAt()).isAfter(Instant.parse("2026-03-04T10:11:12Z"));
         assertThat(view.msisdnMasked()).isEqualTo("+225 •••• 99");
+        verifyNoInteractions(events);
         InOrder order = inOrder(userRepository, repository, accounts);
         order.verify(userRepository).findByIdForUpdate(userId);
         order.verify(repository).save(account);
