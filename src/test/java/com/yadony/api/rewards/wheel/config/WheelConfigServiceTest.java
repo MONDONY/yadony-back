@@ -142,6 +142,13 @@ class WheelConfigServiceTest {
                 .containsExactlyInAnyOrder(DisplayConfig.Moment.values());
         assertThat(display.moments()).filteredOn(m -> !m.active()).extracting(DisplayConfig.MomentConfig::moment)
                 .containsExactly(DisplayConfig.Moment.SEARCH_NO_TRIP_RESULTS);
+        assertThat(display.moments()).contains(
+                new DisplayConfig.MomentConfig(DisplayConfig.Moment.TRIP_PUBLISHED, DisplayConfig.Content.OBJECTIVE, 1,
+                        DisplayConfig.Frequency.DAILY, true),
+                new DisplayConfig.MomentConfig(DisplayConfig.Moment.REQUEST_PUBLISHED, DisplayConfig.Content.OBJECTIVE, 1,
+                        DisplayConfig.Frequency.DAILY, true));
+        assertThat(display.moments()).filteredOn(m -> !m.active()).extracting(DisplayConfig.MomentConfig::frequency)
+                .containsExactly(DisplayConfig.Frequency.WEEKLY);
         DisplayConfig.MomentConfig appOpen = display.moments().stream()
                 .filter(m -> m.moment() == DisplayConfig.Moment.APP_OPEN).findFirst().orElseThrow();
         assertThat(appOpen.content()).isEqualTo(DisplayConfig.Content.NORMAL);

@@ -38,8 +38,8 @@ public record DisplayConfig(Integer maxPerDay, Integer laterBeforePause, Integer
                 new MomentConfig(Moment.PARCEL_ACCEPTED, Content.NORMAL, 2, Frequency.ALWAYS, true),
                 new MomentConfig(Moment.DELIVERY_CONFIRMED, Content.GOLD, 2, Frequency.ALWAYS, true),
                 new MomentConfig(Moment.KYC_VERIFIED, Content.NORMAL, 2, Frequency.ALWAYS, true),
-                new MomentConfig(Moment.TRIP_PUBLISHED, Content.OBJECTIVE, 2, Frequency.ALWAYS, true),
-                new MomentConfig(Moment.REQUEST_PUBLISHED, Content.OBJECTIVE, 2, Frequency.ALWAYS, true),
-                new MomentConfig(Moment.SEARCH_NO_TRIP_RESULTS, Content.OBJECTIVE, 2, Frequency.DAILY, false)));
+                new MomentConfig(Moment.TRIP_PUBLISHED, Content.OBJECTIVE, 1, Frequency.DAILY, true),
+                new MomentConfig(Moment.REQUEST_PUBLISHED, Content.OBJECTIVE, 1, Frequency.DAILY, true),
+                new MomentConfig(Moment.SEARCH_NO_TRIP_RESULTS, Content.OBJECTIVE, 2, Frequency.WEEKLY, false)));
     }
 }
