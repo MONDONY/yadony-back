@@ -9,7 +9,9 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.rewards.WheelReminderPreference;
 import com.yadony.api.notifications.FcmService;
+import com.yadony.api.notifications.NotificationPrefsDto;
 import com.yadony.api.notifications.NotificationPrefsJpaRepository;
+import com.yadony.api.notifications.NotificationPrefsService;
 import com.yadony.api.rewards.wheel.config.CountryConfig;
 import com.yadony.api.rewards.wheel.config.DisplayConfig;
 import com.yadony.api.rewards.wheel.config.GoldWheelConfig;
@@ -54,6 +56,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -64,13 +67,19 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -126,7 +135,9 @@ class WheelReminderDisplayPostgresIT {
     @Autowired WheelSeriesService series;
     @Autowired WheelReminderService reminders;
     @Autowired WheelReminderPreference preference;
+    @Autowired WheelDisplayPurgeScheduler purge;
     @Autowired NotificationPrefsJpaRepository prefsRepository;
+    @Autowired NotificationPrefsService prefs;
     @Autowired WheelConfigService config;
     @Autowired UserRepository userRepository;
     @Autowired PlatformTransactionManager transactionManager;
@@ -200,8 +211,15 @@ class WheelReminderDisplayPostgresIT {
     }
 
     private void phone(String number) {
-        when(firebaseContact.getContact(any())).thenReturn(number == null ? FirebaseContactService.Contact.EMPTY
-                : new FirebaseContactService.Contact(number, null, null));
+        FirebaseContactService.Contact contact = number == null ? FirebaseContactService.Contact.EMPTY
+                : new FirebaseContactService.Contact(number, null, null);
+        when(firebaseContact.getContact(any())).thenReturn(contact);
+        doAnswer(i -> contacts(i.getArgument(0), contact)).when(firebaseContact).getContacts(any());
+    }
+
+    private static Map<String, FirebaseContactService.Contact> contacts(Collection<String> uids,
+                                                                        FirebaseContactService.Contact contact) {
+        return uids.stream().collect(Collectors.toMap(uid -> uid, uid -> contact));
     }
 
     private UserEntity user(LocalDate birthDate) {
@@ -281,6 +299,93 @@ class WheelReminderDisplayPostgresIT {
             assertThat(mine(user).reminderEnabled()).isFalse();
             mockMvc.perform(as(user, put("/me/wheels/reminder")).contentType(MediaType.APPLICATION_JSON)
                     .content("{}")).andExpect(status().isUnprocessableEntity());
+        }
+
+        @Test
+        @DisplayName("PUT sans jeton : refusé")
+        void anonymous() throws Exception {
+            mockMvc.perform(put("/me/wheels/reminder").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"enabled\":true}"))
+                    .andExpect(r -> assertThat(r.getResponse().getStatus()).isIn(401, 403));
+        }
+
+        /** Un enregistrement des réglages qui ne dit rien du rappel et coupe les messages. */
+        private void saveSettings(UserEntity user) {
+            prefs.upsert(user.getFirebaseUid(), new NotificationPrefsDto(true, true, false, true, false, true));
+        }
+
+        /** {@code first} écrit sans valider ; {@code second} part, attend ou finit, puis {@code first} est validé. */
+        private void overlapping(Runnable first, Runnable second) throws Exception {
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> other = new TransactionTemplate(transactionManager).execute(tx -> {
+                    first.run();
+                    Future<?> started = pool.submit(second);
+                    awaitDoneOrBlocked(started);
+                    return started;
+                });
+                other.get(20, TimeUnit.SECONDS);
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+
+        private void awaitDoneOrBlocked(Future<?> call) {
+            JdbcTemplate outside = new JdbcTemplate(postgres.getPostgresDatabase());
+            for (int i = 0; i < 1_000; i++) {
+                if (call.isDone() || outside.queryForObject("select count(*) from pg_stat_activity "
+                        + "where wait_event_type = 'Lock'", Integer.class) > 0) {
+                    return;
+                }
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            throw new AssertionError("Le second appel n'a ni fini ni attendu");
+        }
+
+        private Map<String, Object> stored(UserEntity user) {
+            return jdbc.queryForMap("select push_messages, wheel_reminder_since is not null as reminded "
+                    + "from user_notification_preferences where user_id = ?", user.getId());
+        }
+
+        @Test
+        @DisplayName("rappel coupé pendant un enregistrement des réglages : les deux choix restent")
+        void reminderCutDuringSave() throws Exception {
+            UserEntity user = adult();
+            reminders.setEnabled(user.getFirebaseUid(), true);
+
+            overlapping(() -> saveSettings(user), () -> reminders.setEnabled(user.getFirebaseUid(), false));
+
+            assertThat(stored(user)).containsEntry("push_messages", false).containsEntry("reminded", false);
+        }
+
+        @Test
+        @DisplayName("ligne écrite sans le verrou du compte : seules les colonnes changées sont enregistrées")
+        void onlyChangedColumns() throws Exception {
+            UserEntity user = adult();
+            reminders.setEnabled(user.getFirebaseUid(), true);
+
+            overlapping(() -> prefsRepository.findById(user.getId()).orElseThrow().setPushMessages(false),
+                    () -> jdbc.update("update user_notification_preferences set wheel_reminder_since = null "
+                            + "where user_id = ?", user.getId()));
+
+            assertThat(stored(user)).containsEntry("push_messages", false).containsEntry("reminded", false);
+        }
+
+        @ParameterizedTest(name = "réglages d'abord : {0}")
+        @ValueSource(booleans = {true, false})
+        @DisplayName("première ligne créée par les deux à la fois : aucun échec, les deux choix restent")
+        void bothCreateTheRow(boolean settingsFirst) throws Exception {
+            UserEntity user = adult();
+            Runnable settings = () -> saveSettings(user);
+            Runnable reminder = () -> reminders.setEnabled(user.getFirebaseUid(), true);
+
+            overlapping(settingsFirst ? settings : reminder, settingsFirst ? reminder : settings);
+
+            assertThat(stored(user)).containsEntry("push_messages", false).containsEntry("reminded", true);
         }
 
         @Test
@@ -422,10 +527,10 @@ class WheelReminderDisplayPostgresIT {
         void preferenceReadAgain() {
             UserEntity user = waiting();
             now = READY;
-            when(firebaseContact.getContact(user.getFirebaseUid())).thenAnswer(i -> {
+            doAnswer(i -> {
                 preference.setWheelReminder(user.getId(), false, now);
-                return new FirebaseContactService.Contact("+33612345678", null, null);
-            });
+                return contacts(i.getArgument(0), new FirebaseContactService.Contact("+33612345678", null, null));
+            }).when(firebaseContact).getContacts(any());
             assertNothing(user);
             verify(fcm, after(300).never()).sendToUser(eq(user.getId()), any(), any(), any());
         }
@@ -499,10 +604,52 @@ class WheelReminderDisplayPostgresIT {
         @DisplayName("plus d'une page à prévenir : tous le sont, un compte en erreur n'arrête pas les autres")
         void everyPage() {
             List<UserEntity> users = List.of(waiting(), waiting(), waiting());
-            when(firebaseContact.getContact(users.get(1).getFirebaseUid())).thenThrow(new IllegalStateException("panne"));
             now = READY;
-            assertThat(reminders.remindDue(2)).isEqualTo(2);
+            // La base refuse la réservation de ce seul compte.
+            jdbc.execute("alter table reward_wheel_reminders add constraint it_down check (user_id <> '"
+                    + users.get(1).getId() + "') not valid");
+            try {
+                assertThat(reminders.remindDue(2)).isEqualTo(2);
+            } finally {
+                jdbc.execute("alter table reward_wheel_reminders drop constraint it_down");
+            }
             assertThat(claimed(users.get(1))).isZero();
+        }
+
+        @Test
+        @DisplayName("Firebase : une lecture groupée par page, sans qui est mineur, au plafond ou n'attendait pas")
+        void contactsReadOncePerPage() {
+            normal(true, 1);
+            UserEntity first = waiting();
+            UserEntity second = waiting();
+            UserEntity minor = waiting();
+            jdbc.update("update users set birth_date = '2010-01-01' where id = ?", minor.getId());
+            UserEntity capped = waiting();
+            jdbc.update("update reward_wheel_spins set won = true, prize = '{}' where id = (select id from "
+                    + "reward_wheel_spins where user_id = ? limit 1)", capped.getId());
+            UserEntity late = adult();
+            spin(late);
+            spin(late);
+            now = READY.plusMinutes(1);
+            reminders.setEnabled(late.getFirebaseUid(), true);
+            clearInvocations(firebaseContact);
+
+            assertThat(reminders.remindDue()).isEqualTo(2);
+
+            verify(firebaseContact).getContacts(argThat(uids -> uids.size() == 2
+                    && uids.containsAll(List.of(first.getFirebaseUid(), second.getFirebaseUid()))));
+            verifyNoMoreInteractions(firebaseContact);
+        }
+
+        @Test
+        @DisplayName("personne à prévenir après les contrôles en base : Firebase n'est pas appelé")
+        void noContactForNobody() {
+            UserEntity minor = waiting();
+            jdbc.update("update users set birth_date = '2010-01-01' where id = ?", minor.getId());
+            now = READY;
+            clearInvocations(firebaseContact);
+            assertNothing(minor);
+            verifyNoInteractions(firebaseContact);
         }
     }
 
@@ -579,6 +726,21 @@ class WheelReminderDisplayPostgresIT {
             mockMvc.perform(post("/me/wheels/displays").contentType(MediaType.APPLICATION_JSON)
                     .content("{\"moment\":\"APP_OPEN\",\"action\":\"SHOWN\"}"))
                     .andExpect(r -> assertThat(r.getResponse().getStatus()).isIn(401, 403));
+        }
+
+        @Test
+        @DisplayName("purge : le mois le plus ancien gardé reste entier, tout ce qui précède part ; rejouable")
+        void purgedAfterRetention() {
+            UserEntity user = adult();
+            LocalDate firstKept = LocalDate.of(2026, 12, 1).minusMonths(WheelDisplayPurgeScheduler.RETENTION_MONTHS);
+            for (LocalDate day : List.of(firstKept.minusDays(1), firstKept, LocalDate.of(2026, 12, 23))) {
+                jdbc.update("insert into reward_wheel_displays (user_id, paris_day, moment, action, times) "
+                        + "values (?, ?, 'APP_OPEN', 'SHOWN', 1)", user.getId(), day);
+            }
+            purge.purgeOldDays();
+            purge.purgeOldDays();
+            assertThat(jdbc.queryForList("select paris_day from reward_wheel_displays where user_id = ? order by 1",
+                    LocalDate.class, user.getId())).containsExactly(firstKept, LocalDate.of(2026, 12, 23));
         }
 
         @Test

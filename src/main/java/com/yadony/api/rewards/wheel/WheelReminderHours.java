@@ -11,9 +11,9 @@ final class WheelReminderHours {
 
     private static final int FIRST_HOUR = 9;
     private static final int LAST_HOUR = 21;
-    /** L'indicatif 1 ne dit pas le fuseau : il faut être dans la plage sur les deux côtes. */
+    /** L'indicatif 1 ne dit pas le fuseau : il faut être dans la plage aux deux bouts, Hawaï et Terre-Neuve. */
     private static final List<ZoneId> NORTH_AMERICA =
-            List.of(ZoneId.of("America/New_York"), ZoneId.of("America/Los_Angeles"));
+            List.of(ZoneId.of("Pacific/Honolulu"), ZoneId.of("America/St_Johns"));
 
     private WheelReminderHours() {
     }

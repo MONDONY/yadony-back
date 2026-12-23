@@ -346,12 +346,7 @@ public class NotificationPrefsService implements WheelReminderPreference {
 
     public void upsert(String firebaseUid, NotificationPrefsDto dto) {
         UUID userId = resolveUserId(firebaseUid);
-        NotificationPrefsEntity entity = repository.findById(userId)
-                .orElseGet(() -> {
-                    NotificationPrefsEntity e = new NotificationPrefsEntity();
-                    e.setUserId(userId);
-                    return e;
-                });
+        NotificationPrefsEntity entity = lockedRow(userId);
         entity.setPushActivityBids(dto.pushActivityBids());
         entity.setPushActivityNegotiations(dto.pushActivityNegotiations());
         entity.setPushMessages(dto.pushMessages());
@@ -384,12 +379,7 @@ public class NotificationPrefsService implements WheelReminderPreference {
      * les recherches (push et e-mail). Les alertes posées par l'utilisateur ne changent pas.
      */
     public void disableSearchSuggestions(UUID userId) {
-        NotificationPrefsEntity entity = repository.findById(userId)
-                .orElseGet(() -> {
-                    NotificationPrefsEntity e = new NotificationPrefsEntity();
-                    e.setUserId(userId);
-                    return e;
-                });
+        NotificationPrefsEntity entity = lockedRow(userId);
         entity.setSearchSuggestions(false);
         repository.save(entity);
     }
@@ -424,12 +414,7 @@ public class NotificationPrefsService implements WheelReminderPreference {
     /** Active/coupe la notif temps réel « un colis matche un de mes trajets ». */
     public void setPackageMatchAlert(String firebaseUid, boolean enabled) {
         UUID userId = resolveUserId(firebaseUid);
-        NotificationPrefsEntity entity = repository.findById(userId)
-                .orElseGet(() -> {
-                    NotificationPrefsEntity e = new NotificationPrefsEntity();
-                    e.setUserId(userId);
-                    return e;
-                });
+        NotificationPrefsEntity entity = lockedRow(userId);
         entity.setPushTripPackageMatch(enabled);
         repository.save(entity);
     }
@@ -448,12 +433,7 @@ public class NotificationPrefsService implements WheelReminderPreference {
 
     @Override
     public void setWheelReminder(UUID userId, boolean enabled, LocalDateTime now) {
-        NotificationPrefsEntity entity = repository.findById(userId)
-                .orElseGet(() -> {
-                    NotificationPrefsEntity e = new NotificationPrefsEntity();
-                    e.setUserId(userId);
-                    return e;
-                });
+        NotificationPrefsEntity entity = lockedRow(userId);
         entity.setWheelReminder(enabled, now);
         repository.save(entity);
     }
@@ -496,6 +476,20 @@ public class NotificationPrefsService implements WheelReminderPreference {
             case SEARCH_SUGGESTIONS         -> prefs.isSearchSuggestions() && prefs.isPushCorridorAlerts();
             default                         -> true;
         };
+    }
+
+    /**
+     * La ligne à modifier, lue sous le verrou du compte : deux premiers réglages simultanés ne créent pas deux fois la
+     * ligne, et chacun part de ce que l'autre a écrit. Aucun interblocage à craindre : ces transactions ne prennent que
+     * ce verrou, puis cette ligne. Compte supprimé : rien à verrouiller, la suite est inchangée.
+     */
+    private NotificationPrefsEntity lockedRow(UUID userId) {
+        userRepository.lockForUpdate(userId);
+        return repository.findById(userId).orElseGet(() -> {
+            NotificationPrefsEntity e = new NotificationPrefsEntity();
+            e.setUserId(userId);
+            return e;
+        });
     }
 
     private UUID resolveUserId(String firebaseUid) {

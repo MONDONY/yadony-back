@@ -16,7 +16,8 @@ CREATE TABLE reward_wheel_reminders (
 CREATE INDEX idx_reward_wheel_reminders_user ON reward_wheel_reminders(user_id);
 
 -- Fenêtres montrées : un compteur par compte, jour de Paris, moment et action, jamais une ligne par appel. La
--- taille est ainsi bornée quel que soit le nombre d'appels.
+-- taille est ainsi bornée quel que soit le nombre d'appels. Purgée chaque nuit après 13 mois
+-- (WheelDisplayPurgeScheduler), d'où l'index par jour.
 CREATE TABLE reward_wheel_displays (
     user_id    UUID        NOT NULL REFERENCES users(id),
     paris_day  DATE        NOT NULL,
@@ -38,3 +39,4 @@ CREATE TABLE reward_wheel_display_states (
 
 -- Statistiques du mois.
 CREATE INDEX idx_reward_wheel_spins_played ON reward_wheel_spins(played_at);
+CREATE INDEX idx_reward_grants_obtained ON reward_grants(obtained_at);

@@ -19,6 +19,10 @@ public interface WheelReminderRepository extends JpaRepository<WheelReminderEnti
     /**
      * Séries rouvertes après une attente, dont aucune chance n'est jouée, d'un compte actif qui a choisi le rappel et
      * n'a pas encore été prévenu. Rappel choisi après la réouverture : gardé seulement s'il date d'avant ce mois.
+     *
+     * <p>Jointure assumée sur {@code NotificationPrefsEntity}, une entité d'un autre paquet : la préférence est le
+     * filtre le plus sélectif (index partiel de V446). La lire par {@code WheelReminderPreference}, une personne à la
+     * fois, obligerait à parcourir toutes les séries rouvertes. Lecture seule : elle ne s'écrit que par l'interface.
      */
     String DUE = "SELECT new com.yadony.api.rewards.wheel.WheelReminderRepository$Due(s.id, s.userId, s.availableAt, "
             + "p.wheelReminderSince) FROM WheelSeriesEntity s, NotificationPrefsEntity p, UserEntity u "

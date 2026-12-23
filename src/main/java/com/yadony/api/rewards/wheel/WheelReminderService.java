@@ -1,5 +1,6 @@
 package com.yadony.api.rewards.wheel;
 
+import com.yadony.api.auth.FirebaseContactService.Contact;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.auth.UserStatus;
@@ -16,24 +17,35 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * Rappel « roue prête » : au plus un par attente, seulement pour qui l'a choisi et peut jouer maintenant.
+ * Rappel « roue prête » : au plus un par série, seulement pour qui l'a choisi et peut jouer maintenant.
  *
  * <p><b>Une attente</b> est une série rouverte après un délai (donc jamais la première), dont aucune chance n'est
  * encore jouée. Le plafond du mois en crée une seconde sorte : la roue rouvre le 1er. Un rappel choisi alors que la
  * roue était déjà prête ne vaut que pour l'attente suivante.
  *
+ * <p><b>Le rappel du 1er peut manquer</b> : il porte sur la même série que celui de la fin d'attente. Si celui-ci est
+ * déjà parti et que le plafond a ensuite été atteint avec d'autres chances (un objectif), ou si une chance de la série
+ * a été jouée, rien n'est envoyé le 1er. C'est voulu : mieux vaut un rappel de moins qu'un second pour la même série.
+ *
  * <p><b>Une seule fois</b> : la ligne {@code reward_wheel_reminders} est écrite sous le verrou du compte, dans la
  * transaction qui relit la préférence, la série et le droit de jouer ; le push part après le commit
  * ({@link WheelReadyEvent}). Un push en échec est perdu, jamais repris. Une personne qui ne peut pas jouer (pays,
  * âge, plafond, Firebase muet, nuit) ne réserve rien : elle est revue au passage suivant.
+ *
+ * <p><b>Firebase</b> est lu en dernier et une fois par page : l'indicatif, donc le pays et l'heure, en vient. Les
+ * personnes trop jeunes, au plafond ou qui n'attendaient pas sont écartées avant, en base.
  */
 @Service
 public class WheelReminderService {
@@ -73,12 +85,8 @@ public class WheelReminderService {
         this.transaction.setTimeout(WheelTransactions.TIMEOUT_SECONDS);
     }
 
-    /** Sous le verrou du compte : deux envois simultanés ne créent qu'une ligne de préférences. */
-    @Transactional
     public void setEnabled(String firebaseUid, boolean enabled) {
-        UUID userId = eligibility.user(firebaseUid).getId();
-        userRepository.lockForUpdate(userId);
-        preference.setWheelReminder(userId, enabled, clock.now());
+        preference.setWheelReminder(eligibility.user(firebaseUid).getId(), enabled, clock.now());
     }
 
     /** Prévient toutes les personnes dont l'attente est finie. Rend le nombre de rappels réservés. */
@@ -98,34 +106,54 @@ public class WheelReminderService {
         do {
             LocalDateTime now = clock.now();
             page = repository.findDue(now, WheelClock.parisMonthStart(now, 0), after, Limit.of(pageSize));
-            for (Due due : page) {
-                if (remind(due)) {
-                    sent++;
-                }
-                after = due.seriesId();
-            }
+            sent += remind(page);
+            after = page.isEmpty() ? after : page.get(page.size() - 1).seriesId();
         } while (page.size() == pageSize);
         return sent;
     }
 
-    private boolean remind(Due due) {
+    private int remind(List<Due> page) {
+        WheelSettings settings = config.wheel(WheelKind.NORMAL);
+        Map<UUID, UserEntity> users = userRepository.findAllById(page.stream().map(Due::userId).toList()).stream()
+                .collect(Collectors.toMap(UserEntity::getId, Function.identity()));
+        List<Due> waiting = page.stream().filter(due -> users.containsKey(due.userId())
+                && safely(due, () -> mayBeReminded(due, users.get(due.userId()), settings))).toList();
+        if (waiting.isEmpty()) {
+            return 0;
+        }
+        Map<String, Contact> contacts = eligibility.contacts(
+                waiting.stream().map(due -> users.get(due.userId())).toList());
+        return (int) waiting.stream().filter(due -> {
+            UserEntity user = users.get(due.userId());
+            return safely(due, () -> remind(due, user, contacts.get(user.getFirebaseUid()), settings));
+        }).count();
+    }
+
+    /** Ce que la base suffit à dire. Une personne au plafond le reste jusqu'au 1er : son numéro n'est jamais relu. */
+    private boolean mayBeReminded(Due due, UserEntity user, WheelSettings settings) {
+        LocalDateTime now = clock.now();
+        return WheelEligibility.mayEarn(user, settings, now)
+                && !states.monthlyCapReached(due.userId(), WheelKind.NORMAL, settings, now)
+                && waitedSince(due, settings, now);
+    }
+
+    /** Le pays et l'heure de l'indicatif, puis la réservation. */
+    private boolean remind(Due due, UserEntity user, Contact contact, WheelSettings settings) {
+        LocalDateTime now = clock.now();
+        Optional<String> phone = eligibility.verifiedPhone(user, contact);
+        if (phone.flatMap(number -> WheelEligibility.country(number, config.countries())).map(CountryConfig::country)
+                .filter(this::inHours).isEmpty()) {
+            return false;
+        }
+        WheelStatus gate = WheelEligibility.gate(eligibility.player(user, phone), settings, now);
+        return gate == WheelStatus.READY
+                && Boolean.TRUE.equals(transaction.execute(tx -> claim(due, settings, gate, now)));
+    }
+
+    /** Une personne en erreur n'arrête pas les autres. */
+    private static boolean safely(Due due, BooleanSupplier step) {
         try {
-            LocalDateTime now = clock.now();
-            WheelSettings settings = config.wheel(WheelKind.NORMAL);
-            // Avant Firebase : une personne au plafond le reste jusqu'au 1er, inutile de lire son numéro à chaque fois.
-            if (states.monthlyCapReached(due.userId(), WheelKind.NORMAL, settings, now)
-                    || !waitedSince(due, settings, now)) {
-                return false;
-            }
-            UserEntity user = userRepository.findById(due.userId()).orElse(null);
-            if (user == null) {
-                return false;
-            }
-            WheelPlayer player = eligibility.player(user);
-            WheelStatus gate = WheelEligibility.gate(player, settings, now);
-            return gate == WheelStatus.READY
-                    && eligibility.country(user).map(CountryConfig::country).filter(this::inHours).isPresent()
-                    && Boolean.TRUE.equals(transaction.execute(tx -> claim(due, settings, gate, now)));
+            return step.getAsBoolean();
         } catch (RuntimeException e) {
             log.warn("Rappel « roue prête » en échec, série {}", due.seriesId(), e);
             return false;

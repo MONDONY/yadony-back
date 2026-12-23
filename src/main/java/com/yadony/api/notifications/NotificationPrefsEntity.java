@@ -6,13 +6,19 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
+/**
+ * {@code @DynamicUpdate} : seules les colonnes changées sont écrites. Un enregistrement des réglages ne remet donc pas
+ * en place une valeur changée entre-temps par un autre chemin (lien de désabonnement, rappel de la roue).
+ */
 @Entity
+@DynamicUpdate
 @Table(name = "user_notification_preferences")
 public class NotificationPrefsEntity {
 

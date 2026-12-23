@@ -16,10 +16,13 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Qui a le droit de jouer : roue active, compte actif, pays ouvert selon l'indicatif du numéro vérifié, âge.
@@ -70,10 +73,19 @@ public class WheelEligibility {
         return player(user, true);
     }
 
+    /** Comme {@link #player(UserEntity)}, numéro vérifié déjà lu par l'appelant : aucun appel à Firebase. */
+    WheelPlayer player(UserEntity user, Optional<String> verifiedPhone) {
+        return player(user, () -> verifiedPhone);
+    }
+
     private WheelPlayer player(UserEntity user, boolean strict) {
+        return player(user, () -> verifiedPhone(user, strict));
+    }
+
+    private WheelPlayer player(UserEntity user, Supplier<Optional<String>> verifiedPhone) {
         boolean anyActive = active(config.wheel(WheelKind.NORMAL)) || active(config.wheel(WheelKind.GOLD));
         boolean allowed = anyActive && user.getStatus() == UserStatus.ACTIVE
-                && verifiedPhone(user, strict).filter(phone -> countryOpen(phone, config.countries())).isPresent();
+                && verifiedPhone.get().filter(phone -> countryOpen(phone, config.countries())).isPresent();
         boolean adultConfirmed = allowed && user.getBirthDate() == null && ageConfirmations.existsById(user.getId());
         return new WheelPlayer(user.getId(), user.getFirstName(), user.getBirthDate(), adultConfirmed, allowed);
     }
@@ -115,9 +127,9 @@ public class WheelEligibility {
         return Period.between(birthDate, WheelClock.parisDate(now)).getYears() >= settings.minAge();
     }
 
-    /** Pays de l'indicatif du numéro vérifié ; vide sans numéro ou hors des pays réglés. Peut appeler Firebase. */
-    Optional<CountryConfig> country(UserEntity user) {
-        return verifiedPhone(user, false).flatMap(phone -> country(phone, config.countries()));
+    /** Contacts de plusieurs comptes en une lecture groupée, par UID ; {@code Contact.EMPTY} si Firebase est muet. */
+    Map<String, FirebaseContactService.Contact> contacts(Collection<UserEntity> users) {
+        return firebaseContact.getContacts(users.stream().map(UserEntity::getFirebaseUid).toList());
     }
 
     /** Aucun indicatif connu : fermé. */
@@ -125,8 +137,8 @@ public class WheelEligibility {
         return country(phone, countries).map(c -> Boolean.TRUE.equals(c.open())).orElse(false);
     }
 
-    /** Le plus long indicatif réglé qui commence le numéro décide. */
-    private static Optional<CountryConfig> country(String phone, List<CountryConfig> countries) {
+    /** Le plus long indicatif réglé qui commence le numéro décide ; vide hors des pays réglés. */
+    static Optional<CountryConfig> country(String phone, List<CountryConfig> countries) {
         String digits = phone.replaceAll("\\D", "");
         return countries.stream()
                 .filter(c -> digits.startsWith(c.callingCode()))
@@ -144,6 +156,11 @@ public class WheelEligibility {
                     .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.SERVICE_UNAVAILABLE,
                             "wheel-contact-unavailable", "problem.wheel-contact-unavailable"));
         }
+        return verifiedPhone(user, contact);
+    }
+
+    /** Appelle Firebase seulement pour un numéro déclaré : il faut vérifier que personne d'autre ne le porte. */
+    Optional<String> verifiedPhone(UserEntity user, FirebaseContactService.Contact contact) {
         if (contact != null && contact.phoneNumber() != null && !contact.phoneNumber().isBlank()) {
             return Optional.of(contact.phoneNumber());
         }
