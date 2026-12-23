@@ -68,6 +68,8 @@ class AdminWheelControllerTest {
     @DisplayName("SUPPORT : 403 sur la lecture et l'écriture")
     void support_403() throws Exception {
         mockMvc.perform(get(PATH).with(authentication(as(AdminRole.SUPPORT)))).andExpect(status().isForbidden());
+        mockMvc.perform(get(PATH + "/stats").with(authentication(as(AdminRole.SUPPORT))))
+                .andExpect(status().isForbidden());
         mockMvc.perform(put(PATH + "/normal").with(authentication(as(AdminRole.SUPPORT)))
                 .contentType(MediaType.APPLICATION_JSON).content(NORMAL_BODY)).andExpect(status().isForbidden());
     }

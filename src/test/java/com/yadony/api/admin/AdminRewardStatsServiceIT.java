@@ -3,6 +3,7 @@ package com.yadony.api.admin;
 import com.yadony.api.admin.account.AdminPrincipal;
 import com.yadony.api.admin.account.AdminRole;
 import com.yadony.api.admin.dto.RewardStatsResponse;
+import com.yadony.api.admin.dto.WheelStatsResponse;
 import com.yadony.api.auth.KycStatus;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
@@ -111,6 +112,7 @@ class AdminRewardStatsServiceIT {
     }
 
     @Autowired AdminRewardStatsService service;
+    @Autowired AdminWheelStatsService wheelStats;
     @Autowired MockMvc mockMvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
@@ -495,5 +497,167 @@ class AdminRewardStatsServiceIT {
         Map<String, Object> audit = jdbc.queryForMap(
                 "SELECT actor_id FROM audit_log WHERE action = 'REWARD_SETTINGS_UPDATED'");
         assertThat(audit.get("actor_id")).isEqualTo(adminId);
+    }
+
+    // ── Suivi de la roue ─────────────────────────────────────────────────────
+
+    /** La date telle que Hibernate l'écrit ({@code jdbc.time_zone}) : décalée si le poste n'est pas en UTC. */
+    private static LocalDateTime stored(LocalDateTime utc) {
+        return utc.atZone(java.time.ZoneId.systemDefault()).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+    }
+
+    private void spin(UserEntity user, boolean won, LocalDateTime playedAtUtc) {
+        UUID series = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO reward_wheel_series (id, user_id, wheel, source, reference, audience, chances_total,
+                    chances_left, status, available_at, expires_at, ended_at, created_at)
+                VALUES (?, ?, 'NORMAL', 'COOLDOWN', ?, 'ALL', 3, 0, 'LOST', ?, ?, ?, ?)""", series, user.getId(),
+                series.toString(), playedAtUtc, playedAtUtc.plusDays(30), playedAtUtc, playedAtUtc);
+        jdbc.update("""
+                INSERT INTO reward_wheel_spins (id, user_id, series_id, wheel, idempotency_key, won, prize,
+                    segment_index, played_at)
+                VALUES (gen_random_uuid(), ?, ?, 'NORMAL', gen_random_uuid(), ?, CAST(? AS jsonb), 0, ?)""", user.getId(),
+                series, won, won ? "{}" : null, stored(playedAtUtc));
+    }
+
+    private void walletGrant(String amount, LocalDateTime obtainedAtUtc) {
+        jdbc.update("""
+                INSERT INTO reward_grants (id, user_id, source, reference, type, amount, currency, prize, obtained_at)
+                VALUES (gen_random_uuid(), ?, 'WHEEL_GOLD', gen_random_uuid(), 'WALLET', ?, 'EUR', '{}', ?)""",
+                sender.getId(), new BigDecimal(amount), stored(obtainedAtUtc));
+    }
+
+    private PromoCodeEntity codeGrant(PromoCodeOrigin origin, LocalDateTime obtainedAtUtc) {
+        PromoCodeEntity promo = code(origin);
+        jdbc.update("""
+                INSERT INTO reward_grants (id, user_id, source, reference, type, fee_percent, promo_code_id, prize, obtained_at)
+                VALUES (gen_random_uuid(), ?, ?, gen_random_uuid(), 'FEE_CODE', 80, ?, '{}', ?)""", sender.getId(),
+                origin.name(), promo.getId(), stored(obtainedAtUtc));
+        return promo;
+    }
+
+    private void displayed(UserEntity user, LocalDate parisDay, String moment, String action, int times) {
+        jdbc.update("INSERT INTO reward_wheel_displays (user_id, paris_day, moment, action, times) VALUES (?, ?, ?, ?, ?)",
+                user.getId(), parisDay, moment, action, times);
+    }
+
+    /** {@code count} colis livrés de {@code from} à {@code to}, un par jour à partir de {@code firstUtc}. */
+    private void deliveries(UserEntity from, UserEntity to, int count, LocalDateTime firstUtc, int everyDays) {
+        UserEntity oldSender = sender;
+        UserEntity oldTraveler = traveler;
+        sender = from;
+        traveler = to;
+        for (int i = 0; i < count; i++) {
+            UUID id = bid200("0.050000").getId();
+            jdbc.update("UPDATE bids SET status = 'COMPLETED', delivered_at = ? WHERE id = ?",
+                    stored(firstUtc.plusDays((long) i * everyDays)), id);
+        }
+        sender = oldSender;
+        traveler = oldTraveler;
+    }
+
+    private static UsernamePasswordAuthenticationToken admin() {
+        return new UsernamePasswordAuthenticationToken(
+                new AdminPrincipal(UUID.randomUUID(), "a@yadony.test", AdminRole.ADMIN, false, "uid-a"), null,
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN"), new SimpleGrantedAuthority("REWARD_MANAGE")));
+    }
+
+    private static WheelStatsResponse.SuspiciousPair pair(UserEntity one, UserEntity two, int deliveries) {
+        // L'ordre des UUID de PostgreSQL est celui du texte, pas celui de Java (signé).
+        boolean ordered = one.getId().toString().compareTo(two.getId().toString()) < 0;
+        return new WheelStatsResponse.SuspiciousPair(ordered ? one.getId() : two.getId(),
+                ordered ? two.getId() : one.getId(), deliveries);
+    }
+
+    @Test
+    @DisplayName("roue : joueurs, tours, gains, codes et soldes du mois de Paris, parrainage exclu")
+    void wheelCounts() {
+        LocalDateTime mid = month.atDay(15).atTime(12, 0);
+        // Janvier et les mois d'hiver commencent à 23:00Z la veille, ceux d'été à 22:00Z.
+        LocalDateTime start = month.atDay(1).atStartOfDay(java.time.ZoneId.of("Europe/Paris"))
+                .withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        spin(sender, false, start);
+        spin(sender, true, mid);
+        spin(traveler, false, mid);
+        spin(traveler, true, start.minusSeconds(1));
+        walletGrant("2.00", mid);
+        walletGrant("1.00", start.minusSeconds(1));
+        walletCredit("5.00", month + "-10 10:00:00+00", WalletTransactionType.REFERRAL_REWARD);
+        redeem(bid200("0.010000"), codeGrant(PromoCodeOrigin.WHEEL, mid), mid);
+        codeGrant(PromoCodeOrigin.WHEEL_GOLD, mid);
+        redeem(bid200("0.010000"), PromoCodeOrigin.REFERRAL_REWARD);
+
+        WheelStatsResponse stats = wheelStats.stats(month);
+
+        assertThat(stats.month()).isEqualTo(month.toString());
+        assertThat(stats.players()).isEqualTo(2);
+        assertThat(stats.spins()).isEqualTo(3);
+        assertThat(stats.wins()).isEqualTo(1);
+        assertThat(stats.codesIssued()).isEqualTo(2);
+        assertThat(stats.codesUsed()).isEqualTo(1);
+        assertThat(stats.walletGrantedEur()).isEqualByComparingTo("2.00");
+        assertThat(stats.waivedFeesEur()).isEqualByComparingTo("8.00");
+        // Le suivi commun, lui, additionne les deux.
+        assertThat(service.stats(month).waivedFeesEur()).isEqualByComparingTo("16.00");
+    }
+
+    @Test
+    @DisplayName("roue : affichages additionnés par moment, dans l'ordre du réglage ; moments jamais montrés absents")
+    void wheelMoments() {
+        displayed(sender, month.atDay(1), "TRIP_PUBLISHED", "SHOWN", 2);
+        displayed(sender, month.atDay(1), "APP_OPEN", "SHOWN", 3);
+        displayed(traveler, month.atEndOfMonth(), "APP_OPEN", "SHOWN", 2);
+        displayed(traveler, month.atEndOfMonth(), "APP_OPEN", "PLAYED", 1);
+        displayed(sender, month.atDay(2), "APP_OPEN", "LATER", 2);
+        displayed(sender, month.atDay(2), "APP_OPEN", "CLOSED", 9);
+        displayed(sender, month.plusMonths(1).atDay(1), "APP_OPEN", "SHOWN", 50);
+
+        assertThat(wheelStats.stats(month).moments()).containsExactly(
+                new WheelStatsResponse.MomentStats("APP_OPEN", 5, 1, 2),
+                new WheelStatsResponse.MomentStats("TRIP_PUBLISHED", 2, 0, 0));
+    }
+
+    @Test
+    @DisplayName("roue : paires à 4 livraisons en 30 jours, dans les deux sens, même à cheval sur deux mois")
+    void wheelSuspicious() {
+        LocalDateTime first = month.atDay(5).atTime(12, 0);
+        UserEntity both = user(null);
+        deliveries(sender, both, 2, first, 1);
+        deliveries(both, sender, 3, first.plusDays(2), 1);
+        // Exactement 30 jours entre la première et la quatrième : la dernière livraison est dans le mois.
+        UserEntity straddling = user(null);
+        deliveries(sender, straddling, 4, first.minusDays(20), 10);
+        // Trop peu, ou trop étalées.
+        deliveries(sender, user(null), 3, first, 1);
+        deliveries(sender, user(null), 5, first.minusDays(30), 11);
+        // Finies le mois précédent.
+        deliveries(sender, user(null), 4, first.minusDays(12), 1);
+        // Un compte avec lui-même n'est pas une paire.
+        deliveries(sender, sender, 4, first, 1);
+
+        assertThat(wheelStats.stats(month).suspicious())
+                .containsExactly(pair(sender, both, 5), pair(sender, straddling, 4));
+    }
+
+    @Test
+    @DisplayName("GET /admin/rewards/wheels/stats : forme du contrat, mois vide à zéro, mois hors bornes refusé")
+    void wheelStatsJson() throws Exception {
+        displayed(sender, month.atDay(3), "APP_OPEN", "SHOWN", 1);
+        deliveries(sender, traveler, 4, month.atDay(5).atTime(12, 0), 1);
+        String path = "/admin/rewards/wheels/stats";
+        String a = pair(sender, traveler, 4).userIdA().toString();
+        String b = pair(sender, traveler, 4).userIdB().toString();
+
+        mockMvc.perform(get(path).param("month", month.toString()).with(authentication(admin())))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json("""
+                        {"month":"%s","players":0,"spins":0,"wins":0,"codesIssued":0,"codesUsed":0,
+                         "walletGrantedEur":0.00,"waivedFeesEur":0.00,
+                         "moments":[{"moment":"APP_OPEN","shown":1,"played":0,"later":0}],
+                         "suspicious":[{"userIdA":"%s","userIdB":"%s","deliveries":4}]}""".formatted(month, a, b), true));
+        mockMvc.perform(get(path).with(authentication(admin()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.month").value(YearMonth.now(java.time.ZoneId.of("Europe/Paris")).toString()));
+        mockMvc.perform(get(path).param("month", "1999-01").with(authentication(admin())))
+                .andExpect(status().isBadRequest());
     }
 }

@@ -65,6 +65,10 @@ public class RewardBudgetService {
     private static final List<String> REWARD_ORIGINS = Stream.of(PromoCodeOrigin.values())
             .filter(o -> o != PromoCodeOrigin.ADMIN).map(Enum::name).toList();
 
+    /** Codes gagnés à la roue, normale ou en or. */
+    public static final List<String> WHEEL_ORIGINS =
+            List.of(PromoCodeOrigin.WHEEL.name(), PromoCodeOrigin.WHEEL_GOLD.name());
+
     private final RewardSettingsRepository settings;
     private final WalletTransactionRepository walletTransactions;
     private final RewardGrantRepository grants;
@@ -125,6 +129,11 @@ public class RewardBudgetService {
         WaivedFees waived = waivedFees(
                 redemptions.findActiveRedemptions(REWARD_ORIGINS, month.startUtc(), month.endUtc()));
         return new RewardSpending(wallet.setScale(2, RoundingMode.HALF_UP), waived.eur(), waived.complete());
+    }
+
+    /** Part de {@link RewardSpending#waivedFees} qui vient des codes de la roue. */
+    public BigDecimal wheelWaivedFees(ParisMonth month) {
+        return waivedFees(redemptions.findActiveRedemptions(WHEEL_ORIGINS, month.startUtc(), month.endUtc())).eur();
     }
 
     private record WaivedFees(BigDecimal eur, boolean complete) {
