@@ -56,6 +56,12 @@ public final class NotificationTypes {
      */
     public static final String EXTERNAL_DELIVERY_QUESTION = "EXTERNAL_DELIVERY_QUESTION";
 
+    /**
+     * « Roue prête » : rappel choisi par la personne (éteint par défaut), push seul, sans ligne dans le feed. Jamais
+     * critique : aucun SMS de repli. L'app ouvre {@code /profile/wheel} d'après ce type : elle ne lit pas {@code route}.
+     */
+    public static final String WHEEL_READY = "WHEEL_READY";
+
     static final String KYC_ACTION_REQUIRED = "KYC_ACTION_REQUIRED";
     public static final String REMINDER_FLAG = "reminder";
 

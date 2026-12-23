@@ -7,6 +7,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -76,6 +77,10 @@ public class NotificationPrefsEntity {
     @Column(name = "search_suggestions", nullable = false)
     private boolean searchSuggestions = true;
 
+    /** Rappel « roue prête » (V446) : date UTC à laquelle la personne l'a choisi, nulle = éteint, le défaut. */
+    @Column(name = "wheel_reminder_since")
+    private LocalDateTime wheelReminderSince;
+
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
 
@@ -118,5 +123,10 @@ public class NotificationPrefsEntity {
 
     public boolean isSearchSuggestions() { return searchSuggestions; }
     public void setSearchSuggestions(boolean v) { this.searchSuggestions = v; }
+    public boolean isWheelReminder() { return wheelReminderSince != null; }
+    /** Rallumer un rappel déjà allumé garde sa date. */
+    public void setWheelReminder(boolean enabled, LocalDateTime now) {
+        this.wheelReminderSince = !enabled ? null : wheelReminderSince != null ? wheelReminderSince : now;
+    }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
 }

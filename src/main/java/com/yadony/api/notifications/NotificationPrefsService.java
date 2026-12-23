@@ -2,17 +2,20 @@ package com.yadony.api.notifications;
 
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.rewards.WheelReminderPreference;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 @Transactional
-public class NotificationPrefsService {
+public class NotificationPrefsService implements WheelReminderPreference {
 
     /**
      * Type de notification → interrupteur qui le gouverne.
@@ -33,6 +36,9 @@ public class NotificationPrefsService {
 
     /** Suggestions selon les recherches : réglage propre ET alertes de trajet allumés. */
     static final String SEARCH_SUGGESTIONS = "searchSuggestionsAndCorridorAlerts";
+
+    /** Rappel « roue prête » : seul réglage éteint tant que la personne ne l'a pas choisi, même sans ligne en base. */
+    static final String WHEEL_REMINDER = "wheelReminder";
 
     static final Map<String, String> TYPE_TO_PREF = Map.ofEntries(
             Map.entry("BID_CREATED",                  "pushMyTrips"),
@@ -216,6 +222,8 @@ public class NotificationPrefsService {
             // interrupteur pour que tout futur émetteur du type soit filtré sans
             // avoir à répliquer le garde-fou du listener.
             Map.entry("PACKAGE_MATCH",                "pushTripPackageMatch"),
+            // Rappel de la roue des récompenses, choisi par la personne.
+            Map.entry(NotificationTypes.WHEEL_READY,  WHEEL_REMINDER),
             // Un expéditeur propose son colis au voyageur : même famille que les colis compatibles.
             Map.entry("SENDER_INVITE",                "pushTripPackageMatch")
     );
@@ -365,6 +373,9 @@ public class NotificationPrefsService {
         if (dto.emailRecaps() != null) entity.setEmailRecaps(dto.emailRecaps());
         if (dto.emailAlertsTips() != null) entity.setEmailAlertsTips(dto.emailAlertsTips());
         if (dto.searchSuggestions() != null) entity.setSearchSuggestions(dto.searchSuggestions());
+        if (dto.wheelReminder() != null) {
+            entity.setWheelReminder(dto.wheelReminder(), LocalDateTime.now(ZoneOffset.UTC));
+        }
         repository.save(entity);
     }
 
@@ -423,6 +434,24 @@ public class NotificationPrefsService {
         repository.save(entity);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isWheelReminderEnabled(UUID userId) {
+        return isAllowed(userId, NotificationTypes.WHEEL_READY);
+    }
+
+    @Override
+    public void setWheelReminder(UUID userId, boolean enabled, LocalDateTime now) {
+        NotificationPrefsEntity entity = repository.findById(userId)
+                .orElseGet(() -> {
+                    NotificationPrefsEntity e = new NotificationPrefsEntity();
+                    e.setUserId(userId);
+                    return e;
+                });
+        entity.setWheelReminder(enabled, now);
+        repository.save(entity);
+    }
+
     /** Gate côté listener (par UUID interne) : le voyageur veut-il les matchs colis ? */
     @Transactional(readOnly = true)
     public boolean isPackageMatchEnabled(UUID userId) {
@@ -439,7 +468,7 @@ public class NotificationPrefsService {
         if (prefKey == null) return true;
         return repository.findById(userId)
                 .map(prefs -> getPrefValue(prefs, prefKey))
-                .orElse(true);
+                .orElse(!WHEEL_REMINDER.equals(prefKey));
     }
 
     private boolean getPrefValue(NotificationPrefsEntity prefs, String prefKey) {
@@ -456,6 +485,7 @@ public class NotificationPrefsService {
             case "pushRemindersTips"        -> prefs.isPushRemindersTips();
             case "pushMyTrips"              -> prefs.isPushMyTrips();
             case "pushRecipientParcels"     -> prefs.isPushRecipientParcels();
+            case WHEEL_REMINDER             -> prefs.isWheelReminder();
             case SENDER_OR_TRAVELER         -> prefs.isPushActivityBids() || prefs.isPushMyTrips();
             case SEARCH_SUGGESTIONS         -> prefs.isSearchSuggestions() && prefs.isPushCorridorAlerts();
             default                         -> true;
@@ -483,7 +513,8 @@ public class NotificationPrefsService {
                 e.isPushRecipientParcels(),
                 e.isEmailRecaps(),
                 e.isEmailAlertsTips(),
-                e.isSearchSuggestions()
+                e.isSearchSuggestions(),
+                e.isWheelReminder()
         );
     }
 }
