@@ -304,6 +304,21 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    @DisplayName("tours de roue : 20 par minute et par compte, les deux roues ensemble, pas la lecture")
+    void wheelSpinPerAccount() {
+        String gold = "/me/wheels/gold/spins";
+        loggedInAs("uid-wheel-1");
+        for (int i = 0; i < 20; i++) {
+            assertThat(pass(request("POST", i % 2 == 0 ? "/me/wheels/normal/spins" : gold, "8.8.8." + i))).isTrue();
+        }
+        assertThatThrownBy(() -> pass(request("POST", gold, "9.9.9.9")))
+                .isInstanceOf(RateLimitExceededException.class);
+        assertThat(pass(request("GET", "/me/wheels", "8.8.8.8"))).isTrue();
+        loggedInAs("uid-wheel-2");
+        assertThat(pass(request("POST", gold, "8.8.8.8"))).isTrue();
+    }
+
+    @Test
     @DisplayName("supplément et avenant : création et paiement comptés, devis et options libres")
     void supplementAndAmendmentWrites() {
         limit(properties, RateLimitRule.PAYMENT_MINUTE, 3);

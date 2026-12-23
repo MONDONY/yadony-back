@@ -1,0 +1,202 @@
+package com.yadony.api.rewards.wheel;
+
+import com.yadony.api.common.commission.CommissionGridService;
+import com.yadony.api.payments.currency.SupportedCurrency;
+import com.yadony.api.rewards.wheel.config.ObjectiveConfig;
+import com.yadony.api.rewards.wheel.config.PrizeConfig;
+import com.yadony.api.rewards.wheel.config.PrizeType;
+import com.yadony.api.rewards.wheel.config.WheelAudience;
+import com.yadony.api.rewards.wheel.config.WheelConfig;
+import com.yadony.api.rewards.wheel.config.WheelConfigService;
+import com.yadony.api.rewards.wheel.config.WheelKind;
+import com.yadony.api.rewards.wheel.config.WheelOdds;
+import com.yadony.api.rewards.wheel.config.WheelSettings;
+import com.yadony.api.rewards.wheel.dto.MyWheelsResponse;
+import com.yadony.api.rewards.wheel.dto.WheelPrizeResponse;
+import com.yadony.api.rewards.wheel.dto.WheelRulesResponse;
+import com.yadony.api.rewards.wheel.dto.WheelStateResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/** Ce que l'app affiche : état des deux roues, cases, objectifs, règles. */
+@Service
+public class WheelStateService {
+
+    /** Les séries d'objectif d'abord, la plus proche d'expirer en tête, puis la série normale. */
+    private static final Comparator<WheelSeriesEntity> PLAY_ORDER =
+            Comparator.comparing(WheelSeriesEntity::isCooldown).thenComparing(WheelSeriesEntity::getExpiresAt);
+
+    private final WheelConfigService config;
+    private final WheelEligibility eligibility;
+    private final WheelSeriesService seriesService;
+    private final WheelSeriesRepository seriesRepository;
+    private final WheelSpinRepository spinRepository;
+    private final WheelPrizeFilter prizeFilter;
+    private final MyRewardsService rewards;
+    private final CommissionGridService commissionGrid;
+    private final BigDecimal fallbackMinimumFee;
+    private final WheelClock clock;
+
+    public WheelStateService(WheelConfigService config, WheelEligibility eligibility, WheelSeriesService seriesService,
+                             WheelSeriesRepository seriesRepository, WheelSpinRepository spinRepository,
+                             WheelPrizeFilter prizeFilter, MyRewardsService rewards,
+                             CommissionGridService commissionGrid,
+                             @Value("${yadony.commission.minimum-amount:1.00}") BigDecimal fallbackMinimumFee,
+                             WheelClock clock) {
+        this.config = config;
+        this.eligibility = eligibility;
+        this.seriesService = seriesService;
+        this.seriesRepository = seriesRepository;
+        this.spinRepository = spinRepository;
+        this.prizeFilter = prizeFilter;
+        this.rewards = rewards;
+        this.commissionGrid = commissionGrid;
+        this.fallbackMinimumFee = fallbackMinimumFee;
+        this.clock = clock;
+    }
+
+    public MyWheelsResponse mine(String firebaseUid) {
+        WheelPlayer player = eligibility.player(eligibility.user(firebaseUid));
+        UUID userId = player.userId();
+        LocalDateTime now = clock.now();
+        return new MyWheelsResponse(WheelClock.instant(now), false, rewards.countToUse(userId, now), false, List.of(),
+                toResponse(userId, read(player, WheelKind.NORMAL, now)),
+                toResponse(userId, read(player, WheelKind.GOLD, now)));
+    }
+
+    /** Lisibles même roue fermée ou en attente ; n'écrit jamais rien. */
+    public WheelRulesResponse rules(String firebaseUid, WheelKind kind) {
+        UUID userId = eligibility.user(firebaseUid).getId();
+        WheelSettings settings = config.wheel(kind);
+        WheelAudience audience = inPlayOrder(userId, kind, seriesRepository.findOpen(userId, kind)).stream()
+                .findFirst().map(WheelSeriesEntity::getAudience).orElse(WheelAudience.ALL);
+        WheelOdds odds = odds(userId, kind, audience);
+        List<WheelRulesResponse.Odd> lines = new ArrayList<>();
+        odds.prizes().forEach(p -> lines.add(new WheelRulesResponse.Odd(p.type().name(), p.percent(), p.amount(),
+                currencyOf(p), p.probabilityBp())));
+        lines.add(new WheelRulesResponse.Odd(WheelPrizeResponse.NONE, null, null, null, odds.losingBp()));
+        // Validités différentes selon les lots : la plus courte, jamais une promesse trop longue.
+        Integer validity = odds.prizes().stream().map(PrizeConfig::validityDays).filter(Objects::nonNull)
+                .min(Comparator.naturalOrder()).orElse(null);
+        return new WheelRulesResponse(settings.chances(),
+                settings instanceof WheelConfig normal ? normal.cooldownMinutes() : null, settings.monthlyWinCap(),
+                settings.minAge(), validity, settings.chancesExpiryDays(),
+                new WheelRulesResponse.Money(minimumFee(), SupportedCurrency.EUR.name()), lines);
+    }
+
+    private WheelView read(WheelPlayer player, WheelKind kind, LocalDateTime now) {
+        WheelStatus gate = WheelEligibility.gate(player, config.wheel(kind), now);
+        return view(player.userId(), kind, gate,
+                gate == WheelStatus.READY ? seriesService.read(player.userId(), kind, now) : List.of(), now);
+    }
+
+    /** État calculé sur des séries déjà lues et à jour. Aucune écriture. */
+    WheelView view(UUID userId, WheelKind kind, WheelStatus gate, List<WheelSeriesEntity> open, LocalDateTime now) {
+        if (gate == WheelStatus.AGE_REQUIRED) {
+            return drawn(userId, kind, gate, null, now);
+        }
+        if (gate == WheelStatus.CLOSED) {
+            return hidden(kind, WheelStatus.CLOSED, now);
+        }
+        if (open.isEmpty()) {
+            return hidden(kind, WheelStatus.LOCKED, now);
+        }
+        List<WheelSeriesEntity> ordered = inPlayOrder(userId, kind, open);
+        if (ordered.isEmpty()) {
+            return hidden(kind, WheelStatus.CLOSED, now);
+        }
+        WheelSeriesEntity playable = ordered.stream().filter(s -> s.isPlayableAt(now)).findFirst().orElse(null);
+        WheelSeriesEntity series = playable != null ? playable : ordered.get(0);
+        WheelStatus status;
+        if (monthlyCapReached(userId, kind, now)) {
+            status = WheelStatus.MONTHLY_CAP;
+        } else if (playable != null) {
+            status = WheelStatus.READY;
+        } else {
+            status = series.getStatus() == WheelSeriesStatus.SUSPENDED ? WheelStatus.SUSPENDED : WheelStatus.WAITING;
+        }
+        return drawn(userId, kind, status, series, now);
+    }
+
+    private boolean monthlyCapReached(UUID userId, WheelKind kind, LocalDateTime now) {
+        return spinRepository.countWins(userId, kind, WheelClock.parisMonthStart(now, 0),
+                WheelClock.parisMonthStart(now, 1)) >= config.wheel(kind).monthlyWinCap();
+    }
+
+    private static WheelView hidden(WheelKind kind, WheelStatus status, LocalDateTime now) {
+        return new WheelView(kind, status, null, null, now);
+    }
+
+    private WheelView drawn(UUID userId, WheelKind kind, WheelStatus status, WheelSeriesEntity series,
+                            LocalDateTime now) {
+        WheelOdds odds = odds(userId, kind, series == null ? WheelAudience.ALL : series.getAudience());
+        return odds.hasPrizes() ? new WheelView(kind, status, series, odds, now)
+                : hidden(kind, WheelStatus.CLOSED, now);
+    }
+
+    /** Séries où au moins un lot peut sortir, dans l'ordre de jeu : jamais un tour sans chance de gagner. */
+    private List<WheelSeriesEntity> inPlayOrder(UUID userId, WheelKind kind, List<WheelSeriesEntity> open) {
+        return open.stream().filter(s -> odds(userId, kind, s.getAudience()).hasPrizes()).sorted(PLAY_ORDER).toList();
+    }
+
+    private WheelOdds odds(UUID userId, WheelKind kind, WheelAudience audience) {
+        return WheelOdds.of(prizeFilter.drawable(userId, kind, config.wheel(kind).prizes()), audience);
+    }
+
+    WheelStateResponse toResponse(UUID userId, WheelView view) {
+        WheelSeriesEntity series = view.series();
+        WheelStatus status = view.status();
+        boolean waiting = status == WheelStatus.WAITING;
+        return new WheelStateResponse(status,
+                series == null || waiting ? 0 : series.getChancesLeft(),
+                series == null ? 0 : series.getChancesTotal(),
+                series == null ? null : series.getSource(),
+                waiting ? WheelClock.instant(series.getAvailableAt()) : null,
+                status == WheelStatus.MONTHLY_CAP
+                        ? WheelClock.instant(WheelClock.parisMonthStart(view.now(), 1)) : null,
+                view.odds() == null ? List.of()
+                        : WheelSegments.of(view.odds()).stream().map(WheelStateService::prize).toList(),
+                view.kind() == WheelKind.NORMAL && status != WheelStatus.CLOSED ? objectives(userId) : List.of());
+    }
+
+    private List<WheelStateResponse.Objective> objectives(UUID userId) {
+        Set<WheelSeriesSource> granted = seriesRepository.findGrantedSources(userId, WheelKind.NORMAL);
+        return config.objectives().stream().filter(o -> Boolean.TRUE.equals(o.active()))
+                .map(o -> objective(o, granted)).toList();
+    }
+
+    private static WheelStateResponse.Objective objective(ObjectiveConfig o, Set<WheelSeriesSource> granted) {
+        String repeat = switch (o.type()) {
+            case ACCOUNT_COMPLETED, PAYMENT_METHOD_ADDED -> "ONCE";
+            case PARCEL_SENT -> "EACH_PARCEL";
+            case TRIP_FIRST_PARCEL -> "EACH_TRIP";
+        };
+        return new WheelStateResponse.Objective(o.type(), o.chances(), repeat,
+                "ONCE".equals(repeat) && granted.contains(WheelSeriesSource.of(o.type())));
+    }
+
+    /** Case ou lot pour l'app ; {@code null} : perdu. */
+    static WheelPrizeResponse prize(PrizeConfig p) {
+        return p == null ? new WheelPrizeResponse(WheelPrizeResponse.NONE, null, null, null)
+                : new WheelPrizeResponse(p.type().name(), p.percent(), p.amount(), currencyOf(p));
+    }
+
+    private static String currencyOf(PrizeConfig p) {
+        return p.type() == PrizeType.WALLET ? SupportedCurrency.EUR.name() : null;
+    }
+
+    private BigDecimal minimumFee() {
+        return commissionGrid.current().map(g -> g.minimum(SupportedCurrency.EUR)).orElse(fallbackMinimumFee)
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+}

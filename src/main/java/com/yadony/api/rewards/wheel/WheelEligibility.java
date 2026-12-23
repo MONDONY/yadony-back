@@ -1,0 +1,104 @@
+package com.yadony.api.rewards.wheel;
+
+import com.yadony.api.auth.FirebaseContactService;
+import com.yadony.api.auth.PhoneLookupService;
+import com.yadony.api.auth.UserEntity;
+import com.yadony.api.auth.UserRepository;
+import com.yadony.api.auth.UserStatus;
+import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.rewards.wheel.config.CountryConfig;
+import com.yadony.api.rewards.wheel.config.WheelConfigService;
+import com.yadony.api.rewards.wheel.config.WheelKind;
+import com.yadony.api.rewards.wheel.config.WheelSettings;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDateTime;
+import java.time.Period;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Qui a le droit de jouer : roue active, compte actif, pays ouvert selon l'indicatif du numéro vérifié, âge.
+ * Le numéro vérifié suit la règle du projet : celui validé par SMS, sinon celui validé par Yadony
+ * ({@link PhoneLookupService#trustedDeclaredPhone}). Un numéro seulement déclaré ne compte pas.
+ */
+@Component
+public class WheelEligibility {
+
+    /** Âge que garantit la déclaration de majorité. */
+    private static final int DECLARED_AGE = 18;
+
+    private final UserRepository userRepository;
+    private final FirebaseContactService firebaseContact;
+    private final PhoneLookupService phoneLookup;
+    private final WheelConfigService config;
+    private final WheelAgeConfirmationRepository ageConfirmations;
+
+    public WheelEligibility(UserRepository userRepository, FirebaseContactService firebaseContact,
+                            PhoneLookupService phoneLookup, WheelConfigService config,
+                            WheelAgeConfirmationRepository ageConfirmations) {
+        this.userRepository = userRepository;
+        this.firebaseContact = firebaseContact;
+        this.phoneLookup = phoneLookup;
+        this.config = config;
+        this.ageConfirmations = ageConfirmations;
+    }
+
+    public UserEntity user(String firebaseUid) {
+        return userRepository.findByFirebaseUid(firebaseUid)
+                .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "user-not-found",
+                        "problem.user-not-found.firebase-uid"));
+    }
+
+    /** Peut appeler Firebase : à faire hors transaction. Aucun appel quand les deux roues sont éteintes. */
+    public WheelPlayer player(UserEntity user) {
+        boolean anyActive = active(config.wheel(WheelKind.NORMAL)) || active(config.wheel(WheelKind.GOLD));
+        boolean allowed = anyActive && user.getStatus() == UserStatus.ACTIVE
+                && verifiedPhone(user).filter(phone -> countryOpen(phone, config.countries())).isPresent();
+        boolean adultConfirmed = allowed && user.getBirthDate() == null && ageConfirmations.existsById(user.getId());
+        return new WheelPlayer(user.getId(), user.getFirstName(), user.getBirthDate(), adultConfirmed, allowed);
+    }
+
+    /**
+     * {@code READY} si la personne peut jouer à cette roue, sinon {@code CLOSED} ou {@code AGE_REQUIRED}. Une
+     * date de naissance connue décide toujours. Sans elle, la majorité déclarée suffit, mais ne vaut que 18 ans :
+     * une roue réglée au-delà reste fermée.
+     */
+    static WheelStatus gate(WheelPlayer player, WheelSettings settings, LocalDateTime now) {
+        if (!active(settings) || !player.allowed()) {
+            return WheelStatus.CLOSED;
+        }
+        if (player.birthDate() == null) {
+            if (settings.minAge() > DECLARED_AGE) {
+                return WheelStatus.CLOSED;
+            }
+            return player.adultConfirmed() ? WheelStatus.READY : WheelStatus.AGE_REQUIRED;
+        }
+        int age = Period.between(player.birthDate(), WheelClock.parisDate(now)).getYears();
+        return age >= settings.minAge() ? WheelStatus.READY : WheelStatus.CLOSED;
+    }
+
+    /** Le plus long indicatif réglé qui commence le numéro décide ; aucun indicatif connu : fermé. */
+    static boolean countryOpen(String phone, List<CountryConfig> countries) {
+        String digits = phone.replaceAll("\\D", "");
+        return countries.stream()
+                .filter(c -> digits.startsWith(c.callingCode()))
+                .max(Comparator.comparingInt(c -> c.callingCode().length()))
+                .map(c -> Boolean.TRUE.equals(c.open()))
+                .orElse(false);
+    }
+
+    private static boolean active(WheelSettings settings) {
+        return Boolean.TRUE.equals(settings.active());
+    }
+
+    private Optional<String> verifiedPhone(UserEntity user) {
+        FirebaseContactService.Contact contact = firebaseContact.getContact(user.getFirebaseUid());
+        if (contact != null && contact.phoneNumber() != null && !contact.phoneNumber().isBlank()) {
+            return Optional.of(contact.phoneNumber());
+        }
+        return phoneLookup.trustedDeclaredPhone(user, contact);
+    }
+}
