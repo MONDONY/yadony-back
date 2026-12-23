@@ -1,6 +1,9 @@
 package com.yadony.api.matching.dto;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
 
 /**
  * Réponse de {@code GET /announcements/shopping-trips} : la date de livraison retenue chez le voyageur, la fourchette
@@ -13,9 +16,16 @@ import java.time.LocalDate;
  * @param earliestDeparture premier départ accepté : {@code deliveryDate} + marge
  *                          ({@code yadony.shopping.min-days-before-departure})
  * @param slowDelivery      une boutique livre lentement : pastille d'affichage seulement
- * @param trips             trajets compatibles, par date de départ puis prix au kilo croissants, sans adresse
+ * @param trips             trajets compatibles, sans adresse : ceux qui reçoivent des achats en ligne d'abord, puis par
+ *                          date de départ et prix au kilo croissants
+ * @param options           trajets de cette page dont le voyageur a dit « Je reçois des achats en ligne »
  */
 public record ShoppingTripsResponse(LocalDate deliveryDate, LocalDate deliveryDateMin, LocalDate deliveryDateMax,
                                     LocalDate earliestDeparture, boolean slowDelivery,
-                                    TripSearchPageResponse<AnnouncementSearchResponse> trips) {
+                                    TripSearchPageResponse<AnnouncementSearchResponse> trips,
+                                    List<Option> options) {
+
+    /** @param maxKg poids maximum d'une commande ; null sans maximum */
+    public record Option(UUID tripId, BigDecimal maxKg) {
+    }
 }

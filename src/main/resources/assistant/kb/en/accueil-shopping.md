@@ -7,7 +7,7 @@ routes:
     label: Shopping
 ---
 At the top of Shopping, "Deliver to" gives your city. "Change" picks another one.
-"Who brings it to you?" shows the travelers flying from France to that city, the nearest departure first. The first one is chosen for you: tap another one to change. A traveler who leaves several times takes one line: tap the date you want.
+"Who brings it to you?" shows the travelers flying from France to that city: first those who say they receive online purchases, then the nearest departure. The first one is chosen for you: tap another one to change. A traveler who leaves several times takes one line: tap the date you want.
 "Where do you want to shop?" then shows the shops that deliver before they leave, with the last day to order, for example "By Dec 27". That day is worked out like this: the departure date, minus 2 days, minus the shop's longest delivery time.
 A shop that is too slow is marked "Too late", with a shortcut to a later departure.
 "One item" is for pasting the link of an item you saw elsewhere. The app says before opening the site whether the shop delivers in time. For a site it does not know, it counts 25 days.

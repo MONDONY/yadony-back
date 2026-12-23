@@ -7,7 +7,7 @@ routes:
     label: Shopping
 ---
 En tête de Shopping, « Livrer à » donne votre ville. « Changer » en prend une autre.
-« Qui vous l'apporte ? » montre les voyageurs qui partent de France en avion vers cette ville, le départ le plus proche d'abord. Le premier est choisi d'office : touchez-en un autre pour changer. Un voyageur qui part plusieurs fois tient sur une ligne : touchez la date voulue.
+« Qui vous l'apporte ? » montre les voyageurs qui partent de France en avion vers cette ville : d'abord ceux qui disent recevoir des achats en ligne, puis le départ le plus proche. Le premier est choisi d'office : touchez-en un autre pour changer. Un voyageur qui part plusieurs fois tient sur une ligne : touchez la date voulue.
 « Où voulez-vous acheter ? » montre ensuite les boutiques qui livrent avant son départ, avec le dernier jour pour commander, par exemple « Avant le 27 déc. ». Ce jour se calcule ainsi : la date du départ, moins 2 jours, moins le délai le plus long de la boutique.
 Une boutique trop lente est marquée « Trop tard », avec un raccourci vers un départ plus tardif.
 « Un article » sert à coller le lien d'un article vu ailleurs. L'app dit avant d'ouvrir le site si la boutique livre à temps. Pour un site qu'elle ne connaît pas, elle compte 25 jours.

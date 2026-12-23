@@ -127,6 +127,43 @@ class ShoppingDeparturesIT {
         assertThat(ids(ok(departures()))).containsExactly(justInTime).doesNotContain(tooSoon);
     }
 
+    /** Lot 3 : qui a dit recevoir des achats passe devant, même s'il part plus tard ; les autres restent visibles. */
+    @Test
+    void tripsThatReceivePurchasesComeFirst() throws Exception {
+        UUID sooner = planeTrip(TODAY.plusDays(15));
+        UUID receiver = receiver(TODAY.plusDays(20), new BigDecimal("5"));
+        UUID withoutLimit = receiver(TODAY.plusDays(22), null);
+
+        JsonNode body = ok(departures());
+        assertThat(ids(body)).containsExactly(receiver, withoutLimit, sooner);
+        JsonNode first = body.get("departures").get(0);
+        assertThat(first.get("shoppingEnabled").asBoolean()).isTrue();
+        assertThat(first.get("shoppingMaxKg").decimalValue()).isEqualByComparingTo("5");
+        JsonNode last = body.get("departures").get(2);
+        assertThat(last.get("shoppingEnabled").asBoolean()).isFalse();
+        assertThat(last.path("shoppingMaxKg").isNumber()).isFalse();
+        // Ni l'adresse ni le nom ne sortent vers l'expéditeur.
+        assertThat(body.toString()).doesNotContain("Awa Diallo", "pickupAddressId", "recipientName");
+
+        JsonNode trips = ok(trips("zara"));
+        assertThat(trips.get("trips").get("content")).extracting(t -> t.get("id").asText())
+                .containsExactly(receiver.toString(), withoutLimit.toString(), sooner.toString());
+        assertThat(trips.get("options")).extracting(o -> o.get("tripId").asText())
+                .containsExactly(receiver.toString(), withoutLimit.toString());
+        assertThat(trips.toString()).doesNotContain("Awa Diallo");
+    }
+
+    @Test
+    void theSwitchKeepsOnlyTripsThatReceivePurchases() throws Exception {
+        planeTrip(TODAY.plusDays(15));
+        UUID receiver = receiver(TODAY.plusDays(20), null);
+
+        doReturn(true).when(shoppingGate).tripOptionRequired();
+
+        assertThat(ids(ok(departures()))).containsExactly(receiver);
+        assertThat(ok(trips("zara")).get("trips").get("content")).hasSize(1);
+    }
+
     @Test
     void onlyTheRequestedCity() throws Exception {
         LocalDate d = TODAY.plusDays(20);
@@ -304,6 +341,13 @@ class ShoppingDeparturesIT {
         user.setStripeAccountStatus(StripeAccountStatus.ONBOARDING_COMPLETE);
         user.setCountry(country);
         return userRepository.save(user);
+    }
+
+    /** Trajet dont le voyageur a dit « Je reçois des achats en ligne ». */
+    private UUID receiver(LocalDate departure, BigDecimal maxKg) {
+        AnnouncementEntity trip = announcementRepository.findById(planeTrip(departure)).orElseThrow();
+        trip.setShoppingOption(maxKg, UUID.randomUUID(), "Awa Diallo", java.time.LocalDateTime.of(2026, 12, 20, 9, 0));
+        return announcementRepository.save(trip).getId();
     }
 
     private UUID planeTrip(LocalDate departure) {

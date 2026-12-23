@@ -213,6 +213,7 @@ public class BidNegotiationService {
             shoppingGate.requireEnabledFor(firebaseUid);
             shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId(),
                     paymentMethod);
+            shoppingGate.requireWeightAccepted(announcement, request.weightKg());
         }
 
         // Taux figé ICI et nulle part ailleurs — accept() relira ce snapshot.

@@ -447,6 +447,7 @@ public class BidService {
                         "shopping-cash-not-allowed", "problem.shopping-cash-not-allowed");
             }
             shoppingGate.validateCreation(announcement, request.shopping(), request.parcelValue(), sender.getId(), pm);
+            shoppingGate.requireWeightAccepted(announcement, request.weightKg());
         }
 
         String clientIp = resolveClientIp(httpRequest);

@@ -75,7 +75,9 @@ public class ShoppingTripSearch {
     static final List<BidStatus> LIVE_BID_STATUSES = List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED,
             BidStatus.ACCEPTED, BidStatus.NEGOTIATING);
 
-    private static final Sort NEAREST_FIRST = Sort.by(Sort.Direction.ASC, "departureDate")
+    /** Les voyageurs qui ont dit recevoir des achats d'abord : ils répondent plus vite, et sans rien ressaisir. */
+    private static final Sort RECEIVERS_THEN_NEAREST = Sort.by(Sort.Direction.DESC, "shoppingEnabled")
+            .and(Sort.by(Sort.Direction.ASC, "departureDate"))
             .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
             .and(Sort.by(Sort.Direction.ASC, "id"));
 
@@ -141,15 +143,17 @@ public class ShoppingTripSearch {
                 viewer.getIntentDestinationCountry());
         Page<AnnouncementEntity> trips = announcementRepository.findAll(
                 openTo(viewer.getId(), today, country, arrival.city(), includeCash).and(someShopOnTime),
-                PageRequest.of(boundedPage(page), boundedSize(size), NEAREST_FIRST));
-        Map<UUID, String> departureCountries = new HashMap<>();
-        trips.forEach(trip -> departureCountries.put(trip.getId(), trip.getDepartureCountryCode()));
+                PageRequest.of(boundedPage(page), boundedSize(size), RECEIVERS_THEN_NEAREST));
+        Map<UUID, AnnouncementEntity> byId = new HashMap<>();
+        trips.forEach(trip -> byId.put(trip.getId(), trip));
         List<ShoppingDeparturesResponse.Departure> departures = announcementService
                 .searchCardsWithoutAddresses(trips.getContent(), viewer.getId()).stream()
                 .map(card -> {
+                    AnnouncementEntity trip = byId.get(card.id());
                     ShoppingDepartures.Deadlines deadlines = ShoppingDepartures.deadlines(shops,
-                            departureCountries.get(card.id()), card.departureDate(), margin, today);
-                    return new ShoppingDeparturesResponse.Departure(card, deadlines.onTime(), deadlines.late());
+                            trip.getDepartureCountryCode(), card.departureDate(), margin, today);
+                    return new ShoppingDeparturesResponse.Departure(card, deadlines.onTime(), deadlines.late(),
+                            trip.isShoppingEnabled(), trip.isShoppingEnabled() ? trip.getShoppingMaxKg() : null);
                 })
                 .toList();
         return new ShoppingDeparturesResponse(departures, trips.getNumber(), trips.hasNext());
@@ -198,11 +202,14 @@ public class ShoppingTripSearch {
             spec = spec.and(AnnouncementSpecification.idIn(List.of(tripId)));
         }
         Page<AnnouncementEntity> trips = announcementRepository.findAll(spec, PageRequest.of(
-                boundedPage(pageable.getPageNumber()), boundedSize(pageable.getPageSize()), NEAREST_FIRST));
+                boundedPage(pageable.getPageNumber()), boundedSize(pageable.getPageSize()), RECEIVERS_THEN_NEAREST));
         List<AnnouncementSearchResponse> cards =
                 announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
         return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),
-                TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())));
+                TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())),
+                trips.stream().filter(AnnouncementEntity::isShoppingEnabled)
+                        .map(trip -> new ShoppingTripsResponse.Option(trip.getId(), trip.getShoppingMaxKg()))
+                        .toList());
     }
 
     /**
@@ -224,6 +231,9 @@ public class ShoppingTripSearch {
                 .and(AnnouncementSpecification.noBidFrom(viewerId, BidStatus.AWAITING_PAYMENT,
                         PaymentMethod.MOBILE_MONEY))
                 .and(AnnouncementSpecification.noAgreedShoppingBidFrom(viewerId));
+        if (shoppingGate.tripOptionRequired()) {
+            spec = spec.and(AnnouncementSpecification.receivesShopping());
+        }
         return blankToNull(arrivalCity) == null ? spec
                 : spec.and(AnnouncementSpecification.hasArrivalCity(arrivalCity.strip()));
     }

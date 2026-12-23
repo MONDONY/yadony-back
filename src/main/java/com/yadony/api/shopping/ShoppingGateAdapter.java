@@ -119,6 +119,20 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     @Override
+    public void requireWeightAccepted(AnnouncementEntity announcement, BigDecimal weightKg) {
+        BigDecimal max = announcement.isShoppingEnabled() ? announcement.getShoppingMaxKg() : null;
+        if (max != null && weightKg != null && weightKg.compareTo(max) > 0) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-too-heavy",
+                    "problem.shopping-too-heavy", max.stripTrailingZeros());
+        }
+    }
+
+    @Override
+    public boolean tripOptionRequired() {
+        return properties.tripOptionRequired();
+    }
+
+    @Override
     public boolean classicPathEnabled() {
         return properties.classicPathEnabled();
     }

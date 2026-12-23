@@ -1101,6 +1101,29 @@ class KnowledgeBaseFichesTest {
                 .extracting(h -> h.article().id()).contains("accueil-shopping");
     }
 
+    /** Shopping en 3 étapes, lot 3 : le voyageur règle l'option une fois, accepte en un geste, vérifie en trois. */
+    @Test
+    void optionAchatsVoyageur_expliqueLeReglageLaDemandeEtLaReception_enFrEtEn() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, List<String>> faits = Map.of(
+                "fr", List.of("« Je reçois des achats en ligne »", "une seule fois", "poids maximum",
+                        "« Tout est bon, je le garde »", "« Il y a un problème »", "trois gestes"),
+                "en", List.of("\"I receive online purchases\"", "only once", "maximum weight",
+                        "\"All good, I keep it\"", "\"There is a problem\"", "three steps"));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("option-achats-voyageur")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/announcements/trips");
+            assertThat(fiche.body()).as(locale).contains(faits.get(locale)).doesNotContain("\u2014");
+            assertThat(fiche.body().length()).as(locale).isLessThanOrEqualTo(2000);
+        }
+        KnowledgeBase kb = productionKb();
+        assertThat(kb.search("fr", "Comment recevoir des achats en ligne chez moi en tant que voyageur ?", null, 4))
+                .extracting(h -> h.article().id()).contains("option-achats-voyageur");
+        assertThat(kb.search("en", "How do I receive online purchases at home as a traveler?", null, 4))
+                .extracting(h -> h.article().id()).contains("option-achats-voyageur");
+    }
+
     @Test
     void lesQuestionsSurLaSelectionShoppingTrouventSaFiche() {
         KnowledgeBase kb = productionKb();
