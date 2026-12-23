@@ -1,5 +1,7 @@
 package com.yadony.api.config;
 
+import com.google.api.client.http.HttpTransport;
+import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.firestore.Firestore;
 import com.google.firebase.FirebaseApp;
@@ -86,12 +88,23 @@ public class FirebaseConfig {
 
             FirebaseOptions options = FirebaseOptions.builder()
                     .setCredentials(credentials)
+                    .setHttpTransport(httpTransport())
                     .build();
             FirebaseApp.initializeApp(options);
         } catch (IOException e) {
             log.error("Failed to initialize Firebase: {}", e.getMessage());
             throw new IllegalStateException("Firebase initialization failed", e);
         }
+    }
+
+    /**
+     * Transport du JDK, à la place de celui par défaut de firebase-admin (client asynchrone httpclient5).
+     * Depuis httpclient5 5.6, ce client décompresse lui-même les réponses gzip en laissant l'en-tête
+     * {@code Content-Encoding} ; la bibliothèque Google décompresse alors une seconde fois et échoue en
+     * « Not in GZIP format » : clés publiques illisibles, donc tous les jetons refusés, et FCM muet.
+     */
+    static HttpTransport httpTransport() {
+        return new NetHttpTransport();
     }
 
     private String getProjectId(String path) {
