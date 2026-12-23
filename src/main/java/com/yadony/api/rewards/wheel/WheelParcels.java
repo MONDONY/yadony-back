@@ -90,10 +90,17 @@ class WheelParcels {
 
     /**
      * État relu en base ; vide si le colis n'existe pas. {@code LOST} : l'argent est revenu à l'expéditeur, en tout
-     * ou partie, ou un litige a été tranché contre la livraison. Il l'emporte sur un autre litige encore ouvert.
+     * ou partie, ou un litige a été tranché contre la livraison, ou une contestation bancaire a été perdue. Il l'emporte sur un autre litige encore ouvert.
      *
      * <p>Un litige de remise réglé avant la livraison n'y change rien : le colis a finalement voyagé. Une modification
      * du colis qui rend un trop-payé ne compte pas non plus : le paiement n'est alors pas {@code REFUNDED}.
+     *
+     * <p>Contestation bancaire du paiement ({@code chargebacks}) : ouverte, elle vaut un litige ; perdue, la livraison
+     * est perdue ; gagnée, elle est sans effet. Une simple demande d'information de la banque close sans contestation
+     * ({@code warning_closed}) est enregistrée {@code LOST}, mais rien n'a été repris : sans effet non plus. Aucun
+     * événement ne l'annonce à la roue : ses chances suivent parce que cet état est relu à chaque lecture et dans la
+     * transaction de chaque tour. Un code DÉJÀ gagné n'est donc pas désactivé par ce chemin, à la différence d'un
+     * remboursement ({@link WheelObjectiveService#parcelCancelled}).
      */
     Optional<Standing> standing(UUID bidId) {
         return jdbc.query("""
@@ -109,9 +116,18 @@ class WheelParcels {
                                                AND t.scanned_at >= d.resolved_at AT TIME ZONE 'UTC'))
                 ) OR EXISTS (
                     SELECT 1 FROM payments p WHERE p.status = 'REFUNDED'
-                       AND (p.bid_id = b.id OR p.negotiation_thread_id = b.linked_negotiation_thread_id)),
+                       AND (p.bid_id = b.id OR p.negotiation_thread_id = b.linked_negotiation_thread_id)
+                ) OR EXISTS (
+                    SELECT 1 FROM payments p JOIN chargebacks c ON c.payment_id = p.id
+                     WHERE (p.bid_id = b.id OR p.negotiation_thread_id = b.linked_negotiation_thread_id)
+                       AND p.deleted_at IS NULL AND c.deleted_at IS NULL AND c.status = 'LOST'
+                       AND c.outcome IS DISTINCT FROM 'warning_closed'),
                        EXISTS (SELECT 1 FROM disputes d WHERE d.bid_id = b.id AND d.deleted_at IS NULL
                                   AND d.status <> 'RESOLVED')
+                    OR EXISTS (
+                    SELECT 1 FROM payments p JOIN chargebacks c ON c.payment_id = p.id
+                     WHERE (p.bid_id = b.id OR p.negotiation_thread_id = b.linked_negotiation_thread_id)
+                       AND p.deleted_at IS NULL AND c.deleted_at IS NULL AND c.status = 'OPEN')
                   FROM bids b WHERE b.id = ?""",
                 (rs, i) -> rs.getBoolean(1) ? Standing.LOST : rs.getBoolean(2) ? Standing.DISPUTED : Standing.CLEAR,
                 bidId).stream().findFirst();

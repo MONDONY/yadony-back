@@ -812,6 +812,94 @@ class GoldWheelPostgresIT {
                 s -> assertThat(s.getStatus()).isEqualTo(WheelSeriesStatus.CANCELLED));
     }
 
+    /** Le paiement du colis, rattaché au colis ou, pour une demande négociée, à son fil. */
+    private UUID payment(UUID bidId, UserEntity sender, UserEntity traveler, boolean negotiated) {
+        UUID thread = null;
+        if (negotiated) {
+            UUID request = UUID.randomUUID();
+            thread = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO package_requests (id, sender_id, departure_city, arrival_city, desired_date,
+                        weight_kg, parcel_size, content_category, transport_mode, status)
+                    VALUES (?, ?, 'Paris', 'Dakar', CURRENT_DATE + 10, 5, 'LARGE', 'CLOTHES', 'PLANE', 'OPEN')""",
+                    request, sender.getId());
+            jdbc.update("""
+                    INSERT INTO negotiation_threads (id, package_request_id, traveler_id, traveler_travel_date,
+                        traveler_available_kg, status, current_price_eur, created_at, updated_at)
+                    VALUES (?, ?, ?, CURRENT_DATE + 10, 200, 'OPEN', 100.0, now(), now())""",
+                    thread, request, traveler.getId());
+            jdbc.update("update bids set linked_negotiation_thread_id = ? where id = ?", thread, bidId);
+        }
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into payments (id, bid_id, negotiation_thread_id, amount, commission_amount, currency, "
+                + "status, created_at, updated_at) values (?, ?, ?, 10, 1, 'EUR', 'RELEASED', now(), now())", id,
+                negotiated ? null : bidId, thread);
+        return id;
+    }
+
+    /** La contestation telle que {@code ChargebackService} l'enregistre à l'ouverture. */
+    private UUID openChargeback(UUID paymentId) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into chargebacks (id, stripe_dispute_id, payment_id, amount, currency, status, opened_at) "
+                + "values (?, ?, ?, 1000, 'EUR', 'OPEN', now())", id, "du_" + id, paymentId);
+        return id;
+    }
+
+    private void closeChargeback(UUID id, String status, String outcome) {
+        jdbc.update("update chargebacks set status = ?, outcome = ?, resolved_at = now() where id = ?", status, outcome,
+                id);
+    }
+
+    @ParameterizedTest(name = "demande négociée : {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("paiement contesté à la banque : aucun tour en or ; gagnée, les chances reviennent ; perdue, elles sont "
+            + "annulées")
+    void chargeback(boolean negotiated) {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        UUID bidId = delivered(sender, traveler);
+        UUID paymentId = payment(bidId, sender, traveler, negotiated);
+
+        UUID first = openChargeback(paymentId);
+        // Refusé au tour lui-même, avant toute lecture de la roue.
+        assertRefused(traveler, "wheel-suspended");
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.SUSPENDED);
+        assertThat(goldOf(sender).chancesLeft()).isEqualTo(2);
+
+        closeChargeback(first, "WON", "won");
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.READY);
+        assertThat(spin(traveler).won()).isFalse();
+
+        UUID second = openChargeback(paymentId);
+        assertThat(goldOf(traveler).status()).isEqualTo(WheelStatus.SUSPENDED);
+        closeChargeback(second, "LOST", "lost");
+        assertRefused(traveler, "wheel-not-ready");
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.LOCKED);
+        for (UserEntity person : List.of(sender, traveler)) {
+            assertThat(goldOf(person).chancesLeft()).isZero();
+            assertThat(only(person).getStatus()).isEqualTo(WheelSeriesStatus.CANCELLED);
+        }
+    }
+
+    @Test
+    @DisplayName("simple demande d'information de la banque, close sans contestation (enregistrée LOST) : chances rendues ; "
+            + "contestation d'un autre paiement : sans effet")
+    void chargebackInquiry() {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        UUID bidId = delivered(sender, traveler);
+        UUID inquiry = openChargeback(payment(bidId, sender, traveler, false));
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.SUSPENDED);
+        closeChargeback(inquiry, "LOST", "warning_closed");
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.READY);
+
+        UserEntity other = user();
+        UUID otherBid = delivered(user(), other);
+        openChargeback(payment(otherBid, user(), other, false));
+        assertThat(goldOf(other).status()).isEqualTo(WheelStatus.SUSPENDED);
+        assertThat(goldOf(traveler).status()).isEqualTo(WheelStatus.READY);
+    }
+
     @Test
     @DisplayName("litige après une chance jouée sur deux : il en reste une, gelée puis rendue")
     void disputeBetweenTwoSpins() throws Exception {
