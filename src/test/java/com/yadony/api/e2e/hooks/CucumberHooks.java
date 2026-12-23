@@ -1,6 +1,7 @@
 package com.yadony.api.e2e.hooks;
 
 import com.yadony.api.common.StorageService;
+import com.yadony.api.common.TransientLockRetry;
 import io.cucumber.java.Before;
 import io.restassured.RestAssured;
 import org.mockito.Mockito;
@@ -41,8 +42,20 @@ public class CucumberHooks {
         RestAssured.enableLoggingOfRequestAndResponseIfValidationFails();
     }
 
+    /**
+     * Une écriture asynchrone du scénario précédent (notification en base) peut être en cours : elle et
+     * le TRUNCATE s'attendent alors mutuellement et PostgreSQL abandonne l'un des deux. Le nettoyage est
+     * rejoué, l'écriture concurrente étant terminée.
+     */
     @Before(order = 1)
     public void cleanDatabase() {
+        TransientLockRetry.run("nettoyage e2e", () -> {
+            truncateAll();
+            return null;
+        }, e -> e);
+    }
+
+    private void truncateAll() {
         jdbcTemplate.execute("""
                 TRUNCATE TABLE
                     tracking_events,

@@ -17,15 +17,14 @@ import com.yadony.api.messaging.ConversationEntity;
 import com.yadony.api.messaging.ConversationRepository;
 import com.yadony.api.ratings.RatingEntity;
 import com.yadony.api.ratings.RatingRepository;
-import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
+import com.yadony.api.testsupport.SqlRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.cache.CacheManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
@@ -64,7 +63,7 @@ class ListPagesQueryCountIntegrationTest {
     private static final List<String> PAGES = List.of("/conversations", "/ratings/me/received", "/announcements/my");
 
     @Autowired MockMvc mockMvc;
-    @Autowired EntityManagerFactory entityManagerFactory;
+    @Autowired CacheManager cacheManager;
     @Autowired UserRepository userRepository;
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
@@ -72,13 +71,10 @@ class ListPagesQueryCountIntegrationTest {
     @Autowired RatingRepository ratingRepository;
     @Autowired CountryRepository countryRepository;
 
-    private Statistics statistics;
     private UserEntity traveler;
 
     @BeforeEach
     void setUp() {
-        statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        statistics.setStatisticsEnabled(true);
         // Référentiel des pays peuplé, comme en prod : un pays absent n'est jamais mis en
         // cache par le contexte de persistance et serait relu à chaque carte.
         countryRepository.insertIfAbsent("FR", "France", "🇫🇷");
@@ -104,15 +100,17 @@ class ListPagesQueryCountIntegrationTest {
     private Map<String, Long> measureAll(int expectedItems) throws Exception {
         Map<String, Long> counts = new LinkedHashMap<>();
         for (String page : PAGES) {
-            // Premier appel à blanc : caches applicatifs (taux de commission, pays…) chauds.
+            // Premier appel à blanc : caches applicatifs (taux de commission, pays…) chauds, et remplis
+            // à l'instant pour ne pas expirer pendant la mesure.
+            cacheManager.getCacheNames().forEach(name -> cacheManager.getCache(name).clear());
             mockMvc.perform(get(page).with(authentication(as(traveler)))).andExpect(status().isOk());
-            statistics.clear();
-            mockMvc.perform(get(page).with(authentication(as(traveler))))
-                    .andExpect(status().isOk())
-                    .andExpect(page.equals("/ratings/me/received")
-                            ? jsonPath("$.ratings.length()").value(expectedItems)
-                            : jsonPath("$.content.length()").value(expectedItems));
-            counts.put(page, statistics.getPrepareStatementCount());
+            List<String> statements = SqlRecorder.record(() ->
+                    mockMvc.perform(get(page).with(authentication(as(traveler))))
+                            .andExpect(status().isOk())
+                            .andExpect(page.equals("/ratings/me/received")
+                                    ? jsonPath("$.ratings.length()").value(expectedItems)
+                                    : jsonPath("$.content.length()").value(expectedItems)));
+            counts.put(page, (long) statements.size());
         }
         return counts;
     }
