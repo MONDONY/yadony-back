@@ -260,6 +260,7 @@ jobs:
           # Logos des boutiques dans l'app : éteints par défaut (nom seul). Sans cette ligne, la variable posée dans
           # GitHub resterait sans effet.
           YADONY_SHOPPING_LOGOS_ENABLED=${{ vars.YADONY_SHOPPING_LOGOS_ENABLED || 'false' }}
+          YADONY_SHOPPING_TRIP_OPTION_REQUIRED=${{ vars.YADONY_SHOPPING_TRIP_OPTION_REQUIRED || 'false' }}
           # Shopping réservé aux comptes du drapeau PostHog « shopping-achat-en-ligne » : éteint par défaut en recette
           # (le drapeau staging est à 0 % : l'allumer fermerait le shopping à tous les comptes non listés).
           YADONY_SHOPPING_POSTHOG_GATE_ENABLED=${{ vars.YADONY_SHOPPING_POSTHOG_GATE_ENABLED || 'false' }}

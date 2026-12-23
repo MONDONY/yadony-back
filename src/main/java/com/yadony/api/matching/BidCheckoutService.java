@@ -178,6 +178,7 @@ public class BidCheckoutService {
             }
             shoppingGate.validateCreation(announcement, req.shopping(), req.parcelValue(), sender.getId(),
                     com.yadony.api.payments.cash.PaymentMethod.STRIPE);
+            shoppingGate.requireWeightAccepted(announcement, req.weightKg());
         }
 
         // Idempotency: if an AWAITING_PAYMENT bid exists (e.g. payment sheet crashed),

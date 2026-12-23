@@ -322,6 +322,26 @@ public class AnnouncementEntity extends BaseEntity {
     @Column(name = "hidden", nullable = false)
     private boolean hidden = false;
 
+    /** « Je reçois des achats en ligne » (Shopping, lot 3), réglé par {@link #setShoppingOption}. */
+    @Column(name = "shopping_enabled", nullable = false)
+    private boolean shoppingEnabled = false;
+
+    /** Poids maximum d'une commande en ligne, en kg ; null = aucun maximum propre. */
+    @Column(name = "shopping_max_kg", precision = 5, scale = 2)
+    private BigDecimal shoppingMaxKg;
+
+    /** Adresse du carnet du voyageur où il reçoit les achats : jamais servie à un autre que lui. */
+    @Column(name = "shopping_pickup_address_id")
+    private UUID shoppingPickupAddressId;
+
+    /** Nom écrit sur le colis : jamais servi à un autre que le voyageur. */
+    @Column(name = "shopping_recipient_name", length = 120)
+    private String shoppingRecipientName;
+
+    /** Dernier réglage de l'option ; null = jamais réglée. */
+    @Column(name = "shopping_option_at")
+    private LocalDateTime shoppingOptionAt;
+
     /**
      * Nombre de consultations de la page publique de partage (l'affiche générée
      * dans l'app et postée par le voyageur sur ses propres canaux).
@@ -386,6 +406,51 @@ public class AnnouncementEntity extends BaseEntity {
     public void setReservedKg(BigDecimal reservedKg) { this.reservedKg = reservedKg; }
     public boolean isSurplusEligible() { return surplusEligible; }
     public void setSurplusEligible(boolean surplusEligible) { this.surplusEligible = surplusEligible; }
+    public boolean isShoppingEnabled() { return shoppingEnabled; }
+    public BigDecimal getShoppingMaxKg() { return shoppingMaxKg; }
+    public UUID getShoppingPickupAddressId() { return shoppingPickupAddressId; }
+    public String getShoppingRecipientName() { return shoppingRecipientName; }
+    public LocalDateTime getShoppingOptionAt() { return shoppingOptionAt; }
+
+    /** Active l'option avec ce réglage, qui remplace l'ancien. */
+    public void setShoppingOption(BigDecimal maxKg, UUID pickupAddressId, String recipientName, LocalDateTime at) {
+        this.shoppingEnabled = true;
+        this.shoppingMaxKg = maxKg;
+        this.shoppingPickupAddressId = pickupAddressId;
+        this.shoppingRecipientName = recipientName;
+        this.shoppingOptionAt = at;
+    }
+
+    /** Éteint l'option ; son réglage reste, pour la rallumer sans rien ressaisir. */
+    public void disableShoppingOption(LocalDateTime at) {
+        this.shoppingEnabled = false;
+        this.shoppingOptionAt = at;
+    }
+
+    /** Le trajet peut-il recevoir des achats en ligne ? En avion, et sans remise dans un magasin au départ. */
+    public boolean isShoppingOptionPossible() {
+        return transportMode == TransportMode.PLANE && departureStoreId == null;
+    }
+
+    /**
+     * Nouvelle date d'une série ou d'une récurrence : reprend le réglage de {@code source}, allumé seulement si ce
+     * trajet-ci peut recevoir des achats.
+     */
+    public void copyShoppingOptionFrom(AnnouncementEntity source) {
+        this.shoppingEnabled = source.shoppingEnabled && isShoppingOptionPossible();
+        this.shoppingMaxKg = source.shoppingMaxKg;
+        this.shoppingPickupAddressId = source.shoppingPickupAddressId;
+        this.shoppingRecipientName = source.shoppingRecipientName;
+        this.shoppingOptionAt = source.shoppingOptionAt;
+    }
+
+    /** Trajet modifié (bus, magasin de départ) : l'option s'éteint s'il ne peut plus recevoir d'achats. */
+    public void dropShoppingOptionIfImpossible() {
+        if (!isShoppingOptionPossible()) {
+            this.shoppingEnabled = false;
+        }
+    }
+
     public boolean isHidden() { return hidden; }
     public void setHidden(boolean hidden) { this.hidden = hidden; }
     public boolean isSurplusPublished() { return surplusPublished; }

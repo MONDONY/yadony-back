@@ -48,6 +48,19 @@ public interface ShoppingGate {
                           UUID senderId, com.yadony.api.payments.cash.PaymentMethod paymentMethod);
 
     /**
+     * Poids d'une commande en ligne contre le maximum que le voyageur a dit accepter ({@code shopping_max_kg}, option
+     * allumée seulement) : 422 {@code shopping-too-heavy} au-delà. Option éteinte ou sans maximum : aucune limite propre
+     * au shopping. Appelé avec {@link #validateCreation}, sur les trois chemins de création.
+     */
+    void requireWeightAccepted(AnnouncementEntity announcement, BigDecimal weightKg);
+
+    /**
+     * Seuls les trajets avec l'option « Je reçois des achats en ligne » sont-ils proposés
+     * ({@code yadony.shopping.trip-option-required}) ? Faux : ils passent simplement devant les autres.
+     */
+    boolean tripOptionRequired();
+
+    /**
      * Le formulaire classique ({@code POST /announcements/{id}/bids}, {@code POST /bids/checkout}) accepte-t-il encore un
      * bloc {@code shopping} ({@code yadony.shopping.classic-path-enabled}) ? Faux : 422
      * {@code shopping-classic-path-closed}, la commande passe par la discussion de prix.

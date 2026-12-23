@@ -412,6 +412,41 @@ class AnnouncementServiceTest {
         }
 
         @Test
+        @DisplayName("création récurrente → reprend le dernier réglage « Je reçois des achats en ligne »")
+        void createRecurringAnnouncement_keepsTheShoppingOption() {
+            UserEntity traveler = buildTraveler();
+            UUID recurrenceId = UUID.randomUUID();
+            UUID addressId = UUID.randomUUID();
+            AnnouncementEntity previous = new AnnouncementEntity();
+            previous.setTransportMode(TransportMode.PLANE);
+            previous.setShoppingOption(new BigDecimal("5"), addressId, "Awa Diallo",
+                    java.time.LocalDateTime.of(2026, 12, 20, 9, 0));
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(traveler));
+            when(announcementRepository
+                    .findFirstBySourceRecurrenceIdAndShoppingOptionAtIsNotNullOrderByShoppingOptionAtDesc(recurrenceId))
+                    .thenReturn(Optional.of(previous));
+            when(announcementRepository.save(any())).thenAnswer(inv -> {
+                AnnouncementEntity announcement = inv.getArgument(0);
+                setId(announcement, ANNOUNCEMENT_ID);
+                return announcement;
+            });
+
+            announcementService.createRecurringAnnouncement(FIREBASE_UID, buildRequest(TransportMode.PLANE),
+                    recurrenceId);
+            announcementService.createRecurringAnnouncement(FIREBASE_UID, buildRequest(TransportMode.BUS),
+                    recurrenceId);
+
+            ArgumentCaptor<AnnouncementEntity> saved = ArgumentCaptor.forClass(AnnouncementEntity.class);
+            verify(announcementRepository, times(2)).save(saved.capture());
+            AnnouncementEntity plane = saved.getAllValues().get(0);
+            assertThat(plane.isShoppingEnabled()).isTrue();
+            assertThat(plane.getShoppingPickupAddressId()).isEqualTo(addressId);
+            assertThat(plane.getShoppingRecipientName()).isEqualTo("Awa Diallo");
+            // Pas en avion : réglage gardé, option éteinte.
+            assertThat(saved.getAllValues().get(1).isShoppingEnabled()).isFalse();
+        }
+
+        @Test
         @DisplayName("devise business du créateur = CAD → persistée sur l'annonce")
         void createAnnouncement_assignsCurrencyFromCreatorBusinessPrefs() {
             UserEntity traveler = buildTraveler();

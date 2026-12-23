@@ -1553,6 +1553,16 @@ public class AnnouncementService {
         announcement.setTripLegIndex(tripGroupId != null ? tripLegIndex : null);
         announcement.setSeriesId(seriesId);
         announcement.setIdempotencyKey(idempotencyKey);
+        // Nouvelle date d'une série ou d'une récurrence : « Je reçois des achats en ligne » se dit une seule fois.
+        if (seriesId != null) {
+            announcementRepository
+                    .findFirstBySeriesIdAndShoppingOptionAtIsNotNullOrderByShoppingOptionAtDesc(seriesId)
+                    .ifPresent(announcement::copyShoppingOptionFrom);
+        } else if (recurrenceId != null) {
+            announcementRepository
+                    .findFirstBySourceRecurrenceIdAndShoppingOptionAtIsNotNullOrderByShoppingOptionAtDesc(recurrenceId)
+                    .ifPresent(announcement::copyShoppingOptionFrom);
+        }
 
         // Avec une clé, l'insertion part tout de suite : une requête concurrente de même clé bute sur
         // l'index unique ici, avant la grille, l'audit et les événements, et non au commit.
@@ -2186,6 +2196,8 @@ public class AnnouncementService {
         announcement.setStopsCount(TripStops.normalizeOnUpdate(
                 request.stopsCount(), announcement.getStopsCount(), request.transportMode()));
         announcement.setTransportMode(request.transportMode());
+        // Mode et magasins sont ceux d'APRÈS la modification.
+        announcement.dropShoppingOptionIfImpossible();
         // Champs bateau selon le mode APRÈS modification (effacés hors bateau). Même règle que les
         // kilos : aucun colis accepté, le volume restant repart du volume proposé.
         applyBoatFields(announcement, request, request.transportMode());

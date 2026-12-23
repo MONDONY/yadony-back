@@ -486,6 +486,11 @@ public class AnnouncementSpecification {
                 cb.greaterThan(root.get("availableKg"), BigDecimal.ZERO));
     }
 
+    /** Trajets dont le voyageur a dit « Je reçois des achats en ligne ». */
+    public static Specification<AnnouncementEntity> receivesShopping() {
+        return (root, query, cb) -> cb.isTrue(root.get("shoppingEnabled"));
+    }
+
     /** Trajets sans magasin de départ ({@code departure_store_id} nul) : remise ailleurs qu'en magasin de société. */
     public static Specification<AnnouncementEntity> withoutDepartureStore() {
         return (root, query, cb) -> cb.isNull(root.get("departureStoreId"));

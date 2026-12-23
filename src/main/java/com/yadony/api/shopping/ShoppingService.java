@@ -246,7 +246,10 @@ public class ShoppingService {
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         parcel.setReceivedAt(now);
-        parcel.setReceivedWeightKg(request.weightKg().setScale(2, RoundingMode.HALF_UP));
+        // Un problème se signale sans peser : jamais un poids prévu montré à l'expéditeur comme un poids réel.
+        if (conform || !Boolean.FALSE.equals(request.weighed())) {
+            parcel.setReceivedWeightKg(request.weightKg().setScale(2, RoundingMode.HALF_UP));
+        }
         // Ajoutées, jamais remplacées : les photos d'un problème signalé restent la preuve de ce qui est arrivé, et le
         // rapprochement R2 supprimerait un fichier plus référencé.
         parcel.setReceivedPhotoKeys(String.join(",", mergedPhotoKeys(parcel.getReceivedPhotoKeys(), photoKeys)));

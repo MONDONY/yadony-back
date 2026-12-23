@@ -606,4 +606,27 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
             @org.springframework.data.repository.query.Param("like") String like,
             @org.springframework.data.repository.query.Param("modes") java.util.Collection<TransportMode> modes,
             org.springframework.data.domain.Pageable pageable);
+
+    /** Dernier réglage de l'option « Je reçois des achats en ligne » d'une série, d'une récurrence, d'un voyageur. */
+    Optional<AnnouncementEntity> findFirstBySeriesIdAndShoppingOptionAtIsNotNullOrderByShoppingOptionAtDesc(
+            UUID seriesId);
+
+    Optional<AnnouncementEntity> findFirstBySourceRecurrenceIdAndShoppingOptionAtIsNotNullOrderByShoppingOptionAtDesc(
+            UUID sourceRecurrenceId);
+
+    Optional<AnnouncementEntity> findFirstByTravelerIdAndShoppingOptionAtIsNotNullOrderByShoppingOptionAtDesc(
+            UUID travelerId);
+
+    /**
+     * RGPD, compte supprimé : le nom et l'adresse où il recevait des achats quittent tous ses trajets, supprimés en
+     * douceur compris (requête native : le filtre {@code deleted_at} de l'entité ne s'y applique pas).
+     */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = """
+            UPDATE announcements
+            SET shopping_enabled = FALSE, shopping_pickup_address_id = NULL, shopping_recipient_name = NULL,
+                shopping_option_at = NULL
+            WHERE traveler_id = :travelerId AND shopping_option_at IS NOT NULL
+            """, nativeQuery = true)
+    int clearShoppingOptions(@Param("travelerId") UUID travelerId);
 }

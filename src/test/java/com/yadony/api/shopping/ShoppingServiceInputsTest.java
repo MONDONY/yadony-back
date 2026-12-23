@@ -168,8 +168,26 @@ class ShoppingServiceInputsTest {
     }
 
     private ReceptionRequest problem(String comment) {
+        return problem(comment, null);
+    }
+
+    private ReceptionRequest problem(String comment, Boolean weighed) {
         return new ReceptionRequest(List.of("tracking/" + bidId + "/1.jpg"), new BigDecimal("2.5"), false, "DAMAGED",
-                comment);
+                comment, weighed);
+    }
+
+    @Test
+    @DisplayName("problème signalé sans peser : aucun poids réel enregistré ; pesé ou ancienne app : enregistré")
+    void problemWithoutWeighingKeepsNoWeight() {
+        bid.setStatus(BidStatus.ACCEPTED);
+        parcel.setState(ShoppingParcelState.CONSENTED);
+
+        service.confirmReception(bidId, "traveler", problem(null, false));
+        assertThat(parcel.getState()).isEqualTo(ShoppingParcelState.PROBLEM);
+        assertThat(parcel.getReceivedWeightKg()).isNull();
+
+        service.confirmReception(bidId, "traveler", problem(null, null));
+        assertThat(parcel.getReceivedWeightKg()).isEqualByComparingTo("2.5");
     }
 
     @Test
