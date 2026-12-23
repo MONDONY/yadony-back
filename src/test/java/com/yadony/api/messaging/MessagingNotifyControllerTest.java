@@ -28,6 +28,9 @@ class MessagingNotifyControllerTest {
     @Mock NotificationDispatcher notificationDispatcher;
     @Mock UserRepository userRepository;
 
+    /** Id en base de la conversation, distinct de son identifiant Firestore ({@code conv_…}). */
+    private static final UUID CONV_ID = UUID.fromString("3f2b8c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f");
+
     MessagingNotifyController controller;
 
     @BeforeEach
@@ -64,13 +67,33 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
 
         controller.notify("test-secret",
             new NotifyMessageRequest("conv_bid1", "uid-sender", "Hello!"));
 
         verify(notificationDispatcher).sendMessageNotification(
-            eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq("conv_bid1"), eq(false));
+            eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq(CONV_ID.toString()), eq(false));
+    }
+
+    /**
+     * Le push porte l'id en base, celui de {@code GET /conversations/{id}} : l'app n'ouvre une
+     * conversation que sur un UUID. Avec l'identifiant Firestore, toucher la notification
+     * ouvrait la liste des messages au lieu du message reçu.
+     */
+    @Test
+    void notify_pushCarriesTheDatabaseId_notTheFirestoreId() {
+        var conv = new ConversationEntity(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
+        when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
+
+        controller.notify("test-secret", new NotifyMessageRequest("conv_bid1", "uid-sender", "Hello!"));
+
+        var pushedId = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificationDispatcher).sendMessageNotification(
+            any(), any(), any(), any(), pushedId.capture(), anyBoolean());
+        org.assertj.core.api.Assertions.assertThat(pushedId.getValue()).isEqualTo(CONV_ID.toString());
     }
 
     @Test
@@ -78,6 +101,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
         when(notificationDispatcher.sendMessageNotification(any(), any(), any(), any(), any(), anyBoolean()))
             .thenReturn("uid-recipient");
@@ -94,6 +118,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
 
         controller.notify("test-secret",
@@ -122,7 +147,7 @@ class MessagingNotifyControllerTest {
 
     private ConversationEntity inquiry(UUID askerId, UUID ownerId) {
         var conv = ConversationEntity.forInquiry(askerId, UUID.randomUUID(), ownerId, "conv_inq_1");
-        ReflectionTestUtils.setField(conv, "id", UUID.randomUUID());
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_inq_1")).thenReturn(Optional.of(conv));
         return conv;
     }
@@ -173,7 +198,7 @@ class MessagingNotifyControllerTest {
         // La panne de la première écriture n'empêche ni la seconde ni la notification.
         verify(conversationRepository).markInquiryActivity(eq(conv.getId()), any());
         verify(notificationDispatcher).sendMessageNotification(any(), any(), eq("uid-asker"), eq("Salut"),
-            eq("conv_inq_1"), eq(false));
+            eq(CONV_ID.toString()), eq(false));
     }
 
     @Test
@@ -187,7 +212,7 @@ class MessagingNotifyControllerTest {
         controller.notify("test-secret", new NotifyMessageRequest("conv_inq_1", "uid-owner", "Oui"));
 
         verify(notificationDispatcher).sendMessageNotification(any(), any(), eq("uid-owner"), eq("Oui"),
-            eq("conv_inq_1"), eq(false));
+            eq(CONV_ID.toString()), eq(false));
     }
 
     // ── Lot B : défense en profondeur — expéditeur muté ──────────────────────
@@ -202,6 +227,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
 
         UserEntity mutedSender = new UserEntity();
@@ -220,6 +246,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
 
         UserEntity previouslyMutedSender = new UserEntity();
@@ -230,7 +257,7 @@ class MessagingNotifyControllerTest {
                 new NotifyMessageRequest("conv_bid1", "uid-sender", "Hello!"));
 
         verify(notificationDispatcher).sendMessageNotification(
-                eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq("conv_bid1"), eq(false));
+                eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq(CONV_ID.toString()), eq(false));
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
@@ -246,17 +273,19 @@ class MessagingNotifyControllerTest {
         UUID recipientId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = ConversationEntity.forRecipient(UUID.randomUUID(), recipientId, travelerId, "rconv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("rconv_bid1")).thenReturn(Optional.of(conv));
 
         controller.notify("test-secret", new NotifyMessageRequest("rconv_bid1", "uid-traveler", "Bonjour"));
 
         verify(notificationDispatcher).sendMessageNotification(
-            eq(recipientId), eq(travelerId), eq("uid-traveler"), eq("Bonjour"), eq("rconv_bid1"), eq(false));
+            eq(recipientId), eq(travelerId), eq("uid-traveler"), eq("Bonjour"), eq(CONV_ID.toString()), eq(false));
     }
 
     @Test
     void notify_closedRecipientConversation_noPushAndNoUnreadCredit() {
         var conv = ConversationEntity.forRecipient(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "rconv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         conv.close(java.time.LocalDateTime.now());
         when(conversationRepository.findByFirestoreConversationId("rconv_bid1")).thenReturn(Optional.of(conv));
 
@@ -283,6 +312,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         conv.muteNotificationsForUser(travelerId);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
         when(userRepository.findByFirebaseUid("uid-sender")).thenReturn(Optional.of(userWithId(senderId)));
@@ -293,7 +323,7 @@ class MessagingNotifyControllerTest {
             new NotifyMessageRequest("conv_bid1", "uid-sender", "Hello!"));
 
         verify(notificationDispatcher).sendMessageNotification(
-            eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq("conv_bid1"), eq(true));
+            eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq(CONV_ID.toString()), eq(true));
         // L'UID reste renvoyé : la Cloud Function crédite toujours les non-lus.
         assert "uid-traveler".equals(response.getBody().recipientFirebaseUid());
     }
@@ -303,6 +333,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         // C'est l'auteur du message qui a mis le fil en sourdine, pas le destinataire.
         conv.muteNotificationsForUser(senderId);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
@@ -311,7 +342,7 @@ class MessagingNotifyControllerTest {
         controller.notify("test-secret", new NotifyMessageRequest("conv_bid1", "uid-sender", "Hello!"));
 
         verify(notificationDispatcher).sendMessageNotification(
-            eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq("conv_bid1"), eq(false));
+            eq(senderId), eq(travelerId), eq("uid-sender"), eq("Hello!"), eq(CONV_ID.toString()), eq(false));
     }
 
     @Test
@@ -319,6 +350,7 @@ class MessagingNotifyControllerTest {
         UUID recipientId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = ConversationEntity.forRecipient(UUID.randomUUID(), recipientId, travelerId, "rconv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         conv.muteNotificationsForUser(recipientId);
         when(conversationRepository.findByFirestoreConversationId("rconv_bid1")).thenReturn(Optional.of(conv));
         when(userRepository.findByFirebaseUid("uid-traveler")).thenReturn(Optional.of(userWithId(travelerId)));
@@ -326,7 +358,7 @@ class MessagingNotifyControllerTest {
         controller.notify("test-secret", new NotifyMessageRequest("rconv_bid1", "uid-traveler", "Bonjour"));
 
         verify(notificationDispatcher).sendMessageNotification(
-            eq(recipientId), eq(travelerId), eq("uid-traveler"), eq("Bonjour"), eq("rconv_bid1"), eq(true));
+            eq(recipientId), eq(travelerId), eq("uid-traveler"), eq("Bonjour"), eq(CONV_ID.toString()), eq(true));
     }
 
     // ── FLUTTER-E2 : preuve de contact du voyageur ──
@@ -336,7 +368,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
-        ReflectionTestUtils.setField(conv, "id", UUID.randomUUID());
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
         UserEntity traveler = new UserEntity();
         ReflectionTestUtils.setField(traveler, "id", travelerId);
@@ -352,6 +384,7 @@ class MessagingNotifyControllerTest {
         UUID senderId = UUID.randomUUID();
         UUID travelerId = UUID.randomUUID();
         var conv = new ConversationEntity(UUID.randomUUID(), senderId, travelerId, "conv_bid1");
+        ReflectionTestUtils.setField(conv, "id", CONV_ID);
         when(conversationRepository.findByFirestoreConversationId("conv_bid1")).thenReturn(Optional.of(conv));
         UserEntity sender = new UserEntity();
         ReflectionTestUtils.setField(sender, "id", senderId);
