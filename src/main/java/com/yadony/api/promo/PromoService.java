@@ -34,6 +34,7 @@ public class PromoService {
     /** Sans 0/O ni 1/I : le code se recopie à la main. */
     private static final String CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int PERSONAL_SUFFIX_LENGTH = 4;
+    private static final int PERSONAL_PREFIX_LETTERS = 4;
     private static final int MAX_CODE_ATTEMPTS = 10;
     private static final int WELCOME_MIN_LETTERS = 2;
     private static final int WELCOME_MAX_LETTERS = 10;
@@ -333,6 +334,22 @@ public class PromoService {
         return savePersonalCode(ownerUserId, uniquePersonalCode(codePrefix), discount, validTo, origin);
     }
 
+    /** Préfixe d'un code personnel : {@code MERCI-ABOU}, jusqu'à 4 lettres du prénom sans accents, {@code YADO} sans prénom. */
+    public static String personalCodePrefix(String label, String firstName) {
+        String letters = lettersOf(firstName);
+        if (letters.isEmpty()) {
+            letters = WELCOME_FALLBACK_PREFIX;
+        }
+        return label + "-" + letters.substring(0, Math.min(PERSONAL_PREFIX_LETTERS, letters.length()));
+    }
+
+    /** Lettres A-Z du prénom, sans accents. */
+    private static String lettersOf(String firstName) {
+        return Normalizer.normalize(firstName == null ? "" : firstName, Normalizer.Form.NFD)
+                .replaceAll("[^A-Za-z]", "")
+                .toUpperCase(Locale.ROOT);
+    }
+
     /**
      * Code de bienvenue du filleul : {@code PRENOM05} (lettres A-Z du prénom sans accents,
      * 10 maximum, suffixe = la remise en points de pourcentage sur au moins 2 chiffres :
@@ -342,9 +359,7 @@ public class PromoService {
     @Transactional
     public PromoCodeEntity createReferralWelcomeCode(UUID refereeUserId, String firstName, PromoDiscount discount,
                                                      LocalDateTime validTo) {
-        String letters = Normalizer.normalize(firstName == null ? "" : firstName, Normalizer.Form.NFD)
-                .replaceAll("[^A-Za-z]", "")
-                .toUpperCase(Locale.ROOT);
+        String letters = lettersOf(firstName);
         if (letters.length() >= WELCOME_MIN_LETTERS) {
             String candidate = letters.substring(0, Math.min(WELCOME_MAX_LETTERS, letters.length())) + welcomeSuffix(discount);
             if (!promoCodeRepository.existsByCodeIncludingDeleted(candidate)) {
