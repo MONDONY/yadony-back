@@ -1084,9 +1084,9 @@ class KnowledgeBaseFichesTest {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("« Livrer à »", "« Qui vous l'apporte ? »", "moins 2 jours", "« Trop tard »", "25 jours",
-                        "« Créer une alerte »", "« Préparer ma liste »", "« Vérifier »"),
+                        "« Créer une alerte »", "« Préparer ma liste »", "« Vérifier »", "touchez la date voulue"),
                 "en", List.of("\"Deliver to\"", "\"Who brings it to you?\"", "minus 2 days", "\"Too late\"", "25 days",
-                        "\"Create an alert\"", "\"Prepare my list\"", "\"Verify\""));
+                        "\"Create an alert\"", "\"Prepare my list\"", "\"Verify\"", "tap the date you want"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("accueil-shopping")).findFirst().orElseThrow();
