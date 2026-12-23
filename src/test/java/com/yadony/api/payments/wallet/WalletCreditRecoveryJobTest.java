@@ -1,5 +1,6 @@
 package com.yadony.api.payments.wallet;
 
+import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.stripe.AdminAlertService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -25,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -38,11 +41,14 @@ class WalletCreditRecoveryJobTest {
     @Mock private WalletService walletService;
     @Mock private AdminAlertService adminAlertService;
 
+    @Mock private UserRepository userRepository;
+
     private WalletCreditRecoveryJob job;
 
     @BeforeEach
     void setUp() {
         job = new WalletCreditRecoveryJob(walletTransactionRepository, walletService, adminAlertService,
+                userRepository, mock(PlatformTransactionManager.class),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -68,6 +74,7 @@ class WalletCreditRecoveryJobTest {
         UUID grant = UUID.randomUUID();
         when(walletTransactionRepository.findWheelRewardsWithoutCredit(any(), any()))
                 .thenReturn(List.of(missed(grant, user, "EUR", "2.00")));
+        when(userRepository.lockForUpdate(user)).thenReturn(1);
 
         job.recoverMissedCredits();
 
@@ -115,6 +122,19 @@ class WalletCreditRecoveryJobTest {
         ArgumentCaptor<Map<String, Object>> context = ArgumentCaptor.forClass(Map.class);
         verify(adminAlertService).raise(eq("wallet-topup-credit-recovered"), anyString(), context.capture());
         assertThat(context.getValue()).containsEntry("count", 1).containsEntry("ids", ok.toString());
+    }
+
+    /** Supprimé entre la lecture de la liste et le crédit : son solde vient d'être perdu, il ne doit pas renaître. */
+    @Test
+    void gainDeRoue_compteSupprimeDepuisLaLecture_jamaisCredite() {
+        UUID user = UUID.randomUUID();
+        when(walletTransactionRepository.findWheelRewardsWithoutCredit(any(), any()))
+                .thenReturn(List.of(missed(UUID.randomUUID(), user, "EUR", "2.00")));
+        when(userRepository.lockForUpdate(user)).thenReturn(0);
+
+        job.recoverMissedCredits();
+
+        verifyNoInteractions(walletService, adminAlertService);
     }
 
     @Test

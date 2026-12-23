@@ -112,6 +112,7 @@ class AdminRewardStatsServiceIT {
     }
 
     @Autowired AdminRewardStatsService service;
+    @Autowired com.yadony.api.rewards.RewardBudgetService budgets;
     @Autowired AdminWheelStatsService wheelStats;
     @Autowired MockMvc mockMvc;
     @Autowired JdbcTemplate jdbc;
@@ -390,11 +391,13 @@ class AdminRewardStatsServiceIT {
     }
 
     @Test
-    @DisplayName("net incalculable ou taux de change absent : colis ignoré, la page répond avec le reste")
+    @DisplayName("net incalculable ou taux de change absent : colis ignoré, la page répond avec le reste, sans WARN")
     void uncomputableBid_isSkipped() {
         jdbc.update("DELETE FROM exchange_rates WHERE currency = 'XAF'");
         redeem(bid("EUR", "10", "20.00", "0.010000", b -> b.setWeightKg(null)), PromoCodeOrigin.REFERRAL_REWARD);
-        redeem(bid("XAF", "10", "13120", "0.010000", b -> { }), PromoCodeOrigin.REFERRAL_REWARD);
+        BidEntity unconvertible = bid("XAF", "10", "13120", "0.010000", b -> { });
+        UUID failing = unconvertible.getId();
+        redeem(unconvertible, PromoCodeOrigin.REFERRAL_REWARD);
         redeem(bid200("0.010000"), PromoCodeOrigin.REFERRAL_REWARD);
         ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
                 new ch.qos.logback.core.read.ListAppender<>();
@@ -412,10 +415,13 @@ class AdminRewardStatsServiceIT {
 
         assertThat(stats.waivedFeesEur()).isEqualByComparingTo("8.00");
         assertThat(stats.codesUsed()).isEqualTo(3);
-        // Le WARN récapitulatif porte la première exception comme cause (taux de change absent).
-        assertThat(logs.list).filteredOn(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN)
-                .singleElement()
-                .satisfies(e -> assertThat(e.getThrowableProxy()).isNotNull());
+        // Aucun WARN à la lecture : la roue lit ce calcul à chaque affichage. L'alerte du jour porte la cause.
+        assertThat(logs.list).noneMatch(e -> e.getLevel().isGreaterOrEqual(ch.qos.logback.classic.Level.WARN));
+        assertThat(budgets.spending(new com.yadony.api.rewards.ParisMonth(month))).satisfies(s -> {
+            assertThat(s.complete()).isFalse();
+            assertThat(s.failure().bidIds()).containsExactly(failing);
+            assertThat(s.failure().cause()).isNotNull();
+        });
     }
 
     // ── Mois et comptages ────────────────────────────────────────────────────

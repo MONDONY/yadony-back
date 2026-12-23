@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * Réglages versionnés de la roue : roues normale et en or, objectifs, sources de la roue en or, pays,
@@ -143,6 +144,12 @@ public class WheelConfigService {
     /** Les réglages d'une roue, sans distinguer la normale de celle en or. */
     public WheelSettings wheel(WheelKind kind) {
         return kind == WheelKind.GOLD ? gold() : normal();
+    }
+
+    /** Une roue allumée a un lot en solde actif : le budget du mois peut alors fermer des lots. */
+    public boolean offersWallet() {
+        return Stream.<WheelSettings>of(normal(), gold()).filter(w -> Boolean.TRUE.equals(w.active()))
+                .flatMap(w -> w.prizes().stream()).anyMatch(p -> p.enabled() && p.type() == PrizeType.WALLET);
     }
 
     /** Lots tirables et probabilité de perdre d'une roue pour un public (aide pure : {@link WheelOdds#of}). */

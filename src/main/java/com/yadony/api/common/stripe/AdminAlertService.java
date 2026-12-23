@@ -115,6 +115,12 @@ public class AdminAlertService {
      */
     public static final String PREFIXE_BUDGET_RECOMPENSES = "reward-budget-threshold-";
 
+    /**
+     * Préfixe des alertes « dépense des récompenses incalculable » ({@code admin/RewardBudgetAlertJob}), suffixé du jour :
+     * la roue cesse seulement d'offrir du solde. Avertissement.
+     */
+    public static final String PREFIXE_DEPENSE_RECOMPENSES_INCONNUE = "reward-spending-unknown-";
+
     /** Préfixe des alertes nées d'un webhook Sentry. Voir {@link #raise}. */
     private static final String PREFIXE_SENTRY = "SENTRY_ISSUE_";
 
@@ -238,6 +244,7 @@ public class AdminAlertService {
         if (code.startsWith(PREFIXE_KYC_ABANDONNE)) return Gravite.INFO;
         if (code.startsWith(PREFIXE_KYC_EN_ATTENTE)) return Gravite.AVERTISSEMENT;
         if (code.startsWith(PREFIXE_BUDGET_RECOMPENSES)) return Gravite.AVERTISSEMENT;
+        if (code.startsWith(PREFIXE_DEPENSE_RECOMPENSES_INCONNUE)) return Gravite.AVERTISSEMENT;
         return Gravite.INCIDENT;
     }
 

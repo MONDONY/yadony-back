@@ -1,5 +1,6 @@
 package com.yadony.api.rewards.wheel;
 
+import com.yadony.api.admin.RewardBudgetAlertJob;
 import com.yadony.api.admin.account.AdminPrincipal;
 import com.yadony.api.admin.account.AdminRole;
 import com.yadony.api.auth.FirebaseContactService;
@@ -140,6 +141,7 @@ class GoldWheelPostgresIT {
     @Autowired AdminBidStatusService bidStatus;
     @Autowired WalletCreditRecoveryJob recovery;
     @Autowired WalletService walletService;
+    @Autowired RewardBudgetAlertJob budgetAlerts;
     @Autowired MoneyIntegrityMonitor monitor;
     @Autowired UserRepository userRepository;
     @Autowired BidRepository bidRepository;
@@ -737,6 +739,32 @@ class GoldWheelPostgresIT {
         assertThat(announced(user)).containsExactly(expected);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = WheelAudience.class, names = {"SENDER", "TRAVELER"})
+    @DisplayName("règles : un litige ouvert que la roue n'a pas encore vu écarte sa série, sans rien écrire")
+    void rulesSkipAnUnseenDispute(WheelAudience frozen) {
+        gold(true, 2, List.of(wallet("1.00", 1500), code80(), new PrizeConfig(UUID.randomUUID(), PrizeType.FEE_CODE,
+                100, null, 30, 500, WheelAudience.SENDER, true)));
+        UserEntity user = user();
+        UUID asSender = delivered(user, user());
+        UUID asTraveler = delivered(user(), user);
+        UUID first = frozen == WheelAudience.SENDER ? asSender : asTraveler;
+        jdbc.update("update reward_wheel_series set expires_at = expires_at - interval '1 day' where reference = ?",
+                first.toString());
+        insertOpenDispute(UUID.randomUUID(), first);
+
+        String[] expected = frozen == WheelAudience.SENDER ? new String[]{"1", "FEE_CODE80"}
+                : new String[]{"FEE_CODE80", "FEE_CODE100"};
+        assertThat(announced(user)).containsExactly(expected);
+        assertThat(earned(user)).hasSize(2).allMatch(s -> s.getStatus() == WheelSeriesStatus.ACTIVE);
+        assertThat(prizes(goldOf(user))).containsExactly(expected);
+        // Seule la série en litige reste : la roue en pause et ses règles montrent les mêmes lots.
+        jdbc.update("update reward_wheel_series set status = 'CANCELLED', ended_at = now() where user_id = ? "
+                + "and reference <> ?", user.getId(), first.toString());
+        assertThat(goldOf(user).status()).isEqualTo(WheelStatus.SUSPENDED);
+        assertThat(announced(user)).containsExactlyElementsOf(prizes(goldOf(user)));
+    }
+
     private List<String> announced(UserEntity user) {
         return states.rules(user.getFirebaseUid(), WheelKind.GOLD).odds().stream().filter(o -> !"NONE".equals(o.type()))
                 .map(o -> o.amount() == null ? o.type() + o.percent() : o.amount().setScale(0).toPlainString()).toList();
@@ -1126,6 +1154,14 @@ class GoldWheelPostgresIT {
             assertThat(prizes(goldOf(traveler))).containsExactly("FEE_CODE80");
             roll = FIRST;
             assertThat(spin(traveler).prize().type()).isEqualTo("FEE_CODE");
+            gold(false, 2);
+            assertThat(config.offersWallet()).isFalse();
+            gold(true, 2);
+            assertThat(config.offersWallet()).isTrue();
+            budgetAlerts.run();
+            budgetAlerts.run();
+            assertThat(jdbc.queryForList("select detail from admin_alerts where type like 'reward-spending-unknown-%'",
+                    String.class)).singleElement().asString().contains("solde");
             jdbc.update("update reward_settings set monthly_budget_eur = null");
             delivered(sender, traveler);
             assertThat(prizes(goldOf(traveler))).containsExactly("5", "2", "1", "FEE_CODE80");

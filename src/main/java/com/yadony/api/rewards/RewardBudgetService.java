@@ -128,7 +128,7 @@ public class RewardBudgetService {
                 month.start(), month.end()).add(grants.sumWalletGranted(month.startUtc(), month.endUtc()));
         WaivedFees waived = waivedFees(
                 redemptions.findActiveRedemptions(REWARD_ORIGINS, month.startUtc(), month.endUtc()));
-        return new RewardSpending(wallet.setScale(2, RoundingMode.HALF_UP), waived.eur(), waived.complete());
+        return new RewardSpending(wallet.setScale(2, RoundingMode.HALF_UP), waived.eur(), waived.failure());
     }
 
     /** Part de {@link RewardSpending#waivedFees} qui vient des codes de la roue. */
@@ -136,12 +136,12 @@ public class RewardBudgetService {
         return waivedFees(redemptions.findActiveRedemptions(WHEEL_ORIGINS, month.startUtc(), month.endUtc())).eur();
     }
 
-    private record WaivedFees(BigDecimal eur, boolean complete) {
+    private record WaivedFees(BigDecimal eur, RewardSpending.Failure failure) {
     }
 
     private WaivedFees waivedFees(List<PromoRedemptionEntity> used) {
         if (used.isEmpty()) {
-            return new WaivedFees(BigDecimal.ZERO.setScale(2), true);
+            return new WaivedFees(BigDecimal.ZERO.setScale(2), null);
         }
         List<UUID> bidIds = used.stream().map(PromoRedemptionEntity::getBidId).distinct().toList();
         Map<UUID, BidEntity> bidById = byId(bids.findAllById(bidIds), BidEntity::getId);
@@ -156,6 +156,7 @@ public class RewardBudgetService {
 
         BigDecimal total = BigDecimal.ZERO;
         List<UUID> skipped = new ArrayList<>();
+        List<UUID> failed = new ArrayList<>();
         RuntimeException firstFailure = null;
         for (UUID bidId : bidIds) {
             try {
@@ -170,17 +171,20 @@ public class RewardBudgetService {
                 total = total.add(waivedEur(bid, net, override, voucherFactor(bid, consumed)));
             } catch (RuntimeException e) {
                 skipped.add(bidId);
+                failed.add(bidId);
                 if (firstFailure == null) {
                     firstFailure = e;
                 }
             }
         }
         if (!skipped.isEmpty()) {
-            log.warn("Budget des récompenses : frais abandonnés incalculables pour {} colis, ignorés : {}",
+            // Lu à chaque affichage de la roue : pas de WARN ici, admin/RewardBudgetAlertJob alerte une fois par jour.
+            log.debug("Budget des récompenses : frais abandonnés incalculables pour {} colis, ignorés : {}",
                     skipped.size(), skipped, firstFailure);
         }
         // Un colis sans prix calculable ne donne aucune remise ; un calcul en échec, si : la dépense est alors inconnue.
-        return new WaivedFees(total.setScale(2, RoundingMode.HALF_UP), firstFailure == null);
+        return new WaivedFees(total.setScale(2, RoundingMode.HALF_UP),
+                firstFailure == null ? null : new RewardSpending.Failure(List.copyOf(failed), firstFailure));
     }
 
     /** Commission sans le code moins commission facturée, jamais négative, en euros. */

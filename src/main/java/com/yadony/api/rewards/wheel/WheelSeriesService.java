@@ -132,7 +132,7 @@ public class WheelSeriesService {
     }
 
     /** État du colis dont vient une série en or ; vide pour la roue normale. */
-    private Optional<Standing> standing(WheelSeriesEntity series) {
+    Optional<Standing> standing(WheelSeriesEntity series) {
         if (series.getWheel() != WheelKind.GOLD) {
             return Optional.empty();
         }

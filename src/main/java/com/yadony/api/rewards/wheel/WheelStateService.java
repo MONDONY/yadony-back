@@ -4,6 +4,7 @@ import com.yadony.api.auth.UserEntity;
 import com.yadony.api.common.commission.CommissionGridService;
 import com.yadony.api.common.rewards.WheelReminderPreference;
 import com.yadony.api.payments.currency.SupportedCurrency;
+import com.yadony.api.rewards.wheel.WheelParcels.Standing;
 import com.yadony.api.rewards.wheel.config.ObjectiveConfig;
 import com.yadony.api.rewards.wheel.config.PrizeConfig;
 import com.yadony.api.rewards.wheel.config.PrizeType;
@@ -90,15 +91,28 @@ public class WheelStateService {
                 normal, gold);
     }
 
-    /** Lisibles même roue fermée ou en attente ; n'écrit jamais rien. */
+    /**
+     * Lisibles même roue fermée ou en attente ; n'écrit jamais rien. L'état du colis est relu : une série en or perdue
+     * est ignorée, et une série en litige ne sert que s'il n'y en a pas d'autre (roue en pause).
+     */
     public WheelRulesResponse rules(String firebaseUid, WheelKind kind) {
         UUID userId = eligibility.user(firebaseUid).getId();
         WheelSettings settings = config.wheel(kind);
         LocalDateTime now = clock.now();
-        List<WheelSeriesEntity> open = seriesRepository.findOpen(userId, kind);
+        List<WheelSeriesEntity> open = new ArrayList<>();
+        List<WheelSeriesEntity> undisputed = new ArrayList<>();
+        for (WheelSeriesEntity series : seriesRepository.findOpen(userId, kind)) {
+            Standing standing = seriesService.standing(series).orElse(Standing.CLEAR);
+            if (standing != Standing.LOST) {
+                open.add(series);
+            }
+            if (standing == Standing.CLEAR) {
+                undisputed.add(series);
+            }
+        }
         List<PrizeConfig> prizes = drawable(userId, kind, settings, open, now);
         WheelAudience audience =
-                next(prizes, open, now).map(WheelSeriesEntity::getAudience).orElse(WheelAudience.ALL);
+                next(prizes, undisputed, now).or(() -> next(prizes, open, now)).map(WheelSeriesEntity::getAudience).orElse(WheelAudience.ALL);
         WheelOdds odds = WheelOdds.of(prizes, audience);
         List<WheelRulesResponse.Odd> lines = new ArrayList<>();
         odds.prizes().forEach(p -> lines.add(new WheelRulesResponse.Odd(p.type().name(), p.percent(), p.amount(),

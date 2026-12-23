@@ -1,11 +1,15 @@
 package com.yadony.api.payments.wallet;
 
+import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.stripe.AdminAlertService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -50,22 +54,32 @@ public class WalletCreditRecoveryJob {
     private final WalletTransactionRepository walletTransactionRepository;
     private final WalletService walletService;
     private final AdminAlertService adminAlertService;
+    private final UserRepository userRepository;
+    private final TransactionTemplate newTransaction;
     private final Clock clock;
 
     @Autowired
     public WalletCreditRecoveryJob(WalletTransactionRepository walletTransactionRepository,
                                    WalletService walletService,
-                                   AdminAlertService adminAlertService) {
-        this(walletTransactionRepository, walletService, adminAlertService, Clock.systemUTC());
+                                   AdminAlertService adminAlertService,
+                                   UserRepository userRepository,
+                                   PlatformTransactionManager transactionManager) {
+        this(walletTransactionRepository, walletService, adminAlertService, userRepository, transactionManager,
+                Clock.systemUTC());
     }
 
     WalletCreditRecoveryJob(WalletTransactionRepository walletTransactionRepository,
                             WalletService walletService,
                             AdminAlertService adminAlertService,
+                            UserRepository userRepository,
+                            PlatformTransactionManager transactionManager,
                             Clock clock) {
         this.walletTransactionRepository = walletTransactionRepository;
         this.walletService = walletService;
         this.adminAlertService = adminAlertService;
+        this.userRepository = userRepository;
+        this.newTransaction = new TransactionTemplate(transactionManager);
+        this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.clock = clock;
     }
 
@@ -91,6 +105,25 @@ public class WalletCreditRecoveryJob {
     }
 
     /**
+     * Un gain de roue se crédite sous le verrou du compte, comme dans {@link WheelRewardWalletListener} : supprimé depuis
+     * la lecture de la liste, son solde est perdu et ne doit pas renaître.
+     */
+    private boolean credit(WalletTransactionRepository.MissedCredit credit, WalletTransactionType type,
+                           String paymentRef, String key) {
+        if (type != WalletTransactionType.WHEEL_REWARD) {
+            walletService.credit(credit.getUserId(), credit.getCurrency(), credit.getAmount(), type, paymentRef, key);
+            return true;
+        }
+        return Boolean.TRUE.equals(newTransaction.execute(tx -> {
+            if (userRepository.lockForUpdate(credit.getUserId()) == 0) {
+                return false;
+            }
+            walletService.credit(credit.getUserId(), credit.getCurrency(), credit.getAmount(), type, paymentRef, key);
+            return true;
+        }));
+    }
+
+    /**
      * Rejoue chaque crédit avec la même référence et la même clé que l'écouteur d'origine
      * ({@code paymentRefPrefix} + id, {@code keyPrefix} + id), puis alerte sur ceux rattrapés.
      */
@@ -99,9 +132,9 @@ public class WalletCreditRecoveryJob {
         List<String> recovered = new ArrayList<>();
         for (WalletTransactionRepository.MissedCredit credit : missed) {
             try {
-                walletService.credit(credit.getUserId(), credit.getCurrency(), credit.getAmount(), type,
-                        paymentRefPrefix + credit.getId(), keyPrefix + credit.getId());
-                recovered.add(credit.getId().toString());
+                if (credit(credit, type, paymentRefPrefix + credit.getId(), keyPrefix + credit.getId())) {
+                    recovered.add(credit.getId().toString());
+                }
             } catch (RuntimeException e) {
                 log.error("Rattrapage du crédit {} {} en échec", type, credit.getId(), e);
             }

@@ -8,6 +8,8 @@ import com.yadony.api.rewards.ParisMonth;
 import com.yadony.api.rewards.RewardBudgetService;
 import com.yadony.api.rewards.RewardSettingsService;
 import com.yadony.api.rewards.RewardSpending;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -21,6 +23,7 @@ import java.util.List;
 @Service
 public class AdminRewardStatsService {
 
+    private static final Logger log = LoggerFactory.getLogger(AdminRewardStatsService.class);
     private static final List<String> REFERRAL_ORIGINS = List.of("REFERRAL_REWARD", "REFERRAL_WELCOME");
 
     private final RewardSettingsService settings;
@@ -45,6 +48,10 @@ public class AdminRewardStatsService {
         LocalDateTime from = m.startUtc();
         LocalDateTime to = m.endUtc();
         RewardSpending spending = budget.spending(m);
+        if (!spending.complete()) {
+            log.warn("Suivi des récompenses {} : {} colis incalculables, dépense sous-estimée", m.month(),
+                    spending.failure().bidIds().size(), spending.failure().cause());
+        }
         return new RewardStatsResponse(m.month().toString(), settings.get().getMonthlyBudgetEur(),
                 spending.total(), spending.walletGranted(), spending.waivedFees(),
                 (int) promoCodes.countReferralCodesCreated(from, to),
