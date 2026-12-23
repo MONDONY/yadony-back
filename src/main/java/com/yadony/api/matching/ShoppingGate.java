@@ -2,11 +2,13 @@ package com.yadony.api.matching;
 
 import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
 import com.yadony.api.matching.dto.ShoppingDetailsRequest;
+import com.yadony.api.matching.dto.ShoppingShopDelay;
 import com.yadony.api.matching.dto.ShoppingView;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -16,6 +18,9 @@ import java.util.UUID;
  * Même schéma que les ports de {@code externalparcels/port/}, dans l'autre sens.
  */
 public interface ShoppingGate {
+
+    /** Pays où livrent les boutiques de la vitrine : pays de départ des trajets, faute de mieux. */
+    String DEFAULT_DEPARTURE_COUNTRY = "FR";
 
     /**
      * Contrôle une demande de colis achat en ligne, avant toute écriture : drapeau allumé (404
@@ -124,6 +129,13 @@ public interface ShoppingGate {
      * ({@code yadony.shopping.unknown-merchant-days-min/max}). Sans écriture ni contrôle du drapeau.
      */
     ShoppingDeliveryWindow deliveryWindow(Collection<String> merchantCodes, LocalDate today);
+
+    /**
+     * Délai maximum de chaque boutique active, dans l'ordre de la vitrine, puis {@code other} (« Autre site »), avec les
+     * mêmes fourchettes que {@link #deliveryWindow}. Sert les dates limites de commande des prochains départs
+     * ({@code ShoppingTripSearch.departures}).
+     */
+    List<ShoppingShopDelay> shopDelays();
 
     /**
      * Date de livraison retenue dans cette fenêtre (lot 4 : la fin du délai pour toutes les boutiques) : nulle → fin

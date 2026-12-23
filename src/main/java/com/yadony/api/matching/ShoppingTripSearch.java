@@ -5,6 +5,8 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.matching.dto.AnnouncementSearchResponse;
 import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
+import com.yadony.api.matching.dto.ShoppingDeparturesResponse;
+import com.yadony.api.matching.dto.ShoppingShopDelay;
 import com.yadony.api.matching.dto.ShoppingTripsResponse;
 import com.yadony.api.matching.dto.TripSearchPageResponse;
 import com.yadony.api.payments.cash.PaymentMethod;
@@ -23,7 +25,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -35,7 +39,12 @@ import java.util.UUID;
  * ({@link ShoppingGate#minDaysBeforeDeparture()}) : un trajet qui part avant n'est jamais listé. Filtres : ouvert dans
  * la recherche (réservable, visible, remise non close, pas encore parti), avion, sans magasin de départ, places
  * restantes, parti du pays de livraison de la boutique la plus lente, arrivé dans le pays demandé (sinon le pays par
- * défaut du lecteur, voir {@link #defaultArrivalCountry}), payable par carte ou mobile money, ni bloqué ni le sien.
+ * défaut du lecteur, voir {@link #defaultArrivalCountry}) et la ville demandée, payable par carte ou mobile money, ni
+ * bloqué ni le sien. {@code tripId} réduit la recherche à ce trajet : l'app s'en sert pour revérifier le voyageur choisi
+ * sur l'accueil Shopping au moment de réserver.
+ *
+ * <p>{@link #departures} part dans l'autre sens ({@code GET /announcements/shopping-departures}, Shopping en 3 étapes) :
+ * les mêmes trajets d'abord, puis le dernier jour pour commander dans chaque boutique.
  *
  * <p>Espèces seules (lot 4, espèces à la livraison) : listées seulement si l'app le demande ({@code includeCash}, la
  * nouvelle app qui sait les proposer) ET si l'interrupteur {@link ShoppingGate#cashAllowed()} l'autorise, et jamais vers
@@ -66,6 +75,10 @@ public class ShoppingTripSearch {
     static final List<BidStatus> LIVE_BID_STATUSES = List.of(BidStatus.PENDING, BidStatus.PAYMENT_ESCROWED,
             BidStatus.ACCEPTED, BidStatus.NEGOTIATING);
 
+    private static final Sort NEAREST_FIRST = Sort.by(Sort.Direction.ASC, "departureDate")
+            .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
+            .and(Sort.by(Sort.Direction.ASC, "id"));
+
     private final ShoppingGate shoppingGate;
     private final AnnouncementRepository announcementRepository;
     private final AnnouncementService announcementService;
@@ -93,7 +106,56 @@ public class ShoppingTripSearch {
      */
     @Transactional(readOnly = true)
     public ShoppingTripsResponse search(String viewerFirebaseUid, List<String> merchantCodes, LocalDate deliveryDate,
-                                        String arrivalCountry, int page, int size, boolean includeCash) {
+                                        Arrival arrival, UUID tripId, int page, int size, boolean includeCash) {
+        UserEntity viewer = requireViewer(viewerFirebaseUid);
+        return search(viewer.getId(), viewer.getCountry(), viewer.getIntentDestinationCountry(), merchantCodes,
+                deliveryDate, arrival, tripId, PageRequest.of(boundedPage(page), boundedSize(size)), includeCash);
+    }
+
+    /**
+     * Destination demandée par l'app, chaque champ facultatif : pays (ISO alpha-2) et ville. Une ville sans pays suffit :
+     * le pays par défaut du lecteur ne s'y ajoute pas.
+     */
+    public record Arrival(String country, String city) {
+    }
+
+    /**
+     * Prochains départs vers une ville ({@code GET /announcements/shopping-departures}), avec le dernier jour pour
+     * commander dans chaque boutique ({@link ShoppingDepartures}). Mêmes gardes et mêmes trajets que {@link #search} ; un
+     * trajet sans aucune boutique à temps n'est pas renvoyé.
+     */
+    @Transactional(readOnly = true)
+    public ShoppingDeparturesResponse departures(String viewerFirebaseUid, Arrival arrival, int page, int size,
+                                                 boolean includeCash) {
+        UserEntity viewer = requireViewer(viewerFirebaseUid);
+        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        int margin = shoppingGate.minDaysBeforeDeparture();
+        List<ShoppingShopDelay> shops = shoppingGate.shopDelays();
+        Specification<AnnouncementEntity> someShopOnTime = ShoppingDepartures.fastestByCountry(shops).entrySet().stream()
+                .map(fastest -> AnnouncementSpecification.hasDepartureCountry(fastest.getKey())
+                        .and(AnnouncementSpecification.departureDateFrom(
+                                today.plusDays((long) margin + fastest.getValue()))))
+                .reduce(Specification::or)
+                .orElseThrow();
+        String country = arrivalCountry(arrival, ShoppingGate.DEFAULT_DEPARTURE_COUNTRY, viewer.getCountry(),
+                viewer.getIntentDestinationCountry());
+        Page<AnnouncementEntity> trips = announcementRepository.findAll(
+                openTo(viewer.getId(), today, country, arrival.city(), includeCash).and(someShopOnTime),
+                PageRequest.of(boundedPage(page), boundedSize(size), NEAREST_FIRST));
+        Map<UUID, String> departureCountries = new HashMap<>();
+        trips.forEach(trip -> departureCountries.put(trip.getId(), trip.getDepartureCountryCode()));
+        List<ShoppingDeparturesResponse.Departure> departures = announcementService
+                .searchCardsWithoutAddresses(trips.getContent(), viewer.getId()).stream()
+                .map(card -> {
+                    ShoppingDepartures.Deadlines deadlines = ShoppingDepartures.deadlines(shops,
+                            departureCountries.get(card.id()), card.departureDate(), margin, today);
+                    return new ShoppingDeparturesResponse.Departure(card, deadlines.onTime(), deadlines.late());
+                })
+                .toList();
+        return new ShoppingDeparturesResponse(departures, trips.getNumber(), trips.hasNext());
+    }
+
+    private UserEntity requireViewer(String viewerFirebaseUid) {
         shoppingGate.requireEnabledFor(viewerFirebaseUid);
         UserEntity viewer = viewerFirebaseUid == null ? null
                 : userRepository.findByFirebaseUid(viewerFirebaseUid).orElse(null);
@@ -101,8 +163,7 @@ public class ShoppingTripSearch {
             throw YadonyBusinessException.localized(HttpStatus.UNAUTHORIZED, "unauthorized",
                     "problem.auth.token-required");
         }
-        return search(viewer.getId(), viewer.getCountry(), viewer.getIntentDestinationCountry(), merchantCodes,
-                deliveryDate, arrivalCountry, PageRequest.of(boundedPage(page), boundedSize(size)), includeCash);
+        return viewer;
     }
 
     /**
@@ -111,7 +172,7 @@ public class ShoppingTripSearch {
      */
     @Transactional(readOnly = true)
     ShoppingTripsResponse search(UUID viewerId, String viewerCountry, String viewerIntentDestination,
-                                 List<String> merchantCodes, LocalDate requested, String arrivalCountry,
+                                 List<String> merchantCodes, LocalDate requested, Arrival arrival, UUID tripId,
                                  Pageable pageable, boolean includeCash) {
         shoppingGate.requireEnabled();
         List<String> codes = merchantCodes == null ? List.of() : merchantCodes;
@@ -128,17 +189,34 @@ public class ShoppingTripSearch {
         ShoppingDeliveryWindow window = shoppingGate.deliveryWindow(codes, today);
         LocalDate date = shoppingGate.checkDeliveryDate(window, requested);
         LocalDate earliestDeparture = date.plusDays(shoppingGate.minDaysBeforeDeparture());
-        String destination = blankToNull(arrivalCountry) != null ? arrivalCountry
-                : defaultArrivalCountry(window.deliveryCountry(), viewerCountry, viewerIntentDestination);
+        String country = arrivalCountry(arrival, window.deliveryCountry(), viewerCountry, viewerIntentDestination);
 
+        Specification<AnnouncementEntity> spec = openTo(viewerId, today, country, arrival.city(), includeCash)
+                .and(AnnouncementSpecification.hasDepartureCountry(window.deliveryCountry()))
+                .and(AnnouncementSpecification.departureDateFrom(earliestDeparture));
+        if (tripId != null) {
+            spec = spec.and(AnnouncementSpecification.idIn(List.of(tripId)));
+        }
+        Page<AnnouncementEntity> trips = announcementRepository.findAll(spec, PageRequest.of(
+                boundedPage(pageable.getPageNumber()), boundedSize(pageable.getPageSize()), NEAREST_FIRST));
+        List<AnnouncementSearchResponse> cards =
+                announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
+        return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),
+                TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())));
+    }
+
+    /**
+     * Trajets ouverts à une commande en ligne de {@code viewerId}, avant toute date de boutique : la seule liste de
+     * règles, partagée par {@link #search} et {@link #departures}.
+     */
+    private Specification<AnnouncementEntity> openTo(UUID viewerId, LocalDate today, String arrivalCountry,
+                                                     String arrivalCity, boolean includeCash) {
         Specification<AnnouncementEntity> spec = AnnouncementSpecification
                 .openInSearch(today, LocalDateTime.now(clock.withZone(ZoneOffset.UTC)))
                 .and(AnnouncementSpecification.hasTransportMode(TransportMode.PLANE))
                 .and(AnnouncementSpecification.withoutDepartureStore())
                 .and(AnnouncementSpecification.hasKgLeft())
-                .and(AnnouncementSpecification.hasDepartureCountry(window.deliveryCountry()))
-                .and(AnnouncementSpecification.hasArrivalCountry(destination))
-                .and(AnnouncementSpecification.departureDateFrom(earliestDeparture))
+                .and(AnnouncementSpecification.hasArrivalCountry(arrivalCountry))
                 .and(payable(includeCash && shoppingGate.cashAllowed()))
                 .and(AnnouncementSpecification.notBlockedBy(viewerId))
                 .and(AnnouncementSpecification.notTraveledBy(viewerId))
@@ -146,15 +224,17 @@ public class ShoppingTripSearch {
                 .and(AnnouncementSpecification.noBidFrom(viewerId, BidStatus.AWAITING_PAYMENT,
                         PaymentMethod.MOBILE_MONEY))
                 .and(AnnouncementSpecification.noAgreedShoppingBidFrom(viewerId));
-        Sort order = Sort.by(Sort.Direction.ASC, "departureDate")
-                .and(Sort.by(Sort.Direction.ASC, "pricePerKgEur"))
-                .and(Sort.by(Sort.Direction.ASC, "id"));
-        Page<AnnouncementEntity> trips = announcementRepository.findAll(spec,
-                PageRequest.of(boundedPage(pageable.getPageNumber()), boundedSize(pageable.getPageSize()), order));
-        List<AnnouncementSearchResponse> cards =
-                announcementService.searchCardsWithoutAddresses(trips.getContent(), viewerId);
-        return new ShoppingTripsResponse(date, window.min(), window.max(), earliestDeparture, window.slow(),
-                TripSearchPageResponse.from(new PageImpl<>(cards, trips.getPageable(), trips.getTotalElements())));
+        return blankToNull(arrivalCity) == null ? spec
+                : spec.and(AnnouncementSpecification.hasArrivalCity(arrivalCity.strip()));
+    }
+
+    /** Pays demandé ; à défaut celui du lecteur ({@link #defaultArrivalCountry}), sauf si une ville est donnée. */
+    private static String arrivalCountry(Arrival arrival, String departureCountry, String residenceCountry,
+                                         String intentDestination) {
+        if (blankToNull(arrival.country()) != null || blankToNull(arrival.city()) != null) {
+            return arrival.country();
+        }
+        return defaultArrivalCountry(departureCountry, residenceCountry, intentDestination);
     }
 
     private static int boundedPage(int page) {

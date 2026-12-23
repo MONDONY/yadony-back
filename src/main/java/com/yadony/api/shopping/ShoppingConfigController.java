@@ -14,7 +14,8 @@ import java.util.Map;
  * selon {@code enabled}, et lit les réglages qu'elle affiche ou applique à son choix de date : délai minimal entre la
  * livraison et le départ ({@code minDaysBeforeDeparture}), report maximal ({@code deferralMaxDays}), délai de retrait
  * d'un carton orphelin ({@code strayPickupDays}), espèces à la livraison permises ({@code cashAllowed}, lot 4 : absent =
- * faux pour l'app, qui ne propose alors pas les espèces). {@code GET /config/shopping-merchants} sert la liste des
+ * faux pour l'app, qui ne propose alors pas les espèces), logos des boutiques permis ({@code logosEnabled} : absent =
+ * faux, l'app écrit le nom seul). {@code GET /config/shopping-merchants} sert la liste des
  * boutiques de la vitrine (catégories en codes, champs nuls absents, boutiques inactives omises), même drapeau éteint :
  * l'app ne l'appelle que drapeau allumé.
  */
@@ -37,7 +38,8 @@ public class ShoppingConfigController {
                 "minDaysBeforeDeparture", properties.minDaysBeforeDeparture(),
                 "deferralMaxDays", properties.deferralMaxDays(),
                 "strayPickupDays", properties.strayPickupDays(),
-                "cashAllowed", properties.cashAllowed()));
+                "cashAllowed", properties.cashAllowed(),
+                "logosEnabled", properties.logosEnabled()));
     }
 
     @GetMapping("/shopping-merchants")
