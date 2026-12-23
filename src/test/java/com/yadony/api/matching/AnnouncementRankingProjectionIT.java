@@ -14,7 +14,7 @@ import com.yadony.api.matching.ranking.TripRankingProperties;
 import com.yadony.api.matching.ranking.TripScoreCalculator;
 import com.yadony.api.matching.ranking.UnmetCriterion;
 import com.yadony.api.payments.cash.PaymentMethod;
-import jakarta.persistence.EntityManagerFactory;
+import com.yadony.api.testsupport.SqlRecorder;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -28,8 +28,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -71,7 +69,6 @@ class AnnouncementRankingProjectionIT {
     @Autowired CacheManager cacheManager;
     @Autowired JdbcTemplate jdbcTemplate;
     @Autowired TransactionTemplate transactionTemplate;
-    @Autowired EntityManagerFactory entityManagerFactory;
 
     private final List<UserEntity> travelers = new ArrayList<>();
     /** Nombre de voyageurs entre lesquels seedTrips répartit les trajets (le test de coût le réduit). */
@@ -394,24 +391,21 @@ class AnnouncementRankingProjectionIT {
 
     // ─── Coût SQL ─────────────────────────────────────────────────────────────
 
-    private long statementsFor(Runnable call) {
-        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        stats.setStatisticsEnabled(true);
-        clearSearchCache();
-        stats.clear();
+    private long statementsFor(Runnable call) throws Exception {
+        // Appel à blanc : réglages en cache, et remplis à l'instant pour ne pas expirer pendant la mesure.
+        cacheManager.getCacheNames().forEach(name -> cacheManager.getCache(name).clear());
         call.run();
-        return stats.getPrepareStatementCount();
+        clearSearchCache();
+        return SqlRecorder.record(call::run).size();
     }
 
     @Test
     @DisplayName("recherche classée : nombre de requêtes SQL constant, que le corridor ait 40 ou 160 candidats")
-    void scoreSearch_statementCountIndependentOfCandidates() {
+    void scoreSearch_statementCountIndependentOfCandidates() throws Exception {
         // 40 voyageurs dans les deux mesures : seuls les trajets (lignes candidates) augmentent, pas
         // les voyageurs lus ni les groupes affichés.
         travelerPool = 40;
         seedTrips(40);
-        // Chauffe : réglages et caches de démarrage lus une fois, hors mesure.
-        search(null, null, null, null, PageRequest.of(0, 20), false);
         long small = statementsFor(() -> search(null, null, null, null, PageRequest.of(0, 20), false));
         seedTrips(120);
         long large = statementsFor(() -> search(null, null, null, null, PageRequest.of(0, 20), false));
