@@ -608,6 +608,26 @@ class AdminRewardStatsServiceIT {
     }
 
     @Test
+    @DisplayName("roue : montants bruts, un code désactivé ensuite compte toujours, jamais servi ou déjà utilisé")
+    void wheelCountsDisabledCodes() {
+        LocalDateTime mid = month.atDay(15).atTime(12, 0);
+        PromoCodeEntity used = codeGrant(PromoCodeOrigin.WHEEL, mid);
+        redeem(bid200("0.010000"), used, mid);
+        PromoCodeEntity unused = codeGrant(PromoCodeOrigin.WHEEL_GOLD, mid);
+        WheelStatsResponse before = wheelStats.stats(month);
+
+        promoService.disable(used.getId(), "WHEEL_PARCEL_CANCELLED");
+        promoService.disable(unused.getId(), "WHEEL_PARCEL_CANCELLED");
+
+        assertThat(jdbc.queryForList("select status from promo_codes where id in (?, ?)", String.class, used.getId(),
+                unused.getId())).containsOnly("DISABLED");
+        assertThat(wheelStats.stats(month)).isEqualTo(before);
+        assertThat(before.codesIssued()).isEqualTo(2);
+        assertThat(before.codesUsed()).isEqualTo(1);
+        assertThat(before.waivedFeesEur()).isEqualByComparingTo("8.00");
+    }
+
+    @Test
     @DisplayName("roue : affichages additionnés par moment, dans l'ordre du réglage ; moments jamais montrés absents")
     void wheelMoments() {
         displayed(sender, month.atDay(1), "TRIP_PUBLISHED", "SHOWN", 2);
