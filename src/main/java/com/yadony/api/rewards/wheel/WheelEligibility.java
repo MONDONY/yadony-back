@@ -54,9 +54,22 @@ public class WheelEligibility {
 
     /** Peut appeler Firebase : à faire hors transaction. Aucun appel quand les deux roues sont éteintes. */
     public WheelPlayer player(UserEntity user) {
+        return player(user, false);
+    }
+
+    /**
+     * Comme {@link #player}, mais un contact Firebase vide est relu sans repli : une panne ne ferme pas la roue.
+     *
+     * @throws YadonyBusinessException 503 {@code wheel-contact-unavailable} si Firebase ne répond pas
+     */
+    public WheelPlayer playerStrict(UserEntity user) {
+        return player(user, true);
+    }
+
+    private WheelPlayer player(UserEntity user, boolean strict) {
         boolean anyActive = active(config.wheel(WheelKind.NORMAL)) || active(config.wheel(WheelKind.GOLD));
         boolean allowed = anyActive && user.getStatus() == UserStatus.ACTIVE
-                && verifiedPhone(user).filter(phone -> countryOpen(phone, config.countries())).isPresent();
+                && verifiedPhone(user, strict).filter(phone -> countryOpen(phone, config.countries())).isPresent();
         boolean adultConfirmed = allowed && user.getBirthDate() == null && ageConfirmations.existsById(user.getId());
         return new WheelPlayer(user.getId(), user.getFirstName(), user.getBirthDate(), adultConfirmed, allowed);
     }
@@ -94,8 +107,13 @@ public class WheelEligibility {
         return Boolean.TRUE.equals(settings.active());
     }
 
-    private Optional<String> verifiedPhone(UserEntity user) {
+    private Optional<String> verifiedPhone(UserEntity user, boolean strict) {
         FirebaseContactService.Contact contact = firebaseContact.getContact(user.getFirebaseUid());
+        if (strict && (contact == null || FirebaseContactService.Contact.EMPTY.equals(contact))) {
+            contact = firebaseContact.readContactStrict(user.getFirebaseUid())
+                    .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.SERVICE_UNAVAILABLE,
+                            "wheel-contact-unavailable", "problem.wheel-contact-unavailable"));
+        }
         if (contact != null && contact.phoneNumber() != null && !contact.phoneNumber().isBlank()) {
             return Optional.of(contact.phoneNumber());
         }

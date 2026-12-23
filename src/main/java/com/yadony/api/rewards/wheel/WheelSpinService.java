@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.auth.UserStatus;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.promo.PromoCodeOrigin;
@@ -11,6 +12,7 @@ import com.yadony.api.rewards.wheel.config.PrizeConfig;
 import com.yadony.api.rewards.wheel.config.PrizeType;
 import com.yadony.api.rewards.wheel.config.WheelConfigService;
 import com.yadony.api.rewards.wheel.config.WheelKind;
+import com.yadony.api.rewards.wheel.config.WheelSettings;
 import com.yadony.api.rewards.wheel.dto.WheelSpinResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -81,47 +83,62 @@ public class WheelSpinService {
      * Joue une chance, ou rend la réponse d'origine si la clé a déjà servi (même si la roue a fermé depuis).
      *
      * @throws YadonyBusinessException 403 {@code wheel-closed}, {@code wheel-age-required} ; 409
-     *                                 {@code wheel-not-ready}, {@code wheel-monthly-cap}, {@code wheel-suspended}
+     *                                 {@code wheel-not-ready}, {@code wheel-monthly-cap}, {@code wheel-suspended},
+     *                                 {@code wheel-key-conflict} (clé déjà jouée sur l'autre roue) ; 503
+     *                                 {@code wheel-contact-unavailable}, aucune chance consommée
      */
     public WheelSpinResponse spin(String firebaseUid, WheelKind kind, UUID idempotencyKey) {
         UserEntity user = eligibility.user(firebaseUid);
-        Optional<WheelSpinResponse> replay = replay(user.getId(), idempotencyKey);
+        Optional<WheelSpinResponse> replay = replay(user.getId(), kind, idempotencyKey);
         if (replay.isPresent()) {
             return replay.get();
         }
         // Lecture Firebase possible : avant la transaction, jamais sous le verrou.
-        WheelPlayer player = eligibility.player(user);
+        WheelPlayer player = eligibility.playerStrict(user);
         return transaction.execute(status -> {
-            userRepository.lockForUpdate(player.userId());
-            return replay(player.userId(), idempotencyKey).orElseGet(() -> play(player, kind, idempotencyKey));
+            // Compte supprimé ou bloqué depuis la lecture : relu sous le verrou.
+            if (userRepository.lockForUpdate(player.userId()) == 0
+                    || userRepository.findStatusById(player.userId()).orElse(null) != UserStatus.ACTIVE) {
+                throw refused(WheelStatus.CLOSED);
+            }
+            return replay(player.userId(), kind, idempotencyKey).orElseGet(() -> play(player, kind, idempotencyKey));
         });
     }
 
-    private Optional<WheelSpinResponse> replay(UUID userId, UUID idempotencyKey) {
+    private Optional<WheelSpinResponse> replay(UUID userId, WheelKind kind, UUID idempotencyKey) {
         return spinRepository.findByUserIdAndIdempotencyKey(userId, idempotencyKey)
-                .map(spin -> read(spin.getResponse()));
+                .map(spin -> {
+                    if (spin.getWheel() != kind) {
+                        throw refused(HttpStatus.CONFLICT, "wheel-key-conflict");
+                    }
+                    return read(spin.getResponse());
+                });
     }
 
     private WheelSpinResponse play(WheelPlayer player, WheelKind kind, UUID idempotencyKey) {
         LocalDateTime now = clock.now();
         UUID userId = player.userId();
-        WheelStatus gate = WheelEligibility.gate(player, config.wheel(kind), now);
-        WheelView view = stateService.view(userId, kind, gate,
-                gate == WheelStatus.READY ? seriesService.refresh(userId, kind, now) : List.of(), now);
+        WheelConfigService.WheelVersion version = config.version(kind);
+        WheelSettings settings = version.settings();
+        WheelStatus gate = WheelEligibility.gate(player, settings, now);
+        WheelView view = stateService.view(userId, kind, settings, gate,
+                gate == WheelStatus.READY ? seriesService.refresh(userId, kind, settings, now) : List.of(), now);
         if (view.status() != WheelStatus.READY) {
             throw refused(view.status());
         }
 
         PrizeConfig prize = WheelDraw.draw(view.odds(), random);
         boolean won = prize != null;
-        int segment = WheelSegments.indexOf(WheelSegments.of(view.odds()), prize, random);
-        seriesService.play(view.series(), won, now);
+        List<PrizeConfig> cells = WheelSegments.of(view.odds());
+        int segment = WheelSegments.indexOf(cells, prize, random);
+        seriesService.play(view.series(), won, settings, now);
         WheelSpinEntity spin = spinRepository.save(WheelSpinEntity.of(view.series(), idempotencyKey,
-                config.versionId(kind.section()), won ? grantService.snapshot(prize) : null, segment, now));
+                version.versionId(), won ? grantService.snapshot(prize) : null, segment, now));
         WheelSpinResponse.Reward reward = won ? grant(player, kind, spin, prize, now) : null;
 
-        WheelView after = stateService.view(userId, kind, gate, seriesService.refresh(userId, kind, now), now);
-        WheelSpinResponse response = new WheelSpinResponse(spin.getId(), segment, won,
+        WheelView after = stateService.view(userId, kind, settings, gate,
+                seriesService.refresh(userId, kind, settings, now), now);
+        WheelSpinResponse response = new WheelSpinResponse(spin.getId(), WheelStateService.prizes(cells), segment, won,
                 won ? WheelStateService.prize(prize) : null, reward, stateService.toResponse(userId, after));
         spin.setResponse(write(response));
         return response;

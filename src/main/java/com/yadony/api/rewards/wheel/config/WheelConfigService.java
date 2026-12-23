@@ -130,6 +130,16 @@ public class WheelConfigService {
         return (DisplayConfig) current(WheelSection.DISPLAY);
     }
 
+    /** Réglages d'une roue et leur version, lus ensemble. {@code versionId} nul : valeurs par défaut. */
+    public record WheelVersion(UUID versionId, WheelSettings settings) {
+    }
+
+    /** Une seule lecture pour tout un tour : un enregistrement pendant le tour ne mélange pas deux versions. */
+    public WheelVersion version(WheelKind kind) {
+        Loaded loaded = load(kind.section());
+        return new WheelVersion(loaded.versionId(), (WheelSettings) loaded.value());
+    }
+
     /** Les réglages d'une roue, sans distinguer la normale de celle en or. */
     public WheelSettings wheel(WheelKind kind) {
         return kind == WheelKind.GOLD ? gold() : normal();

@@ -64,6 +64,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -156,6 +157,8 @@ class WheelPostgresIT {
         when(clock.now()).thenAnswer(i -> now);
         when(firebaseContact.getContact(any()))
                 .thenReturn(new FirebaseContactService.Contact("+33612345678", null, null));
+        when(firebaseContact.readContactStrict(any()))
+                .thenReturn(Optional.of(FirebaseContactService.Contact.EMPTY));
         ReflectionTestUtils.setField(spins, "random", (RandomGenerator) new RandomGenerator() {
             @Override
             public long nextLong() {
@@ -413,6 +416,39 @@ class WheelPostgresIT {
         }
 
         @Test
+        @DisplayName("la réponse porte les cases du tirage, rejouées à l'identique même si les lots ont changé")
+        void responseCarriesTheDrawnSegments() {
+            UserEntity user = adult();
+            roll = WIN;
+            UUID key = UUID.randomUUID();
+            WheelSpinResponse first = spins.spin(user.getFirebaseUid(), WheelKind.NORMAL, key);
+            assertThat(first.segments()).hasSize(10);
+            assertThat(first.segments().get(first.segmentIndex())).isEqualTo(first.prize());
+
+            config.update(WheelSection.NORMAL, new WheelConfig(true, 2, 300, 2, 18, 30,
+                    List.of(code(5, 1, 100, WheelAudience.ALL))), null);
+
+            assertThat(spins.spin(user.getFirebaseUid(), WheelKind.NORMAL, key).segments()).isEqualTo(first.segments());
+        }
+
+        @Test
+        @DisplayName("clé déjà jouée sur l'autre roue : 409, aucune chance consommée")
+        void keyOfTheOtherWheelConflicts() {
+            UserEntity user = adult();
+            WheelSeriesEntity gold = grant(user, WheelKind.GOLD, WheelSeriesSource.PARCEL_DELIVERED,
+                    "key-" + user.getId(), WheelAudience.SENDER, 1);
+            UUID key = UUID.randomUUID();
+            spins.spin(user.getFirebaseUid(), WheelKind.NORMAL, key);
+
+            assertThatThrownBy(() -> spins.spin(user.getFirebaseUid(), WheelKind.GOLD, key))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo("wheel-key-conflict");
+                        assertThat(e.getStatus().value()).isEqualTo(409);
+                    });
+            assertThat(reload(gold).getChancesLeft()).isEqualTo(1);
+        }
+
+        @Test
         @DisplayName("plafond du mois de Paris : aucun tour, séries gardées, de nouveau ouvert le 1er à minuit à Paris")
         void monthlyCapInParisTime() {
             normal(2, 5, 1);
@@ -466,6 +502,41 @@ class WheelPostgresIT {
             assertClosed(user);
             assertThat(series.grant(user.getId(), WheelKind.NORMAL, WheelSeriesSource.PARCEL_SENT, "off",
                     WheelAudience.SENDER, 3)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Firebase muet : l'état reste fermé sans erreur, le tour répond 503 sans consommer de chance ; "
+                + "relu, il se joue")
+        void firebaseDownRefusesTheSpin() {
+            UserEntity user = adult();
+            normalOf(user);
+            when(firebaseContact.getContact(any())).thenReturn(FirebaseContactService.Contact.EMPTY);
+            when(firebaseContact.readContactStrict(any())).thenReturn(Optional.empty());
+
+            assertThat(normalOf(user).status()).isEqualTo(WheelStatus.CLOSED);
+            assertRefused(user, WheelKind.NORMAL, 503, "wheel-contact-unavailable");
+            assertThat(count("reward_wheel_spins", user)).isZero();
+            assertThat(seriesRepository.findOpen(user.getId(), WheelKind.NORMAL).get(0).getChancesLeft()).isEqualTo(2);
+
+            when(firebaseContact.readContactStrict(any()))
+                    .thenReturn(Optional.of(new FirebaseContactService.Contact("+33612345678", null, null)));
+            assertThat(spin(user, WheelKind.NORMAL).won()).isFalse();
+        }
+
+        @Test
+        @DisplayName("compte suspendu, banni ou supprimé entre la lecture et le verrou : refusé, rien n'est joué")
+        void blockedUnderTheLock() {
+            for (String change : List.of("status = 'SUSPENDED'", "status = 'BANNED'", "deleted_at = now()")) {
+                UserEntity user = adult();
+                normalOf(user);
+                // La lecture du contact est la dernière étape avant le verrou.
+                when(firebaseContact.getContact(user.getFirebaseUid())).thenAnswer(i -> {
+                    jdbc.update("update users set " + change + " where id = ?", user.getId());
+                    return new FirebaseContactService.Contact("+33612345678", null, null);
+                });
+                assertRefused(user, WheelKind.NORMAL, 403, "wheel-closed");
+                assertThat(count("reward_wheel_spins", user)).isZero();
+            }
         }
 
         @Test
@@ -538,6 +609,10 @@ class WheelPostgresIT {
                     WheelAudience.SENDER, 3)).isEmpty();
             assertThatThrownBy(() -> series.grant(user.getId(), WheelKind.NORMAL, WheelSeriesSource.COOLDOWN, "x",
                     WheelAudience.ALL, 3)).hasMessageContaining("COOLDOWN");
+            assertThatThrownBy(() -> series.cancelUnplayed(WheelSeriesSource.COOLDOWN, "first"))
+                    .hasMessageContaining("COOLDOWN");
+            assertThatThrownBy(() -> series.suspend(WheelSeriesSource.COOLDOWN, "first")).hasMessageContaining("COOLDOWN");
+            assertThatThrownBy(() -> series.resume(WheelSeriesSource.COOLDOWN, "first")).hasMessageContaining("COOLDOWN");
         }
 
         @Test
@@ -775,6 +850,8 @@ class WheelPostgresIT {
             String first = mockMvc.perform(spinRequest(user, "normal", key)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.won").value(true))
                     .andExpect(jsonPath("$.segmentIndex").value(0))
+                    .andExpect(jsonPath("$.segments.length()").value(10))
+                    .andExpect(jsonPath("$.segments[0].percent").value(80))
                     .andExpect(jsonPath("$.prize.type").value("FEE_CODE"))
                     .andExpect(jsonPath("$.prize.percent").value(80))
                     .andExpect(jsonPath("$.prize.amount").doesNotExist())
@@ -975,6 +1052,9 @@ class WheelPostgresIT {
             assertThat(Set.of(first.get("content").get(0).get("id"), first.get("content").get(1).get("id"),
                     second.get("content").get(0).get("id"))).hasSize(3);
             assertThat(rewards(user, "?size=1000").get("size").asInt()).isEqualTo(50);
+            JsonNode far = rewards(user, "?page=" + Integer.MAX_VALUE + "&size=50");
+            assertThat(far.get("content")).isEmpty();
+            assertThat(far.get("totalElements").asInt()).isEqualTo(3);
             mockMvc.perform(as(user, get("/me/rewards?status=NOPE"))).andExpect(status().isBadRequest());
         }
     }

@@ -183,6 +183,15 @@ class AdminPromoControllerTest {
     }
 
     @Test
+    @DisplayName("list: origin=WHEEL charge les codes des deux roues")
+    void list_filterWheel() {
+        when(promoCodeRepository.findByOriginIn(List.of(PromoCodeOrigin.WHEEL, PromoCodeOrigin.WHEEL_GOLD)))
+                .thenReturn(List.of(savedPromo("ROUE-A", new BigDecimal("0.80"))));
+        assertThat(controller().list(AdminPromoController.OriginFilter.valueOf("WHEEL"))).hasSize(1);
+        verify(promoCodeRepository, never()).findAll();
+    }
+
+    @Test
     @DisplayName("list: origin=ADMIN ne charge que les codes admin")
     void list_filterAdmin() {
         when(promoCodeRepository.findByOriginIn(List.of(PromoCodeOrigin.ADMIN)))

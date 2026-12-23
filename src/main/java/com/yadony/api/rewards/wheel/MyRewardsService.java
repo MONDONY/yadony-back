@@ -77,8 +77,9 @@ public class MyRewardsService {
         UUID userId = eligibility.user(firebaseUid).getId();
         LocalDateTime now = clock.now();
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE));
-        List<MyRewardResponse> content =
-                query("SELECT * " + REWARDS + " ORDER BY obtained_at DESC, id", userId, status, now)
+        // Au-delà de ce que Hibernate sait sauter, la page est forcément vide.
+        List<MyRewardResponse> content = pageable.getOffset() > Integer.MAX_VALUE ? List.of()
+                : query("SELECT * " + REWARDS + " ORDER BY obtained_at DESC, id", userId, status, now)
                         .addScalar("id", UUID.class).addScalar("origin", String.class)
                         .addScalar("type", String.class).addScalar("code", String.class)
                         .addScalar("percent", Integer.class).addScalar("amount", BigDecimal.class)
