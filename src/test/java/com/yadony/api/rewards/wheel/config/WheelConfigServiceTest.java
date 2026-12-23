@@ -436,10 +436,11 @@ class WheelConfigServiceTest {
         assertThat(normal.active()).isTrue();
         assertThat(normal.chances()).isEqualTo(3);
         assertThat(normal.cooldownMinutes()).isEqualTo(300);
-        assertThat(normal.prizes()).isEqualTo(WheelConfig.defaults().prizes());
+        // Lots absents : ceux par défaut, mais inactifs (rien ne s'ouvre sans avoir été écrit).
+        assertThat(normal.prizes()).hasSize(4).noneMatch(PrizeConfig::enabled);
         assertThat(gold.active()).isTrue();
         assertThat(gold.monthlyWalletWinCap()).isEqualTo(2);
-        assertThat(gold.prizes()).isEqualTo(GoldWheelConfig.defaults().prizes());
+        assertThat(gold.prizes()).hasSize(5).noneMatch(PrizeConfig::enabled);
     }
 
     @Test
@@ -458,16 +459,63 @@ class WheelConfigServiceTest {
     }
 
     @Test
-    @DisplayName("lecture : version illisible = valeurs par défaut, roue ÉTEINTE, jamais d'exception")
-    void unreadableVersionFallsBackToDefaultsWithWheelOff() {
+    @DisplayName("lecture : version illisible = tout éteint et fermé dans chaque section, jamais d'exception")
+    void unreadableVersionClosesEverything() {
         stored(WheelSection.NORMAL, "{\"value\":{\"active\":true,\"prizes\":[{\"type\":\"NOPE\"}]}}");
         stored(WheelSection.GOLD, "pas du json");
         stored(WheelSection.OBJECTIVES, "{\"value\":42}");
+        stored(WheelSection.GOLD_SOURCES, "{}");
+        stored(WheelSection.COUNTRIES, "{\"value\":null}");
+        stored(WheelSection.DISPLAY, "[]");
 
         assertThat(service.normal().active()).isFalse();
-        assertThat(service.normal().prizes()).isEqualTo(WheelConfig.defaults().prizes());
+        assertThat(service.normal().prizes()).noneMatch(PrizeConfig::enabled);
         assertThat(service.gold().active()).isFalse();
-        assertThat(service.objectives()).isEqualTo(ObjectiveConfig.defaults());
+        assertThat(service.objectives()).hasSize(4).noneMatch(ObjectiveConfig::active);
+        assertThat(service.goldSources()).hasSize(2).noneMatch(GoldSourceConfig::active);
+        assertThat(service.countries()).extracting(CountryConfig::callingCode).contains("33");
+        assertThat(service.countries()).noneMatch(CountryConfig::open);
+        assertThat(service.display().moments()).isNotEmpty().noneMatch(DisplayConfig.MomentConfig::active);
+    }
+
+    @Test
+    @DisplayName("lecture : « actif » ou « ouvert » absent = non ; un nombre absent garde sa valeur par défaut")
+    void missingSwitchIsOff() {
+        stored(WheelSection.COUNTRIES, "{\"value\":[{\"callingCode\":\"33\"},{\"callingCode\":\"32\",\"open\":true}]}");
+        stored(WheelSection.OBJECTIVES, "{\"value\":[{\"type\":\"PARCEL_SENT\",\"chances\":5},{\"type\":\"TRIP_FIRST_PARCEL\",\"active\":true}]}");
+        stored(WheelSection.GOLD_SOURCES, "{\"value\":[{\"type\":\"PARCEL_DELIVERED\"}]}");
+        stored(WheelSection.DISPLAY, "{\"value\":{\"moments\":[{\"moment\":\"APP_OPEN\"}]}}");
+        stored(WheelSection.NORMAL, """
+                {"value":{"active":true,"prizes":[
+                 {"type":"FEE_CODE","percent":80,"validityDays":30,"probabilityBp":900,"audience":"ALL"}]}}""");
+
+        assertThat(service.countries()).extracting(CountryConfig::open).containsExactly(false, true);
+        assertThat(service.objectives()).containsExactly(new ObjectiveConfig(ObjectiveType.PARCEL_SENT, 5, false),
+                new ObjectiveConfig(ObjectiveType.TRIP_FIRST_PARCEL, 3, true));
+        assertThat(service.goldSources()).containsExactly(new GoldSourceConfig(GoldSourceType.PARCEL_DELIVERED, 3, false));
+        assertThat(service.display().maxPerDay()).isEqualTo(2);
+        assertThat(service.display().moments()).singleElement().satisfies(m -> {
+            assertThat(m.active()).isFalse();
+            assertThat(m.delaySeconds()).isEqualTo(3);
+        });
+        assertThat(service.normal().prizes()).singleElement().satisfies(p -> assertThat(p.active()).isFalse());
+    }
+
+    @Test
+    @DisplayName("écriture : France fermée puis version illisible, France reste fermée ; l'enregistrement correctif "
+            + "égal aux valeurs par défaut est écrit, l'audit dit « illisible »")
+    void correctiveSaveReplacesUnreadableVersion() {
+        stored(WheelSection.COUNTRIES, "pas du json");
+        assertThat(service.countries()).filteredOn(c -> "33".equals(c.callingCode()))
+                .singleElement().satisfies(c -> assertThat(c.open()).isFalse());
+
+        service.update(WheelSection.COUNTRIES, CountryConfig.defaults(), ADMIN);
+
+        verify(repository).saveAndFlush(any(RewardConfigVersionEntity.class));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> payload = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).log(any(), any(), any(), any(), payload.capture());
+        assertThat(payload.getValue()).containsEntry("before", "UNREADABLE").containsEntry("version", 2);
     }
 
     @Test

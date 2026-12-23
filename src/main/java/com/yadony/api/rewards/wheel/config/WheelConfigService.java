@@ -45,6 +45,9 @@ import java.util.UUID;
  *
  * <p><b>Aucune version</b> (déploiement, base de test sans Flyway) : les valeurs par défaut du code, roues
  * éteintes, France seule ouverte. {@link #versionId} vaut alors {@code null}.
+ *
+ * <p><b>Version illisible</b> : jamais ces valeurs par défaut (elles rouvriraient un pays ou un objectif que
+ * l'admin a fermé), mais {@link #closed} : tout éteint, tout fermé.
  */
 @Service
 public class WheelConfigService {
@@ -53,6 +56,8 @@ public class WheelConfigService {
     static final String AUDIT_ENTITY = "REWARD_CONFIG";
     static final String AUDIT_ACTION = "WHEEL_CONFIG_UPDATED";
     private static final String VALUE_KEY = "value";
+    /** « Avant » de l'audit quand la version remplacée ne se lit pas. */
+    static final String UNREADABLE = "UNREADABLE";
 
     /** Une section lue : la valeur et l'id de la version dont elle vient ({@code null} : valeurs par défaut). */
     private record Loaded(UUID versionId, Object value) {
@@ -154,7 +159,7 @@ public class WheelConfigService {
             }
         }
         Loaded loaded = repository.findFirstBySectionOrderByVersionDesc(section.path())
-                .map(row -> new Loaded(row.getId(), fromStored(section, row.getConfig())))
+                .map(row -> new Loaded(row.getId(), readable(section, row.getConfig()).orElseGet(() -> closed(section))))
                 .orElseGet(() -> new Loaded(null, defaults(section)));
         if (cache != null) {
             cache.put(section.path(), loaded);
@@ -171,6 +176,39 @@ public class WheelConfigService {
             case COUNTRIES -> CountryConfig.defaults();
             case DISPLAY -> DisplayConfig.defaults();
         };
+    }
+
+    /** Repli d'une version illisible : les nombres par défaut, mais aucune roue, aucun pays, rien d'actif. */
+    private static Object closed(WheelSection section) {
+        return switch (section) {
+            case NORMAL -> {
+                WheelConfig d = WheelConfig.defaults();
+                yield new WheelConfig(false, d.chances(), d.cooldownMinutes(), d.monthlyWinCap(), d.minAge(),
+                        d.chancesExpiryDays(), inactive(d.prizes()));
+            }
+            case GOLD -> {
+                GoldWheelConfig d = GoldWheelConfig.defaults();
+                yield new GoldWheelConfig(false, d.chances(), d.monthlyWinCap(), d.monthlyWalletWinCap(), d.minAge(),
+                        d.chancesExpiryDays(), inactive(d.prizes()));
+            }
+            case OBJECTIVES -> ObjectiveConfig.defaults().stream()
+                    .map(o -> new ObjectiveConfig(o.type(), o.chances(), false)).toList();
+            case GOLD_SOURCES -> GoldSourceConfig.defaults().stream()
+                    .map(g -> new GoldSourceConfig(g.type(), g.chances(), false)).toList();
+            case COUNTRIES -> CountryConfig.defaults().stream()
+                    .map(c -> CountryConfig.of(c.callingCode(), false)).toList();
+            case DISPLAY -> {
+                DisplayConfig d = DisplayConfig.defaults();
+                yield new DisplayConfig(d.maxPerDay(), d.laterBeforePause(), d.pauseDays(), d.moments().stream()
+                        .map(m -> new DisplayConfig.MomentConfig(m.moment(), m.content(), m.delaySeconds(),
+                                m.frequency(), false)).toList());
+            }
+        };
+    }
+
+    private static List<PrizeConfig> inactive(List<PrizeConfig> prizes) {
+        return prizes.stream().map(p -> new PrizeConfig(p.id(), p.type(), p.percent(), p.amount(), p.validityDays(),
+                p.probabilityBp(), p.audience(), false)).toList();
     }
 
     // ── Écriture ─────────────────────────────────────────────────────────────────
@@ -190,7 +228,8 @@ public class WheelConfigService {
     }
 
     /**
-     * Enregistre une nouvelle version de la section (rien n'est écrit si la valeur ne change pas). Le verrou
+     * Enregistre une nouvelle version de la section (rien n'est écrit si la valeur ne change pas ; une dernière
+     * version illisible est toujours remplacée, et l'audit le dit à la place de l'ancienne valeur). Le verrou
      * consultatif de la section est pris avant de lire la dernière version : deux administrateurs ne
      * produisent jamais deux fois le même numéro. Les id de lot absents sont attribués ici.
      *
@@ -206,9 +245,10 @@ public class WheelConfigService {
             repository.lockSection(section.path());
         }
         Optional<RewardConfigVersionEntity> latest = repository.findFirstBySectionOrderByVersionDesc(section.path());
-        Object before = latest.map(row -> fromStored(section, row.getConfig())).orElseGet(() -> defaults(section));
-        if (Objects.equals(before, next)) {
-            return before;
+        Optional<Object> before = latest.isEmpty() ? Optional.of(defaults(section))
+                : readable(section, latest.get().getConfig());
+        if (before.isPresent() && Objects.equals(before.get(), next)) {
+            return before.get();
         }
 
         int version = latest.map(RewardConfigVersionEntity::getVersion).orElse(0) + 1;
@@ -225,7 +265,7 @@ public class WheelConfigService {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("section", section.path());
         payload.put("version", version);
-        payload.put("before", mapper.convertValue(before, Object.class));
+        payload.put("before", before.map(v -> mapper.convertValue(v, Object.class)).orElse(UNREADABLE));
         payload.put("after", mapper.convertValue(next, Object.class));
         auditService.log(AUDIT_ENTITY, saved.getId(), AUDIT_ACTION, adminId, payload);
 
@@ -283,11 +323,11 @@ public class WheelConfigService {
     }
 
     /**
-     * Relit une version. Tolérant : un champ absent prend la valeur par défaut de la section, un lot ou une
-     * ligne incomplète est ignoré. Une version illisible ne fait jamais échouer l'appelant : journal ERROR et
-     * valeurs par défaut (roues éteintes), le tirage ne s'ouvre donc pas sur des règles inconnues.
+     * Relit une version. Tolérant : un nombre absent prend la valeur par défaut de la section, un « actif » ou
+     * « ouvert » absent vaut non, un lot incomplet est ignoré. Vide si la version est illisible (journal ERROR) :
+     * jamais d'exception pour l'appelant, qui applique {@link #closed}.
      */
-    private Object fromStored(WheelSection section, String raw) {
+    private Optional<Object> readable(WheelSection section, String raw) {
         try {
             // Sous H2 (tests) le jsonb est relu comme un texte JSON : une couche de guillemets à retirer.
             String json = raw.startsWith("\"") ? mapper.readValue(raw, String.class) : raw;
@@ -296,22 +336,19 @@ public class WheelConfigService {
                 case NORMAL, GOLD, DISPLAY -> readObject(section, stored);
                 case OBJECTIVES, GOLD_SOURCES, COUNTRIES -> readList(section, stored);
             };
-            return normalize(section, value);
+            return Optional.of(normalize(section, value));
         } catch (IOException | RuntimeException e) {
-            log.error("Version de réglage illisible pour la section {} : valeurs par défaut, roue éteinte", section.path(), e);
-            return defaults(section);
+            log.error("Version de réglage illisible pour la section {} : tout est éteint", section.path(), e);
+            return Optional.empty();
         }
     }
 
-    /** Valeur par défaut recouverte champ par champ par les champs présents de la version stockée. */
+    /** Repli fermé recouvert champ par champ par les champs présents de la version stockée. */
     private Object readObject(WheelSection section, JsonNode stored) throws IOException {
-        if (stored == null || stored.isNull()) {
-            return defaults(section);
-        }
-        if (!stored.isObject()) {
+        if (stored == null || !stored.isObject()) {
             throw new IOException("objet attendu");
         }
-        ObjectNode merged = (ObjectNode) mapper.valueToTree(defaults(section));
+        ObjectNode merged = (ObjectNode) mapper.valueToTree(closed(section));
         stored.fields().forEachRemaining(e -> {
             if (!e.getValue().isNull()) {
                 merged.set(e.getKey(), e.getValue());
@@ -324,6 +361,9 @@ public class WheelConfigService {
                     // Id stable d'une lecture à l'autre pour un lot stocké sans id.
                     ((ObjectNode) prizes.get(i)).put("id", UUID.nameUUIDFromBytes(
                             ("stored-prize-" + section.path() + "-" + i).getBytes(StandardCharsets.UTF_8)).toString());
+                }
+                if (prizes.get(i).isObject() && !prizes.get(i).hasNonNull("active")) {
+                    ((ObjectNode) prizes.get(i)).put("active", false);
                 }
             }
         }
@@ -347,7 +387,7 @@ public class WheelConfigService {
         return prizes.stream().filter(p -> WheelConfigValidator.prizeUsable(p, gold)).toList();
     }
 
-    /** Un moment dont un champ manque reprend celui du moment par défaut ; sans moment par défaut il est ignoré. */
+    /** Un champ absent reprend celui du moment par défaut, sauf {@code active} : absent, le moment est éteint. */
     private static DisplayConfig completeMoments(DisplayConfig d) {
         Map<DisplayConfig.Moment, DisplayConfig.MomentConfig> defaults = new java.util.EnumMap<>(DisplayConfig.Moment.class);
         DisplayConfig.defaults().moments().forEach(m -> defaults.put(m.moment(), m));
@@ -361,31 +401,34 @@ public class WheelConfigService {
             Integer delay = m.delaySeconds() != null ? m.delaySeconds() : fallback == null ? null : fallback.delaySeconds();
             DisplayConfig.Frequency frequency = m.frequency() != null ? m.frequency()
                     : fallback == null ? null : fallback.frequency();
-            Boolean active = m.active() != null ? m.active() : fallback == null ? null : fallback.active();
-            if (content != null && delay != null && frequency != null && active != null) {
-                moments.add(new DisplayConfig.MomentConfig(m.moment(), content, delay, frequency, active));
+            if (content != null && delay != null && frequency != null) {
+                moments.add(new DisplayConfig.MomentConfig(m.moment(), content, delay, frequency,
+                        Boolean.TRUE.equals(m.active())));
             }
         }
         return new DisplayConfig(d.maxPerDay(), d.laterBeforePause(), d.pauseDays(), moments);
     }
 
-    /** Section en tableau : absente = valeurs par défaut ; une ligne incomplète est ignorée. */
+    /** Section en tableau : une ligne sans type est ignorée ; sans « actif » ou « ouvert », elle est éteinte. */
     @SuppressWarnings("unchecked")
     private Object readList(WheelSection section, JsonNode stored) throws IOException {
-        if (stored == null || stored.isNull()) {
-            return defaults(section);
-        }
-        if (!stored.isArray()) {
+        if (stored == null || !stored.isArray()) {
             throw new IOException("tableau attendu");
         }
         List<Object> rows = mapper.readerFor(javaType(section)).readValue(stored);
-        return rows.stream().filter(row -> switch (row) {
-            case ObjectiveConfig o -> o.type() != null && o.chances() != null && o.active() != null;
-            case GoldSourceConfig g -> g.type() != null && g.chances() != null && g.active() != null;
-            case CountryConfig c -> c.callingCode() != null && CountryConfig.KNOWN.containsKey(c.callingCode())
-                    && c.open() != null;
-            case null, default -> false;
-        }).toList();
+        return rows.stream().map(row -> switch (row) {
+            case ObjectiveConfig o when o.type() != null -> new ObjectiveConfig(o.type(),
+                    o.chances() != null ? o.chances() : ObjectiveConfig.defaults().stream()
+                            .filter(d -> d.type() == o.type()).findFirst().orElseThrow().chances(),
+                    Boolean.TRUE.equals(o.active()));
+            case GoldSourceConfig g when g.type() != null -> new GoldSourceConfig(g.type(),
+                    g.chances() != null ? g.chances() : GoldSourceConfig.defaults().stream()
+                            .filter(d -> d.type() == g.type()).findFirst().orElseThrow().chances(),
+                    Boolean.TRUE.equals(g.active()));
+            case CountryConfig c when c.callingCode() != null && CountryConfig.KNOWN.containsKey(c.callingCode()) ->
+                    CountryConfig.of(c.callingCode(), Boolean.TRUE.equals(c.open()));
+            case null, default -> null;
+        }).filter(Objects::nonNull).toList();
     }
 
     private JavaType javaType(WheelSection section) {
