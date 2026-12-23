@@ -160,6 +160,9 @@ public class WheelObjectiveService {
      * Vaut même roue éteinte depuis. Rejouable sans effet.
      */
     public void parcelCancelled(UUID bidId) {
+        if (!parcels.hasSeries(bidId)) {
+            return;
+        }
         transactions.runRetrying(() -> {
             cancel(List.of(WheelSeriesSource.PARCEL_SENT), bidId.toString());
             parcels.find(bidId).ifPresent(p -> cancel(List.of(WheelSeriesSource.TRIP_FIRST_PARCEL), tripReference(p)));

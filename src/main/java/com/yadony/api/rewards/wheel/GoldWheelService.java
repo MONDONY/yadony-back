@@ -88,6 +88,9 @@ public class GoldWheelService {
      * masque le nouveau) est rattrapé à la lecture et au tour, qui relisent l'état du colis.
      */
     public void disputeOpened(UUID bidId, String type) {
+        if (!parcels.hasGoldSeries(bidId)) {
+            return;
+        }
         transactions.runRetrying(() -> {
             boolean clear = seriesService.align(SOURCES, bidId).filter(s -> s == Standing.CLEAR).isPresent();
             if (clear && !parcels.hasDispute(bidId, type)) {
@@ -103,6 +106,9 @@ public class GoldWheelService {
      * autant, l'état du colis est relu dans la transaction de chaque tour ({@link WheelSeriesService#refresh}).
      */
     public void disputeClosed(UUID bidId) {
+        if (!parcels.hasGoldSeries(bidId)) {
+            return;
+        }
         transactions.runRetrying(() -> {
             if (seriesService.align(SOURCES, bidId).filter(s -> s == Standing.LOST).isPresent()) {
                 objectives.cancel(SOURCES, bidId.toString());

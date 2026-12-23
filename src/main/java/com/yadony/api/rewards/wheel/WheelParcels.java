@@ -58,6 +58,33 @@ class WheelParcels {
         return query(bidId, " FOR SHARE OF b");
     }
 
+    /**
+     * Des chances, de l'une ou l'autre roue, sont nées de ce colis. À lire avant d'ouvrir une transaction pour les
+     * annuler : roues éteintes, presque aucun colis n'en a.
+     *
+     * <p>Aucun octroi en cours n'est manqué. L'octroi tient le colis en partage ({@link #lock}) et y relit son état ;
+     * la fin du colis, un UPDATE de la même ligne, est validée avant cette lecture. Soit l'octroi avait le colis
+     * d'abord : cet UPDATE l'a attendu, sa série est validée et vue ici. Soit il l'a après : il lit la fin et ne donne
+     * rien. Un fait qui ne touche pas la ligne du colis (remboursement après livraison) ne concerne que la roue en or,
+     * dont l'état est relu à chaque lecture et dans chaque tour ({@link #standing}).
+     */
+    boolean hasSeries(UUID bidId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM reward_wheel_series
+                                WHERE source IN ('PARCEL_SENT', 'PARCEL_DELIVERED', 'REFEREE_DELIVERED')
+                                  AND reference = ?)
+                    OR EXISTS (SELECT 1 FROM bids b JOIN reward_wheel_series s ON s.source = 'TRIP_FIRST_PARCEL'
+                                  AND s.reference = b.announcement_id::text || ':' || b.id::text WHERE b.id = ?)""",
+                Boolean.class, bidId.toString(), bidId));
+    }
+
+    /** Comme {@link #hasSeries}, pour la seule roue en or : un litige ne touche pas la roue normale. */
+    boolean hasGoldSeries(UUID bidId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM reward_wheel_series "
+                + "WHERE source IN ('PARCEL_DELIVERED', 'REFEREE_DELIVERED') AND reference = ?)", Boolean.class,
+                bidId.toString()));
+    }
+
     /** Ce qu'un colis livré permet à ses chances : jouer, attendre la fin d'un litige, ou plus rien. */
     enum Standing { CLEAR, DISPUTED, LOST }
 

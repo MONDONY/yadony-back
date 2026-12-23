@@ -447,18 +447,30 @@ class WheelObjectivesPostgresIT {
         throw new AssertionError("Moins de " + count + " connexions bloquées");
     }
 
-    /** Attend qu'une autre transaction tienne ce colis en partage (une simple clé étrangère ne compte pas). */
-    private void awaitHeld(UUID bidId) {
-        TransactionTemplate probe = new TransactionTemplate(transactionManager);
-        probe.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        for (int i = 0; i < 5_000; i++) {
-            boolean free = Boolean.TRUE.equals(probe.execute(tx -> !jdbc.queryForList(
-                    "select id from bids where id = ? for no key update skip locked", bidId).isEmpty()));
-            if (!free) {
+    /**
+     * À appeler dans la transaction qui tient le compte. Attend que la roue, un colis tenu en partage, vienne de se
+     * bloquer sur CETTE transaction : lu dans {@code pg_locks}, toujours à jour, et depuis moins de 100 ms, pour que
+     * la suite se passe pendant cette attente et pas entre deux essais.
+     */
+    private void awaitWheelBlockedByMe() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                    select exists (select 1 from pg_locks w where not w.granted
+                       and pg_backend_pid() = any(pg_blocking_pids(w.pid))
+                       and clock_timestamp() - w.waitstart < interval '100 milliseconds'
+                       and exists (select 1 from pg_locks h where h.pid = w.pid and h.granted
+                                      and h.relation = 'bids'::regclass and h.mode = 'RowShareLock'))""",
+                    Boolean.class))) {
                 return;
             }
+            try {
+                Thread.sleep(2);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
         }
-        throw new AssertionError("Colis jamais tenu par la roue");
+        throw new AssertionError("La roue ne s'est jamais bloquée sur ce compte");
     }
 
     /** Écrit une ligne sans valider, lance les appels, attend qu'ils soient bloqués, puis valide. */
@@ -671,7 +683,7 @@ class WheelObjectivesPostgresIT {
         assertThat(earned(traveler)).noneMatch(s -> s.getStatus() == WheelSeriesStatus.ACTIVE);
     }
 
-    @Test
+    @RepeatedTest(3)
     @DisplayName("ordre inverse (compte verrouillé, puis colis) : la roue cède, l'autre transaction n'échoue jamais")
     void neverTheDeadlockThatKillsTheOther() throws Exception {
         UserEntity sender = user();
@@ -685,7 +697,7 @@ class WheelObjectivesPostgresIT {
             grant[0] = async(() -> publish(
                     new BidAcceptedEvent(bidId, sender.getId(), traveler.getId(), trip.getId())));
             // La roue tient le colis et attend le compte ; cette transaction tient le compte et veut le colis.
-            awaitHeld(bidId);
+            awaitWheelBlockedByMe();
             long start = System.nanoTime();
             jdbc.update("update bids set description = description where id = ?", bidId);
             waited[0] = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
