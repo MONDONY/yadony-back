@@ -88,6 +88,9 @@ yadony:
     catch-up-cron: "-"
     reminder-cron: "-"
     expiry-cron: "-"
+    address-erasure-cron: "-"
+  addressbook:
+    erasure-cron: "-"
   # Colis hors Yadony allumés : leurs tests d'intégration tournent dans le contexte partagé, sans tâche planifiée.
   external-parcels:
     enabled: true

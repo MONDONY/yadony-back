@@ -89,6 +89,9 @@ yadony:
     catch-up-cron: "-"
     reminder-cron: "-"
     expiry-cron: "-"
+    address-erasure-cron: "-"
+  addressbook:
+    erasure-cron: "-"
   # Rattrapage horaire de la fin des trajets : jamais pendant un test (il terminerait un trajet en cours de test).
   external-parcels:
     trip-completion-cron: "-"
