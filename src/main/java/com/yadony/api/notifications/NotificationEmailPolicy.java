@@ -92,8 +92,8 @@ public final class NotificationEmailPolicy {
             Map.entry("PARCEL_RETURN_TO_SENDER", Kind.RECAP),
             Map.entry("RETURN_DEADLINE_EXPIRED", Kind.RECAP),
             Map.entry("PARCEL_UNCLAIMED", Kind.RECAP),
-            // Remise ou livraison à confirmer (déclarations, relances) : l'expéditeur dont l'app n'a jamais lu sa
-            // liste doit aussi être joint par écrit avant la validation ou le litige à 48 h.
+            // Remise ou livraison à confirmer : l'expéditeur dont l'app n'a jamais lu sa liste doit aussi être joint
+            // par écrit avant la validation ou le litige à 48 h. Première notification seulement (isConfirmationReminder).
             Map.entry(NotificationTypes.HANDOVER_CONFIRMATION_PENDING, Kind.RECAP),
             Map.entry(SEARCH_SUGGESTION, Kind.SUGGESTION),
             Map.entry(NotificationTypes.KYC_VERIFICATION_REMINDER, Kind.REMINDER),
@@ -148,7 +148,7 @@ public final class NotificationEmailPolicy {
      */
     public static Optional<Kind> kindOf(String type, Map<String, String> data) {
         String effective = NotificationTypes.effectiveType(type, data);
-        if (effective == null) {
+        if (effective == null || isConfirmationReminder(effective, data)) {
             return Optional.empty();
         }
         if (isCorridorDigest(effective, data)) {
@@ -162,6 +162,15 @@ public final class NotificationEmailPolicy {
     public static boolean replacesPush(String type, Map<String, String> data) {
         String effective = NotificationTypes.effectiveType(type, data);
         return effective != null && (INSTEAD_OF_PUSH.containsKey(effective) || isCorridorDigest(effective, data));
+    }
+
+    /**
+     * Rappel d'une remise ou d'une livraison à confirmer : push seulement. L'e-mail part une fois, avec la première
+     * notification ; un e-mail par rappel remplissait la boîte du destinataire et classait nos envois en spam.
+     */
+    private static boolean isConfirmationReminder(String type, Map<String, String> data) {
+        return NotificationTypes.HANDOVER_CONFIRMATION_PENDING.equals(type) && data != null
+                && "true".equals(data.get(NotificationTypes.REMINDER_FLAG));
     }
 
     private static boolean isCorridorDigest(String type, Map<String, String> data) {

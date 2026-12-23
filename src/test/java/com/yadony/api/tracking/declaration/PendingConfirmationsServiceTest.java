@@ -999,8 +999,8 @@ class PendingConfirmationsServiceTest {
     }
 
     private PendingConfirmationsService newService(boolean enabled) {
-        DeclarationProperties props = new DeclarationProperties(enabled, Duration.ofHours(2), Duration.ofHours(2), 5,
-                Duration.ofHours(1), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
+        DeclarationProperties props = new DeclarationProperties(enabled, Duration.ofHours(2), null, null,
+                null, LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new PendingConfirmationsService(declarations, bidRepository, announcementRepository, userRepository,
                 storageService, props, recipientVisibility, externalQuestions,

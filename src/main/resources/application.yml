@@ -304,13 +304,16 @@ yadony:
       batch-size: 20
   # Déclarations de remise et de livraison (« J'ai donné », « J'ai livré ») confirmées par l'autre partie.
   # ÉTEINT par défaut (points d'accès 404 feature-disabled, tâche des relances sans effet) ; allumé en staging.
-  # Rythme des relances : spec 2026-11-30 § 5.7 (2 h ×5 puis 1 h, pause 22 h → 7 h à l'heure locale).
+  # Rythme des relances : spec 2026-11-30 § 5.7, borné le 2026-12-23 (la question ou « J'ai donné », puis 3 rappels,
+  # puis plus rien ; pause 22 h → 7 h à l'heure locale). Un seul e-mail, avec la première notification.
   handover-declarations:
     enabled: ${YADONY_HANDOVER_DECLARATIONS_ENABLED:false}
     first-ask-before-deadline: PT2H
-    slow-interval: PT2H
-    slow-count: 5
-    fast-interval: PT1H
+    # Attente avant chaque rappel, depuis la notification précédente : autant de rappels que de valeurs.
+    handover-reminder-gaps: PT2H,PT4H,PT18H
+    delivery-question-gaps: PT24H,PT24H,PT24H
+    # Après le dernier rappel d'une livraison sans réponse : alerte admin DELIVERY_UNANSWERED_<colis>.
+    unanswered-after: PT24H
     quiet-start: "22:00"
     quiet-end: "07:00"
     auto-confirm-after: PT48H

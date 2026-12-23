@@ -16,10 +16,14 @@ import com.yadony.api.tracking.AbsenceReportLookup;
 import com.yadony.api.tracking.ParcelTransitions;
 import com.yadony.api.tracking.TrackingEventRepository;
 import com.yadony.api.tracking.TrackingEventType;
+import com.yadony.api.tracking.declaration.events.DeliveryQuestionUnansweredEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -46,6 +50,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -172,30 +177,33 @@ class DeclarationReminderRunnerTest {
         verifyNoInteractions(notificationDispatcher);
     }
 
+    /**
+     * Correctif du 23/12 : la question repartait toutes les 2 h, puis toutes les heures, sans fin (194 e-mails à la
+     * même personne en trois semaines). Elle part une fois, puis trois rappels, puis plus rien.
+     */
     @Test
-    void cadence_initialThenFiveTwoHourGapsThenHourly() {
+    void cadence_questionThenThreeRemindersThenSilence() {
         Instant start = Instant.parse("2026-12-01T06:00:00Z"); // 07:00 à Paris
         bid.setHandoverDeadline(LocalDateTime.ofInstant(start, ZoneOffset.UTC).plusHours(1));
         DeclarationReminderRunner cadence = runnerFor(realService(start));
         when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
-        cadence.askSendersDue(start); // envoi 1
+        cadence.askSendersDue(start); // la question
         HandoverDeclarationEntity d = savedDeclaration();
         when(declarations.findById(declId)).thenReturn(Optional.of(d));
         java.util.List<LocalDateTime> next = new java.util.ArrayList<>();
         next.add(d.getNextReminderAt());
-        for (int send = 2; send <= 7; send++) {
+        for (int i = 0; i < 10 && d.getNextReminderAt() != null; i++) {
             cadence.remind(declId, d.getNextReminderAt().toInstant(ZoneOffset.UTC));
             next.add(d.getNextReminderAt());
         }
 
-        assertThat(d.getReminderCount()).isEqualTo(7);
-        // Envois à 06:00 (la question), 08, 10, 12, 14, 16 : cinq intervalles de 2 h ; le 7e, 17:00 : 1 h.
+        // Envois à 06:00 (la question), 08:00, 12:00 et le lendemain 07:00 à Paris ; un jour de silence, puis rien.
         assertThat(next).containsExactly(
-                LocalDateTime.of(2026, 12, 1, 8, 0), LocalDateTime.of(2026, 12, 1, 10, 0),
-                LocalDateTime.of(2026, 12, 1, 12, 0), LocalDateTime.of(2026, 12, 1, 14, 0),
-                LocalDateTime.of(2026, 12, 1, 16, 0), LocalDateTime.of(2026, 12, 1, 17, 0),
-                LocalDateTime.of(2026, 12, 1, 18, 0));
+                LocalDateTime.of(2026, 12, 1, 8, 0), LocalDateTime.of(2026, 12, 1, 12, 0),
+                LocalDateTime.of(2026, 12, 2, 6, 0), LocalDateTime.of(2026, 12, 3, 6, 0), null);
+        verify(notificationDispatcher, times(4)).notifyUser(eq(senderId), anyString(), anyString(), anyMap());
+        assertThat(d.getStatus()).isEqualTo(DeclarationStatus.ASKED);
     }
 
     @Test
@@ -257,39 +265,77 @@ class DeclarationReminderRunnerTest {
     // ── Relances ─────────────────────────────────────────────────────────────
 
     @Test
-    void remind_sixthReminder_nextIsOneHourLater() {
-        HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, DeclarationStatus.PENDING);
-        d.setReminderCount(5);
-
-        runner.remind(declId, NOW);
-
-        assertThat(d.getReminderCount()).isEqualTo(6);
-        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(1));
-    }
-
-    @Test
-    void remind_firstFiveReminders_areTwoHoursApart() {
+    void remind_firstNotification_isNotFlaggedAsAReminder() {
         HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
         d.setReminderCount(0);
 
         runner.remind(declId, NOW);
 
+        // Pas de drapeau : c'est la seule notification de la question qui part aussi par e-mail.
+        assertThat(sentTo(senderId)).doesNotContainKey("reminder");
         assertThat(d.getReminderCount()).isEqualTo(1);
         assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
     }
 
     @Test
+    void remind_followingNotifications_areFlaggedAsReminders() {
+        HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, DeclarationStatus.PENDING);
+        d.setReminderCount(1);
+
+        runner.remind(declId, NOW);
+
+        assertThat(sentTo(travelerId)).isEqualTo(Map.of("type", "HANDOVER_CONFIRMATION_PENDING",
+                "bidId", bidId.toString(), "reminder", "true"));
+        assertThat(d.getReminderCount()).isEqualTo(2);
+        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(4));
+    }
+
+    /** Quatre envois restés sans réponse, ou une déclaration relancée sans fin par l'ancien rythme (60 envois). */
+    @ParameterizedTest
+    @ValueSource(ints = {4, 60})
+    void remind_deliveryQuestionNeverAnswered_stopsAndTellsTheTeam(int alreadySent) {
+        bid.setStatus(BidStatus.IN_TRANSIT);
+        HandoverDeclarationEntity d = declaration(DeclarationStage.DELIVERY, DeclarationStatus.ASKED);
+        d.setReminderCount(alreadySent);
+
+        runner.remind(declId, NOW);
+
+        verify(notificationDispatcher, never()).notifyUser(any(), anyString(), anyString(), anyMap());
+        // La question reste posée dans l'app : seule la relance s'arrête.
+        assertThat(d.getStatus()).isEqualTo(DeclarationStatus.ASKED);
+        assertThat(d.getNextReminderAt()).isNull();
+        verify(eventPublisher).publishEvent(new DeliveryQuestionUnansweredEvent(bidId, senderId, travelerId));
+        verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("DELIVERY_QUESTION_UNANSWERED"), isNull(),
+                anyMap());
+    }
+
+    /** Remise : pas d'alerte ici, le litige « remise non confirmée » s'ouvre 24 h après le départ. */
+    @ParameterizedTest
+    @EnumSource(value = DeclarationStatus.class, names = {"ASKED", "PENDING"})
+    void remind_handoverNeverAnswered_stopsSilently(DeclarationStatus status) {
+        HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, status);
+        d.setReminderCount(4);
+
+        runner.remind(declId, NOW);
+
+        verify(notificationDispatcher, never()).notifyUser(any(), anyString(), anyString(), anyMap());
+        assertThat(d.getStatus()).isEqualTo(status);
+        assertThat(d.getNextReminderAt()).isNull();
+        verify(eventPublisher, never()).publishEvent(any(DeliveryQuestionUnansweredEvent.class));
+    }
+
+    @Test
     void remind_askedQuestionAfterNotYet_endsTheSnooze_cadenceUnchanged() {
         HandoverDeclarationEntity d = declaration(DeclarationStage.HANDOVER, DeclarationStatus.ASKED);
-        d.setReminderCount(2);
+        d.setReminderCount(1);
         d.setRespondedAt(NOW_UTC.minusHours(2));
 
         runner.remind(declId, NOW);
 
         // Question reposée : plus de report, la fenêtre de l'app peut revenir ; rythme identique.
         assertThat(d.getRespondedAt()).isNull();
-        assertThat(d.getReminderCount()).isEqualTo(3);
-        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        assertThat(d.getReminderCount()).isEqualTo(2);
+        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(4));
         verify(notificationDispatcher).notifyUser(eq(senderId), anyString(), anyString(), anyMap());
     }
 
@@ -382,7 +428,9 @@ class DeclarationReminderRunnerTest {
 
         runner.remind(declId, NOW);
 
-        assertThat(sentTo(senderId)).containsEntry("type", "HANDOVER_CONFIRMATION_PENDING");
+        // « X dit avoir livré » est déjà parti (e-mail compris) à la déclaration : ceci est un rappel.
+        assertThat(sentTo(senderId)).containsEntry("type", "HANDOVER_CONFIRMATION_PENDING")
+                .containsEntry("reminder", "true");
         assertThat(d.getReminderCount()).isEqualTo(1);
         // 44 h après la déclaration = 06:00 UTC le 2 décembre = 06:00 à Dakar : pause de nuit, donc 07:00.
         assertThat(d.getNextReminderAt()).isEqualTo(LocalDateTime.of(2026, 12, 2, 7, 0));
@@ -428,7 +476,7 @@ class DeclarationReminderRunnerTest {
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(notificationDispatcher).notifyUser(eq(travelerId), anyString(), body.capture(), anyMap());
         assertThat(body.getValue()).contains("Avez-vous livré le colis de Awa");
-        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(24));
     }
 
     @Test
@@ -627,9 +675,9 @@ class DeclarationReminderRunnerTest {
         assertThat(d.getStage()).isEqualTo(DeclarationStage.DELIVERY);
         assertThat(d.getDeclaredBy()).isEqualTo(DeclarationParty.TRAVELER);
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.ASKED);
-        // La question part tout de suite : relance comptée, suivante 2 h plus tard.
+        // La question part tout de suite et compte pour la première notification ; premier rappel le lendemain.
         assertThat(d.getReminderCount()).isEqualTo(1);
-        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(24));
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(notificationDispatcher).notifyUser(eq(travelerId), anyString(), body.capture(), anyMap());
         assertThat(body.getValue()).contains("Avez-vous livré le colis de Awa");
@@ -813,8 +861,10 @@ class DeclarationReminderRunnerTest {
     }
 
     private static DeclarationProperties properties(boolean enabled) {
-        return new DeclarationProperties(enabled, Duration.ofHours(2), Duration.ofHours(2), 5,
-                Duration.ofHours(1), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
+        return new DeclarationProperties(enabled, Duration.ofHours(2),
+                List.of(Duration.ofHours(2), Duration.ofHours(4), Duration.ofHours(18)),
+                List.of(Duration.ofHours(24), Duration.ofHours(24), Duration.ofHours(24)),
+                Duration.ofHours(24), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
     }
 

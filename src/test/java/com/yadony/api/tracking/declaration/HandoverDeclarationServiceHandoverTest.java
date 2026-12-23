@@ -208,8 +208,9 @@ class HandoverDeclarationServiceHandoverTest {
         assertThat(d.getDeclaredBy()).isEqualTo(DeclarationParty.SENDER);
         assertThat(d.getDeclarerId()).isEqualTo(senderId);
         assertThat(d.getDeclaredAt()).isEqualTo(NOW_UTC);
-        assertThat(d.getReminderCount()).isZero();
-        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC);
+        // La notification ci-dessous compte pour la première : sans cela, la tâche la renvoyait au passage suivant.
+        assertThat(d.getReminderCount()).isEqualTo(1);
+        assertThat(d.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
         assertThat(d.getAnnouncementId()).isEqualTo(annId);
 
         verify(notificationDispatcher).notifyUser(eq(travelerId), anyString(),
@@ -254,7 +255,7 @@ class HandoverDeclarationServiceHandoverTest {
 
         assertThat(d).isSameAs(asked);
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.PENDING);
-        assertThat(d.getReminderCount()).isZero();
+        assertThat(d.getReminderCount()).isEqualTo(1);
         assertThat(d.getDeclarerId()).isEqualTo(senderId);
         // Le report ne passe pas pour une réponse du voyageur.
         assertThat(d.getRespondedAt()).isNull();
@@ -315,7 +316,7 @@ class HandoverDeclarationServiceHandoverTest {
     @Test
     void answerNotYet_keepsAsked_schedulesNextReminder() {
         HandoverDeclarationEntity asked = declaration(DeclarationStatus.ASKED);
-        asked.setReminderCount(2);
+        asked.setReminderCount(3);
         when(declarations.findById(declId)).thenReturn(Optional.of(asked));
 
         service.answerNotYet(declId, "uid-sender");
@@ -325,7 +326,8 @@ class HandoverDeclarationServiceHandoverTest {
         assertThat(asked.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
         // Report noté : la liste « à confirmer » rendra snoozedUntil = nextReminderAt.
         assertThat(asked.getRespondedAt()).isEqualTo(NOW_UTC);
-        assertThat(asked.getReminderCount()).isEqualTo(2);
+        // Il a répondu : la question repart avec ses trois rappels devant elle.
+        assertThat(asked.getReminderCount()).isEqualTo(1);
         verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("HANDOVER_NOT_YET"), eq(senderId),
                 anyMap());
     }
@@ -718,8 +720,8 @@ class HandoverDeclarationServiceHandoverTest {
     }
 
     private HandoverDeclarationService newService(boolean enabled, Instant now) {
-        DeclarationProperties props = new DeclarationProperties(enabled, Duration.ofHours(2), Duration.ofHours(2), 5,
-                Duration.ofHours(1), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
+        DeclarationProperties props = new DeclarationProperties(enabled, Duration.ofHours(2), null, null,
+                null, LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
         return new HandoverDeclarationService(declarations, bidRepository, announcementRepository, userRepository,
                 parcelTransitions, trackingEvents, auditService, eventPublisher, notificationDispatcher, props,

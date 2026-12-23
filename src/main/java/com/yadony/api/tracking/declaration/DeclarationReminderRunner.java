@@ -14,6 +14,7 @@ import com.yadony.api.matching.TripTimezones;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.notifications.NotificationText;
 import com.yadony.api.notifications.NotificationTexts;
+import com.yadony.api.notifications.NotificationTypes;
 import com.yadony.api.tracking.TrackingEventRepository;
 import com.yadony.api.tracking.TrackingEventType;
 import org.slf4j.Logger;
@@ -29,6 +30,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -162,7 +164,9 @@ public class DeclarationReminderRunner {
     /**
      * Une relance, si elle est échue : notification à la partie qui doit répondre, {@code reminderCount++}, prochaine
      * relance selon le rythme (§ 5.7) ; pour une livraison déclarée, seulement aux échéances {@code deliveryReminders}
-     * (24 h, 44 h), puis plus rien. Colis relu sous verrou : s'il n'est plus dans un statut où la déclaration a un
+     * (24 h, 44 h), puis plus rien. La première notification et ses rappels tous partis, rien n'est plus envoyé : la
+     * question reste posée dans l'app et la relance s'arrête ({@link HandoverDeclarationService#stopReminders}).
+     * Colis relu sous verrou : s'il n'est plus dans un statut où la déclaration a un
      * sens (annulé, déjà remis ou livré…), la déclaration est close sans rien envoyer. À appeler dans une transaction
      * ({@link #remindDue} s'en charge).
      */
@@ -189,6 +193,10 @@ public class DeclarationReminderRunner {
                 : announcementRepository.findById(bid.getAnnouncementId()).orElse(null);
         if (bid == null || announcement == null || !stillMakesSense(d, bid)) {
             service.closeObsolete(d);
+            return;
+        }
+        if (!isDeclaredDelivery(d) && ReminderSchedule.exhausted(d.getReminderCount(), d.getStage(), properties)) {
+            service.stopReminders(d, bid.getSenderId(), announcement.getTravelerId());
             return;
         }
 
@@ -234,6 +242,11 @@ public class DeclarationReminderRunner {
         declarations.save(d);
     }
 
+    /** « J'ai livré » : la notification part à la déclaration, la tâche n'envoie que les rappels à 24 h et 44 h. */
+    private static boolean isDeclaredDelivery(HandoverDeclarationEntity d) {
+        return d.getStage() == DeclarationStage.DELIVERY && d.getStatus() == DeclarationStatus.PENDING;
+    }
+
     private static boolean stillMakesSense(HandoverDeclarationEntity d, BidEntity bid) {
         return d.getStage() == DeclarationStage.HANDOVER
                 ? bid.getStatus() == BidStatus.ACCEPTED
@@ -241,20 +254,15 @@ public class DeclarationReminderRunner {
     }
 
     /**
-     * Prochaine relance, {@code reminderCount} déjà incrémenté pour la relance qui vient de partir. Rythme : la
-     * question, puis {@code slowCount} (5) intervalles de 2 h, puis 1 h : {@code nextAfter} reçoit donc le nombre de
-     * relances parties AVANT celle-ci ({@code reminderCount - 1}).
+     * Prochaine relance, {@code reminderCount} déjà incrémenté pour la notification qui vient de partir (la question
+     * compte pour la première).
      */
     private LocalDateTime nextReminder(HandoverDeclarationEntity d, AnnouncementEntity announcement,
                                        LocalDateTime nowUtc) {
-        int sentBefore = d.getReminderCount() - 1;
-        if (d.getStage() == DeclarationStage.HANDOVER) {
-            return ReminderSchedule.nextAfter(nowUtc, sentBefore, properties,
-                    TripTimezones.zoneOf(announcement.getTimezone()));
-        }
-        ZoneId zone = service.deliveryZoneOf(announcement);
-        if (d.getStatus() == DeclarationStatus.ASKED) {
-            return ReminderSchedule.nextAfter(nowUtc, sentBefore, properties, zone);
+        ZoneId zone = d.getStage() == DeclarationStage.HANDOVER
+                ? TripTimezones.zoneOf(announcement.getTimezone()) : service.deliveryZoneOf(announcement);
+        if (!isDeclaredDelivery(d)) {
+            return ReminderSchedule.afterSent(nowUtc, d.getReminderCount(), d.getStage(), properties, zone);
         }
         // Livraison déclarée : rappels à l'expéditeur aux échéances fixes depuis la déclaration, puis plus rien.
         List<Duration> schedule = properties.deliveryReminders();
@@ -286,8 +294,14 @@ public class DeclarationReminderRunner {
             recipient = senderId;
             text = NotificationTexts.deliveryDeclared(messagesFor(recipient), firstName(travelerId));
         }
-        notificationDispatcher.notifyUser(recipient, text.title(), text.body(),
-                Map.of("type", HandoverDeclarationService.NOTIFICATION_TYPE, "bidId", bid.getId().toString()));
+        Map<String, String> data = new HashMap<>();
+        data.put("type", HandoverDeclarationService.NOTIFICATION_TYPE);
+        data.put("bidId", bid.getId().toString());
+        if (d.getReminderCount() > 0 || isDeclaredDelivery(d)) {
+            // Rappel : push seulement, l'e-mail est parti avec la première notification (NotificationEmailPolicy).
+            data.put(NotificationTypes.REMINDER_FLAG, "true");
+        }
+        notificationDispatcher.notifyUser(recipient, text.title(), text.body(), Map.copyOf(data));
     }
 
     private Messages messagesFor(UUID userId) {

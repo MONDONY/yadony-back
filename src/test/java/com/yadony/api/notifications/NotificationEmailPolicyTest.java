@@ -69,6 +69,16 @@ class NotificationEmailPolicyTest {
         assertThat(NotificationEmailPolicy.replacesPush("HANDOVER_CONFIRMATION_PENDING", data)).isFalse();
     }
 
+    /** Rappel de la même question : push seulement, l'e-mail est déjà parti avec la première notification. */
+    @Test
+    void handoverConfirmationPending_reminder_sendsNoEmail() {
+        Map<String, String> reminder = Map.of("type", "HANDOVER_CONFIRMATION_PENDING", "bidId", "x",
+                "reminder", "true");
+
+        assertThat(NotificationEmailPolicy.kindOf("HANDOVER_CONFIRMATION_PENDING", reminder)).isEmpty();
+        assertThat(NotificationEmailPolicy.replacesPush("HANDOVER_CONFIRMATION_PENDING", reminder)).isFalse();
+    }
+
     /** Un type critique (repli SMS) garde toujours son push : l'e-mail ne peut que s'y ajouter. */
     @Test
     void criticalTypesAreNeverReplaced() {

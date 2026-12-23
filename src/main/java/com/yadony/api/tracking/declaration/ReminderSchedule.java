@@ -1,28 +1,44 @@
 package com.yadony.api.tracking.declaration;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 /**
- * Rythme des relances d'une déclaration (§ 5.7) : {@code slowInterval} tant que moins de {@code slowCount}
- * relances sont parties, puis {@code fastInterval} ; une relance qui tombe dans la pause de nuit (heure locale)
- * part à la fin de la pause, et compte. Dates en UTC, calcul de la pause dans le fuseau donné (changements
- * d'heure compris).
+ * Rythme des relances d'une déclaration (§ 5.7) : une première notification, puis un nombre fini de rappels, aux
+ * attentes réglées par étape ({@link DeclarationProperties#reminderGaps}), puis plus rien. Un rappel qui tombe dans
+ * la pause de nuit (heure locale) part à la fin de la pause, et compte. Dates en UTC, calcul de la pause dans le
+ * fuseau donné (changements d'heure compris).
  */
 public final class ReminderSchedule {
 
     private ReminderSchedule() {
     }
 
-    /** Prochaine relance après celle (ou la réponse) de {@code lastUtc}, {@code remindersSent} relances déjà parties. */
-    public static LocalDateTime nextAfter(LocalDateTime lastUtc, int remindersSent, DeclarationProperties p,
-                                          ZoneId zone) {
-        LocalDateTime next = lastUtc.plus(remindersSent < p.slowCount() ? p.slowInterval() : p.fastInterval());
-        return outOfQuietHours(next, zone, p.quietStart(), p.quietEnd());
+    /**
+     * Prochaine échéance après la notification n° {@code sent} (la première compte) : le rappel suivant de cette étape,
+     * ou, après le dernier, le moment de constater le silence ({@code unansweredAfter}, voir {@link #exhausted}).
+     */
+    static LocalDateTime afterSent(LocalDateTime lastUtc, int sent, DeclarationStage stage, DeclarationProperties p,
+                                   ZoneId zone) {
+        List<Duration> gaps = p.reminderGaps(stage);
+        int reminders = Math.max(sent - 1, 0);
+        return nextAfter(lastUtc, reminders < gaps.size() ? gaps.get(reminders) : p.unansweredAfter(), p, zone);
+    }
+
+    /** La première notification et tous les rappels de cette étape sont partis : plus rien à envoyer. */
+    static boolean exhausted(int sent, DeclarationStage stage, DeclarationProperties p) {
+        return sent > p.reminderGaps(stage).size();
+    }
+
+    /** {@code lastUtc} plus {@code gap}, reporté à la fin de la pause de nuit s'il y tombe. */
+    static LocalDateTime nextAfter(LocalDateTime lastUtc, Duration gap, DeclarationProperties p, ZoneId zone) {
+        return outOfQuietHours(lastUtc.plus(gap), zone, p.quietStart(), p.quietEnd());
     }
 
     /**

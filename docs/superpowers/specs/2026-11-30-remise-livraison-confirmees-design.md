@@ -134,12 +134,17 @@ Back : un point d'accès admin `POST /admin/disputes/{id}/parcel-decision` (`@Pr
 - **Écrans** : les 10 de la planche (1, 2, 2a, 2b, 3, 4, 5, 6, 7, 8), plus les boutons « J'ai donné mon colis », « J'ai livré » et « Reçu » sur la page du colis.
 - **Compatibilité** : un 404 sur le nouveau point d'accès est traité comme « rien en attente ».
 
-### 5.7 Rythme des relances (décision du propriétaire, 01/12)
+### 5.7 Rythme des relances (décision du propriétaire, 01/12, bornée le 23/12)
 
-- **Expéditeur (« Avez-vous donné ? »)** : première question 2 h avant la date limite de dépôt, puis **toutes les 2 h, 5 fois**, puis **toutes les heures** tant qu'il n'a pas répondu (arrêt dès la réponse, un scan `DEPART` ou l'ouverture du litige).
-- **Voyageur (« X dit vous avoir donné son colis »)** : relancé dès que l'expéditeur dit « oui », au même rythme, jusqu'à sa réponse.
+Le rythme d'origine (toutes les 2 h, 5 fois, puis toutes les heures sans fin, avec un e-mail à chaque fois) a envoyé des dizaines de messages aux mêmes personnes et contribué au classement de nos e-mails en spam. Il est remplacé par :
+
+- **Une première notification et 3 rappels au maximum, puis plus rien.** L'e-mail part **une seule fois**, avec la première notification ; les rappels sont des push seuls (`reminder=true`).
+- **Remise** (« Avez-vous donné ? » à l'expéditeur, 2 h avant la date limite de dépôt ; « X dit vous avoir donné son colis » au voyageur) : rappels 2 h, puis 4 h, puis 18 h après la notification précédente. Sans réponse, le litige `HANDOVER_UNCONFIRMED` s'ouvre 24 h après le départ, comme avant.
+- **« Avez-vous livré ? »** au voyageur : un rappel par jour, 3 jours. Sans réponse un jour après le dernier rappel, alerte admin `DELIVERY_UNANSWERED_<colis>` : à appeler. La question reste posée dans l'app.
+- **« Pas encore »** est une réponse : la question revient plus tard (2 h pour la remise, 24 h pour la livraison) avec ses 3 rappels devant elle, sans nouvel e-mail.
+- **« X dit avoir livré »** à l'expéditeur : inchangé (rappels à 24 h et 44 h, validation à 48 h), l'e-mail en moins sur les rappels.
 - **Pause de nuit** : aucune relance entre 22 h et 7 h à l'heure locale du destinataire de la relance (fuseau de l'utilisateur s'il est connu, sinon celui de la ville de départ du trajet pour la remise et de la ville d'arrivée pour la livraison). Une relance tombant dans la pause part à 7 h ; le compteur ne la saute pas. Le délai de 48 h de la validation automatique, lui, n'est pas suspendu.
-- La tâche des relances tourne donc au moins toutes les 15 min (et non toutes les heures), avec un compteur `reminder_count` et `next_reminder_at` par déclaration.
+- La tâche des relances tourne au moins toutes les 15 min, avec un compteur `reminder_count` et `next_reminder_at` par déclaration. Réglages : `yadony.handover-declarations.handover-reminder-gaps`, `delivery-question-gaps`, `unanswered-after`.
 
 ## 7. Choix faits par l'assistant (à vérifier)
 - Litige `HANDOVER_UNCONFIRMED` ouvert au départ du trajet + 24 h sans accord.

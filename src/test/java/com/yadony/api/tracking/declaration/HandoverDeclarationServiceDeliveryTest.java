@@ -275,13 +275,14 @@ class HandoverDeclarationServiceDeliveryTest {
     @Test
     void answerDeliveryNotYet_keepsTheQuestionAsked_andSchedulesTheNextReminder() {
         HandoverDeclarationEntity asked = declaration(DeclarationStatus.ASKED);
-        asked.setReminderCount(1);
+        asked.setReminderCount(3);
         when(declarations.findById(declId)).thenReturn(Optional.of(asked));
 
         service.answerDeliveryNotYet(declId, "uid-traveler");
 
         assertThat(asked.getStatus()).isEqualTo(DeclarationStatus.ASKED);
-        assertThat(asked.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(2));
+        assertThat(asked.getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(24));
+        assertThat(asked.getReminderCount()).isEqualTo(1);
         assertThat(asked.getRespondedAt()).isEqualTo(NOW_UTC);
         verify(bidRepository).lockForUpdate(bidId);
         verify(auditService).log(eq("HANDOVER_DECLARATION"), eq(declId), eq("DELIVERY_NOT_YET"), eq(travelerId),
@@ -875,8 +876,8 @@ class HandoverDeclarationServiceDeliveryTest {
     }
 
     private static DeclarationProperties properties(boolean enabled) {
-        return new DeclarationProperties(enabled, Duration.ofHours(2), Duration.ofHours(2), 5,
-                Duration.ofHours(1), LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
+        return new DeclarationProperties(enabled, Duration.ofHours(2), null, null,
+                null, LocalTime.of(22, 0), LocalTime.of(7, 0), Duration.ofHours(48),
                 List.of(Duration.ofHours(24), Duration.ofHours(44)), Duration.ofHours(24), "0 0/15 * * * *");
     }
 

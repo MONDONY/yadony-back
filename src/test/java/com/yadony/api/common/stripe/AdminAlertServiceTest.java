@@ -357,6 +357,13 @@ class AdminAlertServiceTest {
         assertThat(AdminAlertService.severityOf("LATE_HANDOVER_SCAN_" + bid)).isEqualTo("CRITICAL");
     }
 
+    /** Voyageur silencieux : à appeler, évènement métier normal, donc ni ERROR ni issue Sentry. */
+    @Test
+    void graviteDe_questionDeLivraisonSansReponse_enInfo() {
+        assertThat(AdminAlertService.graviteDe("DELIVERY_UNANSWERED_" + java.util.UUID.randomUUID()))
+                .isEqualTo(AdminAlertService.Gravite.INFO);
+    }
+
     @Test
     void graviteDe_cartonOrphelinAchatEnLigne_enAvertissement() {
         String bid = java.util.UUID.randomUUID().toString();
