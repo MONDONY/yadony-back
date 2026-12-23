@@ -58,37 +58,50 @@ class WheelParcels {
         return query(bidId, " FOR SHARE OF b");
     }
 
-    /** Un litige de ce colis n'est pas clos. */
-    boolean disputed(UUID bidId) {
-        return exists("SELECT EXISTS (SELECT 1 FROM disputes WHERE bid_id = ? AND status <> 'RESOLVED' "
-                + "AND deleted_at IS NULL)", bidId);
-    }
+    /** Ce qu'un colis livré permet à ses chances : jouer, attendre la fin d'un litige, ou plus rien. */
+    enum Standing { CLEAR, DISPUTED, LOST }
 
     /**
-     * L'argent est revenu à l'expéditeur, en tout ou partie, ou un litige a été tranché contre la livraison. Une
-     * modification du colis qui rend un trop-payé ne compte pas : le paiement n'est alors pas {@code REFUNDED}.
+     * État relu en base ; vide si le colis n'existe pas. {@code LOST} : l'argent est revenu à l'expéditeur, en tout
+     * ou partie, ou un litige a été tranché contre la livraison. Il l'emporte sur un autre litige encore ouvert.
+     *
+     * <p>Un litige de remise réglé avant la livraison n'y change rien : le colis a finalement voyagé. Une modification
+     * du colis qui rend un trop-payé ne compte pas non plus : le paiement n'est alors pas {@code REFUNDED}.
      */
-    boolean lost(UUID bidId) {
-        return exists("""
+    Optional<Standing> standing(UUID bidId) {
+        return jdbc.query("""
                 SELECT EXISTS (
                     SELECT 1 FROM disputes d WHERE d.bid_id = b.id AND d.deleted_at IS NULL AND d.status = 'RESOLVED'
                        AND (d.resolution_type IN ('RESOLVED_FOR_SENDER', 'REFUND_SENDER', 'PARCEL_NOT_HANDED_OVER')
                             OR d.sender_refund_amount > 0
                             OR d.resolution_type = 'GUARANTEE_PAID' AND d.beneficiary_user_id = b.sender_id)
+                       AND NOT (d.type IN ('HANDOVER_DENIED', 'HANDOVER_UNCONFIRMED', 'SENDER_NO_SHOW_CONTESTED',
+                                           'SENDER_NO_SHOW_UNCONTESTED')
+                                AND EXISTS (SELECT 1 FROM tracking_events t WHERE t.bid_id = b.id
+                                               AND t.event_type = 'ARRIVEE'
+                                               AND t.scanned_at >= d.resolved_at AT TIME ZONE 'UTC'))
                 ) OR EXISTS (
                     SELECT 1 FROM payments p WHERE p.status = 'REFUNDED'
-                       AND (p.bid_id = b.id OR p.negotiation_thread_id = b.linked_negotiation_thread_id))
-                  FROM bids b WHERE b.id = ?""", bidId);
+                       AND (p.bid_id = b.id OR p.negotiation_thread_id = b.linked_negotiation_thread_id)),
+                       EXISTS (SELECT 1 FROM disputes d WHERE d.bid_id = b.id AND d.deleted_at IS NULL
+                                  AND d.status <> 'RESOLVED')
+                  FROM bids b WHERE b.id = ?""",
+                (rs, i) -> rs.getBoolean(1) ? Standing.LOST : rs.getBoolean(2) ? Standing.DISPUTED : Standing.CLEAR,
+                bidId).stream().findFirst();
+    }
+
+    /** Un litige de ce type est enregistré pour ce colis, ouvert ou clos. */
+    boolean hasDispute(UUID bidId, String type) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM disputes WHERE bid_id = ? AND type = ? AND deleted_at IS NULL)",
+                Boolean.class, bidId, type));
     }
 
     /** Ce compte a un trajet publié, passé ou à venir ; ni brouillon, ni annulé, ni retiré. */
     boolean hasPublishedTrip(UUID userId) {
-        return exists("SELECT EXISTS (SELECT 1 FROM announcements WHERE traveler_id = ? AND deleted_at IS NULL "
-                + "AND status IN ('ACTIVE', 'FULL', 'IN_PROGRESS', 'COMPLETED'))", userId);
-    }
-
-    private boolean exists(String sql, UUID id) {
-        return jdbc.query(sql, (rs, i) -> rs.getBoolean(1), id).stream().anyMatch(Boolean::booleanValue);
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM announcements WHERE traveler_id = ? "
+                + "AND deleted_at IS NULL AND status IN ('ACTIVE', 'FULL', 'IN_PROGRESS', 'COMPLETED'))",
+                Boolean.class, userId));
     }
 
     /** Colis nés d'un fil de négociation. */

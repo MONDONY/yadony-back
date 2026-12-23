@@ -1,6 +1,7 @@
 package com.yadony.api.rewards.wheel;
 
 import com.yadony.api.rewards.wheel.WheelParcels.Parcel;
+import com.yadony.api.rewards.wheel.WheelParcels.Standing;
 import com.yadony.api.rewards.wheel.config.GoldSourceConfig;
 import com.yadony.api.rewards.wheel.config.GoldSourceType;
 import com.yadony.api.rewards.wheel.config.WheelAudience;
@@ -65,7 +66,8 @@ public class GoldWheelService {
         }
         config.goldSources().stream().filter(s -> s.type() == type && Boolean.TRUE.equals(s.active())).findFirst()
                 .ifPresent(source -> transactions.runRetrying(() -> parcels.lock(bidId)
-                        .filter(p -> p.delivered() && !p.senderId().equals(p.travelerId()) && !parcels.lost(bidId))
+                        .filter(p -> p.delivered() && !p.senderId().equals(p.travelerId()) 
+                                && parcels.standing(bidId).filter(s -> s != Standing.LOST).isPresent())
                         .ifPresent(p -> give(source, bidId, person.apply(p), audience))));
     }
 
@@ -75,28 +77,35 @@ public class GoldWheelService {
         }
         WheelSeriesSource origin = WheelSeriesSource.of(source.type());
         seriesService.grant(userId, WheelKind.GOLD, origin, bidId.toString(), audience.apply(userId), source.chances());
-        if (parcels.disputed(bidId)) {
-            seriesService.suspend(origin, bidId.toString());
-        }
-    }
-
-    /** Litige ouvert : les chances non jouées de ce colis sont gelées. */
-    public void disputeOpened(UUID bidId) {
-        transactions.run(() -> SOURCES.forEach(source -> seriesService.suspend(source, bidId.toString())));
+        // Litige déjà ouvert : la série naît gelée.
+        seriesService.align(List.of(origin), bidId);
     }
 
     /**
-     * Litige clos. Issue contraire à la livraison ({@link WheelParcels#lost}) : comme un remboursement, tout est
-     * annulé. Sinon les chances sont rendues, sauf si un autre litige du colis reste ouvert. Le colis est tenu pendant
-     * la vérification : l'ouverture d'un nouveau litige attend, puis gèle de nouveau.
+     * Litige ouvert : les chances non jouées de ce colis sont gelées. Un événement republié pour un litige déjà clos ne
+     * gèle rien. Un litige de déclaration peut n'être enregistré qu'après cette annonce, par un autre écouteur : quand
+     * aucun litige de ce type n'existe encore, on gèle sans attendre. Le cas restant (un ancien litige du même type
+     * masque le nouveau) est rattrapé à la lecture et au tour, qui relisent l'état du colis.
+     */
+    public void disputeOpened(UUID bidId, String type) {
+        transactions.runRetrying(() -> {
+            boolean clear = seriesService.align(SOURCES, bidId).filter(s -> s == Standing.CLEAR).isPresent();
+            if (clear && !parcels.hasDispute(bidId, type)) {
+                seriesService.suspend(SOURCES, bidId.toString());
+            }
+        });
+    }
+
+    /**
+     * Litige clos. Issue contraire à la livraison ({@link Standing#LOST}) : comme un remboursement, les chances sont
+     * annulées et un code jamais utilisé est désactivé. Sinon les chances sont rendues, sauf si un autre litige est
+     * déjà enregistré comme ouvert. Un litige enregistré juste après n'est pas vu ici ; aucun tour ne passe pour
+     * autant, l'état du colis est relu dans la transaction de chaque tour ({@link WheelSeriesService#refresh}).
      */
     public void disputeClosed(UUID bidId) {
         transactions.runRetrying(() -> {
-            parcels.lock(bidId);
-            if (parcels.lost(bidId)) {
-                SOURCES.forEach(source -> objectives.cancel(source, bidId.toString()));
-            } else if (!parcels.disputed(bidId)) {
-                SOURCES.forEach(source -> seriesService.resume(source, bidId.toString()));
+            if (seriesService.align(SOURCES, bidId).filter(s -> s == Standing.LOST).isPresent()) {
+                objectives.cancel(SOURCES, bidId.toString());
             }
         });
     }

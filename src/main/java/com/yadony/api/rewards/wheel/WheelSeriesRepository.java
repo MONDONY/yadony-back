@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -28,17 +29,22 @@ public interface WheelSeriesRepository extends JpaRepository<WheelSeriesEntity, 
             + " ORDER BY s.id")
     List<WheelSeriesEntity> lockOpen(@Param("userId") UUID userId, @Param("wheel") WheelKind wheel);
 
+    /**
+     * Séries ouvertes nées d'un même fait, toutes sources en UNE requête et dans l'ordre des ids, celui de
+     * {@link #lockOpen} : un compte peut en avoir deux pour un colis (voyageur et parrain).
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT s FROM WheelSeriesEntity s WHERE s.source = :source AND s.reference = :reference AND " + OPEN
+    @Query("SELECT s FROM WheelSeriesEntity s WHERE s.source IN :sources AND s.reference = :reference AND " + OPEN
             + " ORDER BY s.id")
-    List<WheelSeriesEntity> lockOpenByReference(@Param("source") WheelSeriesSource source,
+    List<WheelSeriesEntity> lockOpenByReference(@Param("sources") Collection<WheelSeriesSource> sources,
                                                 @Param("reference") String reference);
 
     /** Séries gagnées de cette origine, verrouillées : leur code peut être retiré. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT s FROM WheelSeriesEntity s WHERE s.source = :source AND s.reference = :reference "
+    @Query("SELECT s FROM WheelSeriesEntity s WHERE s.source IN :sources AND s.reference = :reference "
             + "AND s.status = com.yadony.api.rewards.wheel.WheelSeriesStatus.WON ORDER BY s.id")
-    List<WheelSeriesEntity> lockWon(@Param("source") WheelSeriesSource source, @Param("reference") String reference);
+    List<WheelSeriesEntity> lockWon(@Param("sources") Collection<WheelSeriesSource> sources,
+                                    @Param("reference") String reference);
 
     /**
      * Une série déjà donnée, dont la référence commence par {@code prefix}. Ne compte pas une série annulée

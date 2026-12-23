@@ -48,6 +48,10 @@ import java.util.stream.Stream;
  * <p>Un solde de roue compte dès le gain ({@code reward_grants}), pas à son crédit : deux tours qui se suivent ne
  * peuvent pas dépenser deux fois le même reste, même si le crédit tarde.
  *
+ * <p>Dépendances : ce calcul croise des dépôts de plusieurs paquets (colis, trajets, comptes, bons, portefeuille) et
+ * {@link AdminBidAmounts}, en lecture seule, comme le suivi admin dont il est issu. Aucun service qui écrit n'est
+ * injecté ; le crédit de solde, lui, passe par un événement.
+ *
  * <p>Le calcul est volontairement SANS {@code @Transactional}, et n'appelle aucun bean transactionnel qui lève une
  * erreur métier : un colis incalculable est ignoré, alors qu'une exception levée à travers un tel bean marquerait la
  * transaction du tour à annuler malgré le {@code catch}.
@@ -103,22 +107,32 @@ public class RewardBudgetService {
         settings.findForUpdate(RewardSettingsEntity.SINGLETON_ID);
     }
 
-    /** Budget du mois moins sa dépense, négatif s'il est dépassé ; vide sans budget (aucune limite). */
+    /**
+     * Budget du mois moins sa dépense, négatif s'il est dépassé ; vide sans budget (aucune limite). Zéro si la dépense
+     * n'est pas connue en entier (taux de change absent) : dans le doute, la roue n'offre plus de solde.
+     */
     public Optional<BigDecimal> remaining(ParisMonth month) {
-        return settings.findMonthlyBudgetEur().map(budget -> budget.subtract(spending(month).total()));
+        return settings.findMonthlyBudgetEur().map(budget -> {
+            RewardSpending spending = spending(month);
+            return spending.complete() ? budget.subtract(spending.total()) : BigDecimal.ZERO;
+        });
     }
 
     public RewardSpending spending(ParisMonth month) {
         // Le solde des récompenses est toujours en euros (ReferralService#REWARD_WALLET_CURRENCY, PrizeConfig).
         BigDecimal wallet = walletTransactions.sumByTypeAndCurrency(WalletTransactionType.REFERRAL_REWARD, EUR,
                 month.start(), month.end()).add(grants.sumWalletGranted(month.startUtc(), month.endUtc()));
-        return new RewardSpending(wallet.setScale(2, RoundingMode.HALF_UP),
-                waivedFeesEur(redemptions.findActiveRedemptions(REWARD_ORIGINS, month.startUtc(), month.endUtc())));
+        WaivedFees waived = waivedFees(
+                redemptions.findActiveRedemptions(REWARD_ORIGINS, month.startUtc(), month.endUtc()));
+        return new RewardSpending(wallet.setScale(2, RoundingMode.HALF_UP), waived.eur(), waived.complete());
     }
 
-    private BigDecimal waivedFeesEur(List<PromoRedemptionEntity> used) {
+    private record WaivedFees(BigDecimal eur, boolean complete) {
+    }
+
+    private WaivedFees waivedFees(List<PromoRedemptionEntity> used) {
         if (used.isEmpty()) {
-            return BigDecimal.ZERO.setScale(2);
+            return new WaivedFees(BigDecimal.ZERO.setScale(2), true);
         }
         List<UUID> bidIds = used.stream().map(PromoRedemptionEntity::getBidId).distinct().toList();
         Map<UUID, BidEntity> bidById = byId(bids.findAllById(bidIds), BidEntity::getId);
@@ -156,7 +170,8 @@ public class RewardBudgetService {
             log.warn("Budget des récompenses : frais abandonnés incalculables pour {} colis, ignorés : {}",
                     skipped.size(), skipped, firstFailure);
         }
-        return total.setScale(2, RoundingMode.HALF_UP);
+        // Un colis sans prix calculable ne donne aucune remise ; un calcul en échec, si : la dépense est alors inconnue.
+        return new WaivedFees(total.setScale(2, RoundingMode.HALF_UP), firstFailure == null);
     }
 
     /** Commission sans le code moins commission facturée, jamais négative, en euros. */

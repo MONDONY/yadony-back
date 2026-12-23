@@ -46,7 +46,7 @@ public class GoldWheelListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onDisputeOpened(DisputeOpenedEvent event) {
-        safely("litige ouvert", event.getBidId(), gold::disputeOpened);
+        safely("litige ouvert", event.getBidId(), bidId -> gold.disputeOpened(bidId, event.getType()));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)

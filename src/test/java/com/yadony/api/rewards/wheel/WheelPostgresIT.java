@@ -598,8 +598,8 @@ class WheelPostgresIT {
             UserEntity user = adult();
             String parcel = "p-" + UUID.randomUUID();
             WheelSeriesEntity first = grant(user, WheelKind.NORMAL, WheelSeriesSource.PARCEL_SENT, parcel, WheelAudience.SENDER, 3);
-            assertThat(series.cancelUnplayed(WheelSeriesSource.PARCEL_SENT, parcel)).isEqualTo(1);
-            assertThat(series.cancelUnplayed(WheelSeriesSource.PARCEL_SENT, parcel)).isZero();
+            assertThat(series.cancelUnplayed(List.of(WheelSeriesSource.PARCEL_SENT), parcel)).isEqualTo(1);
+            assertThat(series.cancelUnplayed(List.of(WheelSeriesSource.PARCEL_SENT), parcel)).isZero();
 
             WheelSeriesEntity again = grant(user, WheelKind.NORMAL, WheelSeriesSource.PARCEL_SENT, parcel, WheelAudience.SENDER, 3);
 
@@ -609,10 +609,10 @@ class WheelPostgresIT {
                     WheelAudience.SENDER, 3)).isEmpty();
             assertThatThrownBy(() -> series.grant(user.getId(), WheelKind.NORMAL, WheelSeriesSource.COOLDOWN, "x",
                     WheelAudience.ALL, 3)).hasMessageContaining("COOLDOWN");
-            assertThatThrownBy(() -> series.cancelUnplayed(WheelSeriesSource.COOLDOWN, "first"))
+            assertThatThrownBy(() -> series.cancelUnplayed(List.of(WheelSeriesSource.COOLDOWN), "first"))
                     .hasMessageContaining("COOLDOWN");
-            assertThatThrownBy(() -> series.suspend(WheelSeriesSource.COOLDOWN, "first")).hasMessageContaining("COOLDOWN");
-            assertThatThrownBy(() -> series.resume(WheelSeriesSource.COOLDOWN, "first")).hasMessageContaining("COOLDOWN");
+            assertThatThrownBy(() -> series.suspend(List.of(WheelSeriesSource.COOLDOWN), "first")).hasMessageContaining("COOLDOWN");
+            assertThatThrownBy(() -> series.resume(List.of(WheelSeriesSource.COOLDOWN), "first")).hasMessageContaining("COOLDOWN");
         }
 
         @Test
@@ -649,19 +649,19 @@ class WheelPostgresIT {
             WheelSeriesEntity gold = grant(user, WheelKind.GOLD, WheelSeriesSource.PARCEL_DELIVERED, parcel, WheelAudience.SENDER, 3);
 
             now = T0.plusDays(10);
-            assertThat(series.suspend(WheelSeriesSource.PARCEL_DELIVERED, parcel)).isEqualTo(1);
+            assertThat(series.suspend(List.of(WheelSeriesSource.PARCEL_DELIVERED), parcel)).isEqualTo(1);
             now = T0.plusDays(50);
             assertThat(goldOf(user).status()).isEqualTo(WheelStatus.SUSPENDED);
             assertThat(goldOf(user).chancesLeft()).isEqualTo(3);
             assertRefused(user, WheelKind.GOLD, 409, "wheel-suspended");
 
-            assertThat(series.resume(WheelSeriesSource.PARCEL_DELIVERED, parcel)).isEqualTo(1);
-            assertThat(series.resume(WheelSeriesSource.PARCEL_DELIVERED, parcel)).isZero();
+            assertThat(series.resume(List.of(WheelSeriesSource.PARCEL_DELIVERED), parcel)).isEqualTo(1);
+            assertThat(series.resume(List.of(WheelSeriesSource.PARCEL_DELIVERED), parcel)).isZero();
             assertThat(reload(gold).getExpiresAt()).isEqualTo(T0.plusDays(70));
             assertThat(goldOf(user).status()).isEqualTo(WheelStatus.READY);
 
             now = T0.plusDays(70);
-            assertThat(series.suspend(WheelSeriesSource.PARCEL_DELIVERED, parcel)).isZero();
+            assertThat(series.suspend(List.of(WheelSeriesSource.PARCEL_DELIVERED), parcel)).isZero();
             assertRefused(user, WheelKind.GOLD, 409, "wheel-not-ready");
             assertThat(goldOf(user).status()).isEqualTo(WheelStatus.LOCKED);
             assertThat(reload(gold).getStatus()).isEqualTo(WheelSeriesStatus.EXPIRED);
@@ -791,7 +791,7 @@ class WheelPostgresIT {
             assertThat(count("reward_wheel_series", user)).isEqualTo(1);
 
             List<Object> results = together(() -> spin(user, WheelKind.GOLD),
-                    () -> series.cancelUnplayed(WheelSeriesSource.PARCEL_DELIVERED, parcel));
+                    () -> series.cancelUnplayed(List.of(WheelSeriesSource.PARCEL_DELIVERED), parcel));
 
             boolean played = results.get(0) instanceof WheelSpinResponse;
             assertThat(results.get(1)).isEqualTo(played ? 0 : 1);

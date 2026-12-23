@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -85,10 +86,11 @@ public class WheelStateService {
     public WheelRulesResponse rules(String firebaseUid, WheelKind kind) {
         UUID userId = eligibility.user(firebaseUid).getId();
         WheelSettings settings = config.wheel(kind);
+        LocalDateTime now = clock.now();
         List<WheelSeriesEntity> open = seriesRepository.findOpen(userId, kind);
-        List<PrizeConfig> prizes = drawable(userId, kind, settings, open, clock.now());
-        WheelAudience audience = inPlayOrder(prizes, open).stream().findFirst().map(WheelSeriesEntity::getAudience)
-                .orElse(WheelAudience.ALL);
+        List<PrizeConfig> prizes = drawable(userId, kind, settings, open, now);
+        WheelAudience audience =
+                next(prizes, open, now).map(WheelSeriesEntity::getAudience).orElse(WheelAudience.ALL);
         WheelOdds odds = WheelOdds.of(prizes, audience);
         List<WheelRulesResponse.Odd> lines = new ArrayList<>();
         odds.prizes().forEach(p -> lines.add(new WheelRulesResponse.Odd(p.type().name(), p.percent(), p.amount(),
@@ -123,16 +125,14 @@ public class WheelStateService {
             return hidden(kind, WheelStatus.LOCKED, now);
         }
         List<PrizeConfig> prizes = drawable(userId, kind, settings, open, now);
-        List<WheelSeriesEntity> ordered = inPlayOrder(prizes, open);
-        if (ordered.isEmpty()) {
+        WheelSeriesEntity series = next(prizes, open, now).orElse(null);
+        if (series == null) {
             return hidden(kind, WheelStatus.CLOSED, now);
         }
-        WheelSeriesEntity playable = ordered.stream().filter(s -> s.isPlayableAt(now)).findFirst().orElse(null);
-        WheelSeriesEntity series = playable != null ? playable : ordered.get(0);
         WheelStatus status;
         if (monthlyCapReached(userId, kind, settings, now)) {
             status = WheelStatus.MONTHLY_CAP;
-        } else if (playable != null) {
+        } else if (series.isPlayableAt(now)) {
             status = WheelStatus.READY;
         } else {
             status = series.getStatus() == WheelSeriesStatus.SUSPENDED ? WheelStatus.SUSPENDED : WheelStatus.WAITING;
@@ -156,10 +156,16 @@ public class WheelStateService {
                 : hidden(kind, WheelStatus.CLOSED, now);
     }
 
-    /** Séries où au moins un lot peut sortir, dans l'ordre de jeu : jamais un tour sans chance de gagner. */
-    private static List<WheelSeriesEntity> inPlayOrder(List<PrizeConfig> prizes, List<WheelSeriesEntity> open) {
-        return open.stream().filter(s -> WheelOdds.of(prizes, s.getAudience()).hasPrizes())
-                .sorted(PLAY_ORDER).toList();
+    /**
+     * La série dont on montre l'état et les probabilités : celle qui sera jouée, à défaut la première à venir ou
+     * gelée. Seules comptent celles où un lot peut sortir (jamais un tour sans chance de gagner) et non expirées.
+     */
+    private static Optional<WheelSeriesEntity> next(List<PrizeConfig> prizes, List<WheelSeriesEntity> open,
+                                                    LocalDateTime now) {
+        return open.stream()
+                .filter(s -> !s.isExpiredAt(now) && WheelOdds.of(prizes, s.getAudience()).hasPrizes())
+                .min(Comparator.<WheelSeriesEntity>comparingInt(s -> s.isPlayableAt(now) ? 0 : 1)
+                        .thenComparing(PLAY_ORDER));
     }
 
     /** Lots encore gagnables, lus une fois pour toutes les séries : le reste du budget ne se calcule pas par série. */

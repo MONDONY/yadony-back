@@ -15,6 +15,7 @@ import com.yadony.api.disputes.AdminDisputeOpeningService;
 import com.yadony.api.disputes.AdminDisputeReason;
 import com.yadony.api.disputes.DisputeParty;
 import com.yadony.api.disputes.dto.AdminOpenDisputeRequest;
+import com.yadony.api.disputes.events.DisputeOpenedEvent;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
@@ -27,6 +28,8 @@ import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.payments.events.AdminPaymentRefundedEvent;
 import com.yadony.api.payments.integrity.MoneyIntegrityMonitor;
 import com.yadony.api.payments.wallet.WalletCreditRecoveryJob;
+import com.yadony.api.payments.wallet.WalletService;
+import com.yadony.api.payments.wallet.WalletTransactionType;
 import com.yadony.api.promo.PromoCodeEntity;
 import com.yadony.api.promo.PromoCodeOrigin;
 import com.yadony.api.promo.PromoCodeRepository;
@@ -63,6 +66,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -131,9 +135,11 @@ class GoldWheelPostgresIT {
     @Autowired WheelSeriesRepository seriesRepository;
     @Autowired WheelConfigService config;
     @Autowired WheelCancellationListener cancellations;
+    @Autowired GoldWheelListener goldListener;
     @Autowired AdminDisputeOpeningService disputeOpening;
     @Autowired AdminBidStatusService bidStatus;
     @Autowired WalletCreditRecoveryJob recovery;
+    @Autowired WalletService walletService;
     @Autowired MoneyIntegrityMonitor monitor;
     @Autowired UserRepository userRepository;
     @Autowired BidRepository bidRepository;
@@ -377,9 +383,9 @@ class GoldWheelPostgresIT {
         }
     }
 
-    /** Attend que {@code count} connexions soient bloquées sur un verrou ; rend la main après 3 s sinon. */
+    /** Attend que {@code count} connexions soient bloquées sur un verrou ; échoue après 5 s sinon : le test ne prouverait rien. */
     private void awaitBlocked(int count) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
             Integer blocked = jdbc.queryForObject("select count(*) from pg_stat_activity where wait_event_type = 'Lock'",
                     Integer.class);
@@ -392,6 +398,7 @@ class GoldWheelPostgresIT {
                 throw new IllegalStateException(e);
             }
         }
+        throw new AssertionError("Moins de " + count + " connexions bloquées");
     }
 
     /** Dépense du mois, telle que la page Récompenses de l'admin la montre. */
@@ -594,6 +601,203 @@ class GoldWheelPostgresIT {
         assertThat(only(other).getStatus()).isEqualTo(WheelSeriesStatus.SUSPENDED);
     }
 
+    @Test
+    @DisplayName("événement de litige republié alors que le litige est clos : rien n'est gelé ; une série restée gelée "
+            + "sans litige ouvert est rendue à la lecture, ou au tour")
+    void neverFrozenForEver() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        UUID bidId = delivered(sender, traveler);
+        resolve(openDispute(bidId), "DISMISSED");
+
+        publish(new DisputeOpenedEvent(bidId, sender.getId(), traveler.getId(), "ADMIN_PARCEL_DAMAGED"));
+        assertThat(only(traveler).getStatus()).isEqualTo(WheelSeriesStatus.ACTIVE);
+
+        jdbc.update("update reward_wheel_series set status = 'SUSPENDED', suspended_at = now() where reference = ?",
+                bidId.toString());
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.READY);
+        assertThat(only(sender).getStatus()).isEqualTo(WheelSeriesStatus.ACTIVE);
+        assertThat(spin(traveler).won()).isFalse();
+
+        jdbc.update("update reward_wheel_series set status = 'SUSPENDED', suspended_at = now() where reference = ?",
+                bidId.toString());
+        jdbc.update("update disputes set resolution_type = 'RESOLVED_FOR_SENDER' where bid_id = ?", bidId);
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.LOCKED);
+        assertThat(only(sender).getStatus()).isEqualTo(WheelSeriesStatus.CANCELLED);
+        assertRefused(traveler, "wheel-not-ready");
+    }
+
+    @Test
+    @DisplayName("litige enregistré après le passage de l'écouteur : chances gelées ; un second litige du même type, "
+            + "que l'écouteur a pris pour l'ancien : aucun tour quand même")
+    void disputeRowInsertedLate() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        UUID bidId = bid(trip(traveler), sender, BidStatus.COMPLETED);
+        UserEntity silent = user();
+        insertOpenDispute(UUID.randomUUID(), delivered(user(), silent));
+        assertThat(only(silent).getStatus()).isEqualTo(WheelSeriesStatus.ACTIVE);
+        assertRefused(silent, "wheel-suspended");
+
+        confirmed(bidId, sender, traveler);
+        DisputeOpenedEvent event =
+                new DisputeOpenedEvent(bidId, sender.getId(), traveler.getId(), "DELIVERY_UNCONFIRMED");
+        goldListener.onDisputeOpened(event);
+        UUID first = UUID.randomUUID();
+        insertOpenDispute(first, bidId);
+        assertThat(only(traveler).getStatus()).isEqualTo(WheelSeriesStatus.SUSPENDED);
+        assertThat(goldOf(traveler).status()).isEqualTo(WheelStatus.SUSPENDED);
+        resolve(first, "DISMISSED");
+        assertThat(only(traveler).getStatus()).isEqualTo(WheelSeriesStatus.ACTIVE);
+
+        goldListener.onDisputeOpened(event);
+        insertOpenDispute(UUID.randomUUID(), bidId);
+        assertRefused(traveler, "wheel-suspended");
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.SUSPENDED);
+        assertThat(only(sender).getStatus()).isEqualTo(WheelSeriesStatus.SUSPENDED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("voyageur et parrain du même filleul : deux séries pour un colis ; tour et litige, ou remboursement, "
+            + "simultanés : ni interblocage, ni gel ou annulation perdus")
+    void bothSeriesOfOneParcel(boolean dispute) throws Exception {
+        UUID bidId;
+        // Le cas qui se croise : la série du colis a le plus grand id, celle du filleul le plus petit.
+        UserEntity both;
+        do {
+            both = user();
+            bidId = delivered(referee(both), both);
+        } while (id(both, WheelSeriesSource.PARCEL_DELIVERED).compareTo(
+                id(both, WheelSeriesSource.REFEREE_DELIVERED)) < 0);
+        UserEntity player = both;
+        UUID parcel = bidId;
+        assertThat(earned(player)).hasSize(2);
+        if (dispute) {
+            insertOpenDispute(UUID.randomUUID(), parcel);
+        }
+
+        List<Future<?>> calls = new TransactionTemplate(transactionManager).execute(tx -> {
+            jdbc.update("update reward_wheel_series set status = status where user_id = ? and source = "
+                    + "'REFEREE_DELIVERED'", player.getId());
+            Future<?> spin = async(() -> spin(player));
+            awaitBlocked(1);
+            Future<?> end = async(() -> {
+                if (dispute) {
+                    goldListener.onDisputeOpened(new DisputeOpenedEvent(parcel, null, null, "DELIVERY_UNCONFIRMED"));
+                } else {
+                    cancellations.onAdminPaymentRefunded(
+                            new AdminPaymentRefundedEvent(UUID.randomUUID(), parcel, null, null));
+                }
+                return null;
+            });
+            awaitBlocked(2);
+            return List.of(spin, end);
+        });
+        try {
+            calls.get(0).get(30, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            assertThat(e.getCause()).isInstanceOfSatisfying(YadonyBusinessException.class,
+                    refused -> assertThat(refused.getErrorCode()).isIn("wheel-suspended", "wheel-not-ready"));
+        }
+        calls.get(1).get(30, TimeUnit.SECONDS);
+        assertThat(earned(player)).hasSize(2).allSatisfy(s -> assertThat(s.getStatus())
+                .isEqualTo(dispute ? WheelSeriesStatus.SUSPENDED : WheelSeriesStatus.CANCELLED));
+    }
+
+    /** L'id en texte, trié comme par PostgreSQL ({@link UUID#compareTo} est signé). */
+    private String id(UserEntity user, WheelSeriesSource source) {
+        return earned(user).stream().filter(s -> s.getSource() == source).findFirst().orElseThrow().getId().toString();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = WheelAudience.class, names = {"SENDER", "TRAVELER"})
+    @DisplayName("règles : les probabilités annoncées sont celles de la série qui sera jouée, jamais d'une série gelée "
+            + "ou expirée passée devant")
+    void rulesDescribeTheSeriesToPlay(WheelAudience frozen) {
+        gold(true, 2, List.of(wallet("1.00", 1500), code80(), new PrizeConfig(UUID.randomUUID(), PrizeType.FEE_CODE,
+                100, null, 30, 500, WheelAudience.SENDER, true)));
+        UserEntity user = user();
+        UUID asSender = delivered(user, user());
+        UUID asTraveler = delivered(user(), user);
+        UUID first = frozen == WheelAudience.SENDER ? asSender : asTraveler;
+        jdbc.update("update reward_wheel_series set expires_at = expires_at - interval '1 day' where reference = ?",
+                first.toString());
+        openDispute(first);
+
+        String[] expected = frozen == WheelAudience.SENDER ? new String[]{"1", "FEE_CODE80"}
+                : new String[]{"FEE_CODE80", "FEE_CODE100"};
+        assertThat(announced(user)).containsExactly(expected);
+        assertThat(goldOf(user).status()).isEqualTo(WheelStatus.READY);
+        assertThat(prizes(goldOf(user))).containsExactly(expected);
+
+        jdbc.update("update disputes set status = 'RESOLVED', resolution_type = 'DISMISSED' where bid_id = ?", first);
+        jdbc.update("update reward_wheel_series set status = 'ACTIVE', suspended_at = null, "
+                + "expires_at = now() - interval '1 day' where reference = ?", first.toString());
+        assertThat(announced(user)).containsExactly(expected);
+    }
+
+    private List<String> announced(UserEntity user) {
+        return states.rules(user.getFirebaseUid(), WheelKind.GOLD).odds().stream().filter(o -> !"NONE".equals(o.type()))
+                .map(o -> o.amount() == null ? o.type() + o.percent() : o.amount().setScale(0).toPlainString()).toList();
+    }
+
+    @Test
+    @DisplayName("litige de remise tranché pour l'expéditeur avant la livraison : sans effet ; après : annulé")
+    void handoverDisputeBeforeTheDelivery() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        UUID bidId = bid(trip(traveler), sender, BidStatus.ARRIVED);
+        jdbc.update("insert into disputes (id, bid_id, type, status, refund_frozen, resolution_type, resolved_at, "
+                + "created_at, updated_at) values (gen_random_uuid(), ?, 'HANDOVER_DENIED', 'RESOLVED', false, "
+                + "'RESOLVED_FOR_SENDER', now() - interval '1 day', now(), now())", bidId);
+        bidStatus.changeStatus(bidId, UUID.randomUUID(),
+                new AdminBidStatusChangeRequest(AdminForcedBidStatus.COMPLETED, "Livraison prouvée par écrit"));
+        assertThat(only(sender).getStatus()).isEqualTo(WheelSeriesStatus.ACTIVE);
+
+        resolve(openDispute(bidId), "DISMISSED");
+        assertThat(only(sender).getStatus()).isEqualTo(WheelSeriesStatus.ACTIVE);
+        jdbc.update("update disputes set resolved_at = now() + interval '1 minute' where bid_id = ? "
+                + "and type = 'HANDOVER_DENIED'", bidId);
+        assertThat(goldOf(sender).status()).isEqualTo(WheelStatus.LOCKED);
+    }
+
+    @Test
+    @DisplayName("remboursement pendant un litige, puis clôture sans suite : les chances ne reviennent pas")
+    void refundThenDisputeClosed() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        UUID bidId = delivered(sender, traveler);
+        UUID disputeId = openDispute(bidId);
+        cancellations.onAdminPaymentRefunded(new AdminPaymentRefundedEvent(UUID.randomUUID(), bidId, null, null));
+        resolve(disputeId, "DISMISSED");
+        assertThat(only(sender).getStatus()).isEqualTo(WheelSeriesStatus.CANCELLED);
+        assertThat(only(traveler).getStatus()).isEqualTo(WheelSeriesStatus.CANCELLED);
+
+        // Même sans l'événement, un paiement remboursé suffit.
+        UUID other = delivered(sender, user());
+        disputeId = openDispute(other);
+        jdbc.update("insert into payments (id, bid_id, amount, commission_amount, currency, status, created_at, "
+                + "updated_at) values (gen_random_uuid(), ?, 10, 1, 'EUR', 'REFUNDED', now(), now())", other);
+        resolve(disputeId, "DISMISSED");
+        assertThat(earned(sender)).allSatisfy(
+                s -> assertThat(s.getStatus()).isEqualTo(WheelSeriesStatus.CANCELLED));
+    }
+
+    @Test
+    @DisplayName("litige après une chance jouée sur deux : il en reste une, gelée puis rendue")
+    void disputeBetweenTwoSpins() throws Exception {
+        UserEntity traveler = user();
+        UUID bidId = delivered(user(), traveler);
+        assertThat(spin(traveler).won()).isFalse();
+        UUID disputeId = openDispute(bidId);
+        assertRefused(traveler, "wheel-suspended");
+        assertThat(goldOf(traveler).chancesLeft()).isEqualTo(1);
+        resolve(disputeId, "RESOLVED_FOR_TRAVELER");
+        assertThat(goldOf(traveler).chancesLeft()).isEqualTo(1);
+        winWallet(traveler);
+    }
+
     private void insertOpenDispute(UUID id, UUID bidId) {
         jdbc.update("insert into disputes (id, bid_id, type, status, refund_frozen, created_at, updated_at) "
                 + "values (?, ?, 'DELIVERY_UNCONFIRMED', 'OPEN', true, now(), now())", id, bidId);
@@ -733,6 +937,68 @@ class GoldWheelPostgresIT {
     }
 
     @Test
+    @DisplayName("compte supprimé avant le crédit : jamais crédité, même par l'écouteur")
+    void deletedAccountIsNeverCredited() {
+        UserEntity traveler = user();
+        delivered(user(), traveler);
+        UUID grantId = whileRefusing("wallet_transactions", "type <> 'WHEEL_REWARD'", () -> winWallet(traveler))
+                .reward().id();
+        jdbc.update("update users set deleted_at = now() where id = ?", traveler.getId());
+
+        publish(new WheelWalletRewardWonEvent(grantId, traveler.getId(), new BigDecimal("2.00"), "EUR"));
+
+        assertThat(credits(traveler)).isZero();
+    }
+
+    private void insertWallet(UserEntity owner, String currency, String balance) {
+        walletService.credit(owner.getId(), currency, new BigDecimal(balance), WalletTransactionType.TOP_UP, null,
+                "gold-it-" + UUID.randomUUID());
+    }
+
+    @Test
+    @DisplayName("écouteur et rattrapage en même temps : un seul mouvement")
+    void listenerAndRecoveryTogether() throws Exception {
+        UserEntity traveler = user();
+        insertWallet(traveler, "EUR", "1.00");
+        delivered(user(), traveler);
+        UUID grantId = whileRefusing("wallet_transactions", "type <> 'WHEEL_REWARD'", () -> winWallet(traveler))
+                .reward().id();
+        jdbc.update("update reward_grants set obtained_at = obtained_at - interval '20 minutes' where id = ?", grantId);
+
+        List<Future<?>> calls = new TransactionTemplate(transactionManager).execute(tx -> {
+            jdbc.update("update wallet_accounts set balance = balance where user_id = ?", traveler.getId());
+            List<Future<?>> started = List.of(
+                    async(() -> {
+                        publish(new WheelWalletRewardWonEvent(grantId, traveler.getId(), new BigDecimal("2.00"), "EUR"));
+                        return null;
+                    }),
+                    async(() -> {
+                        recovery.recoverMissedCredits();
+                        return null;
+                    }));
+            awaitBlocked(2);
+            return started;
+        });
+        for (Future<?> call : calls) {
+            call.get(30, TimeUnit.SECONDS);
+        }
+
+        assertThat(credits(traveler)).isEqualTo(1);
+        assertThat(balance(traveler)).isEqualByComparingTo("3.00");
+    }
+
+    @Test
+    @DisplayName("gagnant avec un portefeuille en francs CFA : il n'est pas touché, le gain va dans celui en euros")
+    void winnerWithAnXofWallet() {
+        UserEntity traveler = user();
+        insertWallet(traveler, "XOF", "1000");
+        delivered(user(), traveler);
+        winWallet(traveler);
+        assertThat(jdbc.queryForList("select currency || balance from wallet_accounts where user_id = ? "
+                + "order by currency", String.class, traveler.getId())).containsExactly("EUR2.00", "XOF1000.00");
+    }
+
+    @Test
     @DisplayName("plafond mensuel des gains en solde : au-delà, il ne reste que les codes")
     void monthlyWalletCap() {
         gold(true, 1);
@@ -840,6 +1106,36 @@ class GoldWheelPostgresIT {
         assertThat(jdbc.queryForList("select currency from wallet_transactions where user_id = ?", String.class,
                 traveler.getId())).containsExactly("EUR");
         assertThat(spent()).isEqualByComparingTo(before.add(new BigDecimal("10.00")));
+    }
+
+    @Test
+    @DisplayName("taux de change absent : dépense inconnue, aucun lot en solde tant qu'un budget est réglé ; sans "
+            + "budget, aucune limite ; les statistiques répondent toujours")
+    void unknownSpendingClosesTheWallet() throws Exception {
+        UserEntity sender = user();
+        UserEntity traveler = user();
+        delivered(sender, traveler);
+        UUID bidId = bid(trip(traveler, "XAF", AnnouncementStatus.ACTIVE), sender, BidStatus.COMPLETED);
+        BigDecimal rate = jdbc.queryForObject("select units_per_eur from exchange_rates where currency = 'XAF'",
+                BigDecimal.class);
+        PromoRedemptionEntity used = redeem(bidId, sender, PromoCodeOrigin.WHEEL);
+        jdbc.update("delete from exchange_rates where currency = 'XAF'");
+        caches.getCache("exchange-rates").clear();
+        try {
+            leave("1000.00");
+            assertThat(prizes(goldOf(traveler))).containsExactly("FEE_CODE80");
+            roll = FIRST;
+            assertThat(spin(traveler).prize().type()).isEqualTo("FEE_CODE");
+            jdbc.update("update reward_settings set monthly_budget_eur = null");
+            delivered(sender, traveler);
+            assertThat(prizes(goldOf(traveler))).containsExactly("5", "2", "1", "FEE_CODE80");
+        } finally {
+            jdbc.update("insert into exchange_rates (currency, units_per_eur) values ('XAF', ?)", rate);
+            caches.getCache("exchange-rates").clear();
+            used.setReleasedAt(java.time.OffsetDateTime.now(ZoneOffset.UTC));
+            used.setReleaseReason("BID_CANCELLED");
+            redemptions.saveAndFlush(used);
+        }
     }
 
     private PromoRedemptionEntity redeem(UUID bidId, UserEntity sender, PromoCodeOrigin origin) {

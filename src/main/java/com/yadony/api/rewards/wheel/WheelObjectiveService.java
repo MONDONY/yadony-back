@@ -13,10 +13,10 @@ import com.yadony.api.rewards.wheel.config.WheelKind;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -159,19 +159,20 @@ public class WheelObjectiveService {
      * code ne pourra simplement plus resservir. Un solde gagné, crédité ou en attente de l'être, n'est jamais repris.
      * Vaut même roue éteinte depuis. Rejouable sans effet.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = WheelTransactions.TIMEOUT_SECONDS)
     public void parcelCancelled(UUID bidId) {
-        cancel(WheelSeriesSource.PARCEL_SENT, bidId.toString());
-        parcels.find(bidId).ifPresent(p -> cancel(WheelSeriesSource.TRIP_FIRST_PARCEL, tripReference(p)));
-        // Remboursé après la livraison : les chances de la roue en or aussi.
-        GoldWheelService.SOURCES.forEach(source -> cancel(source, bidId.toString()));
+        transactions.runRetrying(() -> {
+            cancel(List.of(WheelSeriesSource.PARCEL_SENT), bidId.toString());
+            parcels.find(bidId).ifPresent(p -> cancel(List.of(WheelSeriesSource.TRIP_FIRST_PARCEL), tripReference(p)));
+            // Remboursé après la livraison : les chances de la roue en or aussi.
+            cancel(GoldWheelService.SOURCES, bidId.toString());
+        });
     }
 
     /** À appeler dans une transaction. */
-    void cancel(WheelSeriesSource source, String reference) {
-        seriesService.cancelUnplayed(source, reference);
+    void cancel(Collection<WheelSeriesSource> sources, String reference) {
+        seriesService.cancelUnplayed(sources, reference);
         // Lu après le verrou ci-dessus : un tour en cours est alors terminé, et son gain visible.
-        for (WheelSeriesEntity series : seriesRepository.lockWon(source, reference)) {
+        for (WheelSeriesEntity series : seriesRepository.lockWon(sources, reference)) {
             spinRepository.findBySeriesIdAndWonTrue(series.getId())
                     .flatMap(spin -> grantRepository.findByReference(spin.getId().toString()))
                     .filter(grant -> grant.getPromoCodeId() != null
@@ -179,7 +180,7 @@ public class WheelObjectiveService {
                     .ifPresent(grant -> {
                         series.end(WheelSeriesStatus.CANCELLED, clock.now());
                         auditService.log("REWARD_GRANT", grant.getId(), "WHEEL_REWARD_REVOKED", series.getUserId(),
-                                Map.of("seriesId", series.getId().toString(), "objective", source.name(),
+                                Map.of("seriesId", series.getId().toString(), "objective", series.getSource().name(),
                                         "reference", reference, "promoCodeId", grant.getPromoCodeId().toString()));
                     });
         }

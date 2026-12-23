@@ -31,7 +31,7 @@ class WheelTransactions {
         newTransaction.executeWithoutResult(tx -> work.run());
     }
 
-    /** Pour un travail qui tient un colis ({@link WheelParcels}) : un verrou trop long à venir relâche tout et recommence. */
+    /** Un verrou trop long à venir ({@link WheelParcels#lock}) ou un interblocage relâche tout et recommence. */
     void runRetrying(Runnable work) {
         for (int attempt = 1; ; attempt++) {
             try {

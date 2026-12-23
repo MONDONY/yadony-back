@@ -1,6 +1,7 @@
 package com.yadony.api.rewards.wheel;
 
 import com.yadony.api.auth.UserRepository;
+import com.yadony.api.rewards.wheel.WheelParcels.Standing;
 import com.yadony.api.rewards.wheel.config.WheelAudience;
 import com.yadony.api.rewards.wheel.config.WheelConfig;
 import com.yadony.api.rewards.wheel.config.WheelConfigService;
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,15 +36,17 @@ public class WheelSeriesService {
     private final WheelSeriesRepository repository;
     private final UserRepository userRepository;
     private final WheelConfigService config;
+    private final WheelParcels parcels;
     private final WheelClock clock;
     private final TransactionTemplate transaction;
 
     public WheelSeriesService(WheelSeriesRepository repository, UserRepository userRepository,
-                              WheelConfigService config, WheelClock clock,
+                              WheelConfigService config, WheelParcels parcels, WheelClock clock,
                               PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.userRepository = userRepository;
         this.config = config;
+        this.parcels = parcels;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
     }
@@ -69,33 +73,81 @@ public class WheelSeriesService {
                 now, now.plusDays(settings.chancesExpiryDays()), now)));
     }
 
-    /** Annule les chances non jouées de cette origine, pour tous les comptes. Rend le nombre de séries annulées. */
+    /** Annule les chances non jouées de ces origines, pour tous les comptes. Rend le nombre de séries annulées. */
     @Transactional
-    public int cancelUnplayed(WheelSeriesSource source, String reference) {
+    public int cancelUnplayed(Collection<WheelSeriesSource> sources, String reference) {
         LocalDateTime now = clock.now();
-        return change(source, reference, s -> true, s -> s.end(WheelSeriesStatus.CANCELLED, now));
+        return change(sources, reference, s -> true, s -> s.end(WheelSeriesStatus.CANCELLED, now));
     }
 
-    /** Gèle les chances de cette origine (litige). Une série déjà expirée le reste. */
+    /** Gèle les chances de ces origines (litige). Une série déjà expirée le reste. */
     @Transactional
-    public int suspend(WheelSeriesSource source, String reference) {
+    public int suspend(Collection<WheelSeriesSource> sources, String reference) {
         LocalDateTime now = clock.now();
-        return change(source, reference, s -> s.getStatus() == WheelSeriesStatus.ACTIVE && !s.isExpiredAt(now),
+        return change(sources, reference, s -> s.getStatus() == WheelSeriesStatus.ACTIVE && !s.isExpiredAt(now),
                 s -> s.suspend(now));
     }
 
     /** Rend les chances gelées ; leur expiration est repoussée de la durée du litige. */
     @Transactional
-    public int resume(WheelSeriesSource source, String reference) {
+    public int resume(Collection<WheelSeriesSource> sources, String reference) {
         LocalDateTime now = clock.now();
-        return change(source, reference, s -> s.getStatus() == WheelSeriesStatus.SUSPENDED, s -> s.resume(now));
+        return change(sources, reference, s -> s.getStatus() == WheelSeriesStatus.SUSPENDED, s -> s.resume(now));
     }
 
-    private int change(WheelSeriesSource source, String reference, Predicate<WheelSeriesEntity> when,
+    /**
+     * Aligne les séries ouvertes d'un colis livré sur son état : gelées pendant un litige, rendues ensuite, annulées
+     * si la livraison est perdue. L'état est relu APRÈS le verrou des séries : un litige enregistré plus tard annonce
+     * son ouverture plus tard, et cette annonce attend ce verrou.
+     *
+     * @return l'état du colis, vide s'il n'existe pas
+     */
+    @Transactional
+    public Optional<Standing> align(Collection<WheelSeriesSource> sources, UUID bidId) {
+        LocalDateTime now = clock.now();
+        List<WheelSeriesEntity> open = repository.lockOpenByReference(sources, bidId.toString());
+        Optional<Standing> standing = parcels.standing(bidId);
+        standing.ifPresent(state -> open.forEach(s -> align(s, state, now)));
+        return standing;
+    }
+
+    private static void align(WheelSeriesEntity series, Standing standing, LocalDateTime now) {
+        if (!misaligned(series, standing, now)) {
+            return;
+        }
+        switch (standing) {
+            case LOST -> series.end(WheelSeriesStatus.CANCELLED, now);
+            case DISPUTED -> series.suspend(now);
+            case CLEAR -> series.resume(now);
+        }
+    }
+
+    /** Une série ouverte dont l'état ne suit pas celui du colis. Une série déjà expirée le reste. */
+    private static boolean misaligned(WheelSeriesEntity series, Standing standing, LocalDateTime now) {
+        return switch (standing) {
+            case LOST -> !series.isExpiredAt(now);
+            case DISPUTED -> series.getStatus() == WheelSeriesStatus.ACTIVE && !series.isExpiredAt(now);
+            case CLEAR -> series.getStatus() == WheelSeriesStatus.SUSPENDED;
+        };
+    }
+
+    /** État du colis dont vient une série en or ; vide pour la roue normale. */
+    private Optional<Standing> standing(WheelSeriesEntity series) {
+        if (series.getWheel() != WheelKind.GOLD) {
+            return Optional.empty();
+        }
+        try {
+            return parcels.standing(UUID.fromString(series.getReference()));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    private int change(Collection<WheelSeriesSource> sources, String reference, Predicate<WheelSeriesEntity> when,
                        Consumer<WheelSeriesEntity> action) {
-        requireEarned(source);
+        sources.forEach(WheelSeriesService::requireEarned);
         List<WheelSeriesEntity> matching =
-                repository.lockOpenByReference(source, reference).stream().filter(when).toList();
+                repository.lockOpenByReference(sources, reference).stream().filter(when).toList();
         matching.forEach(action);
         return matching.size();
     }
@@ -106,11 +158,12 @@ public class WheelSeriesService {
         }
     }
 
-    /** Séries ouvertes pour l'affichage. Écrit seulement s'il faut créer la première série ou en faire expirer une. */
+    /** Séries ouvertes pour l'affichage. Écrit seulement s'il faut créer, faire expirer ou réaligner une série. */
     List<WheelSeriesEntity> read(UUID userId, WheelKind kind, WheelSettings settings, LocalDateTime now) {
         List<WheelSeriesEntity> open = repository.findOpen(userId, kind);
         boolean stale = open.stream().anyMatch(s -> s.isExpiredAt(now))
-                || kind == WheelKind.NORMAL && open.stream().noneMatch(WheelSeriesEntity::isCooldown);
+                || kind == WheelKind.NORMAL && open.stream().noneMatch(WheelSeriesEntity::isCooldown)
+                || open.stream().anyMatch(s -> standing(s).filter(state -> misaligned(s, state, now)).isPresent());
         if (!stale) {
             return open;
         }
@@ -121,12 +174,15 @@ public class WheelSeriesService {
     }
 
     /**
-     * Séries ouvertes, verrouillées et à jour. À appeler dans une transaction, sous le verrou du compte.
+     * Séries ouvertes, verrouillées et à jour. C'est ici, dans la transaction du tour, qu'aucun tour en or ne passe
+     * pendant un litige ouvert et qu'aucune série ne reste gelée pour toujours, même si un événement a manqué. À
+     * appeler dans une transaction, sous le verrou du compte.
      *
      * @param settings réglages de {@code kind}, lus une seule fois par l'appelant
      */
     List<WheelSeriesEntity> refresh(UUID userId, WheelKind kind, WheelSettings settings, LocalDateTime now) {
         for (WheelSeriesEntity series : repository.lockOpen(userId, kind)) {
+            standing(series).ifPresent(state -> align(series, state, now));
             if (series.isExpiredAt(now)) {
                 series.end(WheelSeriesStatus.EXPIRED, series.getExpiresAt());
                 openNextCooldown(series, settings, now);
