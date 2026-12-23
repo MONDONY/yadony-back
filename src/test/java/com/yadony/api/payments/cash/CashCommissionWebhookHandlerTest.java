@@ -84,6 +84,7 @@ class CashCommissionWebhookHandlerTest {
             assertThat(user.getCommissionCardExpMonth()).isEqualTo(12);
             assertThat(user.getCommissionCardExpYear()).isEqualTo(2028);
             verify(userRepo).save(user);
+            verify(events).publishEvent(new com.yadony.api.payments.events.PaymentMethodAddedEvent(user.getId()));
         }
 
         @Test

@@ -2547,6 +2547,7 @@ class CashCommissionServiceTest {
             assertThat(user.getCommissionCardExpMonth()).isEqualTo(12);
             assertThat(user.getCommissionCardExpYear()).isEqualTo(2030);
             verify(userRepo).save(user);
+            verify(events).publishEvent(new com.yadony.api.payments.events.PaymentMethodAddedEvent(userId));
         }
 
         @Test

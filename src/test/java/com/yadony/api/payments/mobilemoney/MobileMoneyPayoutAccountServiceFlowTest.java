@@ -75,7 +75,8 @@ class MobileMoneyPayoutAccountServiceFlowTest {
         UserRepository users = mock(UserRepository.class, AdditionalAnswers.delegatesTo(userRepository));
         doAnswer(inv -> userRepository.findById(inv.getArgument(0))).when(users).findByIdForUpdate(any());
         service = new MobileMoneyPayoutAccountService(users, repository, accounts,
-                new PawapayProviderResolver(client), audit, props, messagesResolver);
+                new PawapayProviderResolver(client), audit, props, messagesResolver,
+                org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class));
         Map<String, PawapayProviderConfig> conf = new LinkedHashMap<>();
         conf.put("ORANGE_CIV", new PawapayProviderConfig("ORANGE_CIV", "CIV", "XOF", OK, OK));
         conf.put("ORANGE_SEN", new PawapayProviderConfig("ORANGE_SEN", "SEN", "XOF", OK, OK));

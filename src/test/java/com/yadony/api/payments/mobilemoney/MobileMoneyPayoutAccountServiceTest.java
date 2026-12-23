@@ -94,9 +94,12 @@ class MobileMoneyPayoutAccountServiceTest {
         TestMessages.clearRequest();
     }
 
+    private final org.springframework.context.ApplicationEventPublisher events =
+            org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class);
+
     private MobileMoneyPayoutAccountService newService(boolean enabled) {
         return new MobileMoneyPayoutAccountService(userRepository, repository, accounts,
-                new PawapayProviderResolver(client), audit, props(enabled), TestMessages.resolver());
+                new PawapayProviderResolver(client), audit, props(enabled), TestMessages.resolver(), events);
     }
 
     private static PawapayProperties props(boolean enabled) {
@@ -305,12 +308,13 @@ class MobileMoneyPayoutAccountServiceTest {
                         List.of(ORANGE_CIV, MTN_CIV), null));
         when(repository.findByUserIdAndProviderAndDeletedAtIsNull(userId, "ORANGE_CIV")).thenReturn(Optional.empty());
         MobileMoneyPayoutAccountService withoutPrediction = new MobileMoneyPayoutAccountService(userRepository,
-                repository, accounts, resolver, audit, props(true), TestMessages.resolver());
+                repository, accounts, resolver, audit, props(true), TestMessages.resolver(), events);
 
         AccountView view = withoutPrediction.add(userId, CIV_ORANGE_NUMBER, "ORANGE_CIV");
 
         assertThat(view.provider()).isEqualTo("ORANGE_CIV");
         verify(repository).save(any());
+        verify(events).publishEvent(new com.yadony.api.payments.events.PaymentMethodAddedEvent(userId));
     }
 
     @Test
