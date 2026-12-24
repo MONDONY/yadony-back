@@ -12,4 +12,5 @@ Your address and this name are only shown to the customer whose order you accept
 Your trips with the option come before the others in Shopping. An order heavier than your maximum cannot be sent to you. What you do not take is still set in your trip's content.
 On a request, you see what you earn, the items, the day they reach your place and your address. "Accept" is enough. You can also suggest another price or decline. Without the option, the app asks for the address at that point.
 When the parcel arrives, open it and check it in three steps: tick the items received, take a photo, weigh the parcel. "All good, I keep it" lights up once the three are done. "There is a problem" warns the customer and our team; you can then refuse the parcel.
+If a purchase arrives after you have left, the client chooses: wait for your next trip, or cancel free of charge. If they wait, open the parcel and tap "Add it to this trip": it leaves at the same price, to the same city.
 You are paid on delivery, as for any parcel.

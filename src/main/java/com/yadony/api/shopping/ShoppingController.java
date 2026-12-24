@@ -5,6 +5,8 @@ import com.yadony.api.matching.dto.BidResponse;
 import com.yadony.api.shopping.dto.ReceptionConsentRequest;
 import com.yadony.api.shopping.dto.ReceptionConsentResponse;
 import com.yadony.api.shopping.dto.ReceptionRequest;
+import com.yadony.api.shopping.dto.ShoppingNextTripRequest;
+import com.yadony.api.shopping.dto.ShoppingNextTripsResponse;
 import com.yadony.api.shopping.dto.ShoppingOrderRequest;
 import com.yadony.api.shopping.dto.StrayArrivalRequest;
 import jakarta.validation.Valid;
@@ -13,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -38,10 +41,12 @@ import java.util.UUID;
 public class ShoppingController {
 
     private final ShoppingService service;
+    private final ShoppingNextTripService nextTripService;
     private final BidService bidService;
 
-    public ShoppingController(ShoppingService service, BidService bidService) {
+    public ShoppingController(ShoppingService service, ShoppingNextTripService nextTripService, BidService bidService) {
         this.service = service;
+        this.nextTripService = nextTripService;
         this.bidService = bidService;
     }
 
@@ -77,6 +82,33 @@ public class ShoppingController {
                                                            @PathVariable UUID bidId,
                                                            @Valid @RequestBody StrayArrivalRequest request) {
         service.declareStrayArrival(bidId, firebaseUid, request);
+        return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
+    }
+
+    /** Achat resté à quai : l'expéditeur choisit d'attendre le prochain voyage du même voyageur (lot 5). */
+    @PostMapping("/bids/{bidId}/shopping/wait-next-trip")
+    @PreAuthorize("hasRole('SENDER')")
+    public ResponseEntity<BidResponse> waitForNextTrip(@AuthenticationPrincipal String firebaseUid,
+                                                       @PathVariable UUID bidId) {
+        nextTripService.waitForNextTrip(bidId, firebaseUid);
+        return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
+    }
+
+    /** Achat resté à quai : trajets à venir où le voyageur peut l'emporter, le plus proche d'abord. */
+    @GetMapping("/bids/{bidId}/shopping/next-trips")
+    @PreAuthorize("hasRole('TRAVELER')")
+    public ShoppingNextTripsResponse nextTrips(@AuthenticationPrincipal String firebaseUid,
+                                               @PathVariable UUID bidId) {
+        return nextTripService.possibleTrips(bidId, firebaseUid);
+    }
+
+    /** Achat resté à quai : le voyageur l'emporte à l'un de ses trajets à venir, au même prix. */
+    @PostMapping("/bids/{bidId}/shopping/next-trip")
+    @PreAuthorize("hasRole('TRAVELER')")
+    public ResponseEntity<BidResponse> moveToNextTrip(@AuthenticationPrincipal String firebaseUid,
+                                                      @PathVariable UUID bidId,
+                                                      @Valid @RequestBody ShoppingNextTripRequest request) {
+        nextTripService.moveToNextTrip(bidId, firebaseUid, request.announcementId());
         return ResponseEntity.ok(bidService.getBidAfterOwnMutation(bidId, firebaseUid));
     }
 

@@ -2323,6 +2323,23 @@ public class BidService {
                 commissionGridService.require(bid.getCommissionGridId()), reductions).gross();
     }
 
+    /**
+     * Fige sur le colis le prix convenu (net et brut) avant qu'il ne change de trajet ({@code shopping/}, achat resté à
+     * quai) : un colis au tarif du trajet serait sinon recalculé avec le tarif du nouveau. Sans effet sur un colis
+     * négocié, dont le prix est déjà figé. L'argent est réglé : seules les lectures en dépendent.
+     */
+    public void freezeAgreedPrice(BidEntity bid, AnnouncementEntity trip) {
+        if (bid.getNegotiatedNetEur() != null) {
+            return;
+        }
+        BigDecimal net = BidNetTotal.compute(bid, trip, bidGridItemRepository.findByBidId(bid.getId()));
+        BigDecimal gross = bid.getCommissionGridId() != null
+                ? gridSenderAmount(bid, trip, net)
+                : legacySenderAmount(bid, trip, net, null);
+        bid.setNegotiatedNetEur(net);
+        bid.setNegotiatedGrossEur(gross);
+    }
+
     /** Adresse de remise du colis au voyageur, prise sur le trajet. */
     private static AddressDto handoverAddress(AnnouncementEntity announcement) {
         if (announcement == null || announcement.getPickupLat() == null

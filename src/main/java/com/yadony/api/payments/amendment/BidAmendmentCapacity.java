@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 
 /**
  * Kilos (ou volume, sur un trajet vendu au m³) d'une modification retirés du trajet, et rendus une seule fois. Toujours sous le verrou du trajet
@@ -150,6 +151,38 @@ public class BidAmendmentCapacity {
             amendment.setCapacityReservedVolumeM3(BigDecimal.ZERO);
         }
         amendments.save(amendment);
+    }
+
+    /** Kilos que les modifications acquises du colis retiennent encore sur son trajet ; zéro sans modification. */
+    public BigDecimal heldKg(UUID bidId) {
+        return amendments.findByBidIdOrderByCreatedAtDesc(bidId).stream()
+                .map(BidAmendmentEntity::getCapacityReservedKg)
+                .filter(kg -> kg != null && kg.signum() > 0)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * Le colis change de trajet (achat resté à quai) : ses modifications le suivent, avec les kilos qu'elles retiennent.
+     * Sans cela, le rendu irait un jour à l'ancien trajet et le nouveau serait surréservé. Les deux trajets sont
+     * verrouillés et enregistrés par l'appelant, qui a contrôlé la place ({@link #heldKg}).
+     */
+    public void moveTo(UUID bidId, AnnouncementEntity from, AnnouncementEntity to) {
+        for (BidAmendmentEntity amendment : amendments.findByBidIdForUpdate(bidId)) {
+            if (!from.getId().equals(amendment.getAnnouncementId())) {
+                continue;
+            }
+            BigDecimal kg = amendment.getCapacityReservedKg();
+            if (kg != null && kg.signum() > 0) {
+                from.releaseCapacity(kg);
+                if (consumesCapacity(to, kg)) {
+                    to.reserveCapacity(kg);
+                } else {
+                    amendment.setCapacityReservedKg(BigDecimal.ZERO);
+                }
+            }
+            amendment.setAnnouncementId(to.getId());
+            amendments.save(amendment);
+        }
     }
 
     /** L'ajout a-t-il encore des kilos ou du volume retirés du trajet ? */

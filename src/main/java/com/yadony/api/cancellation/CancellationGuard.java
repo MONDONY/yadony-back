@@ -72,11 +72,15 @@ public final class CancellationGuard {
      * remis, impossible pour un expéditeur qui vit à l'étranger. Le voyageur et le système gardent leurs chemins. Sans
      * effet pour un colis ordinaire ou sans port. À appeler avant toute écriture.
      *
+     * <p>Exception (lot 5) : un achat reçu après le départ du trajet reste à quai. Le client choisit d'attendre le prochain
+     * voyage ou d'annuler sans frais, comme pour un achat pas encore reçu ; le carton suit alors la règle des trente
+     * jours ({@code ShoppingParcelClosure}). Une fois ajouté à un autre voyage, il n'est plus reporté : la règle revient.
+     *
      * @param bySender l'appelant est l'expéditeur (et pas le voyageur du trajet)
      */
     public static void assertSenderMayCancelShopping(BidEntity bid, boolean bySender, ShoppingGate shoppingGate) {
         if (bySender && bid.getParcelKind() == ParcelKind.SHOPPING && shoppingGate != null
-                && shoppingGate.isReceivedConform(bid.getId())) {
+                && shoppingGate.isReceivedConform(bid.getId()) && !shoppingGate.isDeferred(bid.getId())) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, SHOPPING_CANCEL_AFTER_RECEPTION,
                     "problem." + SHOPPING_CANCEL_AFTER_RECEPTION);
         }

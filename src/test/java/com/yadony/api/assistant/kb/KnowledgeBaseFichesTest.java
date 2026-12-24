@@ -1029,6 +1029,30 @@ class KnowledgeBaseFichesTest {
     }
 
     /**
+     * Shopping en 3 étapes, lot 5 : commander et suivre a sa propre fiche. Elle dit la réalité : l'app ne remplit pas le
+     * panier, le numéro est facultatif, et un achat arrivé trop tard attend le prochain voyage ou s'annule sans frais.
+     */
+    @Test
+    void commanderAchat_existeEnFrEtEn_etRepondAuxQuestionsDuLot5() {
+        KnowledgeBase kb = productionKb();
+        Map<String, List<String>> faits = Map.of(
+                "fr", List.of("« Ouvrir »", "ne remplit pas le panier", "« C'est commandé »", "facultatifs",
+                        "prochain voyage vers la même ville", "au même prix", "annuler sans frais", "60 jours"),
+                "en", List.of("\"Open\"", "does not fill the cart", "\"I've ordered\"", "optional",
+                        "next trip to the same city", "at the same price", "cancel free of charge", "60 days"));
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("commander-achat")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/envois", "/shopping");
+            assertThat(fiche.body()).as(locale).contains(faits.get(locale)).doesNotContain("—", "%", "€");
+        }
+        assertThat(firstHit(kb, "fr", "J'ai commandé mais je n'ai pas le numéro de commande")).isEqualTo("commander-achat");
+        assertThat(firstHit(kb, "fr", "Mon achat est arrivé trop tard, le voyageur est parti")).isEqualTo("commander-achat");
+        assertThat(firstHit(kb, "en", "I ordered but I don't have the order number")).isEqualTo("commander-achat");
+    }
+
+    /**
      * Shopping lot 2c : la sélection a sa propre fiche (la fiche achat-en-ligne approchait des 2 000 caractères), même
      * {@code id} en français et en anglais, bouton « Y aller » vers l'écran Shopping. Elle dit la réalité de l'app :
      * l'ajout réussit toujours (titre de la page à défaut), quantité de 1 à 99 et précisions de 120 caractères (bornes

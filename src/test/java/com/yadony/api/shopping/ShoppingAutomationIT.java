@@ -753,11 +753,12 @@ class ShoppingAutomationIT {
     }
 
     @Test
-    @DisplayName("l'expéditeur ne peut plus annuler après une réception conforme : 409, rien d'écrit")
+    @DisplayName("l'expéditeur ne peut plus annuler un achat reçu et remis au voyage : 409, rien d'écrit")
     void senderCannotCancelAfterConformReception() throws Exception {
         AnnouncementEntity trip = fx.planeTrip(10);
+        // Reçu avant le départ, pas encore remis (demande en cours sur le colis) : pas à quai, donc pas annulable.
         Parcel setAside = shoppingBid(trip, "ACCEPTED");
-        receivedConform(setAside.bidId(), "RECEIVED_DEFERRED");
+        receivedConform(setAside.bidId(), "RECEIVED");
         Parcel handedOver = shoppingBid(trip, "HANDED_OVER");
         receivedConform(handedOver.bidId(), "RECEIVED");
 

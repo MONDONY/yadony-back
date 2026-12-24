@@ -95,6 +95,10 @@ public class ShoppingParcelEntity extends BaseEntity {
     @Column(name = "origin_announcement_id")
     private UUID originAnnouncementId;
 
+    /** Le client a choisi d'attendre le prochain voyage du même voyageur (V449) ; remis à zéro à chaque déplacement. */
+    @Column(name = "wait_next_trip_at")
+    private LocalDateTime waitNextTripAt;
+
     @Column(name = "reminder_d2_sent_at")
     private LocalDateTime reminderD2SentAt;
 
@@ -237,6 +241,9 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     public UUID getOriginAnnouncementId() { return originAnnouncementId; }
     public void setOriginAnnouncementId(UUID originAnnouncementId) { this.originAnnouncementId = originAnnouncementId; }
+
+    public LocalDateTime getWaitNextTripAt() { return waitNextTripAt; }
+    public void setWaitNextTripAt(LocalDateTime waitNextTripAt) { this.waitNextTripAt = waitNextTripAt; }
 
     public LocalDateTime getReminderD2SentAt() { return reminderD2SentAt; }
     public void setReminderD2SentAt(LocalDateTime reminderD2SentAt) { this.reminderD2SentAt = reminderD2SentAt; }
