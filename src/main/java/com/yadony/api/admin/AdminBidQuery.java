@@ -1,6 +1,7 @@
 package com.yadony.api.admin;
 
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.payments.cash.PaymentMethod;
 
 import java.time.LocalDate;
@@ -18,6 +19,7 @@ import java.util.UUID;
  * @param phoneSuffix chiffres à retrouver en fin du téléphone du destinataire (voir
  *        {@link AdminSearchTerms#phoneSuffix}), ou null : saisie qui n'est pas un numéro valide, ou droit absent
  * @param now horloge de la requête (UTC), d'où découlent les fenêtres d'alerte et de la vue « récents »
+ * @param parcelKind sorte de colis ({@code STANDARD}, {@code SHOPPING}), ou null : toutes
  */
 public record AdminBidQuery(
         AdminBidView view,
@@ -32,7 +34,8 @@ public record AdminBidQuery(
         Integer alertRank,
         LocalDateTime from,
         LocalDateTime to,
-        LocalDateTime now) {
+        LocalDateTime now,
+        String parcelKind) {
 
     public static final int MAX_TOKENS = 4;
 
@@ -72,7 +75,14 @@ public record AdminBidQuery(
                 alert != null ? alert.rank() : null,
                 from,
                 to,
-                now);
+                now,
+                null);
+    }
+
+    /** La même recherche, limitée à une sorte de colis ; {@code null} ne filtre pas. */
+    public AdminBidQuery withParcelKind(ParcelKind kind) {
+        return new AdminBidQuery(view, status, announcementId, tokens, idTerm, scope, phoneSuffix, paymentMethod,
+                content, alertRank, from, to, now, kind != null ? kind.name() : null);
     }
 
     /** Jetons de la saisie ; une saisie non vide sans aucun jeton (que des % ou _) ne trouve rien. */

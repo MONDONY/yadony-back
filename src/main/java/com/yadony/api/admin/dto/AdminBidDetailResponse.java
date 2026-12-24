@@ -59,7 +59,9 @@ public record AdminBidDetailResponse(
     /** Alerte la plus urgente (DISPUTE_OPEN, NO_SHOW, PAYMENT_PENDING, LATE), la même règle que la liste. */
     String alert,
     /** Volume réservé en m³ (colis bateau) ; null hors bateau. */
-    BigDecimal volumeM3
+    BigDecimal volumeM3,
+    /** Achat en ligne livré chez le voyageur ; null pour un colis ordinaire. */
+    AdminBidShoppingResponse shopping
 ) {
 
     /** Ancienne forme (avant le bateau) : volume à null. */
@@ -73,7 +75,7 @@ public record AdminBidDetailResponse(
         this(id, status, announcementId, senderName, travelerName, corridor, weightKg, netEur, paymentMethod,
                 createdAt, contentCategory, recipientName, trackingNumber, commissionRate, refusalReason, currency,
                 description, trip, sender, traveler, recipient, money, links, confirmationCodePresent, photoUrls,
-                milestones, incidents, alert, null);
+                milestones, incidents, alert, null, null);
     }
 
     /** Trajet : l'annonce du voyageur à laquelle le colis est rattaché. */

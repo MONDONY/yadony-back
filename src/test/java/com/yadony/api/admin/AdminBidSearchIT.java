@@ -12,6 +12,7 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.TransportMode;
 import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRepository;
@@ -164,6 +165,7 @@ class AdminBidSearchIT {
         AdminBidAlert alert;
         LocalDateTime from;
         LocalDateTime to;
+        ParcelKind kind;
 
         Q view(AdminBidView v) { view = v; return this; }
         Q status(BidStatus s) { status = s; return this; }
@@ -176,10 +178,11 @@ class AdminBidSearchIT {
         Q alert(AdminBidAlert a) { alert = a; return this; }
         Q from(LocalDateTime f) { from = f; return this; }
         Q to(LocalDateTime t) { to = t; return this; }
+        Q kind(ParcelKind k) { kind = k; return this; }
 
         AdminBidQuery build() {
             return AdminBidQuery.of(view, status, announcementId, query, scope, phones, paymentMethod,
-                    content, alert, from, to, NOW_UTC);
+                    content, alert, from, to, NOW_UTC).withParcelKind(kind);
         }
     }
 
@@ -732,5 +735,18 @@ class AdminBidSearchIT {
         assertThat(ranks(calm)).isEmpty();
         assertThat(AdminBidAlert.ofRank(0)).isEmpty();
         assertThat(AdminBidAlert.ofRank(4)).contains(AdminBidAlert.LATE);
+    }
+
+    @Test
+    void filter_byParcelKind_keepsOnlyThatKind_inTheListAndTheCounts() {
+        AnnouncementEntity a = trip();
+        BidEntity purchase = bid(a, sender, BidStatus.ACCEPTED, b -> b.setParcelKind(ParcelKind.SHOPPING));
+        BidEntity ordinary = bid(a, sender, BidStatus.ACCEPTED);
+
+        assertThat(ids(q().on(a).kind(ParcelKind.SHOPPING))).containsExactly(purchase.getId());
+        assertThat(ids(q().on(a).kind(ParcelKind.STANDARD))).containsExactly(ordinary.getId());
+        assertThat(ids(q().on(a))).containsExactlyInAnyOrder(purchase.getId(), ordinary.getId());
+        assertThat(bidRepository.countAdmin(q().on(a).kind(ParcelKind.SHOPPING).build()).getAll()).isEqualTo(1);
+        assertThat(bidRepository.countAdmin(q().on(a).build()).getAll()).isEqualTo(2);
     }
 }

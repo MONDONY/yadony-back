@@ -11,7 +11,12 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.TransportMode;
+import com.yadony.api.shopping.ShoppingOrderEntity;
+import com.yadony.api.shopping.ShoppingOrderRepository;
+import com.yadony.api.shopping.ShoppingParcelEntity;
+import com.yadony.api.shopping.ShoppingParcelRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,6 +62,8 @@ class AdminBidsControllerIT {
     @MockitoBean BidRepository bidRepo;
     @MockitoBean AnnouncementRepository announcementRepo;
     @MockitoBean AdminBidDetailAssembler assembler;
+    @MockitoBean ShoppingParcelRepository shoppingParcels;
+    @MockitoBean ShoppingOrderRepository shoppingOrders;
 
     private static final UUID BID = UUID.randomUUID();
     private static final UUID ANN = UUID.randomUUID();
@@ -146,6 +153,68 @@ class AdminBidsControllerIT {
                 .andExpect(jsonPath("$.confirmationCodePresent").value(true))
                 // Jamais la valeur du code de remise.
                 .andExpect(result -> assertThat(result.getResponse().getContentAsString()).doesNotContain("654321"));
+    }
+
+    /** Achat en ligne à l'adresse donnée, une commande avec capture et lien de suivi. */
+    private void shoppingBid() {
+        BidEntity b = bid();
+        b.setParcelKind(ParcelKind.SHOPPING);
+        when(bidRepo.findById(BID)).thenReturn(Optional.of(b));
+        when(assembler.extras(any(), any(), any())).thenReturn(new AdminBidDetailAssembler.Extras(
+                null, null, null, null, null, null, false, List.of(), null, null));
+        ShoppingParcelEntity parcel = new ShoppingParcelEntity(BID, "Zara", LocalDate.of(2026, 12, 31));
+        parcel.setConsentAt(LocalDateTime.of(2026, 12, 22, 17, 4));
+        parcel.setReceptionStreet("12 rue des Lilas");
+        parcel.setReceptionCity("Paris");
+        parcel.setReceptionRecipientName("Fatou Sylla");
+        ShoppingOrderEntity order = new ShoppingOrderEntity(BID, "ZR48201937", null, null);
+        order.setCaptureKey("bids/x/merci.jpg");
+        order.setTrackingUrl("https://suivi.test/zr?codePostal=75019");
+        when(shoppingParcels.findByBidId(BID)).thenReturn(Optional.of(parcel));
+        when(shoppingOrders.findByBidIdOrderByCreatedAtAsc(BID)).thenReturn(List.of(order));
+    }
+
+    private static UsernamePasswordAuthenticationToken with(AdminPermission... permissions) {
+        List<GrantedAuthority> authorities = new ArrayList<>(List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+        for (AdminPermission p : permissions) authorities.add(new SimpleGrantedAuthority(p.name()));
+        return new UsernamePasswordAuthenticationToken(
+                new AdminPrincipal(ADMIN_ID, "a@yadony.test", AdminRole.SUPPORT, false, "uid"), null, authorities);
+    }
+
+    @Test
+    void achatEnLigne_sansUserView_niAdresseNiCaptureNiSuivi() throws Exception {
+        shoppingBid();
+        mockMvc.perform(get("/admin/bids/{id}", BID).with(authentication(with(AdminPermission.BID_VIEW))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shopping.merchantName").value("Zara"))
+                .andExpect(jsonPath("$.shopping.addressStatus").value("MASKED"))
+                .andExpect(jsonPath("$.shopping.address").doesNotExist())
+                .andExpect(jsonPath("$.shopping.orders[0].orderNumber").value("ZR48201937"))
+                .andExpect(jsonPath("$.shopping.orders[0].capture.status").value("MASKED"))
+                .andExpect(jsonPath("$.shopping.orders[0].trackingMasked").value(true))
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString())
+                        .doesNotContain("Lilas").doesNotContain("Sylla").doesNotContain("merci.jpg").doesNotContain("75019"));
+    }
+
+    @Test
+    void achatEnLigne_avecUserView_adresseEtSuivi() throws Exception {
+        shoppingBid();
+        mockMvc.perform(get("/admin/bids/{id}", BID)
+                        .with(authentication(with(AdminPermission.BID_VIEW, AdminPermission.USER_VIEW))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shopping.address.street").value("12 rue des Lilas"))
+                .andExpect(jsonPath("$.shopping.orders[0].trackingUrl").value("https://suivi.test/zr?codePostal=75019"));
+    }
+
+    @Test
+    void colisOrdinaire_pasDeBlocAchatEnLigne() throws Exception {
+        shoppingBid();
+        BidEntity ordinary = bid();
+        when(bidRepo.findById(BID)).thenReturn(Optional.of(ordinary));
+        mockMvc.perform(get("/admin/bids/{id}", BID)
+                        .with(authentication(with(AdminPermission.BID_VIEW, AdminPermission.USER_VIEW))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shopping").doesNotExist());
     }
 
     @Test

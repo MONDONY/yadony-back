@@ -347,9 +347,11 @@ class AdminSupportControllerIntegrationTest {
                 anyString(), any());
         awaitNotifications(user.getId(), 1);
         Thread.sleep(300);
-        verify(fcmService, org.mockito.Mockito.times(1)).sendToUser(any(), anyString(), anyString(), any());
+        // Lui seul : la notification d'un test précédent, asynchrone, peut encore arriver ici.
+        verify(fcmService, org.mockito.Mockito.times(1)).sendToUser(eq(user.getId()), anyString(), anyString(), any());
         // findAll() relirait la colonne JSONB, que H2 ne sait pas relire : SQL direct.
-        assertThat(jdbcTemplate.queryForList("SELECT type FROM notifications", String.class))
+        assertThat(jdbcTemplate.queryForList("SELECT type FROM notifications WHERE user_id = ?", String.class,
+                user.getId()))
                 .containsExactly("SUPPORT_MESSAGE");
         assertThat(jdbcTemplate.queryForList(
                 "SELECT CAST(user_id AS VARCHAR) FROM notifications", String.class))

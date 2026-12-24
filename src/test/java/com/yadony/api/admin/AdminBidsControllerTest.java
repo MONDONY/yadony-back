@@ -30,10 +30,12 @@ class AdminBidsControllerTest {
     @Mock AnnouncementRepository announcementRepo;
     @Mock AdminBidDetailAssembler assembler;
     @Mock UserRepository userRepo;
+    @Mock AdminBidShoppingAssembler shoppingAssembler;
     @Mock com.yadony.api.matching.BidGridItemRepository bidGridItemRepo;
 
     private AdminBidsController controller() {
-        return new AdminBidsController(bidRepo, announcementRepo, userRepo, bidGridItemRepo, assembler, mock(AdminBidPhotoAssembler.class), CLOCK);
+        return new AdminBidsController(bidRepo, announcementRepo, userRepo, bidGridItemRepo, assembler, mock(AdminBidPhotoAssembler.class),
+                shoppingAssembler, CLOCK);
     }
 
     @Test
@@ -43,7 +45,7 @@ class AdminBidsControllerTest {
         // empty page → annIds is empty → findAllById called with empty collection
         when(announcementRepo.findAllById(any())).thenReturn(List.of());
         // userRepo.findAllById not called — empty page → no userIds to resolve
-        ResponseEntity<?> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, 0, 20, null);
+        ResponseEntity<?> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, null, 0, 20, null);
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(resp.getBody()).isNotNull();
     }
@@ -57,10 +59,26 @@ class AdminBidsControllerTest {
         when(bidRepo.searchAdmin(any(AdminBidQuery.class), any())).thenReturn(page);
         when(announcementRepo.findAllById(any())).thenReturn(List.of());
 
-        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, 0, 20, null);
+        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, null, 0, 20, null);
 
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(resp.getBody().getContent().get(0).commissionStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void list_filtersByParcelKind_andSaysWhichParcelIsAPurchase() {
+        BidEntity purchase = new BidEntity();
+        purchase.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
+        when(bidRepo.searchAdmin(any(AdminBidQuery.class), any())).thenReturn(new PageImpl<>(List.of(purchase)));
+        when(announcementRepo.findAllById(any())).thenReturn(List.of());
+
+        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null,
+                null, null, null, null, com.yadony.api.matching.ParcelKind.SHOPPING, 0, 20, null);
+
+        org.mockito.ArgumentCaptor<AdminBidQuery> query = org.mockito.ArgumentCaptor.forClass(AdminBidQuery.class);
+        org.mockito.Mockito.verify(bidRepo).searchAdmin(query.capture(), any());
+        assertThat(query.getValue().parcelKind()).isEqualTo("SHOPPING");
+        assertThat(resp.getBody().getContent().get(0).parcelKind()).isEqualTo("SHOPPING");
     }
 
     // netEur est dans la devise du bid, que le back-office affichait toujours en euros.
@@ -73,7 +91,7 @@ class AdminBidsControllerTest {
         when(bidRepo.searchAdmin(any(AdminBidQuery.class), any())).thenReturn(page);
         when(announcementRepo.findAllById(any())).thenReturn(List.of());
 
-        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, 0, 20, null);
+        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, null, 0, 20, null);
 
         assertThat(resp.getBody().getContent().get(0).currency()).isEqualTo("XOF");
         assertThat(resp.getBody().getContent().get(0).netEur()).isEqualByComparingTo("6000.00");
@@ -105,7 +123,7 @@ class AdminBidsControllerTest {
         when(announcementRepo.findAllById(any())).thenReturn(List.of(ann));
         when(bidGridItemRepo.findByBidIdIn(any())).thenReturn(List.of(item));
 
-        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, 0, 20, null);
+        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, null, 0, 20, null);
 
         // 3 kg × 5 000 + 2 × 2 500 = 20 000 F CFA
         assertThat(resp.getBody().getContent().get(0).netEur()).isEqualByComparingTo("20000");
@@ -119,7 +137,7 @@ class AdminBidsControllerTest {
                 .thenReturn(new PageImpl<>(List.of(bid)));
         when(announcementRepo.findAllById(any())).thenReturn(List.of());
 
-        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, 0, 20, null);
+        ResponseEntity<Page<AdminBidListItemResponse>> resp = controller().listBids(null, null, null, null, null, null, null, null, null, null, null, 0, 20, null);
 
         assertThat(resp.getBody().getContent().get(0).netEur()).isNull();
     }

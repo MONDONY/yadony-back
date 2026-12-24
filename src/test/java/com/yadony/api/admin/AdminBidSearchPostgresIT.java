@@ -13,6 +13,7 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.TransportMode;
 import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRepository;
@@ -300,5 +301,23 @@ class AdminBidSearchPostgresIT {
         assertThat(bidRepository.suggestTrips("paris", "absent" + tag, null, null)).isEmpty();
         assertThat(bidRepository.suggestParcels("yd", null, null, null)).hasSizeLessThanOrEqualTo(5);
         assertThat(bidRepository.suggestParcels("NOMATCH", null, null, null)).isEmpty();
+    }
+
+    /** Achat en ligne : la colonne {@code parcel_kind} et le paramètre lié, sur PostgreSQL. */
+    @Test
+    void filtreParSorteDeColis() {
+        UserEntity sender = user("Awa", "Sorte");
+        AnnouncementEntity a = trip(user("Moussa", "Sorte"));
+        BidEntity purchase = bid(a, sender, BidStatus.ACCEPTED);
+        purchase.setParcelKind(ParcelKind.SHOPPING);
+        bidRepository.saveAndFlush(purchase);
+        BidEntity ordinary = bid(a, sender, BidStatus.ACCEPTED);
+        AdminBidQuery all = AdminBidQuery.of(AdminBidView.ALL, null, a.getId(), null, AdminBidScope.ALL, false, null,
+                null, null, null, null, NOW);
+
+        assertThat(ids(all.withParcelKind(ParcelKind.SHOPPING))).containsExactly(purchase.getId());
+        assertThat(ids(all.withParcelKind(ParcelKind.STANDARD))).containsExactly(ordinary.getId());
+        assertThat(ids(all.withParcelKind(null))).hasSize(2);
+        assertThat(bidRepository.countAdmin(all.withParcelKind(ParcelKind.SHOPPING)).getAll()).isEqualTo(1);
     }
 }

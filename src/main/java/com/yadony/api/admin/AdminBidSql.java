@@ -11,7 +11,7 @@ package com.yadony.api.admin;
  *
  * <p>Paramètres nommés : {@code :view}, {@code :status}, {@code :announcementId}, {@code :t1} à
  * {@code :t4}, {@code :idTerm}, {@code :scope}, {@code :phoneSuffix}, {@code :paymentMethod},
- * {@code :content}, {@code :alertRank}, {@code :from}, {@code :to}, {@code :now},
+ * {@code :parcelKind}, {@code :content}, {@code :alertRank}, {@code :from}, {@code :to}, {@code :now},
  * {@code :lateBefore}. Les paramètres facultatifs passent par {@code CAST(:p AS …)} : PostgreSQL
  * ne sait pas typer un paramètre lié à null sans lui.
  */
@@ -167,13 +167,14 @@ public final class AdminBidSql {
 
     /**
      * Filtres : colis non supprimé, fils de négociation exclus sauf si {@code :status} les nomme,
-     * trajet, moyen de paiement, contenu replié, rang d'alerte et bornes de création.
+     * trajet, moyen de paiement, sorte de colis, contenu replié, rang d'alerte et bornes de création.
      */
     public static final String FILTER_PREDICATE = "b.deleted_at IS NULL"
             + " AND ((CAST(:status AS VARCHAR) IS NULL AND b.status NOT IN " + NEGOTIATION_STATUSES + ")"
             + "      OR b.status = CAST(:status AS VARCHAR))"
             + " AND (CAST(:announcementId AS VARCHAR) IS NULL OR b.announcement_id = CAST(:announcementId AS UUID))"
             + " AND (CAST(:paymentMethod AS VARCHAR) IS NULL OR b.payment_method = CAST(:paymentMethod AS VARCHAR))"
+            + " AND (CAST(:parcelKind AS VARCHAR) IS NULL OR b.parcel_kind = CAST(:parcelKind AS VARCHAR))"
             + " AND (CAST(:content AS VARCHAR) IS NULL"
             + "      OR " + FOLD_OPEN + "b.content_category" + FOLD_CLOSE + " LIKE '%' || CAST(:content AS VARCHAR) || '%')"
             + " AND (CAST(:alertRank AS INTEGER) IS NULL OR " + ALERT_RANK + " = CAST(:alertRank AS INTEGER))"

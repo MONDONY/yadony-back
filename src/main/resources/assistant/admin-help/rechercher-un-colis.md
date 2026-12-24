@@ -3,9 +3,9 @@ id: rechercher-un-colis
 title: Rechercher et filtrer les colis
 category: activite
 order: 13
-summary: Retrouver un colis par numéro de suivi, expéditeur, voyageur, destinataire ou trajet, et filtrer par statut, période, paiement ou contenu.
+summary: Retrouver un colis par numéro de suivi, expéditeur, voyageur, destinataire ou trajet, et filtrer par statut, période, type de colis, paiement ou contenu.
 permission: BID_VIEW
-keywords: rechercher un colis, trouver un colis, numéro de suivi, n° de suivi, tracking, chercher expéditeur, chercher voyageur, chercher destinataire, chercher un trajet, ville de départ, ville d'arrivée, suggestions, filtre statut, statut précis, période, dates, mode de paiement, espèces, carte, mobile money, wave, orange money, contenu, vêtements, réinitialiser filtres, puces de filtre
+keywords: rechercher un colis, trouver un colis, numéro de suivi, n° de suivi, tracking, chercher expéditeur, chercher voyageur, chercher destinataire, chercher un trajet, ville de départ, ville d'arrivée, suggestions, filtre statut, statut précis, période, dates, type de colis, achat en ligne, shopping, colis ordinaire, mode de paiement, espèces, carte, mobile money, wave, orange money, contenu, vêtements, réinitialiser filtres, puces de filtre
 routes:
   - path: /colis?view=ALL
     label: Rechercher dans tous les colis
@@ -13,6 +13,8 @@ routes:
     label: Colis payés en espèces
   - path: /colis?view=ALL&paymentMethod=MOBILE_MONEY
     label: Colis payés en mobile money
+  - path: /colis?view=ALL&parcelKind=SHOPPING
+    label: Achats en ligne
 ---
 ## À quoi ça sert
 
@@ -38,6 +40,7 @@ Les filtres disponibles :
 
 - **Statut précis** : un seul statut parmi les treize (voir [Comprendre les statuts d'un colis](/aide/statuts-colis)). « Tous les statuts » retire le filtre.
 - **Période** : une date de début et une date de fin. Le bouton **Effacer** vide les deux dates.
+- **Type de colis** : **Achat en ligne** (acheté chez un marchand et livré chez le voyageur) ou **Colis ordinaire**.
 - **Mode de paiement** : **Carte**, **Espèces à la remise** ou **Mobile money**. Le groupe **Anciens modes** propose **Wave** et **Orange Money** pour les colis passés.
 - **Contenu** : un mot du contenu déclaré, par exemple « vêtements ». Validez avec Entrée.
 
@@ -45,7 +48,7 @@ Chaque filtre actif apparaît sous forme de puce (par exemple « Statut : En tra
 
 ## Bon à savoir
 
-- Les nombres affichés sur les vues rapides suivent la recherche et les filtres de période, de paiement et de contenu.
+- Les nombres affichés sur les vues rapides suivent la recherche et les filtres de période, de type, de paiement et de contenu.
 - Les filtres sont gardés dans l'adresse de la page : copiez le lien pour partager exactement la même liste.
 - Si aucun colis ne correspond, le tableau affiche « Aucun colis ».
 - La barre de recherche générale en haut de la console peut aussi ouvrir directement un colis.
