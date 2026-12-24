@@ -896,6 +896,7 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
             @Param("scope") String scope,
             @Param("phoneSuffix") String phoneSuffix,
             @Param("paymentMethod") String paymentMethod,
+            @Param("parcelKind") String parcelKind,
             @Param("content") String content,
             @Param("alertRank") Integer alertRank,
             @Param("from") LocalDateTime from,
@@ -909,7 +910,8 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
         return searchAdmin(query.view().name(), query.status(), query.announcementId(),
                 query.token(0), query.token(1), query.token(2), query.token(3),
                 query.idTerm() != null ? query.idTerm().toString() : null,
-                query.scope().name(), query.phoneSuffix(), query.paymentMethod(), query.content(),
+                query.scope().name(), query.phoneSuffix(), query.paymentMethod(), query.parcelKind(),
+                query.content(),
                 query.alertRank(), query.from(), query.to(), query.now(), query.lateBefore(), pageable);
     }
 
@@ -932,6 +934,7 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
             @Param("scope") String scope,
             @Param("phoneSuffix") String phoneSuffix,
             @Param("paymentMethod") String paymentMethod,
+            @Param("parcelKind") String parcelKind,
             @Param("content") String content,
             @Param("alertRank") Integer alertRank,
             @Param("from") LocalDateTime from,
@@ -944,7 +947,8 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
         return countAdmin(null, query.announcementId(),
                 query.token(0), query.token(1), query.token(2), query.token(3),
                 query.idTerm() != null ? query.idTerm().toString() : null,
-                query.scope().name(), query.phoneSuffix(), query.paymentMethod(), query.content(),
+                query.scope().name(), query.phoneSuffix(), query.paymentMethod(), query.parcelKind(),
+                query.content(),
                 null, query.from(), query.to(), query.now(), query.lateBefore());
     }
 

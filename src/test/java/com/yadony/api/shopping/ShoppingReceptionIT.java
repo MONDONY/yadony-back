@@ -700,6 +700,33 @@ class ShoppingReceptionIT {
                 photo(bidId, "b4"), photo(bidId, "c1"), photo(bidId, "c2"));
     }
 
+    // ── L'équipe est prévenue ────────────────────────────────────────────────
+
+    private void awaitOpenProblemAlerts(UUID bidId, long expected) {
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_alerts WHERE type = ? AND resolved = false",
+                        Long.class, "SHOPPING_PROBLEM_" + bidId)).isEqualTo(expected));
+    }
+
+    @Test
+    @DisplayName("problème signalé : une seule alerte pour l'équipe, sans rien de personnel, fermée par la réception conforme")
+    void teamIsWarnedOfAProblemUntilItIsSolved() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+
+        receive(bidId, problem(bidId, "DAMAGED")).andExpect(status().isOk());
+        awaitOpenProblemAlerts(bidId, 1);
+        receive(bidId, problem(bidId, "OTHER")).andExpect(status().isOk());
+        awaitOpenProblemAlerts(bidId, 1);
+        Map<String, Object> alert = jdbc.queryForMap("SELECT severity, detail, payload::text AS payload FROM admin_alerts "
+                + "WHERE type = ?", "SHOPPING_PROBLEM_" + bidId);
+        assertThat(alert.get("severity")).isEqualTo("WARN");
+        assertThat(String.valueOf(alert)).doesNotContain("Lilas").doesNotContain("Sylla").doesNotContain("Boîte")
+                .doesNotContain("+221");
+
+        receive(bidId, conform(bidId, "2.5")).andExpect(status().isOk());
+        awaitOpenProblemAlerts(bidId, 0);
+    }
+
     // ── Refus du colis ───────────────────────────────────────────────────────
 
     private int refusedCount(UUID userId) {
@@ -709,6 +736,26 @@ class ShoppingReceptionIT {
     private ResultActions refuse(UUID bidId) throws Exception {
         return mockMvc.perform(post("/bids/{id}/refuse-parcel", bidId).with(asTraveler())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Contenu interdit\"}"));
+    }
+
+    @Test
+    @DisplayName("colis en espèces refusé après un problème : les frais de service avancés sont rendus au voyageur, une fois")
+    void refusedCashPurchaseGivesTheServiceFeeBack() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        jdbc.update("UPDATE bids SET payment_method = 'CASH', commission_status = 'CHARGED', "
+                + "commission_charged_via = 'WALLET' WHERE id = ?", bidId);
+        jdbc.update("INSERT INTO wallet_transactions (id, user_id, bid_id, currency, type, amount, balance_after, created_at) "
+                + "VALUES (?, ?, ?, 'EUR', 'COMMISSION_DEDUCTED', -2.80, 0, now())", UUID.randomUUID(), fx.travelerId, bidId);
+        receive(bidId, problem(bidId, "MISSING_OR_DIFFERENT")).andExpect(status().isOk());
+
+        refuse(bidId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PARCEL_REFUSED"));
+
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("SELECT commission_status FROM bids WHERE id = ?", String.class, bidId))
+                        .isEqualTo("REFUNDED"));
+        assertThat(jdbc.queryForList("SELECT amount FROM wallet_transactions WHERE bid_id = ? AND type = 'REFUND'",
+                BigDecimal.class, bidId)).singleElement()
+                .satisfies(amount -> assertThat(amount).isEqualByComparingTo("2.80"));
     }
 
     @Test

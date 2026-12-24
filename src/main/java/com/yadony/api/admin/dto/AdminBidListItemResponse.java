@@ -34,5 +34,7 @@ public record AdminBidListItemResponse(
     /** Alerte la plus urgente (DISPUTE_OPEN, NO_SHOW, PAYMENT_PENDING, LATE), absente sinon. */
     String alert,
     /** Catégorie de contenu du colis (colonne « Colis » de l'admin), absente si non renseignée. */
-    String contentCategory
+    String contentCategory,
+    /** {@code STANDARD} ou {@code SHOPPING} (achat en ligne livré chez le voyageur). */
+    String parcelKind
 ) { }

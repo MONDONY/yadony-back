@@ -32,18 +32,21 @@ public class AdminBidsController {
     private final com.yadony.api.matching.BidGridItemRepository bidGridItemRepo;
     private final AdminBidDetailAssembler detailAssembler;
     private final AdminBidPhotoAssembler photoAssembler;
+    private final AdminBidShoppingAssembler shoppingAssembler;
     private final Clock clock;
 
     public AdminBidsController(BidRepository bidRepo, AnnouncementRepository announcementRepo,
             UserRepository userRepo,
             com.yadony.api.matching.BidGridItemRepository bidGridItemRepo,
-            AdminBidDetailAssembler detailAssembler, AdminBidPhotoAssembler photoAssembler, Clock clock) {
+            AdminBidDetailAssembler detailAssembler, AdminBidPhotoAssembler photoAssembler,
+            AdminBidShoppingAssembler shoppingAssembler, Clock clock) {
         this.bidRepo = bidRepo;
         this.announcementRepo = announcementRepo;
         this.userRepo = userRepo;
         this.bidGridItemRepo = bidGridItemRepo;
         this.detailAssembler = detailAssembler;
         this.photoAssembler = photoAssembler;
+        this.shoppingAssembler = shoppingAssembler;
         this.clock = clock;
     }
 
@@ -59,6 +62,7 @@ public class AdminBidsController {
             @RequestParam(required = false) AdminBidAlert alert,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateTo,
+            @RequestParam(required = false) ParcelKind parcelKind,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             Authentication authentication) {
@@ -68,7 +72,7 @@ public class AdminBidsController {
         LocalDateTime now = LocalDateTime.now(clock);
         Page<BidEntity> bidsPage = bidRepo.searchAdmin(
                 AdminBidQuery.of(view, status, announcementId, query, scope, withRecipientPhone,
-                        paymentMethod, content, alert, dateFrom, dateTo, now),
+                        paymentMethod, content, alert, dateFrom, dateTo, now).withParcelKind(parcelKind),
                 PageRequest.of(page, size));
 
         // Batch load announcements to avoid N+1
@@ -113,11 +117,13 @@ public class AdminBidsController {
             @RequestParam(required = false) String content,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateTo,
+            @RequestParam(required = false) ParcelKind parcelKind,
             Authentication authentication) {
         boolean withRecipientPhone = AdminBidDetailAssembler.Access.of(authentication).users();
         BidRepository.AdminCountsRow row = bidRepo.countAdmin(
                 AdminBidQuery.of(null, null, announcementId, query, scope, withRecipientPhone,
-                        paymentMethod, content, null, dateFrom, dateTo, LocalDateTime.now(clock)));
+                        paymentMethod, content, null, dateFrom, dateTo, LocalDateTime.now(clock))
+                        .withParcelKind(parcelKind));
         return ResponseEntity.ok(AdminBidCountsResponse.of(row));
     }
 
@@ -292,7 +298,8 @@ public class AdminBidsController {
                 b.getWeightKg(), AdminBidAmounts.netOf(b, ann, gridNet),
                 paymentMethod, b.getCreatedAt(), commissionStatus, currency, b.getTrackingNumber(),
                 b.getSenderId(), ann != null ? ann.getTravelerId() : null, b.getRecipientName(),
-                ann != null ? ann.getDepartureDate() : null, b.getUpdatedAt(), alert, b.getContentCategory());
+                ann != null ? ann.getDepartureDate() : null, b.getUpdatedAt(), alert, b.getContentCategory(),
+                b.getParcelKind() != null ? b.getParcelKind().name() : null);
     }
 
     private AdminBidDetailResponse toBidDetail(BidEntity b, AnnouncementEntity ann,
@@ -310,7 +317,7 @@ public class AdminBidsController {
                 item.currency(),
                 b.getDescription(), x.trip(), x.sender(), x.traveler(), x.recipient(), x.money(), x.links(),
                 x.confirmationCodePresent(), x.photoUrls(), x.milestones(), x.incidents(), alert,
-                b.getVolumeM3());
+                b.getVolumeM3(), shoppingAssembler.shoppingOf(b, access));
     }
 
     private AdminAnnouncementListItemResponse toAnnouncementListItem(AnnouncementEntity a,

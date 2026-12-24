@@ -373,6 +373,14 @@ class AdminAlertServiceTest {
         assertThat(AdminAlertService.severityOf("SHOPPING_STRAY_" + bid)).isEqualTo("WARN");
     }
 
+    /** Un client à aider, sans argent en jeu à cet instant : jamais un incident technique. */
+    @Test
+    void graviteDe_problemeAchatEnLigne_enAvertissement() {
+        String code = "SHOPPING_PROBLEM_" + java.util.UUID.randomUUID();
+        assertThat(AdminAlertService.graviteDe(code)).isEqualTo(AdminAlertService.Gravite.AVERTISSEMENT);
+        assertThat(AdminAlertService.severityOf(code)).isEqualTo("WARN");
+    }
+
     @Test
     void raise_evenementMetier_neJournalisePasEnError() {
         ListAppender<ILoggingEvent> appender = brancherAppender();

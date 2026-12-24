@@ -1037,9 +1037,11 @@ class KnowledgeBaseFichesTest {
         KnowledgeBase kb = productionKb();
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("« Ouvrir »", "ne remplit pas le panier", "« C'est commandé »", "facultatifs",
-                        "prochain voyage vers la même ville", "au même prix", "annuler sans frais", "60 jours"),
+                        "prochain voyage vers la même ville", "au même prix", "annuler sans frais", "60 jours",
+                        "ce jour compris", "S'il cache son numéro, donnez le vôtre"),
                 "en", List.of("\"Open\"", "does not fill the cart", "\"I've ordered\"", "optional",
-                        "next trip to the same city", "at the same price", "cancel free of charge", "60 days"));
+                        "next trip to the same city", "at the same price", "cancel free of charge", "60 days",
+                        "that day included", "If they hide their number, give yours"));
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
@@ -1107,9 +1109,11 @@ class KnowledgeBaseFichesTest {
     void accueilShopping_expliqueLaVilleLeVoyageurEtLaDateLimite_enFrEtEn() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
-                "fr", List.of("« Livrer à »", "« Qui vous l'apporte ? »", "moins 2 jours", "« Trop tard »", "25 jours",
+                "fr", List.of("« Livrer à … »", "« Qui vous l'apporte ? »", "moins 2 jours", "« Jusqu'au 27 déc. »",
+                        "ce jour compte encore", "« trop tard pour … »", "25 jours",
                         "« Créer une alerte »", "« Préparer ma liste »", "« Vérifier »", "touchez la date voulue"),
-                "en", List.of("\"Deliver to\"", "\"Who brings it to you?\"", "minus 2 days", "\"Too late\"", "25 days",
+                "en", List.of("\"Deliver to …\"", "\"Who brings it to you?\"", "minus 2 days", "\"By Dec 27\"",
+                        "that day still counts", "\"too late for …\"", "25 days",
                         "\"Create an alert\"", "\"Prepare my list\"", "\"Verify\"", "tap the date you want"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
