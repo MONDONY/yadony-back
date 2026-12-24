@@ -138,6 +138,10 @@ class AdminBidShoppingAssemblerTest {
         assertThat(view.orders()).hasSize(2);
         assertThat(view.orders().get(0).orderNumber()).isEqualTo("ZR48201937");
         assertThat(view.orders().get(0).orderedAt()).isEqualTo(T0.plusDays(2));
+        assertThat(view.orders().get(0).trackingUrl()).isEqualTo("https://suivi.test/zr");
+        assertThat(view.orders().get(0).trackingMasked()).isFalse();
+        assertThat(view.toString()).as("ni adresse ni lien signé dans un journal")
+                .doesNotContain("Lilas").doesNotContain("Sylla").doesNotContain("r2.test");
         assertThat(view.orders().get(0).capture().status()).isEqualTo(CaptureStatus.AVAILABLE);
         assertThat(view.orders().get(1).orderNumber()).as("pas encore donné").isNull();
         assertThat(view.orders().get(1).capture().status()).isEqualTo(CaptureStatus.NONE);
@@ -150,7 +154,9 @@ class AdminBidShoppingAssemblerTest {
     @DisplayName("sans USER_VIEW : ni adresse, ni captures, jamais signées ; leur existence se dit")
     void withoutPersonalDataRightNothingPersonalLeaves() {
         parcel.setCartCaptureKey("bids/x/panier.jpg");
-        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of(order("ZR1", "bids/x/merci.jpg")));
+        ShoppingOrderEntity followed = order("ZR1", "bids/x/merci.jpg");
+        followed.setTrackingUrl("https://suivi.test/zr?codePostal=75019");
+        when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of(followed, order("ZR2", null)));
 
         AdminBidShoppingResponse view = assembler.shoppingOf(bid, NO_PERSONAL_DATA);
 
@@ -159,6 +165,10 @@ class AdminBidShoppingAssemblerTest {
         assertThat(view.cartCapture()).isEqualTo(new AdminBidShoppingResponse.Capture(CaptureStatus.MASKED, null));
         assertThat(view.orders().get(0).capture())
                 .isEqualTo(new AdminBidShoppingResponse.Capture(CaptureStatus.MASKED, null));
+        // La page du transporteur montre souvent la ville ou le nom de celui qui reçoit.
+        assertThat(view.orders().get(0).trackingUrl()).isNull();
+        assertThat(view.orders().get(0).trackingMasked()).isTrue();
+        assertThat(view.orders().get(1).trackingMasked()).as("aucun lien : rien à masquer").isFalse();
         verify(storage, never()).generatePresignedUrl(anyString(), any(Duration.class));
         assertThat(view.toString()).doesNotContain("Lilas").doesNotContain("Sylla").doesNotContain("merci.jpg");
     }

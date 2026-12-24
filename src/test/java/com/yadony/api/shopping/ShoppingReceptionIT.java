@@ -747,9 +747,12 @@ class ShoppingReceptionIT {
         jdbc.update("INSERT INTO wallet_transactions (id, user_id, bid_id, currency, type, amount, balance_after, created_at) "
                 + "VALUES (?, ?, ?, 'EUR', 'COMMISSION_DEDUCTED', -2.80, 0, now())", UUID.randomUUID(), fx.travelerId, bidId);
         receive(bidId, problem(bidId, "MISSING_OR_DIFFERENT")).andExpect(status().isOk());
+        awaitOpenProblemAlerts(bidId, 1);
 
         refuse(bidId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PARCEL_REFUSED"));
 
+        // L'alerte « carton à rendre » prend le relais : une seule reste ouverte pour l'équipe.
+        awaitOpenProblemAlerts(bidId, 0);
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                 assertThat(jdbc.queryForObject("SELECT commission_status FROM bids WHERE id = ?", String.class, bidId))
                         .isEqualTo("REFUNDED"));

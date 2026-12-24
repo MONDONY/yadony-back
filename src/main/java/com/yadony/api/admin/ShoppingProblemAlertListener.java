@@ -3,6 +3,7 @@ package com.yadony.api.admin;
 import com.yadony.api.common.stripe.AdminAlertService;
 import com.yadony.api.shopping.events.ShoppingParcelReceivedEvent;
 import com.yadony.api.shopping.events.ShoppingProblemReportedEvent;
+import com.yadony.api.shopping.events.ShoppingStrayArrivalEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -17,7 +18,8 @@ import java.util.UUID;
  * Problème signalé par le voyageur à la réception d'un achat en ligne ({@link ShoppingProblemReportedEvent}) : alerte
  * administrateur {@code SHOPPING_PROBLEM_<colis>} (WARN, Telegram compris), une ouverte par colis, après le commit. L'app
  * et l'assistant disent au voyageur que l'équipe est prévenue : c'est ici qu'elle l'est. Une réception conforme ensuite
- * ({@link ShoppingParcelReceivedEvent}) ferme l'alerte. Identifiants et motif codé seulement : ni commentaire, ni adresse,
+ * ({@link ShoppingParcelReceivedEvent}) ferme l'alerte ; un colis refusé ou annulé aussi, l'alerte « carton à rendre »
+ * ({@link ShoppingStrayArrivalAlertListener}) prenant le relais. Identifiants et motif codé seulement : ni commentaire, ni adresse,
  * ni nom. Ne lève jamais : une panne d'alerte ne doit pas défaire la réception déjà commitée.
  */
 @Component
@@ -59,6 +61,12 @@ public class ShoppingProblemAlertListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onReceived(ShoppingParcelReceivedEvent event) {
+        closeAlert(event.bidId());
+    }
+
+    /** Colis terminé avec l'achat chez le voyageur (refus, annulation, report échu) : une seule alerte reste à traiter. */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onStrayArrival(ShoppingStrayArrivalEvent event) {
         closeAlert(event.bidId());
     }
 

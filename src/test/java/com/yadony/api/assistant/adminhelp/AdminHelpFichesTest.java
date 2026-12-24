@@ -48,6 +48,8 @@ class AdminHelpFichesTest {
             "exporter les transactions | exports",
             "ajouter un admin | administrateurs",
             "qui a supprimé ce compte | audit",
+            "le voyageur a signalé un problème sur un achat en ligne | fiche-colis",
+            "voir seulement les achats en ligne | rechercher-un-colis",
     })
     void lesQuestionsCourantesTrouventLaBonneFiche(String question, String expected) {
         List<AdminHelpIndex.Hit> hits = index.search(question, 3, SEUIL);

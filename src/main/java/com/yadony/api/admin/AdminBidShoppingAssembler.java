@@ -22,7 +22,7 @@ import java.util.Objects;
 
 /**
  * Bloc « achat en ligne » de la fiche colis du back-office. L'adresse du voyageur et les captures de boutique, qui la
- * montrent, ne partent qu'avec {@code USER_VIEW}, comme les fiches utilisateur. Le reste (articles, commandes, problème
+ * montrent, ne partent qu'avec {@code USER_VIEW}, comme les fiches utilisateur ; le lien de suivi non plus. Le reste (articles, commandes, problème
  * signalé, photos du colis) suit {@code BID_VIEW}, comme les photos de suivi.
  */
 @Component
@@ -112,8 +112,10 @@ public class AdminBidShoppingAssembler {
     }
 
     private AdminBidShoppingResponse.Order order(ShoppingOrderEntity order, boolean personalData) {
+        String tracking = order.getTrackingUrl();
         return new AdminBidShoppingResponse.Order(order.getId(), order.getOrderNumber(), order.getAmount(),
-                order.getCurrency(), order.getCreatedAt(), order.getExpectedDeliveryDate(), order.getTrackingUrl(),
+                order.getCurrency(), order.getCreatedAt(), order.getExpectedDeliveryDate(),
+                personalData ? tracking : null, !personalData && tracking != null,
                 capture(order.getCaptureKey(), order.getCapturePurgedAt(), personalData));
     }
 

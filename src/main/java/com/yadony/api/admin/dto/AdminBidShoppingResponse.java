@@ -9,8 +9,9 @@ import java.util.UUID;
 /**
  * Achat en ligne d'un colis, pour le support : ce que les deux parties voient, sans leur demander de captures.
  *
- * <p>L'adresse du voyageur et les captures de boutique (elles montrent son nom et son adresse) ne partent qu'avec
- * {@code USER_VIEW} ; sans lui, leur statut dit seulement qu'elles existent.
+ * <p>L'adresse du voyageur, les captures de boutique (elles montrent son nom et son adresse) et le lien de suivi (la page
+ * du transporteur montre souvent sa ville ou son nom) ne partent qu'avec {@code USER_VIEW} ; sans lui, la fiche dit
+ * seulement qu'ils existent.
  *
  * @param state                état de la fiche ({@code ShoppingParcelState})
  * @param expectedDeliveryDate livraison attendue chez le voyageur
@@ -44,6 +45,11 @@ public record AdminBidShoppingResponse(
 
     public record Address(String label, String street, String extra, String postalCode, String city, String country,
                           String recipientName) {
+
+        @Override
+        public String toString() {
+            return "Address[masquée]";
+        }
     }
 
     /** {@code NONE} : jamais jointe ; {@code PURGED} : effacée après la durée de conservation. */
@@ -51,20 +57,44 @@ public record AdminBidShoppingResponse(
 
     /** Capture d'écran d'une boutique ; {@code url} signée, servie seulement si {@code AVAILABLE}. */
     public record Capture(CaptureStatus status, String url) {
+
+        /** L'URL signée ouvre le fichier à qui la lit : jamais dans un journal. */
+        @Override
+        public String toString() {
+            return "Capture[" + status + "]";
+        }
     }
 
     public record Item(UUID id, String name, int quantity, String options, BigDecimal priceAmount, String priceCurrency,
                        String productUrl, String imageUrl) {
+
+        @Override
+        public String toString() {
+            return "Item[" + id + "]";
+        }
     }
 
-    /** {@code orderNumber} : null tant que l'expéditeur ne l'a pas donné. */
+    /**
+     * {@code orderNumber} : null tant que l'expéditeur ne l'a pas donné. {@code trackingMasked} : un lien de suivi existe,
+     * réservé à {@code USER_VIEW}.
+     */
     public record Order(UUID id, String orderNumber, BigDecimal amount, String currency, LocalDateTime orderedAt,
-                        LocalDate expectedDeliveryDate, String trackingUrl, Capture capture) {
+                        LocalDate expectedDeliveryDate, String trackingUrl, boolean trackingMasked, Capture capture) {
+
+        @Override
+        public String toString() {
+            return "Order[" + id + "]";
+        }
     }
 
     /** {@code conform} : null tant que rien n'est tranché. {@code photosPurged} : les photos ont existé. */
     public record Reception(LocalDateTime receivedAt, BigDecimal weightKg, Boolean conform, String problemReason,
                             String problemComment, List<String> photoUrls, boolean photosPurged) {
+
+        @Override
+        public String toString() {
+            return "Reception[" + receivedAt + ", " + problemReason + "]";
+        }
     }
 
     /**
@@ -75,5 +105,10 @@ public record AdminBidShoppingResponse(
     }
 
     public record Stray(LocalDateTime arrivedAt, String comment, List<String> photoUrls, boolean photosPurged) {
+
+        @Override
+        public String toString() {
+            return "Stray[" + arrivedAt + "]";
+        }
     }
 }

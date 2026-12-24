@@ -92,7 +92,7 @@ public class AdminAlertService {
     /**
      * Préfixe des alertes « problème signalé à la réception d'un achat en ligne »
      * ({@code admin/ShoppingProblemAlertListener}), une par colis : un client à aider, évènement métier. Avertissement,
-     * jamais un incident (ni ERROR, ni Sentry).
+     * jamais un incident.
      */
     public static final String PREFIXE_PROBLEME_ACHAT = "SHOPPING_PROBLEM_";
 

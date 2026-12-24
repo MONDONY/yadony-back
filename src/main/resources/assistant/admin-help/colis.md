@@ -29,7 +29,7 @@ La page **Colis** est le tableau de bord de toute l'activité de transport. Un c
 1. Ouvrez **Colis** dans le menu. L'onglet **Colis** s'affiche.
 2. Choisissez une vue rapide sous les onglets : **À traiter**, **En cours**, **Livrés depuis 3 jours**, **Terminés**, **Annulés / refusés** ou **Tous**. Chaque vue affiche son nombre de colis.
 3. Si besoin, tapez un numéro de suivi, un nom ou une ville dans la recherche, puis cliquez sur **Chercher**.
-4. Affinez avec les filtres **Statut précis**, **Période**, **Mode de paiement** et **Contenu**.
+4. Affinez avec les filtres **Statut précis**, **Période**, **Type de colis** (achat en ligne ou colis ordinaire), **Mode de paiement** et **Contenu**.
 5. Cliquez sur une ligne pour ouvrir la fiche du colis sur le côté droit.
 
 ## Comprendre ce que vous voyez
@@ -37,7 +37,7 @@ La page **Colis** est le tableau de bord de toute l'activité de transport. Un c
 Le tableau de l'onglet **Colis** a sept colonnes :
 
 - **Suivi** : le numéro de suivi et la date de création.
-- **Colis** : le contenu déclaré et le poids.
+- **Colis** : le contenu déclaré et le poids, avec l'étiquette **Achat en ligne** pour un achat livré chez le voyageur.
 - **Trajet** : les villes de départ et d'arrivée, et la date de départ.
 - **Personnes** : l'expéditeur, une flèche, puis le voyageur. En dessous, le destinataire (« Pour ... »). Les noms sont cliquables si vous avez accès aux fiches utilisateur.
 - **Net voyageur** : ce que le voyageur touchera, et le mode de paiement (Carte, Espèces à la remise, Mobile money...).

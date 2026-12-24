@@ -2,6 +2,7 @@ package com.yadony.api.admin;
 
 import com.yadony.api.shopping.events.ShoppingParcelReceivedEvent;
 import com.yadony.api.shopping.events.ShoppingProblemReportedEvent;
+import com.yadony.api.shopping.events.ShoppingStrayArrivalEvent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -54,6 +55,14 @@ class ShoppingProblemAlertListenerTest {
     }
 
     @Test
+    @DisplayName("colis refusé ou annulé ensuite : l'alerte « carton à rendre » prend le relais, celle du problème se ferme")
+    void endedParcelClosesTheAlert() {
+        listener.onStrayArrival(new ShoppingStrayArrivalEvent(bid, sender, traveler));
+
+        verify(escalator).resolveOpen(type);
+    }
+
+    @Test
     @DisplayName("panne d'alerte : jamais d'exception vers la réception déjà enregistrée")
     @SuppressWarnings("unchecked")
     void failuresAreSwallowed() {
@@ -64,6 +73,7 @@ class ShoppingProblemAlertListenerTest {
         assertThatCode(() -> {
             listener.onProblem(new ShoppingProblemReportedEvent(bid, sender, null, null));
             listener.onReceived(new ShoppingParcelReceivedEvent(bid, sender, traveler, null, null));
+            listener.onStrayArrival(new ShoppingStrayArrivalEvent(bid, sender, null));
         }).doesNotThrowAnyException();
     }
 }
