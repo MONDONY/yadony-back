@@ -93,6 +93,7 @@ class ShoppingSchedulerIT {
     @Autowired ShoppingParcelRepository parcelRepository;
     @Autowired JdbcTemplate jdbc;
     @Autowired ApplicationEvents events;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
 
     @MockitoBean StripeGateway stripeGateway;
     @MockitoBean FirebaseContactService firebaseContact;
@@ -290,6 +291,25 @@ class ShoppingSchedulerIT {
         for (Parcel parcel : List.of(countered, accepted, refused, cancelled)) {
             assertThat(overdue(parcel.bidId())).as(bidStatus(parcel.bidId())).isEmpty();
         }
+    }
+
+    @Test
+    @DisplayName("replyOverdueClaimIsLostToAnAnswer : accord donné entre la lecture et la réservation, rien à envoyer")
+    void replyOverdueClaimIsLostToAnAnswer() {
+        AnnouncementEntity trip = fx.planeTrip(20);
+        Parcel open = openRequest(trip);
+        Parcel accepted = openRequest(trip);
+        bidNegotiationService.accept(accepted.bidId(), fx.travelerUid());
+
+        assertThat(claim(accepted)).isZero();
+        assertThat(claim(open)).isOne();
+        assertThat(claim(open)).isZero();
+    }
+
+    private int claim(Parcel parcel) {
+        UUID id = parcelRepository.findByBidId(parcel.bidId()).orElseThrow().getId();
+        return new org.springframework.transaction.support.TransactionTemplate(transactions)
+                .execute(tx -> parcelRepository.claimReplyOverdue(id, now()));
     }
 
     @Test

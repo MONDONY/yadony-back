@@ -240,7 +240,8 @@ class MobileMoneyBidPaymentServiceTest {
         ArgumentCaptor<Object> ev = ArgumentCaptor.forClass(Object.class);
         verify(events).publishEvent(ev.capture());
         assertThat(ev.getValue()).isInstanceOf(BidAcceptedEvent.class)
-                .extracting(e -> ((BidAcceptedEvent) e).isMobileMoney()).isEqualTo(true);
+                .extracting(e -> ((BidAcceptedEvent) e).isMobileMoney(), e -> ((BidAcceptedEvent) e).isShopping())
+                .containsExactly(true, false);
         assertThat(r.bidStatus()).isEqualTo("AWAITING_PAYMENT");
         assertThat(r.paymentStatus()).isEqualTo("PENDING");
         verify(audit).log(eq("BID"), eq(bid.getId()), eq("MM_BID_ACCEPTED_AWAITING_PAYMENT"), eq(traveler.getId()), any());

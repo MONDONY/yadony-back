@@ -37,15 +37,17 @@ public class ShoppingReplyReminderService {
     private final AnnouncementRepository announcements;
     private final MatchingNegotiationConfig config;
     private final ApplicationEventPublisher events;
+    private final ShoppingProperties properties;
 
     public ShoppingReplyReminderService(BidRepository bids, ShoppingParcelRepository parcels,
                                         AnnouncementRepository announcements, MatchingNegotiationConfig config,
-                                        ApplicationEventPublisher events) {
+                                        ApplicationEventPublisher events, ShoppingProperties properties) {
         this.bids = bids;
         this.parcels = parcels;
         this.announcements = announcements;
         this.config = config;
         this.events = events;
+        this.properties = properties;
     }
 
     /** Une demande envoyée avant cet instant a dépassé le délai de première réponse à {@code now}. */
@@ -56,6 +58,10 @@ public class ShoppingReplyReminderService {
     /** @return vrai si la relance vient d'être réservée et publiée */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean remindIfDue(UUID bidId, LocalDateTime now) {
+        // Drapeau éteint : plus aucun nouvel achat, donc aucun autre voyageur à proposer.
+        if (!properties.enabled()) {
+            return false;
+        }
         BidEntity bid = bids.findById(bidId).orElse(null);
         if (bid == null || !ShoppingReplyRules.awaitingFirstReply(bid) || bid.getCreatedAt().isAfter(cutoff(now))) {
             return false;

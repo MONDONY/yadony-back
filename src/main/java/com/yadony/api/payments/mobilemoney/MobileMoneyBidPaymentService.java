@@ -14,6 +14,7 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.events.BidAcceptedEvent;
 import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRail;
@@ -295,7 +296,8 @@ public class MobileMoneyBidPaymentService {
         audit.log("PAYMENT", payment.getId(), "MM_PAYMENT_CREATED", travelerId,
                 Map.of("bidId", bidId.toString(), "amount", price.gross().toPlainString(),
                         "commission", price.commission().toPlainString(), "currency", announcement.getCurrency()));
-        events.publishEvent(new BidAcceptedEvent(bidId, bid.getSenderId(), travelerId, announcement.getId(), true));
+        events.publishEvent(new BidAcceptedEvent(bidId, bid.getSenderId(), travelerId, announcement.getId(), true,
+                bid.getParcelKind() == ParcelKind.SHOPPING));
         return status(bid, announcement, Optional.of(payment), Optional.empty());
     }
 
@@ -604,7 +606,8 @@ public class MobileMoneyBidPaymentService {
                         "amount", payment.getAmount().toPlainString(), "currency", payment.getCurrency(),
                         "payoutTrigger", bid.getPayoutTrigger().name()));
         events.publishEvent(new MobileMoneyPaymentConfirmedEvent(
-                bid.getId(), bid.getSenderId(), announcement.getTravelerId(), payment.getAmount(), payment.getCurrency()));
+                bid.getId(), bid.getSenderId(), announcement.getTravelerId(), payment.getAmount(), payment.getCurrency(),
+                bid.getParcelKind() == ParcelKind.SHOPPING));
         log.info("Séquestre mobile money : paiement {} ESCROW, bid {} ACCEPTED", paymentId, bid.getId());
     }
 

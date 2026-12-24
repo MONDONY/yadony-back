@@ -188,10 +188,15 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
             + "ORDER BY b.createdAt, b.id")
     List<UUID> findReplyOverdueCandidates(@Param("cutoff") LocalDateTime cutoff, Pageable page);
 
-    /** Réserve la relance de première réponse : 1 pour le seul appel qui l'a posée, 0 si un autre l'a déjà fait. */
+    /**
+     * Réserve la relance de première réponse : 1 pour le seul appel qui l'a posée, 0 si un autre l'a déjà fait ou si le
+     * voyageur a répondu entre la lecture et cet instant (accord, refus, autre prix).
+     */
     @Modifying
     @Query("UPDATE ShoppingParcelEntity p SET p.replyOverdueNotifiedAt = :at "
-            + "WHERE p.id = :id AND p.replyOverdueNotifiedAt IS NULL")
+            + "WHERE p.id = :id AND p.replyOverdueNotifiedAt IS NULL "
+            + "AND EXISTS (SELECT 1 FROM BidEntity b WHERE b.id = p.bidId "
+            + "AND b.status = com.yadony.api.matching.BidStatus.NEGOTIATING AND b.negotiationRound <= 1)")
     int claimReplyOverdue(@Param("id") UUID id, @Param("at") LocalDateTime at);
 
     /**

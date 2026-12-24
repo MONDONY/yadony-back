@@ -12,5 +12,15 @@ import java.util.UUID;
  * {@code PaymentRepository#markEscrowIfPending} (1 = première confirmation, 0 = rejeu
  * silencieusement ignoré) — jamais republié sur une confirmation en double, que celle-ci
  * vienne du callback pawaPay ou du poller de réconciliation.
+ *
+ * @param shopping colis achat en ligne : la notification du client le dit, l'app ouvre alors l'adresse du voyageur
  */
-public record MobileMoneyPaymentConfirmedEvent(UUID bidId, UUID senderId, UUID travelerId, BigDecimal amount, String currency) {}
+public record MobileMoneyPaymentConfirmedEvent(UUID bidId, UUID senderId, UUID travelerId, BigDecimal amount,
+                                               String currency, boolean shopping) {
+
+    /** Colis ordinaire. */
+    public MobileMoneyPaymentConfirmedEvent(UUID bidId, UUID senderId, UUID travelerId, BigDecimal amount,
+                                            String currency) {
+        this(bidId, senderId, travelerId, amount, currency, false);
+    }
+}
