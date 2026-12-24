@@ -434,6 +434,39 @@ class NotificationDispatcherTest {
         verify(fcmService).sendToUser(eq(senderId), eq("Demande acceptée !"), contains("Ibrahima"), any());
     }
 
+    /** Lot 4 : l'app ouvre l'adresse du voyageur, au moment où le client peut commander. */
+    @Test
+    void onBidAccepted_onlinePurchaseIsNamedInTheData_anOrdinaryParcelIsNot() {
+        when(userRepository.findById(travelerId)).thenReturn(Optional.of(new UserEntity()));
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onBidAccepted(new BidAcceptedEvent(bidId, senderId, travelerId, annId, false, true));
+        dispatcher.onBidAccepted(new BidAcceptedEvent(bidId, senderId, travelerId, annId));
+
+        verify(fcmService).sendToUser(eq(senderId), any(), any(),
+                argThat(d -> "BID_ACCEPTED".equals(d.get("type")) && "SHOPPING".equals(d.get("parcelKind"))));
+        verify(fcmService).sendToUser(eq(senderId), any(), any(),
+                argThat(d -> "BID_ACCEPTED".equals(d.get("type")) && !d.containsKey("parcelKind")));
+    }
+
+    /** Lot 4 : en mobile money aussi, le client passe par sa demande, puis reçoit l'adresse du voyageur. */
+    @Test
+    void mobileMoney_onlinePurchaseIsNamedToTheClientOnly() {
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onBidAccepted(new BidAcceptedEvent(bidId, senderId, travelerId, annId, true, true));
+        dispatcher.onMobileMoneyPaymentConfirmed(new MobileMoneyPaymentConfirmedEvent(bidId, senderId, travelerId,
+                new BigDecimal("16800"), "XOF", true));
+
+        verify(fcmService).sendToUser(eq(senderId), any(), any(),
+                argThat(d -> "MM_PAYMENT_PENDING".equals(d.get("type")) && "SHOPPING".equals(d.get("parcelKind"))));
+        verify(fcmService).sendToUser(eq(senderId), any(), any(),
+                argThat(d -> "MOBILE_MONEY_PAYMENT_CONFIRMED".equals(d.get("type"))
+                        && "SHOPPING".equals(d.get("parcelKind"))));
+        verify(fcmService).sendToUser(eq(travelerId), any(), any(),
+                argThat(d -> "MOBILE_MONEY_PAYMENT_CONFIRMED".equals(d.get("type")) && !d.containsKey("parcelKind")));
+    }
+
     @Test
     void onBidAccepted_fallbackNameWhenUserHasNoFirstName() {
         UserEntity traveler = new UserEntity();

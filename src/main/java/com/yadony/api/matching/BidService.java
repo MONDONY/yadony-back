@@ -1177,7 +1177,8 @@ public class BidService {
 
         eventPublisher.publishEvent(new BidAcceptedEvent(
                 bid.getId(), bid.getSenderId(), traveler.getId(), announcement.getId(),
-                bid.getPaymentMethod() != null && bid.getPaymentMethod().isMobileMoney()));
+                bid.getPaymentMethod() != null && bid.getPaymentMethod().isMobileMoney(),
+                bid.getParcelKind() == ParcelKind.SHOPPING));
 
         return toResponse(bid, userRepository.findById(bid.getSenderId()).orElse(null), traveler.getId());
     }
@@ -2055,6 +2056,11 @@ public class BidService {
         com.yadony.api.matching.dto.ShoppingView shoppingView = shoppingParcel && shoppingGate != null
                 ? shoppingGate.viewFor(bid, callerIsSender, callerIsTraveler, prefetch == null).orElse(null)
                 : null;
+        // Dernier jour pour commander : fiche d'un colis isolé, à l'expéditeur (c'est lui qui commande).
+        if (shoppingView != null && prefetch == null && callerIsSender && announcement != null) {
+            shoppingView = shoppingView.withOrderBefore(
+                    shoppingGate.orderBefore(shoppingView, announcement.getDepartureDate()));
+        }
 
         return new BidResponse(
                 bid.getId(),

@@ -88,6 +88,7 @@ yadony:
   shopping:
     catch-up-cron: "-"
     reminder-cron: "-"
+    reply-overdue-cron: "-"
     expiry-cron: "-"
     address-erasure-cron: "-"
   addressbook:

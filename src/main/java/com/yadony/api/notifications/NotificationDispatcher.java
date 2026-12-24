@@ -385,7 +385,7 @@ public class NotificationDispatcher {
             // paiement n'a pas d'échéance.
             var pay = NotificationTexts.mobileMoneyPaymentPending(messagesFor(event.getSenderId()));
             notifyUser(event.getSenderId(), pay.title(), pay.body(),
-                    Map.of("type", "MM_PAYMENT_PENDING", "bidId", event.getBidId().toString()));
+                    bidData("MM_PAYMENT_PENDING", event.getBidId(), event.isShopping()));
             return;
         }
         // publicDisplayName : source unique du nom d'affichage ; le catalogue le réduit
@@ -395,7 +395,17 @@ public class NotificationDispatcher {
                 .orElse(null);
         var text = NotificationTexts.bidAccepted(messagesFor(event.getSenderId()), name);
         notifyUnlessBlocked(event.getSenderId(), event.getTravelerId(), text.title(), text.body(),
-                Map.of("type", "BID_ACCEPTED", "bidId", event.getBidId().toString()), true);
+                bidData("BID_ACCEPTED", event.getBidId(), event.isShopping()), true);
+    }
+
+    /**
+     * Données d'une notification qui ouvre un colis. Achat en ligne : {@code parcelKind=SHOPPING}, l'app ouvre alors la
+     * demande du client (transport à payer) ou l'adresse du voyageur (transport réglé) au lieu de la fiche.
+     */
+    private static Map<String, String> bidData(String type, UUID bidId, boolean shopping) {
+        return shopping
+                ? Map.of("type", type, "bidId", bidId.toString(), "parcelKind", "SHOPPING")
+                : Map.of("type", type, "bidId", bidId.toString());
     }
 
     // ── MobileMoneyPaymentConfirmedEvent / MobileMoneyDepositFailedEvent ─────────────────────
@@ -426,7 +436,9 @@ public class NotificationDispatcher {
         Map<String, String> data = Map.of("type", "MOBILE_MONEY_PAYMENT_CONFIRMED", "bidId", event.bidId().toString());
         var forSender = NotificationTexts.mobileMoneyPaymentConfirmed(messagesFor(event.senderId()));
         var forTraveler = NotificationTexts.mobileMoneyPaymentReceived(messagesFor(event.travelerId()));
-        notifyUser(event.senderId(), forSender.title(), forSender.body(), data);
+        // Le client d'un achat en ligne reçoit l'adresse du voyageur ; le voyageur, lui, ouvre la fiche du colis.
+        notifyUser(event.senderId(), forSender.title(), forSender.body(),
+                bidData("MOBILE_MONEY_PAYMENT_CONFIRMED", event.bidId(), event.shopping()));
         notifyUser(event.travelerId(), forTraveler.title(), forTraveler.body(), data);
     }
 

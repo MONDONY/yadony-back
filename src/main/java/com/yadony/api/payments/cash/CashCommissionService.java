@@ -20,6 +20,7 @@ import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
+import com.yadony.api.matching.ParcelKind;
 import com.yadony.api.matching.events.BidAcceptedEvent;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.payments.currency.ActiveCurrencyResolver;
@@ -1765,7 +1766,8 @@ public class CashCommissionService {
 
         events.publishEvent(new BidAcceptedEvent(
                 bid.getId(), bid.getSenderId(), travelerId, bid.getAnnouncementId(),
-                bid.getPaymentMethod() != null && bid.getPaymentMethod().isMobileMoney()));
+                bid.getPaymentMethod() != null && bid.getPaymentMethod().isMobileMoney(),
+                bid.getParcelKind() == ParcelKind.SHOPPING));
         log.info("Cash bid {} finalized as ACCEPTED for traveler {} (payout {})", bid.getId(), travelerId,
                 bid.getPayoutTrigger());
     }

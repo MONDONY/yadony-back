@@ -119,6 +119,8 @@ class MobileMoneyBidPaymentServiceEscrowTest {
         // Ronde 1, point 5 : simple lecture, plus de verrou pessimiste sur l'annonce — rien
         // n'y est jamais écrit ici (la capacité a été réservée à l'acceptation).
         when(announcementRepository.findById(announcement.getId())).thenReturn(Optional.of(announcement));
+        // Achat en ligne : l'événement le dit, le client reçoit l'adresse du voyageur.
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
 
         service.confirmEscrow(op.getId(), payment.getId());
 
@@ -135,6 +137,7 @@ class MobileMoneyBidPaymentServiceEscrowTest {
                     assertThat(c.senderId()).isEqualTo(bid.getSenderId());
                     assertThat(c.travelerId()).isEqualTo(travelerId);
                     assertThat(c.amount()).isEqualByComparingTo("16800");
+                    assertThat(c.shopping()).isTrue();
                 });
         verify(audit).log(eq("PAYMENT"), eq(payment.getId()), eq("MM_ESCROW"), eq(bid.getSenderId()), any());
         verify(submission, never()).submitRefund(any(), any(), any());

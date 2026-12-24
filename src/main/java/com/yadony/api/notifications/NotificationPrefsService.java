@@ -93,6 +93,8 @@ public class NotificationPrefsService implements WheelReminderPreference {
             Map.entry("negotiation_deposit_reverted",    "pushActivityNegotiations"),
             Map.entry("bid_negotiation_message",         "pushActivityNegotiations"),
             Map.entry("bid_negotiation_expired",         "pushActivityNegotiations"),
+            // Achat en ligne sans accord du voyageur après 24 h : le client peut en choisir un autre.
+            Map.entry("SHOPPING_REPLY_OVERDUE",          "pushActivityNegotiations"),
             // FLUTTER-H7 : prix accepté en espèces, commission à régler depuis le fil.
             Map.entry("BID_NEGOTIATION_COMMISSION_DUE",  "pushActivityNegotiations"),
             // Famille « quelqu'un répond à mon colis » : ces trois-là appellent une action de

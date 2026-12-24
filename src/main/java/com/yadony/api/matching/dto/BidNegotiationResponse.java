@@ -97,8 +97,42 @@ public record BidNegotiationResponse(
         boolean roundsLimited,
         // Qui passe la commande chez le marchand (SENDER, seul mode construit) ; null pour un colis ordinaire. Champ de
         // fin de contrat : absent, l'app comprend SENDER.
-        String shoppingPurchaser
+        String shoppingPurchaser,
+        // Lot 4, achat en ligne : heure (UTC) à partir de laquelle un autre voyageur est proposé au client, servie à lui
+        // seul et tant que le voyageur n'a pas répondu une première fois ; et dernier jour pour commander, ce jour
+        // compris. Nulles pour un colis ordinaire. Champs de fin de contrat : un client qui les ignore ne change pas.
+        LocalDateTime shoppingReplyDueAt,
+        LocalDate shoppingOrderBefore
 ) {
+    /** Arité d'avant {@code shoppingReplyDueAt} et {@code shoppingOrderBefore} (lot 4). */
+    public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
+                                  int maxRounds, boolean myTurn, boolean canCounter, String currency,
+                                  BigDecimal proposedGrossEur, BigDecimal netEur, BigDecimal commissionEur,
+                                  BigDecimal suggestedGrossEur, BigDecimal weightKg, String description,
+                                  String contentCategory, List<BidGridItemLine> gridItems,
+                                  List<BidCustomItemResponse> customItems, List<String> photoUrls,
+                                  String counterpartyName, String departureCity, String arrivalCity,
+                                  LocalDate departureDate, LocalDateTime expiresAt,
+                                  List<BidNegotiationMessageResponse> messages, String paymentMethod,
+                                  UUID counterpartyId, LocalDateTime commissionDueBy,
+                                  BigDecimal commissionRate, boolean counterpartyGpPro, UUID commissionGridId,
+                                  BigDecimal commissionOverrideRate, BigDecimal commissionVoucherFactor,
+                                  String parcelKind, String shoppingMerchantName,
+                                  LocalDate shoppingExpectedDeliveryDate, boolean shoppingConsentGiven,
+                                  BigDecimal shoppingParcelValue, String shoppingParcelValueCurrency,
+                                  String shoppingCartUrl, String shoppingCartCaptureUrl,
+                                  List<ShoppingView.ItemView> shoppingItems, boolean roundsLimited,
+                                  String shoppingPurchaser) {
+        this(bidId, announcementId, status, role, round, maxRounds, myTurn, canCounter, currency,
+                proposedGrossEur, netEur, commissionEur, suggestedGrossEur, weightKg, description,
+                contentCategory, gridItems, customItems, photoUrls, counterpartyName, departureCity,
+                arrivalCity, departureDate, expiresAt, messages, paymentMethod, counterpartyId,
+                commissionDueBy, commissionRate, counterpartyGpPro, commissionGridId, commissionOverrideRate,
+                commissionVoucherFactor, parcelKind, shoppingMerchantName, shoppingExpectedDeliveryDate,
+                shoppingConsentGiven, shoppingParcelValue, shoppingParcelValueCurrency, shoppingCartUrl,
+                shoppingCartCaptureUrl, shoppingItems, roundsLimited, shoppingPurchaser, null, null);
+    }
+
     /** Arité d'avant {@code roundsLimited} et {@code shoppingPurchaser} (lot 3) : tours limités, sans acheteur. */
     public BidNegotiationResponse(UUID bidId, UUID announcementId, String status, String role, int round,
                                   int maxRounds, boolean myTurn, boolean canCounter, String currency,

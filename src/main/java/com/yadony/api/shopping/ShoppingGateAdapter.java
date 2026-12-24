@@ -284,6 +284,29 @@ public class ShoppingGateAdapter implements ShoppingGate {
     }
 
     @Override
+    public LocalDate orderBefore(ShoppingView view, LocalDate departureDate) {
+        if (view == null || departureDate == null) {
+            return null;
+        }
+        // Mêmes boutiques qu'à la création (merchantCodes) : celle de la demande et celle de chaque article. Un article
+        // sans boutique compte comme « Autre site », sauf si aucun article n'en porte (ancien build).
+        List<ShoppingView.ItemView> selection = view.items() == null ? List.of() : view.items();
+        boolean itemsNameTheirShop = selection.stream().anyMatch(item -> blankToNull(item.merchantCode()) != null);
+        List<String> codes = new ArrayList<>();
+        codes.add(blankToNull(view.merchantCode()));
+        for (ShoppingView.ItemView item : selection) {
+            String code = blankToNull(item.merchantCode());
+            if (code != null || itemsNameTheirShop) {
+                codes.add(code);
+            }
+        }
+        LocalDate latestDelivery = departureDate.minusDays(properties.minDaysBeforeDeparture());
+        long maxDays = java.time.temporal.ChronoUnit.DAYS.between(latestDelivery,
+                deliveryWindow(codes, latestDelivery).max());
+        return latestDelivery.minusDays(maxDays);
+    }
+
+    @Override
     public boolean isDeferred(UUID bidId) {
         return bidId != null && parcels.findByBidId(bidId).map(parcel -> parcel.getDeferredAt() != null).orElse(false);
     }

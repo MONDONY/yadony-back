@@ -1250,6 +1250,40 @@ class KnowledgeBaseFichesTest {
     }
 
     /**
+     * Shopping « Réserver en une page » : la fiche dit ce que l'écran remplit, que rien ne se paie à l'envoi, la relance
+     * après 24 heures (jamais « n'a pas répondu » : il a pu écrire), et l'adresse avant toute commande. Les autres
+     * fiches ne nomment plus l'ancien bouton « Proposer ma commande ».
+     */
+    @Test
+    void shoppingReserverEnUnePage_existeEnFrEtEn_etLAncienBoutonADisparu() {
+        KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
+        Map<String, List<String>> faits = Map.of(
+                "fr", List.of("poids estimé", "vous ne payez rien à ce moment-là", "au bout de 24 heures",
+                        "votre première demande reste ouverte", "« Votre demande »", "copier chaque ligne",
+                        "donnez le vôtre à la boutique", "Ne commandez rien avant"),
+                "en", List.of("weight estimated", "you pay nothing at that point", "after 24 hours",
+                        "your first request stays open", "\"Your request\"", "copy each line",
+                        "give yours to the shop", "Do not order before"));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = corpus.articles(locale).stream()
+                    .filter(a -> a.id().equals("reserver-commande")).findFirst().orElseThrow();
+            assertThat(fiche.routes()).as(locale).extracting(KbRoute::path).containsExactly("/shopping", "/envois");
+            assertThat(fiche.body()).as(locale).contains(faits.get(locale))
+                    .doesNotContain("n'a pas répondu", "has not answered");
+            assertThat(fiche.body().length()).as(locale).isBetween(200, 2000);
+            for (String id : SHOPPING_LOT4_FICHES) {
+                assertThat(body(locale, id)).as(locale + "/" + id)
+                        .doesNotContain("« Proposer ma commande »", "\"Offer my order\"");
+            }
+        }
+        KnowledgeBase kb = productionKb();
+        assertThat(kb.search("fr", "Le voyageur n'accepte pas ma demande, puis-je en choisir un autre ?", null, 4))
+                .extracting(h -> h.article().id()).contains("reserver-commande");
+        assertThat(kb.search("en", "What happens after I book a traveler for my order?", null, 4))
+                .extracting(h -> h.article().id()).contains("reserver-commande");
+    }
+
+    /**
      * Shopping lot 4 : les fiches d'argent disent l'exception de l'achat en ligne (payé à la livraison par la personne
      * qui reçoit le colis, qui vérifie, paie, puis donne son code ; colis gardé tant qu'il n'est pas payé), le
      * voyageur prévenu avant d'accepter et sa confirmation sans délai autre que le départ, les frais rendus si le colis n'est pas réclamé, et

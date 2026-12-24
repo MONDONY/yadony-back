@@ -16,6 +16,8 @@ import java.util.UUID;
  * <ul>
  *   <li>rappels J-2 et J-1 avant le départ, aux deux parties, tant que l'achat n'est pas reçu
  *       ({@link ShoppingReminderService}), toutes les heures ;</li>
+ *   <li>relance du client quand le voyageur n'a pas répondu à sa demande sous 24 h
+ *       ({@link ShoppingReplyReminderService}), toutes les heures ;</li>
  *   <li>annulation avec remboursement intégral des achats reportés depuis plus de {@code deferralMaxDays} jours
  *       ({@link ShoppingDeferralExpiryService}), chaque jour.</li>
  * </ul>
@@ -23,7 +25,8 @@ import java.util.UUID;
  * l'exclusion tient au type du colis, un achat déjà accepté reste protégé drapeau éteint. Une transaction neuve par
  * colis : une erreur, journalisée avec l'identifiant du colis et le type d'erreur seuls (ni message ni trace : une
  * violation de contrainte de PostgreSQL cite la ligne entière, rue et nom compris), ne bloque pas les autres. Crons
- * {@code yadony.shopping.reminder-cron} et {@code yadony.shopping.expiry-cron} (« - » = jamais, profils de test).
+ * {@code yadony.shopping.reminder-cron}, {@code reply-overdue-cron} et {@code expiry-cron} (« - » = jamais, profils de
+ * test).
  */
 @Component
 public class ShoppingScheduler {
@@ -36,17 +39,24 @@ public class ShoppingScheduler {
     private final ShoppingParcelRepository parcels;
     private final ShoppingReminderService reminders;
     private final ShoppingDeferralExpiryService expiry;
+    private final ShoppingReplyReminderService replies;
 
     public ShoppingScheduler(ShoppingParcelRepository parcels, ShoppingReminderService reminders,
-                             ShoppingDeferralExpiryService expiry) {
+                             ShoppingDeferralExpiryService expiry, ShoppingReplyReminderService replies) {
         this.parcels = parcels;
         this.reminders = reminders;
         this.expiry = expiry;
+        this.replies = replies;
     }
 
     @Scheduled(cron = "${yadony.shopping.reminder-cron:0 5 * * * *}", zone = "UTC")
     public void sendReminders() {
         sendRemindersAt(LocalDateTime.now(ZoneOffset.UTC));
+    }
+
+    @Scheduled(cron = "${yadony.shopping.reply-overdue-cron:0 20 * * * *}", zone = "UTC")
+    public void remindOverdueReplies() {
+        remindOverdueRepliesAt(LocalDateTime.now(ZoneOffset.UTC));
     }
 
     @Scheduled(cron = "${yadony.shopping.expiry-cron:0 15 3 * * *}", zone = "UTC")
@@ -72,6 +82,23 @@ public class ShoppingScheduler {
         }
         if (sent > 0) {
             log.info("Shopping: {} rappel(s) de départ envoyé(s) à {}", sent, now);
+        }
+    }
+
+    /** Relances dues à l'instant {@code now} : demandes sans première réponse du voyageur. */
+    public void remindOverdueRepliesAt(LocalDateTime now) {
+        int sent = 0;
+        for (UUID bidId : parcels.findReplyOverdueCandidates(replies.cutoff(now), PageRequest.of(0, BATCH_SIZE))) {
+            try {
+                if (replies.remindIfDue(bidId, now)) {
+                    sent++;
+                }
+            } catch (RuntimeException e) {
+                log.error("Shopping: relance de la demande {} impossible ({})", bidId, e.getClass().getSimpleName());
+            }
+        }
+        if (sent > 0) {
+            log.info("Shopping: {} demande(s) sans réponse relancée(s) à {}", sent, now);
         }
     }
 

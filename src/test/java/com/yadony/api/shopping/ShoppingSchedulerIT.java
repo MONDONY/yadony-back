@@ -6,12 +6,14 @@ import com.yadony.api.common.StorageService;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidNegotiationService;
+import com.yadony.api.matching.dto.BidNegotiationCounterRequest;
 import com.yadony.api.matching.events.BidCancelledByParticipantEvent;
 import com.yadony.api.matching.events.BidRejectedEvent;
 import com.yadony.api.payments.RefundProcessor;
 import com.yadony.api.payments.StripeGateway;
 import com.yadony.api.shopping.events.ShoppingDeferralExpiredEvent;
 import com.yadony.api.shopping.events.ShoppingReminderEvent;
+import com.yadony.api.shopping.events.ShoppingReplyOverdueEvent;
 import com.yadony.api.shopping.events.ShoppingStrayArrivalEvent;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
@@ -91,6 +93,7 @@ class ShoppingSchedulerIT {
     @Autowired ShoppingParcelRepository parcelRepository;
     @Autowired JdbcTemplate jdbc;
     @Autowired ApplicationEvents events;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
 
     @MockitoBean StripeGateway stripeGateway;
     @MockitoBean FirebaseContactService firebaseContact;
@@ -222,6 +225,143 @@ class ShoppingSchedulerIT {
 
     private static LocalDateTime now() {
         return LocalDateTime.now(ZoneOffset.UTC).withNano(0);
+    }
+
+    // ── Relance de première réponse (lot 4) ──────────────────────────────────
+
+    /** Demande envoyée maintenant, voyageur prêt à répondre (adresse donnée). */
+    private Parcel openRequest(AnnouncementEntity trip) {
+        return shoppingBid(trip, "NEGOTIATING", false);
+    }
+
+    private List<ShoppingReplyOverdueEvent> overdue(UUID bidId) {
+        return events.stream(ShoppingReplyOverdueEvent.class).filter(e -> bidId.equals(e.bidId())).toList();
+    }
+
+    @Test
+    @DisplayName("replyOverdueSentOnceToTheClient : 24 h sans réponse, une seule relance, discussion toujours ouverte")
+    void replyOverdueSentOnceToTheClient() {
+        AnnouncementEntity trip = fx.planeTrip(20);
+        Parcel parcel = openRequest(trip);
+
+        scheduler.remindOverdueRepliesAt(now().plusHours(23));
+        assertThat(overdue(parcel.bidId())).as("avant 24 h, rien").isEmpty();
+
+        scheduler.remindOverdueRepliesAt(now().plusHours(25));
+        scheduler.remindOverdueRepliesAt(now().plusHours(26));
+
+        assertThat(overdue(parcel.bidId())).singleElement().satisfies(event -> {
+            assertThat(event.senderId()).isEqualTo(parcel.sender().id());
+            assertThat(event.announcementId()).isEqualTo(trip.getId());
+        });
+        assertThat(bidStatus(parcel.bidId())).isEqualTo("NEGOTIATING");
+    }
+
+    @Test
+    @DisplayName("replyOverdueSurvivesTheConsent : l'adresse donnée ensuite par le voyageur ne relance pas une 2e fois")
+    void replyOverdueSurvivesTheConsent() {
+        Parcel parcel = openRequest(fx.planeTrip(20));
+        ShoppingParcelEntity stale = parcelRepository.findByBidId(parcel.bidId()).orElseThrow();
+
+        scheduler.remindOverdueRepliesAt(now().plusHours(25));
+        // Écriture de la fiche lue AVANT la relance : la date réservée ne doit pas être remise à zéro.
+        stale.setReceptionLabel("Bureau");
+        parcelRepository.saveAndFlush(stale);
+        scheduler.remindOverdueRepliesAt(now().plusHours(26));
+
+        assertThat(overdue(parcel.bidId())).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("noReplyOverdueOnceTheTravelerAnswered : contre-offre, accord ou refus, aucune relance")
+    void noReplyOverdueOnceTheTravelerAnswered() {
+        AnnouncementEntity trip = fx.planeTrip(20);
+        Parcel countered = openRequest(trip);
+        bidNegotiationService.counter(countered.bidId(), fx.travelerUid(),
+                new BidNegotiationCounterRequest(new BigDecimal("60"), "Ma valise est presque pleine"));
+        Parcel accepted = openRequest(trip);
+        bidNegotiationService.accept(accepted.bidId(), fx.travelerUid());
+        Parcel refused = openRequest(trip);
+        bidNegotiationService.reject(refused.bidId(), fx.travelerUid());
+        Parcel cancelled = openRequest(trip);
+        bidNegotiationService.cancel(cancelled.bidId(), cancelled.sender().uid());
+
+        scheduler.remindOverdueRepliesAt(now().plusHours(30));
+
+        for (Parcel parcel : List.of(countered, accepted, refused, cancelled)) {
+            assertThat(overdue(parcel.bidId())).as(bidStatus(parcel.bidId())).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("replyOverdueClaimIsLostToAnAnswer : accord donné entre la lecture et la réservation, rien à envoyer")
+    void replyOverdueClaimIsLostToAnAnswer() {
+        AnnouncementEntity trip = fx.planeTrip(20);
+        Parcel open = openRequest(trip);
+        Parcel accepted = openRequest(trip);
+        bidNegotiationService.accept(accepted.bidId(), fx.travelerUid());
+
+        assertThat(claim(accepted)).isZero();
+        assertThat(claim(open)).isOne();
+        assertThat(claim(open)).isZero();
+    }
+
+    private int claim(Parcel parcel) {
+        UUID id = parcelRepository.findByBidId(parcel.bidId()).orElseThrow().getId();
+        return new org.springframework.transaction.support.TransactionTemplate(transactions)
+                .execute(tx -> parcelRepository.claimReplyOverdue(id, now()));
+    }
+
+    @Test
+    @DisplayName("lateAgreementStillValid : relancé à 25 h, le voyageur accepte à la 30e heure")
+    void lateAgreementStillValid() {
+        Parcel parcel = openRequest(fx.planeTrip(20));
+        scheduler.remindOverdueRepliesAt(now().plusHours(25));
+
+        bidNegotiationService.accept(parcel.bidId(), fx.travelerUid());
+
+        assertThat(bidStatus(parcel.bidId())).isEqualTo("AWAITING_PAYMENT");
+    }
+
+    @Test
+    @DisplayName("noReplyOverdueOnceTheTripIsGone : trajet annulé ou parti, rien à attendre")
+    void noReplyOverdueOnceTheTripIsGone() {
+        AnnouncementEntity cancelledTrip = fx.planeTrip(20);
+        Parcel onCancelled = openRequest(cancelledTrip);
+        setTripStatus(cancelledTrip, "CANCELLED");
+        AnnouncementEntity goneTrip = fx.planeTrip(20);
+        Parcel onGone = openRequest(goneTrip);
+        departsAt(goneTrip, now().plusHours(2));
+
+        scheduler.remindOverdueRepliesAt(now().plusHours(25));
+
+        assertThat(overdue(onCancelled.bidId())).isEmpty();
+        assertThat(overdue(onGone.bidId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("threadServesTheReplyTimeAndTheLastOrderDay : heure au client seul, tant que le voyageur n'a pas répondu")
+    void threadServesTheReplyTimeAndTheLastOrderDay() {
+        AnnouncementEntity trip = fx.planeTrip(20);
+        Parcel parcel = openRequest(trip);
+
+        var client = bidNegotiationService.thread(parcel.bidId(), parcel.sender().uid());
+        var traveler = bidNegotiationService.thread(parcel.bidId(), fx.travelerUid());
+
+        assertThat(client.shoppingReplyDueAt()).isBetween(now().plusHours(24).minusMinutes(5),
+                now().plusHours(24).plusMinutes(1));
+        assertThat(traveler.shoppingReplyDueAt()).isNull();
+        // Zara : 7 jours au plus, 2 jours de marge.
+        assertThat(client.shoppingOrderBefore()).isEqualTo(trip.getDepartureDate().minusDays(9));
+
+        bidNegotiationService.counter(parcel.bidId(), fx.travelerUid(),
+                new BidNegotiationCounterRequest(new BigDecimal("60"), "Il me reste peu de place"));
+        assertThat(bidNegotiationService.thread(parcel.bidId(), parcel.sender().uid()).shoppingReplyDueAt())
+                .as("il a répondu").isNull();
+        bidNegotiationService.counter(parcel.bidId(), parcel.sender().uid(),
+                new BidNegotiationCounterRequest(new BigDecimal("55"), "Et à 55 ?"));
+        assertThat(bidNegotiationService.thread(parcel.bidId(), parcel.sender().uid()).shoppingReplyDueAt())
+                .as("la balle revient chez lui, il a déjà répondu une fois").isNull();
     }
 
     // ── Rappels J-2 et J-1 ───────────────────────────────────────────────────

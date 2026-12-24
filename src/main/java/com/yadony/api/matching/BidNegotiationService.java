@@ -1153,7 +1153,9 @@ public class BidNegotiationService {
                 shopping != null ? shopping.cartCaptureUrl() : null,
                 shopping != null ? shopping.items() : List.of(),
                 roundsLimited,
-                shopping != null ? shopping.purchaser() : null);
+                shopping != null ? shopping.purchaser() : null,
+                viewerIsSender ? ShoppingReplyRules.replyDueAt(bid, config.shoppingFirstReplyHours()) : null,
+                shopping != null ? shoppingGate.orderBefore(shopping, announcement.getDepartureDate()) : null);
     }
 
     /** Net voyageur d'un brut proposé ({@link #split}), null sans montant. */

@@ -173,6 +173,33 @@ public interface ShoppingParcelRepository extends JpaRepository<ShoppingParcelEn
     int claimReminderD1(@Param("id") UUID id, @Param("at") LocalDateTime at);
 
     /**
+     * Demandes d'achat en ligne envoyées avant {@code cutoff}, sans première réponse du voyageur
+     * ({@code ShoppingReplyRules.awaitingFirstReply}), sur un trajet encore à venir, jamais relancées. Ordre stable,
+     * borné par {@code page} ; l'heure de départ exacte est jugée par le service.
+     */
+    @Query("SELECT b.id FROM ShoppingParcelEntity p, BidEntity b, AnnouncementEntity a "
+            + "WHERE b.id = p.bidId AND a.id = b.announcementId "
+            + "AND b.status = com.yadony.api.matching.BidStatus.NEGOTIATING "
+            + "AND b.parcelKind = com.yadony.api.matching.ParcelKind.SHOPPING "
+            + "AND b.negotiationRound <= 1 AND b.createdAt <= :cutoff "
+            + "AND a.status IN (com.yadony.api.matching.AnnouncementStatus.ACTIVE, "
+            + "com.yadony.api.matching.AnnouncementStatus.FULL) "
+            + "AND p.replyOverdueNotifiedAt IS NULL "
+            + "ORDER BY b.createdAt, b.id")
+    List<UUID> findReplyOverdueCandidates(@Param("cutoff") LocalDateTime cutoff, Pageable page);
+
+    /**
+     * Réserve la relance de première réponse : 1 pour le seul appel qui l'a posée, 0 si un autre l'a déjà fait ou si le
+     * voyageur a répondu entre la lecture et cet instant (accord, refus, autre prix).
+     */
+    @Modifying
+    @Query("UPDATE ShoppingParcelEntity p SET p.replyOverdueNotifiedAt = :at "
+            + "WHERE p.id = :id AND p.replyOverdueNotifiedAt IS NULL "
+            + "AND EXISTS (SELECT 1 FROM BidEntity b WHERE b.id = p.bidId "
+            + "AND b.status = com.yadony.api.matching.BidStatus.NEGOTIATING AND b.negotiationRound <= 1)")
+    int claimReplyOverdue(@Param("id") UUID id, @Param("at") LocalDateTime at);
+
+    /**
      * Offres achat en ligne {@code ACCEPTED} dont le colis est reporté ({@code deferred_at}, la vérité du report, quel
      * que soit l'état) avant {@code cutoff}. Le colis n'est pas fermé à l'annulation : le statut de l'offre est filtré
      * ici, ce qui rend la tâche idempotente. Ordre stable, borné par {@code page}.

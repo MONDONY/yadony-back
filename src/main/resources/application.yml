@@ -391,6 +391,9 @@ yadony:
     catch-up-cron: "0 35 * * * *"
     # Rappels J-2 / J-1 avant le départ (ShoppingScheduler), toutes les heures ; « - » = jamais.
     reminder-cron: "0 5 * * * *"
+    # Relance du client dont la demande n'a pas eu de première réponse (ShoppingScheduler), toutes les heures ; « - » =
+    # jamais.
+    reply-overdue-cron: "0 20 * * * *"
     # Annulation avec remboursement des achats reportés depuis plus de deferral-max-days jours, chaque jour ; « - » = jamais.
     expiry-cron: "0 15 3 * * *"
     # Adresse de réception des voyageurs au compte supprimé, effacée au plus tard stray-pickup-days jours après
@@ -826,6 +829,9 @@ yadony:
       # trajet ou à la date limite de remise ; au plus 20 messages par heure et par auteur (429 au-delà).
       shopping-inactivity-hours: ${YADONY_MATCHING_NEGOTIATION_SHOPPING_INACTIVITY_HOURS:168}
       shopping-max-messages-per-hour: ${YADONY_MATCHING_NEGOTIATION_SHOPPING_MAX_MESSAGES_PER_HOUR:20}
+      # Achat en ligne sans première réponse du voyageur : passé ce délai, le client est prévenu une fois qu'il peut en
+      # choisir un autre (ShoppingScheduler). La discussion reste ouverte.
+      shopping-first-reply-hours: ${YADONY_MATCHING_NEGOTIATION_SHOPPING_FIRST_REPLY_HOURS:24}
       awaiting-payment-hours: ${YADONY_MATCHING_NEGOTIATION_AWAITING_PAYMENT_HOURS:24}
       expire-check-cron: ${YADONY_MATCHING_NEGOTIATION_EXPIRE_CRON:0 */15 * * * *}
     # FLUTTER-GA : annulation des demandes non engagées à la date limite de dépôt du trajet.
