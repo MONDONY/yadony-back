@@ -36,7 +36,11 @@ public class BidAmendmentEntity extends BaseEntity {
     @Column(name = "bid_id", nullable = false, updatable = false)
     private UUID bidId;
 
-    @Column(name = "announcement_id", nullable = false, updatable = false)
+    /**
+     * Trajet dont les kilos sont retenus. Ne change que si le colis passe sur un autre trajet du même voyageur (achat resté
+     * à quai, {@link BidAmendmentCapacity#moveTo}) : le rendu doit aller au trajet qui retient les kilos.
+     */
+    @Column(name = "announcement_id", nullable = false)
     private UUID announcementId;
 
     @Column(name = "traveler_id", nullable = false, updatable = false)

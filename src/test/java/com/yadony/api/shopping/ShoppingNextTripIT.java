@@ -481,6 +481,33 @@ class ShoppingNextTripIT {
     }
 
     @Test
+    @DisplayName("modification acquise : ses kilos comptent dans la place, la suivent en base et reviennent au nouveau trajet")
+    void acquiredAmendmentFollowsInTheDatabase() throws Exception {
+        Parcel parcel = leftBehind(false);
+        UUID amendmentId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO bid_amendments (id, bid_id, announcement_id, traveler_id, sender_id, rail, status, currency,
+                    added_weight_kg, capacity_reserved_kg, net_amount, commission_amount, gross_amount, expires_at,
+                    accepted_at)
+                VALUES (?, ?, ?, ?, ?, 'STRIPE', 'ACCEPTED', 'EUR', 2, 2, 16, 2, 18, now(), now())
+                """, amendmentId, parcel.bidId(), parcel.trip().getId(), fx.travelerId, parcel.sender().id());
+        AnnouncementEntity next = fx.planeTrip(25);
+        clientWaits(parcel);
+        // Six kilos restants : assez pour le colis (5 kg), pas pour lui et ses 2 kg ajoutés.
+        jdbc.update("UPDATE announcements SET available_kg = 6 WHERE id = ?", next.getId());
+        move(parcel, next.getId()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("capacity-insufficient"));
+        jdbc.update("UPDATE announcements SET available_kg = 20 WHERE id = ?", next.getId());
+
+        move(parcel, next.getId()).andExpect(status().isOk());
+
+        assertThat(availableKg(parcel.trip().getId())).as("5 kg et 2 kg rendus").isEqualByComparingTo("22");
+        assertThat(availableKg(next.getId())).as("7 kg pris").isEqualByComparingTo("13");
+        assertThat(jdbc.queryForObject("SELECT announcement_id FROM bid_amendments WHERE id = ?", UUID.class,
+                amendmentId)).isEqualTo(next.getId());
+    }
+
+    @Test
     @DisplayName("ancien trajet sans autre colis : il se termine dès que le colis l'a quitté")
     void oldTripIsClosedOnceTheParcelLeft() throws Exception {
         Parcel parcel = leftBehind(true);
