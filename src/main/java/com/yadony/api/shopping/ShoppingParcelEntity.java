@@ -101,6 +101,10 @@ public class ShoppingParcelEntity extends BaseEntity {
     @Column(name = "reminder_d1_sent_at")
     private LocalDateTime reminderD1SentAt;
 
+    /** Relance de première réponse déjà partie (V448), posée par UPDATE conditionnel seulement. */
+    @Column(name = "reply_overdue_notified_at", updatable = false)
+    private LocalDateTime replyOverdueNotifiedAt;
+
     @Column(name = "stray_arrival_at")
     private LocalDateTime strayArrivalAt;
 

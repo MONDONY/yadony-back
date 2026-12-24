@@ -12,4 +12,4 @@ Pour Temu, AliExpress et un site hors liste (« Autre site », 10 à 25 jours), 
 Une proposition concerne une seule boutique, reconnue aussi d'après le lien de chaque article : si un article vient d'une boutique plus lente, c'est la plus lente qui fixe le délai. Si votre liste en contient plusieurs, proposez-les boutique par boutique.
 Chaque carte de voyageur montre la date de départ, le prix au kilo, les places et la note. L'adresse du voyageur ne s'affiche jamais ici. S'il demande une vérification d'identité, l'app vous la propose avant l'envoi.
 Aucun trajet ne convient ? Touchez « Créer une alerte » : vous êtes prévenu dès qu'un trajet est publié sur ce parcours.
-Touchez ensuite un voyageur, puis « Proposer ma commande » : voir la fiche « Discuter de ma commande avec un voyageur ».
+Touchez ensuite un voyageur pour réserver : voir la fiche « Réserver un voyageur pour ma commande ».

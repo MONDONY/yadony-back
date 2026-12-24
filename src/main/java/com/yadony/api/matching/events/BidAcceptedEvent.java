@@ -15,6 +15,9 @@ public class BidAcceptedEvent {
      */
     private final boolean mobileMoney;
 
+    /** Colis achat en ligne : la notification le dit, l'app ouvre alors l'adresse du voyageur. */
+    private final boolean shopping;
+
     /** Conserve l'ancienne signature : par défaut, aucun paiement externe ne suit. */
     public BidAcceptedEvent(UUID bidId, UUID senderId, UUID travelerId, UUID announcementId) {
         this(bidId, senderId, travelerId, announcementId, false);
@@ -22,11 +25,17 @@ public class BidAcceptedEvent {
 
     public BidAcceptedEvent(UUID bidId, UUID senderId, UUID travelerId, UUID announcementId,
                             boolean mobileMoney) {
+        this(bidId, senderId, travelerId, announcementId, mobileMoney, false);
+    }
+
+    public BidAcceptedEvent(UUID bidId, UUID senderId, UUID travelerId, UUID announcementId,
+                            boolean mobileMoney, boolean shopping) {
         this.bidId = bidId;
         this.senderId = senderId;
         this.travelerId = travelerId;
         this.announcementId = announcementId;
         this.mobileMoney = mobileMoney;
+        this.shopping = shopping;
     }
 
     public UUID getBidId() { return bidId; }
@@ -34,4 +43,5 @@ public class BidAcceptedEvent {
     public UUID getTravelerId() { return travelerId; }
     public UUID getAnnouncementId() { return announcementId; }
     public boolean isMobileMoney() { return mobileMoney; }
+    public boolean isShopping() { return shopping; }
 }

@@ -12,4 +12,4 @@ For Temu, AliExpress and a site outside the list ("Other site", 10 to 25 days), 
 An offer covers a single shop, also recognised from each item's link: if an item comes from a slower shop, the slowest one sets the delivery range. If your list holds several, offer them shop by shop.
 Each traveler card shows the departure date, the price per kilo, the seats and the rating. The traveler's address never shows here. If they ask for identity verification, the app offers it before you send.
 No trip fits? Tap "Create an alert": you are notified as soon as a trip is published on that route.
-Then tap a traveler and "Offer my order": see the "Discuss my order with a traveler" article.
+Then tap a traveler to book: see the "Book a traveler for my order" article.

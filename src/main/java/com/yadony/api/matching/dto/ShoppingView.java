@@ -34,6 +34,8 @@ import java.util.UUID;
  *                         tout autre lecteur
  * @param purchaser        qui passe la commande chez le marchand ({@code SENDER}, seul mode construit) ; servi à tout
  *                         lecteur (aucune donnée personnelle)
+ * @param orderBefore      dernier jour pour commander, ce jour compris ; servi à l'expéditeur à la lecture d'un colis
+ *                         isolé, null sinon (lot 4)
  */
 public record ShoppingView(
         String state,
@@ -50,8 +52,26 @@ public record ShoppingView(
         String cartUrl,
         String cartCaptureUrl,
         List<ItemView> items,
-        String purchaser
+        String purchaser,
+        LocalDate orderBefore
 ) {
+
+    /** Arité d'avant {@code orderBefore} (lot 4). */
+    public ShoppingView(String state, String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
+                        boolean consentGiven, ReceptionAddress receptionAddress, List<OrderView> orders,
+                        ReceptionView reception, LocalDateTime deferredAt, LocalDateTime strayArrivalAt,
+                        boolean strayDeclarable, String cartUrl, String cartCaptureUrl, List<ItemView> items,
+                        String purchaser) {
+        this(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress, orders, reception,
+                deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items, purchaser, null);
+    }
+
+    /** La même fiche avec son dernier jour pour commander. */
+    public ShoppingView withOrderBefore(LocalDate day) {
+        return new ShoppingView(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress,
+                orders, reception, deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items,
+                purchaser, day);
+    }
 
     /** Arité d'avant {@code purchaser} (lot 3) : l'expéditeur commande. */
     public ShoppingView(String state, String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
@@ -59,7 +79,7 @@ public record ShoppingView(
                         ReceptionView reception, LocalDateTime deferredAt, LocalDateTime strayArrivalAt,
                         boolean strayDeclarable, String cartUrl, String cartCaptureUrl, List<ItemView> items) {
         this(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress, orders, reception,
-                deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items, "SENDER");
+                deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items, "SENDER", null);
     }
 
     /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */

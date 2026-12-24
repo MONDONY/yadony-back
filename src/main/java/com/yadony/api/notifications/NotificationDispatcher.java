@@ -394,8 +394,14 @@ public class NotificationDispatcher {
                 .map(com.yadony.api.auth.UserEntity::publicDisplayName)
                 .orElse(null);
         var text = NotificationTexts.bidAccepted(messagesFor(event.getSenderId()), name);
+        Map<String, String> data = new java.util.HashMap<>(
+                Map.of("type", "BID_ACCEPTED", "bidId", event.getBidId().toString()));
+        if (event.isShopping()) {
+            // Achat en ligne : l'app ouvre l'adresse du voyageur, c'est le moment de commander.
+            data.put("parcelKind", "SHOPPING");
+        }
         notifyUnlessBlocked(event.getSenderId(), event.getTravelerId(), text.title(), text.body(),
-                Map.of("type", "BID_ACCEPTED", "bidId", event.getBidId().toString()), true);
+                Map.copyOf(data), true);
     }
 
     // ── MobileMoneyPaymentConfirmedEvent / MobileMoneyDepositFailedEvent ─────────────────────

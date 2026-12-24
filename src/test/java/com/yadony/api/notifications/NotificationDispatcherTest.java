@@ -434,6 +434,21 @@ class NotificationDispatcherTest {
         verify(fcmService).sendToUser(eq(senderId), eq("Demande acceptée !"), contains("Ibrahima"), any());
     }
 
+    /** Lot 4 : l'app ouvre l'adresse du voyageur, au moment où le client peut commander. */
+    @Test
+    void onBidAccepted_onlinePurchaseIsNamedInTheData_anOrdinaryParcelIsNot() {
+        when(userRepository.findById(travelerId)).thenReturn(Optional.of(new UserEntity()));
+        when(fcmService.sendToUser(any(), any(), any(), any())).thenReturn(true);
+
+        dispatcher.onBidAccepted(new BidAcceptedEvent(bidId, senderId, travelerId, annId, false, true));
+        dispatcher.onBidAccepted(new BidAcceptedEvent(bidId, senderId, travelerId, annId));
+
+        verify(fcmService).sendToUser(eq(senderId), any(), any(),
+                argThat(d -> "BID_ACCEPTED".equals(d.get("type")) && "SHOPPING".equals(d.get("parcelKind"))));
+        verify(fcmService).sendToUser(eq(senderId), any(), any(),
+                argThat(d -> "BID_ACCEPTED".equals(d.get("type")) && !d.containsKey("parcelKind")));
+    }
+
     @Test
     void onBidAccepted_fallbackNameWhenUserHasNoFirstName() {
         UserEntity traveler = new UserEntity();

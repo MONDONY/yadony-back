@@ -31,7 +31,8 @@ class ShoppingSchedulerTest {
     private final ShoppingParcelRepository parcels = mock(ShoppingParcelRepository.class);
     private final ShoppingReminderService reminders = mock(ShoppingReminderService.class);
     private final ShoppingDeferralExpiryService expiry = mock(ShoppingDeferralExpiryService.class);
-    private final ShoppingScheduler scheduler = new ShoppingScheduler(parcels, reminders, expiry);
+    private final ShoppingReplyReminderService replies = mock(ShoppingReplyReminderService.class);
+    private final ShoppingScheduler scheduler = new ShoppingScheduler(parcels, reminders, expiry, replies);
     private final UUID first = UUID.randomUUID();
     private final UUID second = UUID.randomUUID();
     private final LocalDateTime now = LocalDateTime.of(2026, 12, 12, 10, 0);
@@ -103,6 +104,20 @@ class ShoppingSchedulerTest {
         assertLoggedWithoutPersonalData(first);
     }
 
+    @Test
+    void aFailingReplyReminderDoesNotStopTheNextOnes_andIsLoggedWithoutPersonalData() {
+        LocalDateTime cutoff = now.minusHours(24);
+        when(replies.cutoff(now)).thenReturn(cutoff);
+        when(parcels.findReplyOverdueCandidates(eq(cutoff), any(Pageable.class))).thenReturn(List.of(first, second));
+        when(replies.remindIfDue(first, now)).thenThrow(new IllegalStateException(SENSITIVE));
+        when(replies.remindIfDue(second, now)).thenReturn(true);
+
+        scheduler.remindOverdueRepliesAt(now);
+
+        verify(replies).remindIfDue(second, now);
+        assertLoggedWithoutPersonalData(first);
+    }
+
     static final String SENSITIVE = "Failing row contains (12 rue des Lilas, Fatou Sylla)";
 
     private void assertLoggedWithoutPersonalData(UUID bidId) {
@@ -120,10 +135,15 @@ class ShoppingSchedulerTest {
         when(expiry.cutoff(any(LocalDateTime.class))).thenReturn(now);
         when(parcels.findExpiredDeferralBidIds(any(LocalDateTime.class), any(Pageable.class))).thenReturn(List.of());
 
+        when(replies.cutoff(any(LocalDateTime.class))).thenReturn(now);
+        when(parcels.findReplyOverdueCandidates(any(LocalDateTime.class), any(Pageable.class))).thenReturn(List.of());
+
         scheduler.sendReminders();
         scheduler.cancelExpiredDeferrals();
+        scheduler.remindOverdueReplies();
 
         verify(parcels).findReminderCandidates(any(LocalDate.class), any(LocalDate.class), any(Pageable.class));
         verify(parcels).findExpiredDeferralBidIds(any(LocalDateTime.class), any(Pageable.class));
+        verify(parcels).findReplyOverdueCandidates(any(LocalDateTime.class), any(Pageable.class));
     }
 }

@@ -111,6 +111,13 @@ public interface ShoppingGate {
     Optional<ShoppingView> viewFor(BidEntity bid, boolean callerIsSender, boolean callerIsTraveler, boolean singleBid);
 
     /**
+     * Dernier jour pour commander, ce jour compris : le départ, moins la marge avant le départ, moins le délai maximum de
+     * la boutique la plus lente de cette demande. Même règle que la recherche des voyageurs ({@code orderBefore}). Nul
+     * sans date de départ.
+     */
+    java.time.LocalDate orderBefore(ShoppingView view, java.time.LocalDate departureDate);
+
+    /**
      * Le colis achat en ligne est-il reporté ? Vrai si et seulement si sa fiche porte une date de report
      * ({@code deferred_at}), quel que soit son état (reporté, problème signalé, reçu après report) : c'est l'unique
      * vérité du report. Faux pour un colis ordinaire, une fiche absente ou jamais reportée. Un colis reporté reste

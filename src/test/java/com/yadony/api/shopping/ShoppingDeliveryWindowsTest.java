@@ -1,6 +1,7 @@
 package com.yadony.api.shopping;
 
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.matching.dto.ShoppingView;
 import com.yadony.api.matching.dto.ShoppingDeliveryWindow;
 import com.yadony.api.matching.dto.ShoppingShopDelay;
 import com.yadony.api.shopping.dto.ShoppingMerchantResponse;
@@ -212,6 +213,36 @@ class ShoppingDeliveryWindowsTest {
         assertRefused(() -> gate.checkDeliveryDate(unknown, unknown.min()), "shopping-delivery-fixed");
         // la veille de la fin : tolérance du changement de jour
         assertThat(gate.checkDeliveryDate(unknown, unknown.max().minusDays(1))).isEqualTo(unknown.max().minusDays(1));
+    }
+
+    // ── Dernier jour pour commander (lot 4) ──────────────────────────────────
+
+    private static ShoppingView view(String merchantCode, String... itemCodes) {
+        List<ShoppingView.ItemView> items = java.util.Arrays.stream(itemCodes)
+                .map(code -> new ShoppingView.ItemView(java.util.UUID.randomUUID(), 0, "Article", null, null, null,
+                        null, code))
+                .toList();
+        return new ShoppingView("REQUESTED", merchantCode, "Boutique", TODAY, false, null, List.of(), null, null, null,
+                false, null, null, items);
+    }
+
+    /** Exemple de la spec : départ le 5 janvier, 2 jours de marge, Zara 7 jours, donc le 27 décembre. */
+    @Test
+    void orderBeforeIsTheDepartureMinusTheMarginMinusTheShopDelay() {
+        ShoppingGateAdapter gate = new ShoppingGateAdapter(new ShoppingProperties(true, 2, 60, 30, 10, 25, true, true),
+                null, null, null, CATALOG, uid -> true);
+        LocalDate departure = LocalDate.of(2027, 1, 5);
+
+        assertThat(gate.orderBefore(view("zara"), departure)).isEqualTo(LocalDate.of(2026, 12, 27));
+        assertThat(gate.orderBefore(view("zara", null, null), departure)).as("articles d'un ancien build")
+                .isEqualTo(LocalDate.of(2026, 12, 27));
+        assertThat(gate.orderBefore(view("zara", "zara", "temu"), departure)).as("la plus lente décide")
+                .isEqualTo(departure.minusDays(2 + 25));
+        assertThat(gate.orderBefore(view("zara", "zara", null), departure)).as("article d'un autre site")
+                .isEqualTo(departure.minusDays(2 + 25));
+        assertThat(gate.orderBefore(view(null), departure)).as("autre site").isEqualTo(departure.minusDays(27));
+        assertThat(gate.orderBefore(view("zara"), null)).isNull();
+        assertThat(gate.orderBefore(null, departure)).isNull();
     }
 
     @Test
