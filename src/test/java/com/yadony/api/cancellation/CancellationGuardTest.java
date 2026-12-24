@@ -156,6 +156,17 @@ class CancellationGuardTest {
     }
 
     @Test
+    void sender_may_cancel_a_shopping_parcel_received_after_the_departure() {
+        // Reçu trop tard, resté à quai (lot 5) : attendre le prochain voyage ou annuler sans frais, au choix du client.
+        BidEntity b = shoppingBid();
+        ShoppingGate gate = mock(ShoppingGate.class);
+        when(gate.isReceivedConform(b.getId())).thenReturn(true);
+        when(gate.isDeferred(b.getId())).thenReturn(true);
+
+        assertThatCode(() -> CancellationGuard.assertSenderMayCancelShopping(b, true, gate)).doesNotThrowAnyException();
+    }
+
+    @Test
     void traveler_and_unreceived_or_standard_parcels_keep_their_paths() {
         BidEntity b = shoppingBid();
         ShoppingGate gate = mock(ShoppingGate.class);

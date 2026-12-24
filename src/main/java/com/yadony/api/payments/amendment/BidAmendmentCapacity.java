@@ -13,6 +13,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 
 /**
  * Kilos (ou volume, sur un trajet vendu au m³) d'une modification retirés du trajet, et rendus une seule fois. Toujours sous le verrou du trajet
@@ -150,6 +151,50 @@ public class BidAmendmentCapacity {
             amendment.setCapacityReservedVolumeM3(BigDecimal.ZERO);
         }
         amendments.save(amendment);
+    }
+
+    /** Kilos que les modifications acquises du colis emportent s'il quitte {@code from} ; zéro sans modification. */
+    public BigDecimal heldKg(UUID bidId, AnnouncementEntity from) {
+        return amendments.findByBidIdOrderByCreatedAtDesc(bidId).stream()
+                .filter(amendment -> from.getId().equals(amendment.getAnnouncementId()))
+                .map(amendment -> carriedKg(amendment, from))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * Kilos d'une modification à prendre au nouveau trajet : ceux qu'elle retient sur l'ancien. Un trajet au kilo libre
+     * ne retient jamais rien, même pour un ajout payé : c'est alors le poids ajouté qui compte.
+     */
+    private static BigDecimal carriedKg(BidAmendmentEntity amendment, AnnouncementEntity from) {
+        BigDecimal kg = from.getCapacityUnit() == CapacityUnit.KG_FREE && amendment.getStatus().isSecured()
+                ? amendment.getAddedWeightKg()
+                : amendment.getCapacityReservedKg();
+        return kg == null || kg.signum() < 0 ? BigDecimal.ZERO : kg;
+    }
+
+    /**
+     * Le colis change de trajet (achat resté à quai) : ses modifications le suivent, avec les kilos qu'elles retiennent.
+     * Sans cela, le rendu irait un jour à l'ancien trajet et le nouveau serait surréservé. Les deux trajets sont
+     * verrouillés et enregistrés par l'appelant, qui a contrôlé la place ({@link #heldKg}).
+     */
+    public void moveTo(UUID bidId, AnnouncementEntity from, AnnouncementEntity to) {
+        for (BidAmendmentEntity amendment : amendments.findByBidIdForUpdate(bidId)) {
+            if (!from.getId().equals(amendment.getAnnouncementId())) {
+                continue;
+            }
+            BigDecimal reserved = amendment.getCapacityReservedKg();
+            BigDecimal carried = carriedKg(amendment, from);
+            if (reserved != null && reserved.signum() > 0) {
+                from.releaseCapacity(reserved);
+                amendment.setCapacityReservedKg(BigDecimal.ZERO);
+            }
+            if (carried.signum() > 0 && consumesCapacity(to, carried)) {
+                to.reserveCapacity(carried);
+                amendment.setCapacityReservedKg(carried);
+            }
+            amendment.setAnnouncementId(to.getId());
+            amendments.save(amendment);
+        }
     }
 
     /** L'ajout a-t-il encore des kilos ou du volume retirés du trajet ? */

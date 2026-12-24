@@ -36,6 +36,8 @@ import java.util.UUID;
  *                         lecteur (aucune donnée personnelle)
  * @param orderBefore      dernier jour pour commander, ce jour compris ; servi à l'expéditeur à la lecture d'un colis
  *                         isolé, null sinon (lot 4)
+ * @param nextTrip         achat accepté resté à quai (lot 5) : choix de l'expéditeur et date du prochain voyage possible ;
+ *                         servi aux deux parties, null dès que le colis n'est plus reporté
  */
 public record ShoppingView(
         String state,
@@ -53,8 +55,20 @@ public record ShoppingView(
         String cartCaptureUrl,
         List<ItemView> items,
         String purchaser,
-        LocalDate orderBefore
+        LocalDate orderBefore,
+        NextTripView nextTrip
 ) {
+
+    /** Arité d'avant {@code nextTrip} (lot 5). */
+    public ShoppingView(String state, String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
+                        boolean consentGiven, ReceptionAddress receptionAddress, List<OrderView> orders,
+                        ReceptionView reception, LocalDateTime deferredAt, LocalDateTime strayArrivalAt,
+                        boolean strayDeclarable, String cartUrl, String cartCaptureUrl, List<ItemView> items,
+                        String purchaser, LocalDate orderBefore) {
+        this(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress, orders, reception,
+                deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items, purchaser, orderBefore,
+                null);
+    }
 
     /** Arité d'avant {@code orderBefore} (lot 4). */
     public ShoppingView(String state, String merchantCode, String merchantName, LocalDate expectedDeliveryDate,
@@ -70,7 +84,14 @@ public record ShoppingView(
     public ShoppingView withOrderBefore(LocalDate day) {
         return new ShoppingView(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress,
                 orders, reception, deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items,
-                purchaser, day);
+                purchaser, day, nextTrip);
+    }
+
+    /** La même fiche avec son prochain voyage. */
+    public ShoppingView withNextTrip(NextTripView next) {
+        return new ShoppingView(state, merchantCode, merchantName, expectedDeliveryDate, consentGiven, receptionAddress,
+                orders, reception, deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items,
+                purchaser, orderBefore, next);
     }
 
     /** Arité d'avant {@code purchaser} (lot 3) : l'expéditeur commande. */
@@ -82,14 +103,27 @@ public record ShoppingView(
                 deferredAt, strayArrivalAt, strayDeclarable, cartUrl, cartCaptureUrl, items, "SENDER", null);
     }
 
+    /**
+     * Achat resté à quai. {@code waitChosenAt} : moment où l'expéditeur a choisi d'attendre, null tant qu'il n'a rien
+     * choisi. {@code departureDate} : prochain voyage publié du même voyageur vers la même ville où le colis tient, null
+     * si aucun, et toujours null dans une liste.
+     */
+    public record NextTripView(LocalDateTime waitChosenAt, LocalDate departureDate) {
+    }
+
     /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */
     public record ReceptionAddress(String label, String street, String extra, String postalCode, String city,
                                    String country, String recipientName) {
     }
 
-    /** Commande chez le marchand ; {@code captureUrl} est l'URL signée (1 h) de la capture de confirmation. */
+    /**
+     * Commande chez le marchand ; {@code captureUrl} est l'URL signée (1 h) de la capture de confirmation.
+     * {@code orderNumber} est vide, jamais null, tant que l'expéditeur ne l'a pas donné : une app d'avant le lot 5 le lit
+     * comme un texte obligatoire. {@code orderedAt} (UTC) est le moment où l'expéditeur a dit « C'est commandé ».
+     */
     public record OrderView(UUID id, String orderNumber, BigDecimal amount, String currency,
-                            LocalDate expectedDeliveryDate, String trackingUrl, String captureUrl) {
+                            LocalDate expectedDeliveryDate, String trackingUrl, String captureUrl,
+                            LocalDateTime orderedAt) {
     }
 
     /**

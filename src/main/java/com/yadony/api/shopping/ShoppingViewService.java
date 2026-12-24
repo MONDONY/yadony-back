@@ -7,6 +7,7 @@ import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.dto.ShoppingView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -73,6 +74,7 @@ public class ShoppingViewService {
     private final StorageService storage;
     private final AuditService auditService;
     private final TransactionTemplate newTransaction;
+    private ShoppingNextTrips nextTrips;
 
     public ShoppingViewService(ShoppingParcelRepository parcels, ShoppingOrderRepository orders,
                                ShoppingParcelItemRepository items, StorageService storage, AuditService auditService,
@@ -84,6 +86,12 @@ public class ShoppingViewService {
         this.auditService = auditService;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /** Prochains voyages d'un achat resté à quai ; absents des tests qui construisent la vue à la main. */
+    @Autowired
+    void setNextTrips(ShoppingNextTrips nextTrips) {
+        this.nextTrips = nextTrips;
     }
 
     /**
@@ -124,7 +132,17 @@ public class ShoppingViewService {
                 party ? parcel.getCartUrl() : null,
                 party ? cartCaptureUrl(parcel) : null,
                 party ? itemViews(bid.getId()) : List.of(),
-                parcel.getPurchaser());
+                parcel.getPurchaser())
+                .withNextTrip(party ? nextTripView(bid, parcel, singleBid) : null);
+    }
+
+    /** Achat accepté resté à quai : choix de l'expéditeur, et date du prochain voyage possible à la lecture d'un colis. */
+    private ShoppingView.NextTripView nextTripView(BidEntity bid, ShoppingParcelEntity parcel, boolean singleBid) {
+        if (parcel.getDeferredAt() == null || bid.getStatus() != BidStatus.ACCEPTED) {
+            return null;
+        }
+        return new ShoppingView.NextTripView(parcel.getWaitNextTripAt(),
+                singleBid && nextTrips != null ? nextTrips.nextDeparture(bid, parcel) : null);
     }
 
     /**
@@ -211,10 +229,12 @@ public class ShoppingViewService {
 
     private List<ShoppingView.OrderView> orderViews(UUID bidId) {
         return orders.findByBidIdOrderByCreatedAtAsc(bidId).stream()
-                .map(order -> new ShoppingView.OrderView(order.getId(), order.getOrderNumber(), order.getAmount(),
+                .map(order -> new ShoppingView.OrderView(order.getId(),
+                        order.getOrderNumber() == null ? "" : order.getOrderNumber(), order.getAmount(),
                         order.getCurrency(), order.getExpectedDeliveryDate(), order.getTrackingUrl(),
                         order.getCaptureKey() == null || order.getCapturePurgedAt() != null
-                                ? null : storage.generatePresignedUrl(order.getCaptureKey(), SIGNED_URL_TTL)))
+                                ? null : storage.generatePresignedUrl(order.getCaptureKey(), SIGNED_URL_TTL),
+                        order.getCreatedAt()))
                 .toList();
     }
 

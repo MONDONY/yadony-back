@@ -37,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -45,6 +46,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -84,6 +86,8 @@ public class ShoppingService {
     private static final Logger log = LoggerFactory.getLogger(ShoppingService.class);
 
     static final int MAX_ORDERS = 10;
+    /** Délai pendant lequel la même commande renvoyée est un geste répété, pas un second achat. */
+    static final Duration REPEAT_WINDOW = Duration.ofMinutes(10);
 
     /**
      * Photos de réception gardées au plus (toutes réceptions confondues : problèmes signalés puis réception conforme) :
@@ -461,27 +465,40 @@ public class ShoppingService {
      * {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire) ; 403 (pas l'expéditeur du colis) ;
      * 409 {@code shopping-orders-locked} (colis pas accepté, ou déjà reçu) ; 422 {@code shopping-too-many-orders}
      * (dix au plus), {@code shopping-invalid-tracking-url}, {@code invalid-photo-key}, {@code validation} (numéro de
-     * commande porteur d'un caractère de contrôle ou fait d'invisibles, date de livraison hors bornes). La première
+     * commande porteur d'un caractère de contrôle, date de livraison hors bornes). La première
      * commande du colis publie {@link ShoppingFirstOrderRecordedEvent} (push au voyageur après le commit).
+     *
+     * <p>Le numéro est facultatif : « C'est commandé » suffit, il s'ajoute plus tard par {@link #updateOrder}. La même
+     * commande renvoyée dans les {@link #REPEAT_WINDOW} est le même geste répété (double appui, réponse perdue) : elle
+     * n'est pas doublée, au plus sa capture complète la première. Un autre montant est l'achat fait dans une deuxième
+     * boutique.
      */
     @Transactional
     public void addOrder(UUID bidId, String firebaseUid, ShoppingOrderRequest request) {
         OrderContext ctx = lockForOrders(bidId, firebaseUid);
-        String orderNumber = requiredText(request.orderNumber(), "orderNumber");
+        String orderNumber = optionalText(request.orderNumber(), "orderNumber");
         LocalDate expectedDeliveryDate = validOrderDate(request.expectedDeliveryDate());
         String trackingUrl = validTrackingUrl(request.trackingUrl());
         String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
+        ShoppingOrderEntity order = new ShoppingOrderEntity(bidId, orderNumber, request.amount(),
+                normalizedCurrency(request.currency()));
+        order.setExpectedDeliveryDate(expectedDeliveryDate);
+        order.setTrackingUrl(trackingUrl);
+        order.setCaptureKey(captureKey);
+        Optional<ShoppingOrderEntity> sent = alreadySent(order);
+        if (sent.isPresent()) {
+            if (captureKey != null && sent.get().getCaptureKey() == null) {
+                sent.get().setCaptureKey(captureKey);
+                orders.save(sent.get());
+            }
+            return;
+        }
         long existing = orders.countByBidId(bidId);
         if (existing >= MAX_ORDERS) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-too-many-orders",
                     "problem.shopping-too-many-orders", MAX_ORDERS);
         }
 
-        ShoppingOrderEntity order = new ShoppingOrderEntity(bidId, orderNumber, request.amount(),
-                normalizedCurrency(request.currency()));
-        order.setExpectedDeliveryDate(expectedDeliveryDate);
-        order.setTrackingUrl(trackingUrl);
-        order.setCaptureKey(captureKey);
         orders.save(order);
 
         // Ni numéro de commande, ni montant, ni lien dans l'audit : il est immuable.
@@ -493,6 +510,12 @@ public class ShoppingService {
         }
     }
 
+    private Optional<ShoppingOrderEntity> alreadySent(ShoppingOrderEntity order) {
+        LocalDateTime since = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).minus(REPEAT_WINDOW);
+        return orders.findByBidIdOrderByCreatedAtAsc(order.getBidId()).stream()
+                .filter(sent -> sent.getCreatedAt().isAfter(since) && sent.isSamePurchase(order)).findFirst();
+    }
+
     /**
      * Remplace les champs d'une commande. Mêmes refus que {@link #addOrder}, hors la limite de dix, plus 404
      * {@code shopping-order-not-found} (commande d'un autre colis, ou supprimée).
@@ -501,7 +524,7 @@ public class ShoppingService {
     public void updateOrder(UUID bidId, UUID orderId, String firebaseUid, ShoppingOrderRequest request) {
         OrderContext ctx = lockForOrders(bidId, firebaseUid);
         ShoppingOrderEntity order = findOrder(bidId, orderId);
-        String orderNumber = requiredText(request.orderNumber(), "orderNumber");
+        String orderNumber = optionalText(request.orderNumber(), "orderNumber");
         LocalDate expectedDeliveryDate = validOrderDate(request.expectedDeliveryDate());
         String trackingUrl = validTrackingUrl(request.trackingUrl());
         String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());

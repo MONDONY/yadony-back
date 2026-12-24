@@ -753,18 +753,12 @@ class ShoppingAutomationIT {
     }
 
     @Test
-    @DisplayName("l'expéditeur ne peut plus annuler après une réception conforme : 409, rien d'écrit")
+    @DisplayName("l'expéditeur ne peut plus annuler un achat reçu et remis au voyage : 409, rien d'écrit")
     void senderCannotCancelAfterConformReception() throws Exception {
         AnnouncementEntity trip = fx.planeTrip(10);
-        Parcel setAside = shoppingBid(trip, "ACCEPTED");
-        receivedConform(setAside.bidId(), "RECEIVED_DEFERRED");
         Parcel handedOver = shoppingBid(trip, "HANDED_OVER");
         receivedConform(handedOver.bidId(), "RECEIVED");
 
-        mockMvc.perform(put("/bids/{id}/cancel", setAside.bidId()).with(asSender(setAside.sender().uid())))
-                .andExpect(status().isConflict())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("shopping-cancel-after-reception"));
         mockMvc.perform(put("/bids/{id}/cancel", handedOver.bidId()).with(asSender(handedOver.sender().uid())))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("shopping-cancel-after-reception"));
@@ -774,18 +768,16 @@ class ShoppingAutomationIT {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("shopping-cancel-after-reception"));
 
-        assertThat(bidRow(setAside.bidId()).get("status")).isEqualTo("ACCEPTED");
         assertThat(bidRow(handedOver.bidId()).get("status")).isEqualTo("HANDED_OVER");
-        for (Parcel p : List.of(setAside, handedOver)) {
-            assertThat(auditCount(p.bidId(), "BID_CANCELLED")).isZero();
-            assertThat(auditCount(p.bidId(), "BID_CANCELLED_AFTER_HANDOVER")).isZero();
-            assertThat(feeRows(p.bidId())).isZero();
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE bid_id = ?", Long.class,
-                    p.bidId())).isZero();
-            assertThat(events.stream(BidRejectedEvent.class).filter(e -> p.bidId().equals(e.getBidId()))).isEmpty();
-            assertThat(strayRow(p.bidId()).get("stray_arrival_at")).isNull();
-        }
-        assertThat(senderCancellations(setAside.sender().id())).isZero();
+        UUID bidId = handedOver.bidId();
+        assertThat(auditCount(bidId, "BID_CANCELLED")).isZero();
+        assertThat(auditCount(bidId, "BID_CANCELLED_AFTER_HANDOVER")).isZero();
+        assertThat(feeRows(bidId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellations WHERE bid_id = ?", Long.class, bidId))
+                .isZero();
+        assertThat(events.stream(BidRejectedEvent.class).filter(e -> bidId.equals(e.getBidId()))).isEmpty();
+        assertThat(strayRow(bidId).get("stray_arrival_at")).isNull();
+        assertThat(senderCancellations(handedOver.sender().id())).isZero();
     }
 
     @Test

@@ -9,11 +9,12 @@ import org.hibernate.annotations.Where;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Commande passée chez le marchand pour une offre d'achat en ligne (V430) : numéro, montant, suivi du transporteur et
- * capture d'écran de la confirmation ({@code captureKey}, clé R2 sous {@code bids/}).
+ * Commande passée chez le marchand pour une offre d'achat en ligne (V430) : numéro (facultatif depuis V449), montant,
+ * suivi du transporteur et capture d'écran de la confirmation ({@code captureKey}, clé R2 sous {@code bids/}).
  */
 @Entity
 @Table(name = "shopping_orders")
@@ -23,7 +24,7 @@ public class ShoppingOrderEntity extends BaseEntity {
     @Column(name = "bid_id", nullable = false, updatable = false)
     private UUID bidId;
 
-    @Column(name = "order_number", nullable = false, length = 80)
+    @Column(name = "order_number", length = 80)
     private String orderNumber;
 
     @Column(name = "amount", nullable = false, precision = 12, scale = 2)
@@ -73,6 +74,13 @@ public class ShoppingOrderEntity extends BaseEntity {
 
     public String getCaptureKey() { return captureKey; }
     public void setCaptureKey(String captureKey) { this.captureKey = captureKey; }
+
+    /** Même commande que celle-ci, à la capture près : renvoyée, elle a une nouvelle clé de stockage. */
+    boolean isSamePurchase(ShoppingOrderEntity other) {
+        return Objects.equals(orderNumber, other.orderNumber) && amount.compareTo(other.amount) == 0
+                && currency.equals(other.currency) && Objects.equals(expectedDeliveryDate, other.expectedDeliveryDate)
+                && Objects.equals(trackingUrl, other.trackingUrl);
+    }
 
     public LocalDateTime getCapturePurgedAt() { return capturePurgedAt; }
     public void setCapturePurgedAt(LocalDateTime capturePurgedAt) { this.capturePurgedAt = capturePurgedAt; }

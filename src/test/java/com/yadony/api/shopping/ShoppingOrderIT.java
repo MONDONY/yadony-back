@@ -36,6 +36,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Arrays;
@@ -411,10 +412,10 @@ class ShoppingOrderIT {
     }
 
     @Test
-    @DisplayName("numéro vide, montant nul ou trop précis, devise de 2 lettres : 422 de validation, rien d'écrit")
+    @DisplayName("numéro trop long, montant nul ou trop précis, devise de 2 lettres : 422 de validation, rien d'écrit")
     void invalidBodyIs422() throws Exception {
         UUID bidId = shoppingBid("ACCEPTED");
-        Map<String, Object> noNumber = order(" ");
+        Map<String, Object> longNumber = order("Z".repeat(81));
         Map<String, Object> zero = order("ZA-1");
         zero.put("amount", BigDecimal.ZERO);
         Map<String, Object> tooPrecise = order("ZA-1");
@@ -422,7 +423,7 @@ class ShoppingOrderIT {
         Map<String, Object> shortCurrency = order("ZA-1");
         shortCurrency.put("currency", "EU");
 
-        add(sender.uid(), bidId, noNumber).andExpect(status().isUnprocessableEntity())
+        add(sender.uid(), bidId, longNumber).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.violations.orderNumber").exists());
         add(sender.uid(), bidId, zero).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.violations.amount").exists());
@@ -445,6 +446,136 @@ class ShoppingOrderIT {
                     .andExpect(jsonPath("$.violations.currency").exists());
         }
         assertThat(allOrders(bidId)).isZero();
+    }
+
+    // ── Commande sans numéro (lot 5) ─────────────────────────────────────────
+
+    private static Map<String, Object> bareOrder() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("amount", new BigDecimal("39.90"));
+        body.put("currency", "EUR");
+        return body;
+    }
+
+    @Test
+    @DisplayName("sans numéro ni capture : enregistrée, numéro servi vide et jamais null, date d'enregistrement servie, voyageur prévenu")
+    void orderWithoutNumberIsRecorded() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+
+        String body = add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode saved = objectMapper.readTree(body).path("shopping").path("orders").get(0);
+        // Une app d'avant le lot 5 lit ce champ comme un texte obligatoire : jamais absent, jamais null.
+        assertThat(saved.path("orderNumber").isTextual()).isTrue();
+        assertThat(saved.path("orderNumber").asText()).isEmpty();
+        assertThat(Instant.parse(saved.path("orderedAt").asText()))
+                .isCloseTo(Instant.now(), org.assertj.core.api.Assertions.within(1,
+                        java.time.temporal.ChronoUnit.MINUTES));
+        assertThat(jdbc.queryForObject("SELECT order_number FROM shopping_orders WHERE bid_id = ?", String.class,
+                bidId)).isNull();
+        assertThat(firstOrderEvents()).singleElement()
+                .satisfies(event -> assertThat(event.bidId()).isEqualTo(bidId));
+        JsonNode travelerSide = readBid(fx.travelerUid(), bidId, "TRAVELER").path("shopping").path("orders").get(0);
+        assertThat(travelerSide.path("orderNumber").isTextual()).isTrue();
+    }
+
+    @Test
+    @DisplayName("numéro ajouté plus tard : la même commande est corrigée, pas doublée, et sa date d'enregistrement ne bouge pas")
+    void numberAddedLaterUpdatesTheSameOrder() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        JsonNode created = objectMapper.readTree(add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()).path("shopping").path("orders").get(0);
+        Map<String, Object> withNumber = bareOrder();
+        withNumber.put("orderNumber", "ZR48201937");
+
+        JsonNode updated = objectMapper.readTree(replace(sender.uid(), bidId,
+                UUID.fromString(created.path("id").asText()), withNumber).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).path("shopping").path("orders");
+
+        assertThat(updated).hasSize(1);
+        assertThat(updated.get(0).path("orderNumber").asText()).isEqualTo("ZR48201937");
+        assertThat(Instant.parse(updated.get(0).path("orderedAt").asText()))
+                .isCloseTo(Instant.parse(created.path("orderedAt").asText()),
+                        org.assertj.core.api.Assertions.within(1, java.time.temporal.ChronoUnit.MILLIS));
+        assertThat(liveOrders(bidId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("« C'est commandé » envoyé deux fois sans rien d'autre : une seule commande, un seul audit, voyageur prévenu une fois")
+    void bareOrderSentTwiceIsRecordedOnce() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+
+        add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated());
+        add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(1));
+
+        assertThat(allOrders(bidId)).isEqualTo(1);
+        assertThat(orderAudits(bidId)).hasSize(1);
+        assertThat(firstOrderEvents()).hasSize(1);
+
+        // Une seconde commande qui dit quelque chose de plus est bien une seconde commande.
+        addOk(bidId, "ZA-2");
+        assertThat(liveOrders(bidId)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("achat dans une deuxième boutique, sans numéro lui non plus : autre montant ou autre devise, autre commande")
+    void bareOrderOfAnotherShopIsRecorded() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        Map<String, Object> otherShop = bareOrder();
+        otherShop.put("amount", new BigDecimal("12.50"));
+        Map<String, Object> otherCurrency = bareOrder();
+        otherCurrency.put("currency", "USD");
+
+        add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated());
+        add(sender.uid(), bidId, otherShop).andExpect(status().isCreated());
+        add(sender.uid(), bidId, otherCurrency).andExpect(status().isCreated());
+        Map<String, Object> sameAmountWrittenOtherwise = bareOrder();
+        sameAmountWrittenOtherwise.put("amount", new BigDecimal("39.9"));
+        add(sender.uid(), bidId, sameAmountWrittenOtherwise).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(3));
+
+        assertThat(allOrders(bidId)).isEqualTo(3);
+        assertThat(firstOrderEvents()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("réponse perdue, même commande renvoyée avec sa capture : une seule commande ; dix minutes après, une autre")
+    void sameOrderSentAgainIsRecordedOnce() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        Map<String, Object> withCapture = bareOrder();
+        withCapture.put("orderNumber", "ZA-7");
+        withCapture.put("captureKey", "bids/" + sender.id() + "/capture-1.jpg");
+        // L'app renvoie la capture : elle a une nouvelle clé.
+        Map<String, Object> sentAgain = new LinkedHashMap<>(withCapture);
+        sentAgain.put("captureKey", "bids/" + sender.id() + "/capture-2.jpg");
+
+        add(sender.uid(), bidId, withCapture).andExpect(status().isCreated());
+        add(sender.uid(), bidId, sentAgain).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(1));
+
+        assertThat(allOrders(bidId)).isEqualTo(1);
+        assertThat(orderAudits(bidId)).hasSize(1);
+
+        jdbc.update("UPDATE shopping_orders SET created_at = created_at - interval '11 minutes' WHERE bid_id = ?", bidId);
+        add(sender.uid(), bidId, sentAgain).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(2));
+    }
+
+    @Test
+    @DisplayName("capture ajoutée juste après « C'est commandé » : elle complète la commande au lieu d'en créer une")
+    void captureSentRightAfterCompletesTheOrder() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        Map<String, Object> withCapture = bareOrder();
+        withCapture.put("captureKey", "bids/" + sender.id() + "/capture-1.jpg");
+
+        add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated());
+        add(sender.uid(), bidId, withCapture).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(1));
+
+        assertThat(jdbc.queryForObject("SELECT capture_key FROM shopping_orders WHERE bid_id = ?", String.class, bidId))
+                .isEqualTo("bids/" + sender.id() + "/capture-1.jpg");
     }
 
     // ── Modification et suppression ──────────────────────────────────────────

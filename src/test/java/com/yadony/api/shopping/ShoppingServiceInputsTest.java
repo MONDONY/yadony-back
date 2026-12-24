@@ -153,7 +153,7 @@ class ShoppingServiceInputsTest {
     // ── D5 : textes libres montrés à l'autre partie ─────────────────────────
 
     @Test
-    @DisplayName("D5 : numéro de commande nettoyé des caractères de format, refusé (422 validation) s'il porte un contrôle ou n'est fait que d'invisibles")
+    @DisplayName("D5 : numéro de commande nettoyé des caractères de format, refusé (422 validation) s'il porte un contrôle, absent s'il n'est fait que d'invisibles")
     void orderNumberIsCleaned() {
         acceptedForOrders();
         service.addOrder(bidId, "sender", order("\u202EZA-\u200B1  2\uFEFF", TODAY.plusDays(3)));
@@ -163,8 +163,10 @@ class ShoppingServiceInputsTest {
 
         assertRefusal(() -> service.addOrder(bidId, "sender", order("ZA\u0000-1", TODAY)), "validation", "orderNumber");
         assertRefusal(() -> service.addOrder(bidId, "sender", order("ZA\u0007", TODAY)), "validation", "orderNumber");
-        assertRefusal(() -> service.addOrder(bidId, "sender", order("\u200B\u202E", TODAY)), "validation",
-                "orderNumber");
+
+        service.addOrder(bidId, "sender", order("\u200B\u202E", TODAY));
+        verify(orders, org.mockito.Mockito.times(2)).save(saved.capture());
+        assertThat(saved.getValue().getOrderNumber()).isNull();
     }
 
     private ReceptionRequest problem(String comment) {

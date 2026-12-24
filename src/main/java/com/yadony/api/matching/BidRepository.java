@@ -1092,14 +1092,17 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
      * fil disparaissait de toutes les puces dès le paiement, alors que seules ces
      * discussions terminées peuvent être rangées ou retirées). Un bid matérialisé depuis un
      * fil de demande d'envoi ({@code linkedNegotiationThreadId}) porte aussi un brut (total
-     * payé d'un fil à grille) sans être une discussion de prix : il n'est jamais listé.
+     * payé d'un fil à grille) sans être une discussion de prix : il n'est jamais listé. Pas plus
+     * qu'un prix figé sans aucun échange ({@code negotiationRound} nul), posé par
+     * {@code BidService.freezeAgreedPrice} quand un achat passe à un autre voyage.
      */
     @Query("""
         SELECT b FROM BidEntity b
         JOIN AnnouncementEntity a ON b.announcementId = a.id
         WHERE (b.status IN (com.yadony.api.matching.BidStatus.NEGOTIATING,
                             com.yadony.api.matching.BidStatus.NEGOTIATION_CLOSED)
-               OR (b.negotiatedGrossEur IS NOT NULL AND b.linkedNegotiationThreadId IS NULL))
+               OR (b.negotiatedGrossEur IS NOT NULL AND b.negotiationRound > 0
+                   AND b.linkedNegotiationThreadId IS NULL))
           AND ((b.senderId = :userId
                 AND b.negotiationSenderHiddenAt IS NULL AND b.negotiationSenderArchivedAt IS NULL)
                OR (a.travelerId = :userId
@@ -1119,7 +1122,8 @@ public interface BidRepository extends JpaRepository<BidEntity, UUID> {
         JOIN AnnouncementEntity a ON b.announcementId = a.id
         WHERE (b.status IN (com.yadony.api.matching.BidStatus.NEGOTIATING,
                             com.yadony.api.matching.BidStatus.NEGOTIATION_CLOSED)
-               OR (b.negotiatedGrossEur IS NOT NULL AND b.linkedNegotiationThreadId IS NULL))
+               OR (b.negotiatedGrossEur IS NOT NULL AND b.negotiationRound > 0
+                   AND b.linkedNegotiationThreadId IS NULL))
           AND ((b.senderId = :userId
                 AND b.negotiationSenderHiddenAt IS NULL AND b.negotiationSenderArchivedAt IS NOT NULL)
                OR (a.travelerId = :userId

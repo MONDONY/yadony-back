@@ -153,6 +153,10 @@ public class NotificationPrefsService implements WheelReminderPreference {
             // Report d'un achat au départ du trajet : l'expéditeur suit son colis, le voyageur son trajet.
             Map.entry("SHOPPING_DEFERRED",            "pushActivityBids"),
             Map.entry("SHOPPING_DEFERRED_TRAVELER",   "pushMyTrips"),
+            // Achat resté à quai (lot 5) : le client attend le prochain voyage (au voyageur), puis le colis y est ajouté
+            // (au client).
+            Map.entry("SHOPPING_WAIT_CHOSEN",         "pushMyTrips"),
+            Map.entry("SHOPPING_NEXT_TRIP",           "pushActivityBids"),
             // Rappels J-2 et J-1 avant le départ, à l'expéditeur et au voyageur : opérationnels (sans réception avant le
             // départ, le colis est reporté), classés avec le colis engagé comme une échéance de retour, jamais avec les
             // conseils. Pas critiques : aucun SMS de repli pour un rappel.

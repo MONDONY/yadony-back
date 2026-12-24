@@ -1290,6 +1290,18 @@ public class BidService {
     @Transactional
     @CacheEvict(value = {"announcements-search", "traveler-bids-me", "bids-me"}, allEntries = true)
     public BidResponse cancelBid(UUID bidId, String firebaseUid) {
+        return cancelBid(bidId, firebaseUid, null);
+    }
+
+    /**
+     * @param shownAnnouncementId trajet que l'écran montrait ({@code null} : sans contrôle). Un achat resté à quai
+     *                            s'annule sans frais ; si le voyageur vient de l'ajouter à un autre voyage, l'annulation
+     *                            suivrait les règles ordinaires sans que le client l'ait su : 409
+     *                            {@code shopping-moved-to-next-trip}, rien n'est écrit.
+     */
+    @Transactional
+    @CacheEvict(value = {"announcements-search", "traveler-bids-me", "bids-me"}, allEntries = true)
+    public BidResponse cancelBid(UUID bidId, String firebaseUid, UUID shownAnnouncementId) {
         // Verrou du colis : sérialisé avec la confirmation de livraison (TrackingService) et
         // l'annulation admin ; le statut testé ci-dessous est celui relu sous verrou.
         bidRepository.lockForUpdate(bidId);
@@ -1308,6 +1320,10 @@ public class BidService {
                 && announcement.getTravelerId().equals(caller.getId());
         if (!isSender && !isTraveler) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.autorise-annuler");
+        }
+        if (shownAnnouncementId != null && !shownAnnouncementId.equals(bid.getAnnouncementId())) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "shopping-moved-to-next-trip",
+                    "problem.shopping-moved-to-next-trip");
         }
 
         // Liste fermée des statuts annulables par un participant (D2) : un colis refusé, absent, expiré ou dont la
@@ -2321,6 +2337,31 @@ public class BidService {
                         promoCode, bid.getPromoCodeId(), bid.getId());
         return CommissionCalculator.compute(totalNet, currency,
                 commissionGridService.require(bid.getCommissionGridId()), reductions).gross();
+    }
+
+    /**
+     * Fige sur le colis le prix convenu (net et brut) avant qu'il ne change de trajet ({@code shopping/}, achat resté à
+     * quai) : un colis au tarif du trajet serait sinon recalculé avec le tarif du nouveau. Sans effet sur un colis
+     * négocié, dont le prix est déjà figé. L'argent est réglé : seules les lectures en dépendent.
+     */
+    public void freezeAgreedPrice(BidEntity bid, AnnouncementEntity trip) {
+        if (bid.getNegotiatedNetEur() != null) {
+            return;
+        }
+        BigDecimal net = BidNetTotal.compute(bid, trip, bidGridItemRepository.findByBidId(bid.getId()));
+        BigDecimal gross = bid.getCommissionGridId() != null
+                ? gridSenderAmount(bid, trip, net)
+                : legacySenderAmount(bid, trip, net, null);
+        if (bid.getCommissionGridId() != null) {
+            // Un ajout ultérieur relit ces réductions sur le colis dès que son prix est figé : sans elles, il perdrait
+            // le taux spécial ou le bon de parrainage dont le colis profite déjà.
+            CommissionReductions reductions = commissionRateResolver.reductions(trip.getTravelerId(),
+                    bid.getSenderId(), null, null, bid.getId());
+            bid.setCommissionOverrideRate(reductions.overrideRate());
+            bid.setCommissionVoucherFactor(reductions.voucherFactor());
+        }
+        bid.setNegotiatedNetEur(net);
+        bid.setNegotiatedGrossEur(gross);
     }
 
     /** Adresse de remise du colis au voyageur, prise sur le trajet. */

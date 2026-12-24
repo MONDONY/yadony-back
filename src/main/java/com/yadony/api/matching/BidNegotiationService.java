@@ -724,7 +724,8 @@ public class BidNegotiationService {
         Participant ctx = loadParticipant(bidId, firebaseUid);
         BidEntity bid = ctx.bid();
         boolean isNegotiation = BidStatus.NEGOTIATION_STATUSES.contains(bid.getStatus())
-                || (bid.getNegotiatedGrossEur() != null && bid.getLinkedNegotiationThreadId() == null);
+                || (bid.getNegotiatedGrossEur() != null && bid.getNegotiationRound() > 0
+                && bid.getLinkedNegotiationThreadId() == null);
         if (!isNegotiation) {
             throw negotiationNotFound();
         }

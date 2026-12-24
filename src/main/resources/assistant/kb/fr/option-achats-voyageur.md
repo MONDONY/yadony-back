@@ -12,4 +12,5 @@ Votre adresse et ce nom ne se montrent qu'au client dont vous acceptez la comman
 Vos trajets avec l'option passent devant les autres dans Shopping. Une commande plus lourde que votre maximum ne peut pas vous être envoyée. Ce que vous ne prenez pas reste réglé dans le contenu de votre trajet.
 À une demande, vous voyez ce que vous gagnez, les articles, la date d'arrivée chez vous et votre adresse. « Accepter » suffit. Vous pouvez aussi proposer un autre prix ou refuser. Sans l'option, l'app vous demande l'adresse à ce moment-là.
 Quand le colis arrive, ouvrez-le et vérifiez en trois gestes : cochez les articles reçus, prenez une photo, pesez le colis. « Tout est bon, je le garde » s'allume quand les trois sont faits. « Il y a un problème » prévient le client et notre équipe ; vous pouvez alors refuser le colis.
+Si un achat arrive après votre départ, le client choisit : attendre votre prochain voyage ou annuler sans frais. S'il attend, ouvrez le colis et touchez « L'ajouter à ce voyage » : il part au même prix, vers la même ville.
 Vous êtes payé à la livraison, comme pour tout colis.
