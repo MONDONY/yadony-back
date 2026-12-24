@@ -110,8 +110,8 @@ public class ShoppingNextTripService {
         ShoppingParcelEntity parcel = requireDeferred(bid);
         AnnouncementEntity current = announcements.findById(bid.getAnnouncementId()).orElseThrow(
                 ShoppingNextTripService::bidNotFound);
-        BigDecimal needed = nextTrips.neededKg(bid);
-        return new ShoppingNextTripsResponse(parcel.getWaitNextTripAt() != null, nextTrips.possible(current).stream()
+        BigDecimal needed = nextTrips.neededKg(bid, current);
+        return new ShoppingNextTripsResponse(parcel.getWaitNextTripAt() != null, nextTrips.possible(current, parcel).stream()
                 .map(trip -> new ShoppingNextTripsResponse.Trip(trip.getId(), trip.getDepartureCity(),
                         trip.getArrivalCity(), trip.getDepartureDate(), trip.getDepartureTime(), trip.getArrivalDate(),
                         trip.getCapacityUnit() == CapacityUnit.KG_FREE ? null : trip.getAvailableKg(),
@@ -124,7 +124,7 @@ public class ShoppingNextTripService {
      * {@code user-not-found}, {@code bid-not-found} ; 403 (pas le voyageur du colis) ; 409
      * {@code shopping-not-deferred} (annulé, terminé ou pas reporté), {@code shopping-next-trip-problem} (problème
      * signalé, à lever d'abord), {@code shopping-next-trip-client-choice} (le client n'a pas choisi d'attendre),
-     * {@code shopping-next-trip-not-possible} (trajet d'un autre, parti, autre ville, autre devise...),
+     * {@code shopping-next-trip-not-possible} (trajet d'un autre, parti, trop lointain, autre ville, autre devise...),
      * {@code capacity-insufficient}, ou une demande en cours sur le colis (mêmes codes que la remise).
      */
     @Transactional
@@ -150,13 +150,13 @@ public class ShoppingNextTripService {
         Map<UUID, AnnouncementEntity> trips = lockTrips(currentId, targetId);
         AnnouncementEntity from = trips.get(currentId);
         AnnouncementEntity to = trips.get(targetId);
-        if (!nextTrips.isPossible(from, to)) {
+        if (!nextTrips.isPossible(from, to, parcel)) {
             throw conflict("shopping-next-trip-not-possible");
         }
         // Supplément, modification ou déclaration en attente : ils se jugent sur le trajet où ils ont été demandés.
         parcelTransitions.assertHandoverNotBlocked(bid);
         TripCapacity.assertWeightFitsRemaining(to.getCapacityUnit() == CapacityUnit.KG_FREE ? null : to.getAvailableKg(),
-                nextTrips.neededKg(bid));
+                nextTrips.neededKg(bid, from));
 
         bidService.freezeAgreedPrice(bid, from);
         TripCapacity.release(from, bid);
@@ -182,7 +182,7 @@ public class ShoppingNextTripService {
         parcels.save(parcel);
         if (alreadyReceived) {
             parcelTransitions.markHandedOver(new ParcelTransitions.HandoverInput(bid, to, to.getTravelerId(),
-                    ScanMethod.SHOPPING_RECEPTION, firstPhotoKey(parcel), null, null, null, null, "SHOPPING_NEXT_TRIP"));
+                    ScanMethod.SHOPPING_RECEPTION, lastPhotoKey(parcel), null, null, null, null, "SHOPPING_NEXT_TRIP"));
         }
 
         // Ni adresse, ni nom, ni marchand : l'audit est immuable.
@@ -235,9 +235,10 @@ public class ShoppingNextTripService {
         return locked;
     }
 
-    private static String firstPhotoKey(ShoppingParcelEntity parcel) {
+    /** Photo de la dernière réception : les plus anciennes, gardées en tête, peuvent être celles d'un problème levé. */
+    private static String lastPhotoKey(ShoppingParcelEntity parcel) {
         String keys = parcel.getPhotosPurgedAt() == null ? parcel.getReceivedPhotoKeys() : null;
-        return keys == null || keys.isBlank() ? null : keys.split(",")[0].strip();
+        return keys == null || keys.isBlank() ? null : keys.substring(keys.lastIndexOf(',') + 1).strip();
     }
 
     private static YadonyBusinessException bidNotFound() {

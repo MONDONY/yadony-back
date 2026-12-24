@@ -44,6 +44,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static com.yadony.api.shopping.ShoppingBidFixtures.proposal;
 import static com.yadony.api.shopping.ShoppingBidFixtures.shopping;
@@ -65,7 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * l'ancien trajet pour le nouveau, et un achat déjà reçu est remis au transport dans le même geste.
  */
 @SpringBootTest
-@ActiveProfiles("e2e")
+@ActiveProfiles({"e2e", "cancellation-fee"})
 @AutoConfigureMockMvc
 @RecordApplicationEvents
 @TestPropertySource(properties = {"yadony.shopping.enabled=true", "yadony.shopping.catch-up-cron=-"})
@@ -174,6 +180,43 @@ class ShoppingNextTripIT {
     private ResultActions move(Parcel parcel, UUID tripId) throws Exception {
         return mockMvc.perform(post("/bids/{id}/shopping/next-trip", parcel.bidId()).with(traveler())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"announcementId\":\"" + tripId + "\"}"));
+    }
+
+    /** « Annuler sans frais » : l'app dit sur quel trajet le client voyait son colis. */
+    private ResultActions cancelShown(Parcel parcel, UUID shownTripId) throws Exception {
+        return mockMvc.perform(put("/bids/{id}/cancel", parcel.bidId()).param("announcementId", shownTripId.toString())
+                .with(sender(parcel)));
+    }
+
+    private UUID amendment(Parcel parcel, String status, String addedKg, String reservedKg) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO bid_amendments (id, bid_id, announcement_id, traveler_id, sender_id, rail, status, currency,
+                    added_weight_kg, capacity_reserved_kg, net_amount, commission_amount, gross_amount, expires_at,
+                    accepted_at)
+                VALUES (?, ?, ?, ?, ?, 'STRIPE', ?, 'EUR', ?, ?, 16, 2, 18, now() + interval '1 day', now())
+                """, id, parcel.bidId(), parcel.trip().getId(), fx.travelerId, parcel.sender().id(), status,
+                new BigDecimal(addedKg), new BigDecimal(reservedKg));
+        return id;
+    }
+
+    private interface Call {
+        ResultActions run() throws Exception;
+    }
+
+    /** Statuts HTTP des deux appels lancés ensemble, dans l'ordre des arguments. */
+    private static List<Integer> atTheSameTime(Call first, Call second) throws Exception {
+        CyclicBarrier start = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Integer>> results = Stream.of(first, second).map(call -> pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return call.run().andReturn().getResponse().getStatus();
+            })).toList();
+            return List.of(results.get(0).get(30, TimeUnit.SECONDS), results.get(1).get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private JsonNode nextTrips(Parcel parcel) throws Exception {
@@ -366,6 +409,56 @@ class ShoppingNextTripIT {
     }
 
     @Test
+    @DisplayName("photo de remise : celle de la dernière réception, jamais celle d'un ancien problème")
+    void handoverKeepsThePhotoOfTheLastReception() throws Exception {
+        Parcel parcel = leftBehind(true);
+        String prefix = "tracking/" + parcel.bidId() + "/";
+        jdbc.update("UPDATE shopping_parcels SET received_photo_keys = ? WHERE bid_id = ?",
+                prefix + "1_abime.jpg," + prefix + "2_abime.jpg," + prefix + "3_conforme.jpg", parcel.bidId());
+        AnnouncementEntity next = fx.planeTrip(25);
+        clientWaits(parcel);
+
+        move(parcel, next.getId()).andExpect(status().isOk());
+
+        assertThat(jdbc.queryForObject("SELECT photo_url FROM tracking_events WHERE bid_id = ? AND event_type = 'DEPART'",
+                String.class, parcel.bidId())).isEqualTo(prefix + "3_conforme.jpg");
+    }
+
+    @Test
+    @DisplayName("colis en espèces : même ajout, montant dû au voyageur inchangé")
+    void cashParcelMovesToo() throws Exception {
+        Parcel parcel = leftBehind(true);
+        jdbc.update("UPDATE bids SET payment_method = 'CASH' WHERE id = ?", parcel.bidId());
+        AnnouncementEntity next = fx.planeTrip(25);
+        jdbc.update("UPDATE announcements SET price_per_kg = 30 WHERE id = ?", next.getId());
+        clientWaits(parcel);
+        BigDecimal dueBefore = read(sender(parcel), parcel.bidId()).path("totalSenderAmountEur").decimalValue();
+
+        move(parcel, next.getId()).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("HANDED_OVER"));
+
+        assertThat(read(sender(parcel), parcel.bidId()).path("totalSenderAmountEur").decimalValue())
+                .isEqualByComparingTo(dueBefore);
+    }
+
+    @Test
+    @DisplayName("deux ajouts au même instant sur deux trajets : un seul gagne, les kilos ne sont pris qu'une fois")
+    void twoMovesAtTheSameTimeKeepOnlyOne() throws Exception {
+        Parcel parcel = leftBehind(false);
+        AnnouncementEntity first = fx.planeTrip(25);
+        AnnouncementEntity second = fx.planeTrip(26);
+        clientWaits(parcel);
+
+        List<Integer> statuses = atTheSameTime(() -> move(parcel, first.getId()),
+                () -> move(parcel, second.getId()));
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        assertThat(availableKg(first.getId()).add(availableKg(second.getId()))).as("5 kg pris une seule fois")
+                .isEqualByComparingTo("35");
+        assertThat(availableKg(parcel.trip().getId())).as("5 kg rendus une seule fois").isEqualByComparingTo("20");
+        assertThat(audits(parcel.bidId(), "SHOPPING_MOVED_TO_NEXT_TRIP")).hasSize(1);
+    }
+
+    @Test
     @DisplayName("ajout envoyé deux fois : un seul déplacement, la seconde réponse rend le colis")
     void movingTwiceIsHarmless() throws Exception {
         Parcel parcel = leftBehind(false);
@@ -435,6 +528,28 @@ class ShoppingNextTripIT {
     }
 
     @Test
+    @DisplayName("trajet au-delà des 60 jours d'attente promis au client : ni daté, ni proposé, ni accepté")
+    void tripBeyondThePromisedWaitIsRefused() throws Exception {
+        Parcel parcel = leftBehind(true);
+        clientWaits(parcel);
+        jdbc.update("UPDATE shopping_parcels SET deferred_at = (now() at time zone 'utc') - interval '20 days' "
+                + "WHERE bid_id = ?", parcel.bidId());
+        AnnouncementEntity tooLate = fx.planeTrip(41);
+
+        assertThat(nextTrips(parcel).path("trips")).isEmpty();
+        assertThat(read(sender(parcel), parcel.bidId()).path("shopping").path("nextTrip").path("departureDate").asText(""))
+                .as("aucune date promise au client").isIn("", "null");
+        move(parcel, tooLate.getId()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("shopping-next-trip-not-possible"));
+        assertNotMoved(parcel, tooLate, new BigDecimal("20"));
+
+        AnnouncementEntity lastDay = fx.planeTrip(40);
+        assertThat(nextTrips(parcel).path("trips")).singleElement().satisfies(trip ->
+                assertThat(trip.path("announcementId").asText()).isEqualTo(lastDay.getId().toString()));
+        move(parcel, lastDay.getId()).andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("ville écrite autrement (casse, accents, espaces) : c'est la même ville")
     void cityIsComparedLoosely() throws Exception {
         Parcel parcel = leftBehind(false);
@@ -484,13 +599,7 @@ class ShoppingNextTripIT {
     @DisplayName("modification acquise : ses kilos comptent dans la place, la suivent en base et reviennent au nouveau trajet")
     void acquiredAmendmentFollowsInTheDatabase() throws Exception {
         Parcel parcel = leftBehind(false);
-        UUID amendmentId = UUID.randomUUID();
-        jdbc.update("""
-                INSERT INTO bid_amendments (id, bid_id, announcement_id, traveler_id, sender_id, rail, status, currency,
-                    added_weight_kg, capacity_reserved_kg, net_amount, commission_amount, gross_amount, expires_at,
-                    accepted_at)
-                VALUES (?, ?, ?, ?, ?, 'STRIPE', 'ACCEPTED', 'EUR', 2, 2, 16, 2, 18, now(), now())
-                """, amendmentId, parcel.bidId(), parcel.trip().getId(), fx.travelerId, parcel.sender().id());
+        UUID amendmentId = amendment(parcel, "ACCEPTED", "2", "2");
         AnnouncementEntity next = fx.planeTrip(25);
         clientWaits(parcel);
         // Six kilos restants : assez pour le colis (5 kg), pas pour lui et ses 2 kg ajoutés.
@@ -505,6 +614,38 @@ class ShoppingNextTripIT {
         assertThat(availableKg(next.getId())).as("7 kg pris").isEqualByComparingTo("13");
         assertThat(jdbc.queryForObject("SELECT announcement_id FROM bid_amendments WHERE id = ?", UUID.class,
                 amendmentId)).isEqualTo(next.getId());
+    }
+
+    @Test
+    @DisplayName("ancien trajet au kilo libre : les kilos ajoutés et payés comptent aussi au nouveau trajet")
+    void amendmentOfAFreeTripTakesItsKilosOnTheNewOne() throws Exception {
+        Parcel parcel = leftBehind(false);
+        jdbc.update("UPDATE announcements SET capacity_unit = 'KG_FREE' WHERE id = ?", parcel.trip().getId());
+        amendment(parcel, "ACCEPTED", "2", "0");
+        AnnouncementEntity next = fx.planeTrip(25);
+        jdbc.update("UPDATE announcements SET available_kg = 6 WHERE id = ?", next.getId());
+        clientWaits(parcel);
+
+        assertThat(nextTrips(parcel).path("trips").path(0).path("fits").asBoolean()).isFalse();
+        move(parcel, next.getId()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("capacity-insufficient"));
+        jdbc.update("UPDATE announcements SET available_kg = 20 WHERE id = ?", next.getId());
+        move(parcel, next.getId()).andExpect(status().isOk());
+
+        assertThat(availableKg(next.getId())).as("7 kg pris").isEqualByComparingTo("13");
+    }
+
+    @Test
+    @DisplayName("modification encore en attente : 409, elle se règle d'abord sur le trajet où elle a été demandée")
+    void openAmendmentBlocksTheMove() throws Exception {
+        Parcel parcel = leftBehind(false);
+        amendment(parcel, "PROPOSED", "2", "0");
+        AnnouncementEntity next = fx.planeTrip(25);
+        clientWaits(parcel);
+
+        move(parcel, next.getId()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("handover-amendment-pending"));
+        assertNotMoved(parcel, next, new BigDecimal("20"));
     }
 
     @Test
@@ -545,6 +686,41 @@ class ShoppingNextTripIT {
                     assertThat(jdbc.queryForObject("SELECT stray_arrival_at IS NOT NULL FROM shopping_parcels "
                             + "WHERE bid_id = ?", Boolean.class, parcel.bidId())).isEqualTo(received));
         }
+    }
+
+    @Test
+    @DisplayName("« Annuler sans frais » alors que le colis vient d'être ajouté : 409, rien d'annulé ; sans repère, comme avant")
+    void cancellingForFreeAfterTheMoveIsRefused() throws Exception {
+        Parcel parcel = leftBehind(false);
+        AnnouncementEntity next = fx.planeTrip(25);
+        clientWaits(parcel);
+        move(parcel, next.getId()).andExpect(status().isOk());
+
+        cancelShown(parcel, parcel.trip().getId()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("shopping-moved-to-next-trip"));
+        assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("ACCEPTED");
+        assertThat(audits(parcel.bidId(), "BID_CANCELLED")).isEmpty();
+
+        cancelShown(parcel, next.getId()).andExpect(status().isOk());
+        assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    @DisplayName("annuler et ajouter au même instant : un seul gagne, jamais les deux")
+    void cancelAndMoveAtTheSameTimeKeepOnlyOne() throws Exception {
+        Parcel parcel = leftBehind(false);
+        AnnouncementEntity next = fx.planeTrip(25);
+        clientWaits(parcel);
+
+        List<Integer> statuses = atTheSameTime(() -> cancelShown(parcel, parcel.trip().getId()),
+                () -> move(parcel, next.getId()));
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        boolean cancelled = statuses.get(0) == 200;
+        assertThat(bidRow(parcel.bidId()).get("status")).isEqualTo(cancelled ? "CANCELLED" : "ACCEPTED");
+        assertThat(availableKg(next.getId())).isEqualByComparingTo(cancelled ? "20" : "15");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cancellation_fees WHERE bid_id = ?", Long.class,
+                parcel.bidId())).isZero();
     }
 
     @Test

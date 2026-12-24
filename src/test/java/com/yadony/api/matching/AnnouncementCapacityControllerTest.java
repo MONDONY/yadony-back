@@ -18,9 +18,11 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -73,7 +75,9 @@ class AnnouncementCapacityControllerTest {
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().is4xxClientError());
         }
-        verifyNoInteractions(announcementService);
+        // Pas verifyNoInteractions : le bean simulé sert aussi la tâche planifiée des trajets en cours, qui peut passer
+        // à l'heure pile pendant ce test.
+        verify(announcementService, never()).increaseCapacity(any(), any(), any());
     }
 
     @Test

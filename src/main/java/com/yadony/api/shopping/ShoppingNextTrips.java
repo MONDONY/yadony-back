@@ -28,11 +28,14 @@ public class ShoppingNextTrips {
 
     private final AnnouncementRepository announcements;
     private final BidAmendmentCapacity amendments;
+    private final ShoppingProperties properties;
     private Clock clock = Clock.systemUTC();
 
-    public ShoppingNextTrips(AnnouncementRepository announcements, BidAmendmentCapacity amendments) {
+    public ShoppingNextTrips(AnnouncementRepository announcements, BidAmendmentCapacity amendments,
+                             ShoppingProperties properties) {
         this.announcements = announcements;
         this.amendments = amendments;
+        this.properties = properties;
     }
 
     /** Horloge des tests. */
@@ -41,20 +44,26 @@ public class ShoppingNextTrips {
     }
 
     /** Trajets à venir du même voyageur où ce colis peut aller, place comprise ou non, le plus proche d'abord. */
-    List<AnnouncementEntity> possible(AnnouncementEntity current) {
+    List<AnnouncementEntity> possible(AnnouncementEntity current, ShoppingParcelEntity parcel) {
         return announcements.findActiveByTravelerId(current.getTravelerId()).stream()
-                .filter(candidate -> isPossible(current, candidate))
+                .filter(candidate -> isPossible(current, candidate, parcel))
                 .sorted(SOONEST_FIRST)
                 .toList();
     }
 
-    boolean isPossible(AnnouncementEntity current, AnnouncementEntity candidate) {
-        return NextTripRules.possible(current, candidate, clock);
+    /**
+     * Le client attend {@code deferralMaxDays} jours au plus depuis le report : au-delà, son colis est annulé et
+     * remboursé. Un trajet qui part plus tard ne peut donc pas l'emporter, l'ajouter le priverait de cette sortie.
+     */
+    boolean isPossible(AnnouncementEntity current, AnnouncementEntity candidate, ShoppingParcelEntity parcel) {
+        return NextTripRules.possible(current, candidate, clock) && candidate.getDepartureDate() != null
+                && !candidate.getDepartureDate().isAfter(
+                        parcel.getDeferredAt().toLocalDate().plusDays(properties.deferralMaxDays()));
     }
 
     /** Kilos que le colis prendra au trajet, modifications acquises comprises ; null pour un colis sans poids. */
-    BigDecimal neededKg(BidEntity bid) {
-        return bid.getWeightKg() == null ? null : bid.getWeightKg().add(amendments.heldKg(bid.getId()));
+    BigDecimal neededKg(BidEntity bid, AnnouncementEntity current) {
+        return bid.getWeightKg() == null ? null : bid.getWeightKg().add(amendments.heldKg(bid.getId(), current));
     }
 
     /** Reste-t-il la place ? Toujours vrai au kilo libre, sans poids ou sans capacité connue. */
@@ -64,16 +73,15 @@ public class ShoppingNextTrips {
     }
 
     /** Date du prochain voyage où le colis tient ; null si aucun n'est publié (l'app dit alors « pas encore de date »). */
-    LocalDate nextDeparture(BidEntity bid) {
+    LocalDate nextDeparture(BidEntity bid, ShoppingParcelEntity parcel) {
         Optional<AnnouncementEntity> current = announcements.findById(bid.getAnnouncementId());
         if (current.isEmpty()) {
             return null;
         }
-        BigDecimal needed = neededKg(bid);
-        return possible(current.get()).stream()
+        BigDecimal needed = neededKg(bid, current.get());
+        return possible(current.get(), parcel).stream()
                 .filter(trip -> fits(trip, needed))
                 .map(AnnouncementEntity::getDepartureDate)
-                .filter(java.util.Objects::nonNull)
                 .findFirst().orElse(null);
     }
 }

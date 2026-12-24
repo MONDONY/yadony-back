@@ -9,6 +9,7 @@ import org.hibernate.annotations.Where;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -74,9 +75,11 @@ public class ShoppingOrderEntity extends BaseEntity {
     public String getCaptureKey() { return captureKey; }
     public void setCaptureKey(String captureKey) { this.captureKey = captureKey; }
 
-    /** « C'est commandé » sans rien d'autre : ni numéro, ni date de livraison, ni lien de suivi, ni capture. */
-    boolean isBare() {
-        return orderNumber == null && expectedDeliveryDate == null && trackingUrl == null && captureKey == null;
+    /** Même commande que celle-ci, à la capture près : renvoyée, elle a une nouvelle clé de stockage. */
+    boolean isSamePurchase(ShoppingOrderEntity other) {
+        return Objects.equals(orderNumber, other.orderNumber) && amount.compareTo(other.amount) == 0
+                && currency.equals(other.currency) && Objects.equals(expectedDeliveryDate, other.expectedDeliveryDate)
+                && Objects.equals(trackingUrl, other.trackingUrl);
     }
 
     public LocalDateTime getCapturePurgedAt() { return capturePurgedAt; }

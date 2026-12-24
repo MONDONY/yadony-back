@@ -142,7 +142,7 @@ public class ShoppingViewService {
             return null;
         }
         return new ShoppingView.NextTripView(parcel.getWaitNextTripAt(),
-                singleBid && nextTrips != null ? nextTrips.nextDeparture(bid) : null);
+                singleBid && nextTrips != null ? nextTrips.nextDeparture(bid, parcel) : null);
     }
 
     /**

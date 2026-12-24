@@ -180,9 +180,10 @@ public class BidController {
     }
 
     @PutMapping("/bids/{bidId}/cancel")
-    public ResponseEntity<BidResponse> cancelBid(@PathVariable UUID bidId) {
+    public ResponseEntity<BidResponse> cancelBid(@PathVariable UUID bidId,
+                                                 @RequestParam(required = false) UUID announcementId) {
         String firebaseUid = requireFirebaseUid();
-        return ResponseEntity.ok(bidService.cancelBid(bidId, firebaseUid));
+        return ResponseEntity.ok(bidService.cancelBid(bidId, firebaseUid, announcementId));
     }
 
     // Annulation après remise du colis (HANDED_OVER) — expéditeur OU voyageur.

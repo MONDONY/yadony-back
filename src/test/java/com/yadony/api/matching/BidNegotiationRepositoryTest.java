@@ -242,6 +242,23 @@ class BidNegotiationRepositoryTest {
     }
 
     @Test
+    @DisplayName("prix figé sans aucune discussion (achat passé au voyage suivant) : jamais listé, ni rangé")
+    void frozenPriceWithoutAnyRound_isNeverListed() {
+        UUID travelerId = UUID.randomUUID();
+        UUID senderId = UUID.randomUUID();
+        UUID announcementId = newAnnouncement(travelerId, LocalDate.now().plusDays(10));
+        UUID bidId = newBid(announcementId, senderId, BidStatus.ACCEPTED, true);
+        BidEntity bid = em.find(BidEntity.class, bidId);
+        bid.setNegotiationRound(0);
+        em.persistAndFlush(bid);
+
+        assertThat(bidRepository.findNegotiationsForUser(senderId)).isEmpty();
+        assertThat(bidRepository.findNegotiationsForUser(travelerId)).isEmpty();
+        bidRepository.updateNegotiationSenderArchivedAt(bidId, LocalDateTime.now(ZoneOffset.UTC));
+        assertThat(bidRepository.findArchivedNegotiationsForUser(senderId)).isEmpty();
+    }
+
+    @Test
     @DisplayName("un bid matérialisé d'un fil de demande, au total payé figé, n'est pas une discussion de prix")
     void bidMaterializedFromThread_withSealedGross_isNeverListed() {
         UUID travelerId = UUID.randomUUID();

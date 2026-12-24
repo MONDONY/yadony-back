@@ -37,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -45,6 +46,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -84,6 +86,8 @@ public class ShoppingService {
     private static final Logger log = LoggerFactory.getLogger(ShoppingService.class);
 
     static final int MAX_ORDERS = 10;
+    /** Délai pendant lequel la même commande renvoyée est un geste répété, pas un second achat. */
+    static final Duration REPEAT_WINDOW = Duration.ofMinutes(10);
 
     /**
      * Photos de réception gardées au plus (toutes réceptions confondues : problèmes signalés puis réception conforme) :
@@ -464,9 +468,10 @@ public class ShoppingService {
      * commande porteur d'un caractère de contrôle, date de livraison hors bornes). La première
      * commande du colis publie {@link ShoppingFirstOrderRecordedEvent} (push au voyageur après le commit).
      *
-     * <p>Le numéro est facultatif : « C'est commandé » suffit, il s'ajoute plus tard par {@link #updateOrder}. Une commande
-     * nue (ni numéro, ni date, ni lien, ni capture) envoyée alors qu'une autre commande nue existe est le même geste
-     * répété (double appui, réponse perdue) : rien n'est écrit, le colis est rendu tel quel.
+     * <p>Le numéro est facultatif : « C'est commandé » suffit, il s'ajoute plus tard par {@link #updateOrder}. La même
+     * commande renvoyée dans les {@link #REPEAT_WINDOW} est le même geste répété (double appui, réponse perdue) : elle
+     * n'est pas doublée, au plus sa capture complète la première. Un autre montant est l'achat fait dans une deuxième
+     * boutique.
      */
     @Transactional
     public void addOrder(UUID bidId, String firebaseUid, ShoppingOrderRequest request) {
@@ -475,8 +480,17 @@ public class ShoppingService {
         LocalDate expectedDeliveryDate = validOrderDate(request.expectedDeliveryDate());
         String trackingUrl = validTrackingUrl(request.trackingUrl());
         String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
-        boolean bare = orderNumber == null && expectedDeliveryDate == null && trackingUrl == null && captureKey == null;
-        if (bare && orders.findByBidIdOrderByCreatedAtAsc(bidId).stream().anyMatch(ShoppingOrderEntity::isBare)) {
+        ShoppingOrderEntity order = new ShoppingOrderEntity(bidId, orderNumber, request.amount(),
+                normalizedCurrency(request.currency()));
+        order.setExpectedDeliveryDate(expectedDeliveryDate);
+        order.setTrackingUrl(trackingUrl);
+        order.setCaptureKey(captureKey);
+        Optional<ShoppingOrderEntity> sent = alreadySent(order);
+        if (sent.isPresent()) {
+            if (captureKey != null && sent.get().getCaptureKey() == null) {
+                sent.get().setCaptureKey(captureKey);
+                orders.save(sent.get());
+            }
             return;
         }
         long existing = orders.countByBidId(bidId);
@@ -485,11 +499,6 @@ public class ShoppingService {
                     "problem.shopping-too-many-orders", MAX_ORDERS);
         }
 
-        ShoppingOrderEntity order = new ShoppingOrderEntity(bidId, orderNumber, request.amount(),
-                normalizedCurrency(request.currency()));
-        order.setExpectedDeliveryDate(expectedDeliveryDate);
-        order.setTrackingUrl(trackingUrl);
-        order.setCaptureKey(captureKey);
         orders.save(order);
 
         // Ni numéro de commande, ni montant, ni lien dans l'audit : il est immuable.
@@ -499,6 +508,12 @@ public class ShoppingService {
         if (existing == 0) {
             events.publishEvent(new ShoppingFirstOrderRecordedEvent(bidId, ctx.senderId(), ctx.travelerId()));
         }
+    }
+
+    private Optional<ShoppingOrderEntity> alreadySent(ShoppingOrderEntity order) {
+        LocalDateTime since = LocalDateTime.now(clock.withZone(ZoneOffset.UTC)).minus(REPEAT_WINDOW);
+        return orders.findByBidIdOrderByCreatedAtAsc(order.getBidId()).stream()
+                .filter(sent -> sent.getCreatedAt().isAfter(since) && sent.isSamePurchase(order)).findFirst();
     }
 
     /**

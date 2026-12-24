@@ -153,12 +153,23 @@ public class BidAmendmentCapacity {
         amendments.save(amendment);
     }
 
-    /** Kilos que les modifications acquises du colis retiennent encore sur son trajet ; zéro sans modification. */
-    public BigDecimal heldKg(UUID bidId) {
+    /** Kilos que les modifications acquises du colis emportent s'il quitte {@code from} ; zéro sans modification. */
+    public BigDecimal heldKg(UUID bidId, AnnouncementEntity from) {
         return amendments.findByBidIdOrderByCreatedAtDesc(bidId).stream()
-                .map(BidAmendmentEntity::getCapacityReservedKg)
-                .filter(kg -> kg != null && kg.signum() > 0)
+                .filter(amendment -> from.getId().equals(amendment.getAnnouncementId()))
+                .map(amendment -> carriedKg(amendment, from))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * Kilos d'une modification à prendre au nouveau trajet : ceux qu'elle retient sur l'ancien. Un trajet au kilo libre
+     * ne retient jamais rien, même pour un ajout payé : c'est alors le poids ajouté qui compte.
+     */
+    private static BigDecimal carriedKg(BidAmendmentEntity amendment, AnnouncementEntity from) {
+        BigDecimal kg = from.getCapacityUnit() == CapacityUnit.KG_FREE && amendment.getStatus().isSecured()
+                ? amendment.getAddedWeightKg()
+                : amendment.getCapacityReservedKg();
+        return kg == null || kg.signum() < 0 ? BigDecimal.ZERO : kg;
     }
 
     /**
@@ -171,14 +182,15 @@ public class BidAmendmentCapacity {
             if (!from.getId().equals(amendment.getAnnouncementId())) {
                 continue;
             }
-            BigDecimal kg = amendment.getCapacityReservedKg();
-            if (kg != null && kg.signum() > 0) {
-                from.releaseCapacity(kg);
-                if (consumesCapacity(to, kg)) {
-                    to.reserveCapacity(kg);
-                } else {
-                    amendment.setCapacityReservedKg(BigDecimal.ZERO);
-                }
+            BigDecimal reserved = amendment.getCapacityReservedKg();
+            BigDecimal carried = carriedKg(amendment, from);
+            if (reserved != null && reserved.signum() > 0) {
+                from.releaseCapacity(reserved);
+                amendment.setCapacityReservedKg(BigDecimal.ZERO);
+            }
+            if (carried.signum() > 0 && consumesCapacity(to, carried)) {
+                to.reserveCapacity(carried);
+                amendment.setCapacityReservedKg(carried);
             }
             amendment.setAnnouncementId(to.getId());
             amendments.save(amendment);

@@ -409,6 +409,31 @@ class BidQuoteServiceGridTest {
     }
 
     @Test
+    @DisplayName("prix figé avant un changement de trajet : total code promo compris, taux spécial et bon gardés")
+    void freezeAgreedPrice_keepsTotalAndPersonalReductions() {
+        BidEntity bid = gridBid();
+        bid.setPromoCode("PROMO5");
+        AnnouncementEntity trip = announcement("20.00");
+        when(commissionRateResolver.displayReductionsForBid(TRAVELER_ID, SENDER_ID, "PROMO5", null, BID_ID))
+                .thenReturn(new CommissionReductions(new BigDecimal("0.06"), PromoDiscount.points(new BigDecimal("0.05")),
+                        null));
+        when(commissionRateResolver.reductions(TRAVELER_ID, SENDER_ID, null, null, BID_ID))
+                .thenReturn(CommissionReductions.frozen(new BigDecimal("0.06"), new BigDecimal("0.5")));
+
+        bidService.freezeAgreedPrice(bid, trip);
+
+        // 5 kg × 20 € = 100 € : 100 × (6 % − 5 points) = 1,00 €, puis figé, quel que soit le trajet suivant.
+        assertThat(bid.getNegotiatedNetEur()).isEqualByComparingTo("100");
+        assertThat(bid.getNegotiatedGrossEur()).isEqualByComparingTo("101.00");
+        assertThat(bid.getCommissionOverrideRate()).as("un ajout ultérieur garde le taux spécial")
+                .isEqualByComparingTo("0.06");
+        assertThat(bid.getCommissionVoucherFactor()).isEqualByComparingTo("0.5");
+
+        bidService.freezeAgreedPrice(bid, announcement("90.00"));
+        assertThat(bid.getNegotiatedGrossEur()).as("déjà figé : inchangé").isEqualByComparingTo("101.00");
+    }
+
+    @Test
     @DisplayName("bid carte déjà tenté, net changé, code jamais racheté : total sans le code, comme la reprise carte")
     void toResponse_gridCardRetryWithChangedNet_ignoresNeverRedeemedCode() {
         // Miroir de PaymentServiceCommissionGridTest#createEscrow_grid_retryWithChangedNet_withoutRedeemedPromo :

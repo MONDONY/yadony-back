@@ -56,7 +56,7 @@ class BidAmendmentCapacityMoveTest {
         BidAmendmentEntity released = amendment(from.getId(), "0.00");
         given(acquired, released, amendment(from.getId(), null));
 
-        assertThat(capacity.heldKg(bidId)).isEqualByComparingTo("3");
+        assertThat(capacity.heldKg(bidId, from)).isEqualByComparingTo("3");
         capacity.moveTo(bidId, from, to);
 
         assertThat(from.getAvailableKg()).isEqualByComparingTo("5");
@@ -80,5 +80,27 @@ class BidAmendmentCapacityMoveTest {
         assertThat(from.getAvailableKg()).isEqualByComparingTo("5");
         assertThat(to.getAvailableKg()).isEqualByComparingTo("10");
         assertThat(acquired.getCapacityReservedKg()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("ancien trajet au kilo libre : l'ajout payé prend ses kilos au nouveau, un ajout refusé n'en prend aucun")
+    void paidAmendmentOfAFreeTripTakesItsKilos() {
+        AnnouncementEntity free = trip(CapacityUnit.KG_FREE, "20.00", AnnouncementStatus.IN_PROGRESS);
+        AnnouncementEntity to = trip(CapacityUnit.KG_EXACT, "10.00", AnnouncementStatus.ACTIVE);
+        BidAmendmentEntity paid = amendment(free.getId(), "0.00");
+        paid.setAddedWeightKg(new BigDecimal("4.00"));
+        paid.setStatus(BidAmendmentStatus.ACCEPTED);
+        BidAmendmentEntity declined = amendment(free.getId(), null);
+        declined.setAddedWeightKg(new BigDecimal("9.00"));
+        declined.setStatus(BidAmendmentStatus.DECLINED);
+        given(paid, declined);
+
+        assertThat(capacity.heldKg(bidId, free)).isEqualByComparingTo("4");
+        capacity.moveTo(bidId, free, to);
+
+        assertThat(free.getAvailableKg()).as("rien n'y était retenu").isEqualByComparingTo("20");
+        assertThat(to.getAvailableKg()).isEqualByComparingTo("6");
+        assertThat(paid.getCapacityReservedKg()).as("rendus un jour au nouveau trajet").isEqualByComparingTo("4");
+        assertThat(declined.getCapacityReservedKg()).isNull();
     }
 }

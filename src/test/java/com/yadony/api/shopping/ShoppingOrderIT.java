@@ -519,6 +519,65 @@ class ShoppingOrderIT {
         assertThat(liveOrders(bidId)).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("achat dans une deuxième boutique, sans numéro lui non plus : autre montant ou autre devise, autre commande")
+    void bareOrderOfAnotherShopIsRecorded() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        Map<String, Object> otherShop = bareOrder();
+        otherShop.put("amount", new BigDecimal("12.50"));
+        Map<String, Object> otherCurrency = bareOrder();
+        otherCurrency.put("currency", "USD");
+
+        add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated());
+        add(sender.uid(), bidId, otherShop).andExpect(status().isCreated());
+        add(sender.uid(), bidId, otherCurrency).andExpect(status().isCreated());
+        Map<String, Object> sameAmountWrittenOtherwise = bareOrder();
+        sameAmountWrittenOtherwise.put("amount", new BigDecimal("39.9"));
+        add(sender.uid(), bidId, sameAmountWrittenOtherwise).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(3));
+
+        assertThat(allOrders(bidId)).isEqualTo(3);
+        assertThat(firstOrderEvents()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("réponse perdue, même commande renvoyée avec sa capture : une seule commande ; dix minutes après, une autre")
+    void sameOrderSentAgainIsRecordedOnce() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        Map<String, Object> withCapture = bareOrder();
+        withCapture.put("orderNumber", "ZA-7");
+        withCapture.put("captureKey", "bids/" + sender.id() + "/capture-1.jpg");
+        // L'app renvoie la capture : elle a une nouvelle clé.
+        Map<String, Object> sentAgain = new LinkedHashMap<>(withCapture);
+        sentAgain.put("captureKey", "bids/" + sender.id() + "/capture-2.jpg");
+
+        add(sender.uid(), bidId, withCapture).andExpect(status().isCreated());
+        add(sender.uid(), bidId, sentAgain).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(1));
+
+        assertThat(allOrders(bidId)).isEqualTo(1);
+        assertThat(orderAudits(bidId)).hasSize(1);
+
+        jdbc.update("UPDATE shopping_orders SET created_at = created_at - interval '11 minutes' WHERE bid_id = ?", bidId);
+        add(sender.uid(), bidId, sentAgain).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(2));
+    }
+
+    @Test
+    @DisplayName("capture ajoutée juste après « C'est commandé » : elle complète la commande au lieu d'en créer une")
+    void captureSentRightAfterCompletesTheOrder() throws Exception {
+        UUID bidId = shoppingBid("ACCEPTED");
+        Map<String, Object> withCapture = bareOrder();
+        withCapture.put("captureKey", "bids/" + sender.id() + "/capture-1.jpg");
+
+        add(sender.uid(), bidId, bareOrder()).andExpect(status().isCreated());
+        add(sender.uid(), bidId, withCapture).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.shopping.orders.length()").value(1));
+
+        assertThat(jdbc.queryForObject("SELECT capture_key FROM shopping_orders WHERE bid_id = ?", String.class, bidId))
+                .isEqualTo("bids/" + sender.id() + "/capture-1.jpg");
+    }
+
     // ── Modification et suppression ──────────────────────────────────────────
 
     @Test

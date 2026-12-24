@@ -125,6 +125,7 @@ class BidNegotiationArchiveServiceTest {
         b.setCurrency("EUR");
         if (negotiated) {
             b.setNegotiatedGrossEur(new BigDecimal("45.00"));
+            b.setNegotiationRound(1);
         }
         setId(b, BID_ID);
         when(bidRepository.findById(BID_ID)).thenReturn(Optional.of(b));
