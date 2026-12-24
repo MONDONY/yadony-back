@@ -211,10 +211,12 @@ public class ShoppingViewService {
 
     private List<ShoppingView.OrderView> orderViews(UUID bidId) {
         return orders.findByBidIdOrderByCreatedAtAsc(bidId).stream()
-                .map(order -> new ShoppingView.OrderView(order.getId(), order.getOrderNumber(), order.getAmount(),
+                .map(order -> new ShoppingView.OrderView(order.getId(),
+                        order.getOrderNumber() == null ? "" : order.getOrderNumber(), order.getAmount(),
                         order.getCurrency(), order.getExpectedDeliveryDate(), order.getTrackingUrl(),
                         order.getCaptureKey() == null || order.getCapturePurgedAt() != null
-                                ? null : storage.generatePresignedUrl(order.getCaptureKey(), SIGNED_URL_TTL)))
+                                ? null : storage.generatePresignedUrl(order.getCaptureKey(), SIGNED_URL_TTL),
+                        order.getCreatedAt()))
                 .toList();
     }
 

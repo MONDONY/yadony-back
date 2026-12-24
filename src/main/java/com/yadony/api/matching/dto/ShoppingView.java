@@ -87,9 +87,14 @@ public record ShoppingView(
                                    String country, String recipientName) {
     }
 
-    /** Commande chez le marchand ; {@code captureUrl} est l'URL signée (1 h) de la capture de confirmation. */
+    /**
+     * Commande chez le marchand ; {@code captureUrl} est l'URL signée (1 h) de la capture de confirmation.
+     * {@code orderNumber} est vide, jamais null, tant que l'expéditeur ne l'a pas donné : une app d'avant le lot 5 le lit
+     * comme un texte obligatoire. {@code orderedAt} (UTC) est le moment où l'expéditeur a dit « C'est commandé ».
+     */
     public record OrderView(UUID id, String orderNumber, BigDecimal amount, String currency,
-                            LocalDate expectedDeliveryDate, String trackingUrl, String captureUrl) {
+                            LocalDate expectedDeliveryDate, String trackingUrl, String captureUrl,
+                            LocalDateTime orderedAt) {
     }
 
     /**

@@ -461,16 +461,24 @@ public class ShoppingService {
      * {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire) ; 403 (pas l'expéditeur du colis) ;
      * 409 {@code shopping-orders-locked} (colis pas accepté, ou déjà reçu) ; 422 {@code shopping-too-many-orders}
      * (dix au plus), {@code shopping-invalid-tracking-url}, {@code invalid-photo-key}, {@code validation} (numéro de
-     * commande porteur d'un caractère de contrôle ou fait d'invisibles, date de livraison hors bornes). La première
+     * commande porteur d'un caractère de contrôle, date de livraison hors bornes). La première
      * commande du colis publie {@link ShoppingFirstOrderRecordedEvent} (push au voyageur après le commit).
+     *
+     * <p>Le numéro est facultatif : « C'est commandé » suffit, il s'ajoute plus tard par {@link #updateOrder}. Une commande
+     * nue (ni numéro, ni date, ni lien, ni capture) envoyée alors qu'une autre commande nue existe est le même geste
+     * répété (double appui, réponse perdue) : rien n'est écrit, le colis est rendu tel quel.
      */
     @Transactional
     public void addOrder(UUID bidId, String firebaseUid, ShoppingOrderRequest request) {
         OrderContext ctx = lockForOrders(bidId, firebaseUid);
-        String orderNumber = requiredText(request.orderNumber(), "orderNumber");
+        String orderNumber = optionalText(request.orderNumber(), "orderNumber");
         LocalDate expectedDeliveryDate = validOrderDate(request.expectedDeliveryDate());
         String trackingUrl = validTrackingUrl(request.trackingUrl());
         String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
+        boolean bare = orderNumber == null && expectedDeliveryDate == null && trackingUrl == null && captureKey == null;
+        if (bare && orders.findByBidIdOrderByCreatedAtAsc(bidId).stream().anyMatch(ShoppingOrderEntity::isBare)) {
+            return;
+        }
         long existing = orders.countByBidId(bidId);
         if (existing >= MAX_ORDERS) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "shopping-too-many-orders",
@@ -501,7 +509,7 @@ public class ShoppingService {
     public void updateOrder(UUID bidId, UUID orderId, String firebaseUid, ShoppingOrderRequest request) {
         OrderContext ctx = lockForOrders(bidId, firebaseUid);
         ShoppingOrderEntity order = findOrder(bidId, orderId);
-        String orderNumber = requiredText(request.orderNumber(), "orderNumber");
+        String orderNumber = optionalText(request.orderNumber(), "orderNumber");
         LocalDate expectedDeliveryDate = validOrderDate(request.expectedDeliveryDate());
         String trackingUrl = validTrackingUrl(request.trackingUrl());
         String captureKey = validCaptureKey(request.captureKey(), ctx.senderId());
