@@ -166,7 +166,8 @@ class AdminReportReplyIntegrationTest {
                 anyString(), any());
         awaitNotifications(reporter.getId(), 1);
         Thread.sleep(300);
-        verify(fcmService, times(1)).sendToUser(any(), anyString(), anyString(), any());
+        // Lui seul : la notification d'un test précédent, asynchrone, peut encore arriver ici.
+        verify(fcmService, times(1)).sendToUser(eq(reporter.getId()), anyString(), anyString(), any());
         assertThat(notificationRepository.countByUserIdAndReadAtIsNull(reporter.getId())).isEqualTo(1);
 
         // Le lien inverse est visible depuis la page Support.
