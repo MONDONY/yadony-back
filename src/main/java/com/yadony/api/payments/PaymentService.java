@@ -514,6 +514,21 @@ public class PaymentService {
         return settled;
     }
 
+    /** Fige sur le bid le taux payé, rachète le code promo appliqué et consomme le bon de parrainage. */
+    private void commitPricing(BidEntity bid, UserEntity sender, BigDecimal rate, boolean promoApplied) {
+        bid.setCommissionRate(rate);
+        bidRepository.save(bid);
+        // Rachat du promo (idempotent) — même tx que le bid.save ci-dessus.
+        if (promoApplied) {
+            var redemption = promoService.redeem(bid.getPromoCode(), sender.getId(), bid.getId(), rate);
+            bid.setPromoCodeId(redemption.getPromoCodeId());
+            bidRepository.save(bid);
+        }
+        // Consommation du bon de parrainage (lot 3) — même tx, best-effort : sans
+        // effet si l'expéditeur n'en détient aucun (déjà pris en compte, ou jamais eu).
+        voucherService.consume(sender.getId(), bid.getId());
+    }
+
     // ── Story 6.3 : Paiement expéditeur avec création d'escrow ───────────────
 
     // noRollbackFor : l'auto-réparation ci-dessous promeut le bid PUIS lève
@@ -521,6 +536,23 @@ public class PaymentService {
     // 409 annulerait la promotion et l'expéditeur resterait coincé « à payer ».
     @Transactional(noRollbackFor = BidAlreadyPaidException.class)
     public PaymentResponse createEscrow(CreatePaymentRequest request, String firebaseUid) {
+        return doCreateEscrow(request, firebaseUid, false, null);
+    }
+
+    /**
+     * Reprise d'un paiement carte pas encore autorisé avec un AUTRE code promo ({@code null} : code retiré). L'ancien
+     * rachat est rendu et le prix recalculé comme au premier paiement ; le PaymentIntent est annulé puis refait si le
+     * montant change. Même transaction : un échec laisse l'ancien code et l'ancien prix en place. Le code doit déjà
+     * avoir été validé par l'appelant.
+     */
+    @Transactional(noRollbackFor = BidAlreadyPaidException.class)
+    public PaymentResponse createEscrowWithNewPromo(CreatePaymentRequest request, String firebaseUid,
+                                                    String promoCode) {
+        return doCreateEscrow(request, firebaseUid, true, promoCode);
+    }
+
+    private PaymentResponse doCreateEscrow(CreatePaymentRequest request, String firebaseUid,
+                                           boolean promoChanged, String newPromoCode) {
         UserEntity sender = findUser(firebaseUid);
         UUID bidId = request.getBidId();
 
@@ -643,6 +675,14 @@ public class PaymentService {
         if (totalNet.compareTo(BigDecimal.ZERO) <= 0) {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-amount", "problem.invalid-amount");
         }
+        if (promoChanged) {
+            promoService.releaseForPromoChange(bidId);
+            bid.setPromoCodeId(null);
+            bid.setPromoCode(newPromoCode);
+        }
+        // Paiement dont le prix fait foi : aucun quand le code change, le prix se recalcule en entier.
+        Optional<PaymentEntity> priced = promoChanged ? Optional.empty() : existing;
+
         BigDecimal rate;
         boolean promoApplied = false;
         // Montants d'un bid direct à grille figée (devis du premier paiement, ou montants
@@ -658,7 +698,7 @@ public class PaymentService {
                 throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "payment-pricing-context-missing", "problem.payment-pricing-context-missing");
             }
         } else if (bid.getCommissionGridId() != null) {
-            Optional<PriceBreakdown> committed = existing.flatMap(p -> committedGridAmounts(p, totalNet, currency));
+            Optional<PriceBreakdown> committed = priced.flatMap(p -> committedGridAmounts(p, totalNet, currency));
             if (committed.isPresent()) {
                 // Nouvelle tentative : les montants déjà arrondis du paiement existant font
                 // foi. Ni grille, ni code promo (peut-être déjà racheté), ni taux spécial du
@@ -675,7 +715,7 @@ public class PaymentService {
                 // jamais racheté au premier essai n'est pas repris (il ne serait pas racheté ici).
                 CommissionReductions reductions = commissionRateResolver.reductionsForBid(
                         announcement.getTravelerId(), sender.getId(),
-                        existing.isPresent() ? null : bid.getPromoCode(), bid.getPromoCodeId(), bidId);
+                        priced.isPresent() ? null : bid.getPromoCode(), bid.getPromoCodeId(), bidId);
                 CommissionResult quote = CommissionCalculator.compute(totalNet, currency,
                         commissionGridService.require(bid.getCommissionGridId()), reductions);
                 gridAmounts = new PriceBreakdown(quote.net(), quote.commission(), quote.gross());
@@ -684,11 +724,16 @@ public class PaymentService {
                 rate = quote.storableRate();
                 // Un code que le minimum rend sans effet n'est ni appliqué ni consommé (spec §4.2).
                 // En reprise, seul un code déjà racheté peut compter.
-                promoApplied = existing.isPresent()
+                promoApplied = priced.isPresent()
                         ? bid.getPromoCodeId() != null && quote.promoEffective()
                         : quote.promoEffective();
-                repricedRetry = existing.isPresent();
+                repricedRetry = priced.isPresent();
             }
+        } else if (promoChanged) {
+            // Rattaché au colis : un bon de parrainage déjà consommé au premier essai reste compté.
+            rate = commissionRateResolver.resolve(announcement.getTravelerId(), sender.getId(),
+                    bid.getPromoCode(), sender.getId(), bidId);
+            promoApplied = bid.getPromoCode() != null;
         } else if (existing.isPresent()) {
             // A payment row means pricing was already committed server-side. Never
             // revalidate a consumed promo or current overrides on retries: both may
@@ -733,6 +778,12 @@ public class PaymentService {
         }
         CurrencyAmount localAmount = CurrencyAmount.of(amount, currency);
         CurrencyAmount localCommission = CurrencyAmount.of(commission, currency);
+
+        if (promoChanged) {
+            // Avant le recyclage : à montant égal, le PaymentIntent est rendu tel quel juste après, le rachat du
+            // nouveau code doit déjà être écrit.
+            commitPricing(bid, sender, rate, promoApplied);
+        }
 
         PaymentEntity recyclable = null;
         if (existing.isPresent()) {
@@ -782,18 +833,8 @@ public class PaymentService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "amount-mismatch", "problem.amount-mismatch");
         }
 
-        if (existing.isEmpty()) {
-            bid.setCommissionRate(rate);
-            bidRepository.save(bid);
-            // Rachat du promo (idempotent) — même tx que le bid.save ci-dessus.
-            if (promoApplied) {
-                var redemption = promoService.redeem(bid.getPromoCode(), sender.getId(), bidId, rate);
-                bid.setPromoCodeId(redemption.getPromoCodeId());
-                bidRepository.save(bid);
-            }
-            // Consommation du bon de parrainage (lot 3) — même tx, best-effort : sans
-            // effet si l'expéditeur n'en détient aucun (déjà pris en compte, ou jamais eu).
-            voucherService.consume(sender.getId(), bidId);
+        if (existing.isEmpty() && !promoChanged) {
+            commitPricing(bid, sender, rate, promoApplied);
         } else if (repricedRetry) {
             // Ni rachat ni bon : déjà faits au premier essai. Seul le taux informatif suit.
             bid.setCommissionRate(rate);

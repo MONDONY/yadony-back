@@ -50,6 +50,7 @@ class BidCheckoutServiceTest {
     @Spy private com.yadony.api.common.customs.CustomsValuePolicy customsValuePolicy =
         new com.yadony.api.common.customs.CustomsValuePolicy(new com.yadony.api.payments.currency.ExchangeRateService(
             mock(com.yadony.api.payments.currency.ExchangeRateLookup.class)));
+    @Mock private com.yadony.api.promo.PromoService promoService;
     @InjectMocks private BidCheckoutService service;
 
     private UserEntity sender;
@@ -444,6 +445,86 @@ class BidCheckoutServiceTest {
         assertThat(resp.bidId()).isEqualTo(existing.getId());
         assertThat(resp.clientSecret()).isEqualTo("secret_xyz");
         verify(bidRepository, never()).save(any());
+    }
+
+    // ── Code promo ───────────────────────────────────────────────────────────
+
+    private BidCheckoutRequest withPromo(String code) {
+        return new BidCheckoutRequest(announcement.getId(), new BigDecimal("2.00"), "test", "OTHER",
+            "Recipient", "+221771234567", true, null, null, null, null, null, null, null, null,
+            code, null, null, null);
+    }
+
+    private BidEntity awaitingBid(String promoCode) {
+        BidEntity existing = new BidEntity();
+        ReflectionTestUtils.setField(existing, "id", UUID.randomUUID());
+        existing.setStatus(BidStatus.AWAITING_PAYMENT);
+        existing.setPromoCode(promoCode);
+        when(bidRepository.findBySenderIdAndAnnouncementIdAndStatus(
+                sender.getId(), announcement.getId(), BidStatus.AWAITING_PAYMENT)).thenReturn(Optional.of(existing));
+        return existing;
+    }
+
+    @Test
+    void checkout_withPromo_validatesItAndStoresItOnTheBid() {
+        ArgumentCaptor<BidEntity> savedBid = ArgumentCaptor.forClass(BidEntity.class);
+        when(bidRepository.save(savedBid.capture())).thenAnswer(inv -> {
+            BidEntity b = inv.getArgument(0);
+            if (b.getId() == null) ReflectionTestUtils.setField(b, "id", UUID.randomUUID());
+            return b;
+        });
+        when(paymentService.createEscrow(any(), eq("uid-sender"))).thenReturn(stubPaymentResponse());
+
+        service.checkout("uid-sender", withPromo(" welcome10 "), httpRequest);
+
+        assertThat(savedBid.getAllValues().get(0).getPromoCode()).isEqualTo("WELCOME10");
+        verify(promoService).validateAndGetDiscount("WELCOME10", sender.getId(),
+            com.yadony.api.promo.PromoCodeTarget.SENDER);
+    }
+
+    @Test
+    void checkout_withInvalidPromo_createsNothing() {
+        when(promoService.validateAndGetDiscount(any(), any(), any())).thenThrow(
+            new YadonyBusinessException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "promo-expired", "Code expiré", "expiré"));
+
+        assertThatThrownBy(() -> service.checkout("uid-sender", withPromo("VIEUX"), httpRequest))
+            .isInstanceOfSatisfying(YadonyBusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo("promo-expired"));
+
+        verify(bidRepository, never()).save(any());
+        verify(paymentService, never()).createEscrow(any(), any());
+    }
+
+    @Test
+    void resume_withAnotherPromo_repricesTheEscrow() {
+        awaitingBid(null);
+        when(paymentService.createEscrowWithNewPromo(any(), eq("uid-sender"), eq("WELCOME10")))
+            .thenReturn(stubPaymentResponse());
+
+        service.checkout("uid-sender", withPromo("WELCOME10"), httpRequest);
+
+        verify(paymentService, never()).createEscrow(any(), any());
+    }
+
+    @Test
+    void resume_withTheSamePromo_isNotRevalidated() {
+        awaitingBid("WELCOME10");
+        when(paymentService.createEscrow(any(), eq("uid-sender"))).thenReturn(stubPaymentResponse());
+
+        service.checkout("uid-sender", withPromo("welcome10"), httpRequest);
+
+        verify(paymentService, never()).createEscrowWithNewPromo(any(), any(), any());
+        verify(promoService, never()).validateAndGetDiscount(any(), any(), any());
+    }
+
+    @Test
+    void resume_ofANegotiatedPrice_ignoresThePromo() {
+        awaitingBid(null).setNegotiatedGrossEur(new BigDecimal("40.00"));
+        when(paymentService.createEscrow(any(), eq("uid-sender"))).thenReturn(stubPaymentResponse());
+
+        service.checkout("uid-sender", withPromo("WELCOME10"), httpRequest);
+
+        verify(paymentService, never()).createEscrowWithNewPromo(any(), any(), any());
     }
 
     @Test
