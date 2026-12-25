@@ -334,4 +334,25 @@ class BidCheckoutPromoIT {
         assertThat(activeRedemptions(promo)).isEqualTo(1);
         assertThat(canceled).isEmpty();
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"processing", "requires_action", "requires_capture"})
+    @DisplayName("paiement déjà engagé chez Stripe : changer ou retirer le code est refusé, l'ancien rachat reste compté")
+    void resume_whenAlreadyCommittedAtStripe_neverFreesTheCode(String stripeStatus) {
+        PromoCodeEntity promo = code("0.02");
+        PromoCodeEntity other = code("0.01");
+        UUID bidId = pay(promo.getCode()).bidId();
+        intents.values().forEach(pi -> when(pi.getStatus()).thenReturn(stripeStatus));
+
+        assertThatThrownBy(() -> pay(other.getCode())).isInstanceOf(YadonyBusinessException.class);
+        assertThatThrownBy(() -> pay(null)).isInstanceOf(YadonyBusinessException.class);
+
+        assertThat(bidRow(bidId)).containsEntry("promo_code", promo.getCode())
+                .containsEntry("promo_code_id", promo.getId());
+        assertThat(activeRedemptions(promo)).isEqualTo(1);
+        assertThat(redeemedCount(promo)).isEqualTo(1);
+        assertThat(activeRedemptions(other)).isZero();
+        assertThat(canceled).isEmpty();
+        assertThat(amounts).hasSize(1);
+    }
 }
