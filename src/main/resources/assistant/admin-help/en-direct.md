@@ -51,6 +51,8 @@ Une camionnette est un appel réel vers le service. Quand il y en a beaucoup, se
 
 > **Attention :** si toute la machine est arrêtée, la console ne s'ouvre plus. Cette page ne remplace pas les alertes envoyées sur Telegram.
 
+> **Bon à savoir :** la page existe aussi dans l'application mobile de la console, onglet **En direct**. Voir [L'application mobile](/aide/application-mobile).
+
 ## Qui peut le faire
 
 Il faut la permission CONFIG_MANAGE, que possèdent les rôles Super admin et Admin.
