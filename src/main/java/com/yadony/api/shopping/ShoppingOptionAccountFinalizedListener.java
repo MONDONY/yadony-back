@@ -7,7 +7,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * RGPD : compte finalisé, le nom et l'adresse où il recevait des achats en ligne quittent ses trajets.
+ * RGPD : compte finalisé, le nom, le numéro et l'adresse où il recevait des achats en ligne quittent ses trajets.
  *
  * <p>Avant le commit, dans la transaction de la finalisation : l'annulation de ses trajets part au commit, en parallèle,
  * et réécrit toutes les colonnes d'un trajet. Lue après, la ligne est déjà vidée ; effacée après, elle pourrait revenir.

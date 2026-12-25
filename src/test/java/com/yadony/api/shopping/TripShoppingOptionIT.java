@@ -223,6 +223,29 @@ class TripShoppingOptionIT {
     }
 
     @Test
+    @DisplayName("numéro à appeler : relu, repris au trajet suivant, gardé éteinte ; vidé par un nouveau réglage")
+    void deliveryPhoneFollowsTheOption() throws Exception {
+        Map<String, Object> body = on();
+        body.put("phone", "0033 6 12 34 56 78");
+        assertThat(saved(trip.getId(), body).path("phone").asText()).isEqualTo("+33612345678");
+        assertThat(read(trip.getId()).path("phone").asText()).isEqualTo("+33612345678");
+        mockMvc.perform(get("/announcements/shopping-option/last").with(as(fx.travelerUid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.phone").value("+33612345678"));
+
+        AnnouncementEntity next = fx.planeTrip(20);
+        assertThat(saved(next.getId(), Map.of("enabled", false)).path("phone").asText()).isEqualTo("+33612345678");
+        assertThat(jdbc.queryForObject("""
+                SELECT payload::text FROM audit_log WHERE entity_id = ? AND action = 'SHOPPING_OPTION_CHANGED'
+                """, String.class, trip.getId())).doesNotContain("612345678");
+
+        body.put("phone", "06 12 34 56 78");
+        refused(save(fx.travelerUid(), trip.getId(), body), HttpStatus.UNPROCESSABLE_ENTITY, "shopping-invalid-phone");
+        assertThat(row(trip.getId())).containsEntry("shopping_phone", "+33612345678");
+        assertThat(saved(trip.getId(), on()).hasNonNull("phone")).isFalse();
+        assertThat(row(trip.getId())).containsEntry("shopping_phone", null);
+    }
+
+    @Test
     @DisplayName("éteinte à la publication : le trajet garde l'adresse et le nom, et le trajet suivant repart éteint")
     void switchedOffOnANewTripIsTheLastChoice() throws Exception {
         saved(trip.getId(), on());
@@ -331,7 +354,9 @@ class TripShoppingOptionIT {
     @Test
     @DisplayName("compte supprimé : nom et adresse effacés de tous ses trajets, supprimés compris")
     void accountFinalizedClearsPersonalData() throws Exception {
-        saved(trip.getId(), on());
+        Map<String, Object> withPhone = on();
+        withPhone.put("phone", "+33612345678");
+        saved(trip.getId(), withPhone);
         AnnouncementEntity deleted = fx.planeTrip(20);
         saved(deleted.getId(), on());
         jdbc.update("UPDATE announcements SET deleted_at = NOW() WHERE id = ?", deleted.getId());
@@ -353,6 +378,7 @@ class TripShoppingOptionIT {
         assertThat(atCommit).hasSize(2).allSatisfy(row -> assertThat(row)
                 .containsEntry("shopping_enabled", false)
                 .containsEntry("shopping_recipient_name", null)
+                .containsEntry("shopping_phone", null)
                 .containsEntry("shopping_pickup_address_id", null));
     }
 

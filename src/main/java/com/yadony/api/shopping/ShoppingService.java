@@ -150,7 +150,7 @@ public class ShoppingService {
      * Enregistre (ou remplace) l'accord de réception du voyageur du trajet. Refus : 404 {@code user-not-found}, {@code bid-not-found}, {@code shopping-parcel-not-found} (colis ordinaire),
      * {@code shopping-pickup-address-not-found} (carnet d'un autre) ; 403 (pas le voyageur du trajet) ;
      * 409 {@code shopping-consent-locked} (colis déjà accepté ou clos) ; 422
-     * {@code shopping-reception-address-required}.
+     * {@code shopping-reception-address-required}, {@code shopping-invalid-phone}.
      */
     @Transactional
     public ReceptionConsentResponse recordConsent(UUID bidId, String firebaseUid, ReceptionConsentRequest request) {
@@ -173,8 +173,9 @@ public class ShoppingService {
                     "problem.shopping-consent-locked");
         }
 
-        // Nom écrit sur le colis et adresse saisie : montrés à l'expéditeur, contrôlés avant toute écriture.
+        // Nom écrit sur le colis, numéro et adresse saisie : montrés à l'expéditeur, contrôlés avant toute écriture.
         String recipientName = requiredText(request.recipientName(), "recipientName");
+        String phone = ShoppingInputs.deliveryPhoneOrNull(request.phone());
         boolean fromAddressBook = request.pickupAddressId() != null;
         if (fromAddressBook) {
             copyFromAddressBook(parcel, userId, request.pickupAddressId());
@@ -182,6 +183,7 @@ public class ShoppingService {
             copyFromRequest(parcel, request);
         }
         parcel.setReceptionRecipientName(recipientName);
+        parcel.setReceptionPhone(phone);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         parcel.setConsentAt(now);
         if (parcel.getState() == ShoppingParcelState.AWAITING_CONSENT) {

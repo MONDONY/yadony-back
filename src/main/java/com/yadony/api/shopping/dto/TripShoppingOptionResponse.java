@@ -15,9 +15,10 @@ import java.util.UUID;
  * @param pickupAddressId adresse du carnet ; null si jamais réglée ou supprimée du carnet depuis
  * @param address         cette adresse, à montrer ; null avec {@code pickupAddressId}
  * @param recipientName   nom écrit sur le colis ; null si jamais réglé
+ * @param phone           numéro que le livreur appellera (E.164) ; null si le voyageur n'en donne pas
  */
 public record TripShoppingOptionResponse(boolean enabled, boolean available, BigDecimal maxKg, UUID pickupAddressId,
-                                         Address address, String recipientName) {
+                                         Address address, String recipientName, String phone) {
 
     public record Address(String label, String street, String extra, String postalCode, String city, String country) {
 
@@ -34,10 +35,10 @@ public record TripShoppingOptionResponse(boolean enabled, boolean available, Big
                 address == null ? null : address.getId(),
                 address == null ? null : new Address(address.getLabel(), address.getStreet(),
                         address.getFloorApartment(), address.getPostalCode(), address.getCity(), address.getCountry()),
-                trip.getShoppingRecipientName());
+                trip.getShoppingRecipientName(), trip.getShoppingPhone());
     }
 
-    /** Sans le nom ni l'adresse : cette réponse peut être citée par un journal. */
+    /** Sans le nom, le numéro ni l'adresse : cette réponse peut être citée par un journal. */
     @Override
     public String toString() {
         return "TripShoppingOptionResponse[enabled=" + enabled + ", available=" + available + ", maxKg=" + maxKg + "]";

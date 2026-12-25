@@ -2,6 +2,7 @@ package com.yadony.api.shopping;
 
 import com.yadony.api.common.StorageKeys;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.matching.reception.ReceptionPhones;
 import org.springframework.http.HttpStatus;
 
 import java.util.UUID;
@@ -141,6 +142,20 @@ final class ShoppingInputs {
                     "problem.invalid-photo-key");
         }
         return key;
+    }
+
+    /**
+     * Numéro que le livreur du marchand appellera : vide = aucun ; sinon international ({@code +} ou {@code 00} et
+     * l'indicatif), rendu en E.164. Un numéro national est refusé, l'indicatif ne se devine pas. Refus : 422
+     * {@code shopping-invalid-phone}.
+     */
+    static String deliveryPhoneOrNull(String raw) {
+        String phone = visibleText(raw);
+        if (phone.isEmpty()) {
+            return null;
+        }
+        return ReceptionPhones.toE164(phone).orElseThrow(() -> YadonyBusinessException.localized(
+                HttpStatus.UNPROCESSABLE_ENTITY, "shopping-invalid-phone", "problem.shopping-invalid-phone"));
     }
 
     static boolean isBlank(String value) {

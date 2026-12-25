@@ -44,7 +44,7 @@ public record AdminBidShoppingResponse(
     public enum AddressStatus { NOT_GIVEN, MASKED, VISIBLE, ERASED }
 
     public record Address(String label, String street, String extra, String postalCode, String city, String country,
-                          String recipientName) {
+                          String recipientName, String phone) {
 
         @Override
         public String toString() {

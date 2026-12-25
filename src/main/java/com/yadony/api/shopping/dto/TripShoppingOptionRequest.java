@@ -16,14 +16,16 @@ import java.util.UUID;
  * @param maxKg           poids maximum d'une commande, facultatif
  * @param pickupAddressId adresse du carnet du voyageur, obligatoire pour allumer l'option
  * @param recipientName   nom écrit sur le colis, obligatoire pour allumer l'option
+ * @param phone           numéro que le livreur appellera, au format international, facultatif
  */
 public record TripShoppingOptionRequest(
         @NotNull Boolean enabled,
         @DecimalMin("0.5") @DecimalMax("999.99") @Digits(integer = 3, fraction = 2) BigDecimal maxKg,
         UUID pickupAddressId,
-        @Size(max = 120) String recipientName) {
+        @Size(max = 120) String recipientName,
+        @Size(max = 40) String phone) {
 
-    /** Sans le nom ni l'adresse : ce corps peut être cité par un journal. */
+    /** Sans le nom, le numéro ni l'adresse : ce corps peut être cité par un journal. */
     @Override
     public String toString() {
         return "TripShoppingOptionRequest[enabled=" + enabled + ", maxKg=" + maxKg + "]";

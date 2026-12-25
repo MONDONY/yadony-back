@@ -338,6 +338,10 @@ public class AnnouncementEntity extends BaseEntity {
     @Column(name = "shopping_recipient_name", length = 120)
     private String shoppingRecipientName;
 
+    /** Numéro que le livreur du marchand appelle (E.164), choisi par le voyageur : jamais servi à un autre que lui. */
+    @Column(name = "shopping_phone", length = 16)
+    private String shoppingPhone;
+
     /** Dernier réglage de l'option ; null = jamais réglée. */
     @Column(name = "shopping_option_at")
     private LocalDateTime shoppingOptionAt;
@@ -410,14 +414,17 @@ public class AnnouncementEntity extends BaseEntity {
     public BigDecimal getShoppingMaxKg() { return shoppingMaxKg; }
     public UUID getShoppingPickupAddressId() { return shoppingPickupAddressId; }
     public String getShoppingRecipientName() { return shoppingRecipientName; }
+    public String getShoppingPhone() { return shoppingPhone; }
     public LocalDateTime getShoppingOptionAt() { return shoppingOptionAt; }
 
     /** Active l'option avec ce réglage, qui remplace l'ancien. */
-    public void setShoppingOption(BigDecimal maxKg, UUID pickupAddressId, String recipientName, LocalDateTime at) {
+    public void setShoppingOption(BigDecimal maxKg, UUID pickupAddressId, String recipientName, String phone,
+                                  LocalDateTime at) {
         this.shoppingEnabled = true;
         this.shoppingMaxKg = maxKg;
         this.shoppingPickupAddressId = pickupAddressId;
         this.shoppingRecipientName = recipientName;
+        this.shoppingPhone = phone;
         this.shoppingOptionAt = at;
     }
 
@@ -441,6 +448,7 @@ public class AnnouncementEntity extends BaseEntity {
         this.shoppingMaxKg = source.shoppingMaxKg;
         this.shoppingPickupAddressId = source.shoppingPickupAddressId;
         this.shoppingRecipientName = source.shoppingRecipientName;
+        this.shoppingPhone = source.shoppingPhone;
         this.shoppingOptionAt = source.shoppingOptionAt;
     }
 

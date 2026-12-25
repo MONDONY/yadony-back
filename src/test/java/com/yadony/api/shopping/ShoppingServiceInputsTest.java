@@ -209,7 +209,7 @@ class ShoppingServiceInputsTest {
 
     private ReceptionConsentRequest consent(String label, String street, String extra, String postalCode, String city,
                                             String recipientName) {
-        return new ReceptionConsentRequest(null, label, street, extra, postalCode, city, "fr", recipientName, true);
+        return new ReceptionConsentRequest(null, label, street, extra, postalCode, city, "fr", recipientName, null, true);
     }
 
     @Test

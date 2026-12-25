@@ -1038,10 +1038,10 @@ class KnowledgeBaseFichesTest {
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("« Ouvrir »", "ne remplit pas le panier", "« C'est commandé »", "facultatifs",
                         "prochain voyage vers la même ville", "au même prix", "annuler sans frais", "60 jours",
-                        "ce jour compris", "S'il cache son numéro, donnez le vôtre"),
+                        "ce jour compris", "Si le voyageur n'a pas partagé de numéro, donnez le vôtre"),
                 "en", List.of("\"Open\"", "does not fill the cart", "\"I've ordered\"", "optional",
                         "next trip to the same city", "at the same price", "cancel free of charge", "60 days",
-                        "that day included", "If they hide their number, give yours"));
+                        "that day included", "If the traveler has not shared a number, give yours"));
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
@@ -1135,9 +1135,11 @@ class KnowledgeBaseFichesTest {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("« Je reçois des achats en ligne »", "une seule fois", "poids maximum",
-                        "« Tout est bon, je le garde »", "« Il y a un problème »", "trois gestes"),
+                        "« Tout est bon, je le garde »", "« Il y a un problème »", "trois gestes",
+                        "le numéro à appeler pour la livraison", "Ce numéro est facultatif"),
                 "en", List.of("\"I receive online purchases\"", "only once", "maximum weight",
-                        "\"All good, I keep it\"", "\"There is a problem\"", "three steps"));
+                        "\"All good, I keep it\"", "\"There is a problem\"", "three steps",
+                        "the number to call for the delivery", "This number is optional"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
                     .filter(a -> a.id().equals("option-achats-voyageur")).findFirst().orElseThrow();
@@ -1147,6 +1149,8 @@ class KnowledgeBaseFichesTest {
         }
         KnowledgeBase kb = productionKb();
         assertThat(kb.search("fr", "Comment recevoir des achats en ligne chez moi en tant que voyageur ?", null, 4))
+                .extracting(h -> h.article().id()).contains("option-achats-voyageur");
+        assertThat(kb.search("fr", "Quel numéro le livreur va appeler chez moi ?", null, 4))
                 .extracting(h -> h.article().id()).contains("option-achats-voyageur");
         assertThat(kb.search("en", "How do I receive online purchases at home as a traveler?", null, 4))
                 .extracting(h -> h.article().id()).contains("option-achats-voyageur");

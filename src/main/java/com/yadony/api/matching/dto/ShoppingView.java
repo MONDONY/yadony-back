@@ -111,9 +111,18 @@ public record ShoppingView(
     public record NextTripView(LocalDateTime waitChosenAt, LocalDate departureDate) {
     }
 
-    /** Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis. */
+    /**
+     * Adresse où le marchand livre l'achat. {@code recipientName} est le nom écrit sur le colis, {@code phone} le numéro
+     * que le voyageur a choisi pour le livreur (E.164), null s'il n'en donne pas : jamais celui de son compte, qui reste
+     * derrière {@code GET /bids/{id}/contact}.
+     */
     public record ReceptionAddress(String label, String street, String extra, String postalCode, String city,
-                                   String country, String recipientName) {
+                                   String country, String recipientName, String phone) {
+
+        @Override
+        public String toString() {
+            return "ReceptionAddress[masquée]";
+        }
     }
 
     /**

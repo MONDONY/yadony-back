@@ -28,13 +28,13 @@ import java.util.UUID;
 
 /**
  * « Je reçois des achats en ligne » (Shopping en 3 étapes, lot 3) : le voyageur dit une seule fois, sur son trajet, où il
- * reçoit les achats, à quel nom et jusqu'à quel poids. À une demande, l'app enregistre l'accord de réception avec ce
- * réglage ({@link ShoppingService#recordConsent}) : il ne reste que oui ou non.
+ * reçoit les achats, à quel nom, à quel numéro et jusqu'à quel poids. À une demande, l'app enregistre
+ * l'accord de réception avec ce réglage ({@link ShoppingService#recordConsent}) : il ne reste que oui ou non.
  *
  * <p>Sous-ressource du trajet, et non champs de sa modification : un trajet avec un colis accepté n'est plus modifiable
  * (409 {@code modification-impossible}), l'option si, et une ancienne app qui modifie le trajet n'y touche pas.
  *
- * <p>L'adresse et le nom ne sortent que vers le voyageur du trajet, jamais dans l'audit ni un journal.
+ * <p>L'adresse, le nom et le numéro ne sortent que vers le voyageur du trajet, jamais dans l'audit ni un journal.
  */
 @Service
 public class TripShoppingOptionService {
@@ -136,10 +136,11 @@ public class TripShoppingOptionService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "validation",
                     "problem.validation", Map.of("violations", Map.of("recipientName", "invalid")));
         }
+        String phone = ShoppingInputs.deliveryPhoneOrNull(request.phone());
         PickupAddressEntity address = pickupAddresses.findByUserIdAndId(travelerId, request.pickupAddressId())
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND,
                         "shopping-pickup-address-not-found", "problem.shopping-pickup-address-not-found"));
-        trip.setShoppingOption(request.maxKg(), address.getId(), recipientName, now);
+        trip.setShoppingOption(request.maxKg(), address.getId(), recipientName, phone, now);
     }
 
     private UUID traveler(String firebaseUid) {

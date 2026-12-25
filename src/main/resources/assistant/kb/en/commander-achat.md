@@ -10,7 +10,7 @@ routes:
 ---
 Once the traveler has agreed and transport is paid, open your parcel and tap "Order from …". The shop's website opens in the app.
 Your list appears above the page: "Open" goes to the item, tick it once it is in your cart. The app does not fill the cart for you.
-At the delivery step, tap one of the shop's fields: a bar appears above the keyboard with the traveler's name, street, postcode, city and phone. Copy a line, paste it, and the next one comes up by itself. If they hide their number, give yours.
+At the delivery step, tap one of the shop's fields: a bar appears above the keyboard with the traveler's name, street, postcode, city and phone. Copy a line, paste it, and the next one comes up by itself. If the traveler has not shared a number, give yours.
 You pay the shop yourself. Then tap "I've ordered": the traveler is told. The order number and the screenshot are optional, you can add them later from the parcel.
 The parcel page then shows four dates: ordered, received by the traveler, departure, ready to pick up. "Around" means the date is an estimate.
 Order by the date shown, that day included: after that, the purchase may arrive once the traveler has left.

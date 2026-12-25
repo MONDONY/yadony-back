@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
 /**
- * RGPD : l'adresse et le nom d'un voyageur au compte supprimé quittent ses achats en ligne.
+ * RGPD : l'adresse, le nom et le numéro de réception d'un voyageur au compte supprimé quittent ses achats en ligne.
  * <ul>
  *   <li><b>Tout de suite</b>, à la finalisation, quand personne n'en a plus besoin : adresse jamais montrée au client,
  *       ou colis livré.</li>

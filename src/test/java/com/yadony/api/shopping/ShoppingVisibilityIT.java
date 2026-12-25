@@ -438,6 +438,31 @@ class ShoppingVisibilityIT {
     }
 
     @Test
+    @DisplayName("numéro choisi par le voyageur pour la livraison : servi avec l'adresse, aux mêmes moments, jamais dans un audit")
+    void chosenDeliveryPhoneFollowsTheAddress() throws Exception {
+        String chosen = "+33612345678";
+        for (String status : List.of("NEGOTIATING", "AWAITING_PAYMENT", "PAYMENT_ESCROWED", "CANCELLED",
+                "PARCEL_REFUSED", "COMPLETED")) {
+            UUID bidId = shoppingBid(status);
+            jdbc.update("UPDATE shopping_parcels SET reception_phone = ? WHERE bid_id = ?", chosen, bidId);
+            assertThat(read(sender.uid(), bidId)).as("expéditeur, statut " + status).doesNotContain(chosen);
+            assertThat(objectMapper.readTree(read(fx.travelerUid(), bidId)).path("shopping").path("receptionAddress")
+                    .path("phone").asText()).as("voyageur, statut " + status).isEqualTo(chosen);
+        }
+
+        UUID accepted = shoppingBid("ACCEPTED");
+        jdbc.update("UPDATE shopping_parcels SET reception_phone = ? WHERE bid_id = ?", chosen, accepted);
+        String body = read(sender.uid(), accepted);
+        assertThat(objectMapper.readTree(body).path("shopping").path("receptionAddress").path("phone").asText())
+                .isEqualTo(chosen);
+        assertThat(body).as("celui de son compte reste caché").doesNotContain(TRAVELER_PHONE);
+        assertThat(revealAudits(accepted)).singleElement()
+                .satisfies(payload -> assertThat(payload).doesNotContain("612345678"));
+        assertThat(mockMvc.perform(get("/bids/me").with(as(sender.uid()))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).doesNotContain(chosen);
+    }
+
+    @Test
     @DisplayName("listes de l'expéditeur : jamais d'adresse ni de révélation ; l'ouverture du colis révèle et audite une fois")
     void listsNeverRevealTheAddress() throws Exception {
         UUID bidId = shoppingBid("ACCEPTED");
