@@ -31,7 +31,7 @@ Un compte Support peut :
 - voir et traiter les **Signalements**, et modérer les avis ;
 - voir et traiter les tickets du **Support** (répondre, assigner, résoudre).
 
-Il ne voit pas, entre autres : GP Pro, Demandes RGPD, Codes promo, Codes de recharge, Récompenses, Corrections à approuver, Tarification, Déclaration DAC7, Assistant IA, Communications, Modals, Audit, Exports, Paramètres, Administrateurs.
+Il ne voit pas, entre autres : GP Pro, Demandes RGPD, Codes promo, Codes de recharge, Récompenses, Corrections à approuver, Tarification, Déclaration DAC7, Assistant IA, Communications, Modals, En direct, Audit, Exports, Paramètres, Administrateurs.
 
 ## Quelle permission ouvre quelle page
 
@@ -40,7 +40,7 @@ Il ne voit pas, entre autres : GP Pro, Demandes RGPD, Codes promo, Codes de rech
 - **Transactions** : PAYMENT_VIEW ; **Codes promo** : PROMO_MANAGE ; **Codes de recharge** : TOPUP_CODE_MANAGE ; **Récompenses** : REWARD_MANAGE ; **Corrections à approuver** : WALLET_ADJUST ; **Tarification** : CONFIG_MANAGE ; **Déclaration DAC7** : DAC7_REPORT
 - **Colis** : BID_VIEW ; **Incidents** : DISPUTE_VIEW ; **Alertes** : ALERT_VIEW ; **Signalements** : REPORT_VIEW
 - **Support** : SUPPORT_TICKET_VIEW ; **Modération** : MODERATION_VIEW ; **Assistant IA** : ASSISTANT_MANAGE ; **Communications** et **Modals** : NOTIFICATION_SEND
-- **Audit** : AUDIT_VIEW ; **Exports** : EXPORT_RUN ; **Paramètres** : CONFIG_MANAGE ; **Administrateurs** : ADMIN_MANAGE
+- **En direct** : CONFIG_MANAGE ; **Audit** : AUDIT_VIEW ; **Exports** : EXPORT_RUN ; **Paramètres** : CONFIG_MANAGE ; **Administrateurs** : ADMIN_MANAGE
 
 À l'intérieur d'une page, les gestes sensibles ont leur propre permission : par exemple libérer ou rembourser un paiement, suspendre ou bannir un compte, valider une identité, corriger un solde.
 

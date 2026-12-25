@@ -1,5 +1,7 @@
 package com.yadony.api.common;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCalls;
 import io.micrometer.core.instrument.Metrics;
 import io.sentry.Sentry;
 import io.sentry.SentryLevel;
@@ -113,6 +115,8 @@ public final class ServiceBusyProblem {
         if (cause == Cause.NONE) {
             return;
         }
+        ServiceCalls.failure(ObservedService.DATABASE, 0,
+                cause == Cause.POOL_SATURATED ? "POOL_SATURATED" : ServiceCalls.UNREACHABLE);
         Metrics.counter(METRIC, "cause", cause.name().toLowerCase(), "where", where).increment();
         if (cause == Cause.POOL_SATURATED) {
             log.warn("Connection pool exhausted ({}) requestId={}: {}", where, requestId, ex.getMessage());

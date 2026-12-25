@@ -1,6 +1,8 @@
 package com.yadony.api.kyc.provider.didit;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
@@ -80,7 +82,16 @@ public class DiditClient {
                                 .build(ClientHttpRequestFactorySettings.defaults()
                                         .withConnectTimeout(Duration.ofSeconds(5))
                                         .withReadTimeout(Duration.ofSeconds(10)))))
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.IDENTITY))
                 .build();
+    }
+
+    /** Session inexistante : lue sans effet ni coût, 404 attendu quand Didit et la clé vont bien. */
+    void ping() {
+        restClient.get()
+                .uri(properties.baseUrl() + "/v3/session/" + new UUID(0, 0) + "/decision/")
+                .header("x-api-key", properties.apiKey())
+                .exchange((request, response) -> response.getStatusCode().value());
     }
 
     /**

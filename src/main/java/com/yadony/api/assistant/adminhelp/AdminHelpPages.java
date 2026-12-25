@@ -42,6 +42,7 @@ final class AdminHelpPages {
         PAGES.put("/communications", AdminPermission.NOTIFICATION_SEND);
         PAGES.put("/modals-video", AdminPermission.NOTIFICATION_SEND);
         PAGES.put("/modals-video/nouveau", AdminPermission.NOTIFICATION_SEND);
+        PAGES.put("/en-direct", AdminPermission.CONFIG_MANAGE);
         PAGES.put("/audit", AdminPermission.AUDIT_VIEW);
         PAGES.put("/exports", AdminPermission.EXPORT_RUN);
         PAGES.put("/parametres", AdminPermission.CONFIG_MANAGE);

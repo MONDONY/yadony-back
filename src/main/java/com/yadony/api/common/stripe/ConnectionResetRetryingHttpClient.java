@@ -5,6 +5,8 @@ import com.stripe.exception.StripeException;
 import com.stripe.net.HttpURLConnectionClient;
 import com.stripe.net.StripeRequest;
 import com.stripe.net.StripeResponse;
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCalls;
 
 import java.net.ConnectException;
 import java.net.SocketException;
@@ -39,8 +41,21 @@ public class ConnectionResetRetryingHttpClient extends HttpURLConnectionClient {
         this.baseDelay = baseDelay;
     }
 
+    /** Un appel observé par demande, relances comprises (page « En direct » de la console). */
     @Override
     public StripeResponse requestWithRetries(StripeRequest request) throws StripeException {
+        long start = System.nanoTime();
+        try {
+            StripeResponse response = requestRetryingResets(request);
+            ServiceCalls.response(ObservedService.STRIPE, ServiceCalls.elapsedMs(start), response.code());
+            return response;
+        } catch (ApiConnectionException e) {
+            ServiceCalls.failure(ObservedService.STRIPE, ServiceCalls.elapsedMs(start), ServiceCalls.networkCode(e));
+            throw e;
+        }
+    }
+
+    private StripeResponse requestRetryingResets(StripeRequest request) throws StripeException {
         int maxRetries = maxRetries(request);
         for (int retry = 0; ; retry++) {
             try {

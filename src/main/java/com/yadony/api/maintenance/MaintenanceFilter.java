@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
 public class MaintenanceFilter extends OncePerRequestFilter {
 
     public static final String PROBLEM_CODE = "maintenance";
-    static final String RETRY_AFTER_SECONDS = "120";
+    public static final String RETRY_AFTER_SECONDS = "120";
     private static final Logger log = LoggerFactory.getLogger(MaintenanceFilter.class);
 
     private static final List<String> OPEN_PREFIXES = List.of(
