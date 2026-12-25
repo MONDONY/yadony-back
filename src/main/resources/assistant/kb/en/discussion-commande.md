@@ -8,7 +8,7 @@ routes:
   - path: /messages
     label: Messages
 ---
-"Book" sends your request to the traveler without charging anything: transport is only paid after you agree. They see your items (photo, name, price, link) before answering.
+Booking sends your request to the traveler without charging anything: transport is only paid after you agree. They see your items (photo, name, price, link) before answering.
 The discussion is open. You exchange messages, photos and voice messages, and you can call each other from the app (Messages, or "Write to …" on your request). The phone number stays hidden until the transport is paid (in cash: until the traveler confirms), even after you agree on the price.
 You can answer each other with price counter-offers with no limit on rounds, up to 20 counter-offers per hour and per person. Agreeing is never limited.
 The thread closes after 7 days without a new price offer (chat messages do not count), at the trip's departure, or at the parcel drop-off deadline. Either of you can also leave it by declining or withdrawing the offer.

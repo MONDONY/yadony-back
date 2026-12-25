@@ -1282,18 +1282,21 @@ class KnowledgeBaseFichesTest {
     }
 
     /**
-     * Shopping « Réserver en une page » : la fiche dit ce que l'écran remplit, que rien ne se paie à l'envoi, la relance
-     * après 24 heures (jamais « n'a pas répondu » : il a pu écrire), et l'adresse avant toute commande. Les autres
-     * fiches ne nomment plus l'ancien bouton « Proposer ma commande ».
+     * Shopping « Réserver en quatre étapes » : la fiche dit ce que chaque écran demande, que le paiement ne propose que
+     * les moyens du trajet, que rien ne se paie à l'envoi, la relance après 24 heures (jamais « n'a pas répondu » : il a
+     * pu écrire), et l'adresse avant toute commande. Les autres fiches ne nomment plus l'ancien bouton « Proposer ma
+     * commande ».
      */
     @Test
-    void shoppingReserverEnUnePage_existeEnFrEtEn_etLAncienBoutonADisparu() {
+    void shoppingReserverEnQuatreEtapes_existeEnFrEtEn_etLAncienBoutonADisparu() {
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         Map<String, List<String>> faits = Map.of(
-                "fr", List.of("poids estimé", "vous ne payez rien à ce moment-là", "au bout de 24 heures",
+                "fr", List.of("poids estimé", "en quatre étapes", "parmi ceux que le voyageur accepte sur ce trajet",
+                        "« Envoyer à … »", "vous ne payez rien à ce moment-là", "au bout de 24 heures",
                         "votre première demande reste ouverte", "« Votre demande »", "copier chaque ligne",
                         "donnez le vôtre à la boutique", "Ne commandez rien avant"),
-                "en", List.of("weight estimated", "you pay nothing at that point", "after 24 hours",
+                "en", List.of("estimated weight", "in four steps", "among the methods the traveler accepts on this trip",
+                        "\"Send to …\"", "you pay nothing at that point", "after 24 hours",
                         "your first request stays open", "\"Your request\"", "copy each line",
                         "give yours to the shop", "Do not order before"));
         for (String locale : List.of("fr", "en")) {
