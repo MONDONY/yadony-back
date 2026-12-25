@@ -86,15 +86,24 @@ public class FirebaseConfig {
                 credentials = GoogleCredentials.fromStream(stream);
             }
 
-            FirebaseOptions options = FirebaseOptions.builder()
-                    .setCredentials(credentials)
-                    .setHttpTransport(httpTransport())
-                    .build();
-            FirebaseApp.initializeApp(options);
+            FirebaseApp.initializeApp(options(credentials));
         } catch (IOException e) {
             log.error("Failed to initialize Firebase: {}", e.getMessage());
             throw new IllegalStateException("Firebase initialization failed", e);
         }
+    }
+
+    /**
+     * Délais explicites : à défaut, firebase-admin attend sans fin. Un Firebase muet bloquerait un à un les
+     * fils du pool {@code @Async} ({@link AsyncConfig}), donc toutes les notifications et les paiements différés.
+     */
+    static FirebaseOptions options(GoogleCredentials credentials) {
+        return FirebaseOptions.builder()
+                .setCredentials(credentials)
+                .setHttpTransport(httpTransport())
+                .setConnectTimeout((int) OutboundHttpTimeouts.CONNECT_TIMEOUT.toMillis())
+                .setReadTimeout((int) OutboundHttpTimeouts.READ_TIMEOUT.toMillis())
+                .build();
     }
 
     /**

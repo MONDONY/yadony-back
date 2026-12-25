@@ -3,6 +3,9 @@ services:
     image: ghcr.io/mondony/yadony-back:${YADONY_IMAGE_TAG:-staging}
     container_name: yadony_api
     restart: unless-stopped
+    # Arrêt propre : 30 s pour les requêtes web en cours, puis 30 s pour les tâches
+    # @Async en attente (AsyncConfig), plus une marge. Par défaut Docker tue à 10 s.
+    stop_grace_period: 75s
     # Secrets provisionnés via .env.staging (déposé par le workflow de déploiement) :
     # une variable ajoutée là-bas atteint le conteneur sans toucher au compose.
     env_file:
