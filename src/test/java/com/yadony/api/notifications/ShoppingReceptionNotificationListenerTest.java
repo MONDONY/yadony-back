@@ -7,6 +7,7 @@ import com.yadony.api.shopping.events.ShoppingProblemReportedEvent;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -57,8 +58,18 @@ class ShoppingReceptionNotificationListenerTest {
         listener.onReceived(received());
 
         verify(dispatcher).notifyUser(senderId, "Purchase received",
-                "The traveler has received your purchase. Open the parcel to see the photos.",
+                "The traveler received your purchase. Open the parcel to see the photos.",
                 Map.of("type", "SHOPPING_RECEIVED", "bidId", bidId.toString()));
+    }
+
+    /** Le texte anglais dépassait de trois caractères ce qu'une notification affiche. */
+    @Test
+    void theReceptionTextFitsANotificationInBothLanguages() {
+        NotificationCapsPolicy caps = new NotificationCapsPolicy(NotificationCapsPolicy.Mode.STRICT);
+        for (Messages m : List.of(TestMessages.fr(), TestMessages.en())) {
+            caps.check("SHOPPING_RECEIVED", m.get("notification.shopping-received.title"),
+                    m.get("notification.shopping-received.body"));
+        }
     }
 
     @Test
