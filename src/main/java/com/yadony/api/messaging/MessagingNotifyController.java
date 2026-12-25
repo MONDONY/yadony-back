@@ -1,5 +1,7 @@
 package com.yadony.api.messaging;
 
+import com.yadony.api.common.supervision.ExchangeOrigin;
+import com.yadony.api.common.supervision.ExchangeTrace;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.YadonyBusinessException;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 @RestController
@@ -78,6 +81,10 @@ public class MessagingNotifyController {
         // Ce filet évite seulement de notifier le destinataire si, malgré tout, un
         // message d'un expéditeur muté est arrivé jusqu'ici.
         UserEntity sender = userRepository.findByFirebaseUid(request.senderFirebaseUid()).orElse(null);
+        // Page « En direct » : de quel téléphone part le message. Sans compte, c'est la plateforme.
+        ExchangeTrace.actor(sender == null ? ExchangeOrigin.SERVER
+                : Objects.equals(sender.getId(), conv.getTravelerId())
+                        ? ExchangeOrigin.TRAVELER_APP : ExchangeOrigin.SENDER_APP);
         if (sender != null && sender.isMessagingMuted(Instant.now())) {
             return ResponseEntity.ok(new NotifyMessageResponse(null));
         }
