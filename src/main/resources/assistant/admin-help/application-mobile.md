@@ -3,8 +3,8 @@ id: application-mobile
 title: L'application mobile de la console (section /m)
 category: premiers-pas
 order: 9
-summary: Installer la console sur le téléphone, les 5 onglets et la permission de chacun, ce qui se fait ou non depuis le mobile, le verrouillage et les notifications push.
-keywords: application mobile, mobile, téléphone, iPhone, Android, PWA, installer, écran d'accueil, /m, notifications push, push, verrouillage, inactivité, 30 minutes, onglets, Alertes, Ensemble, Support, Messages, Diffuser, J'ai vu je m'en occupe, lecture seule, Prendre en charge, Libérer, Autres nouveautés, Ensuite sur l'ordinateur, Colis en cours, Identités en cours, Inscrits, ALERT_VIEW, METRICS_VIEW, SUPPORT_TICKET_VIEW, MODERATION_VIEW, NOTIFICATION_SEND
+summary: Installer la console sur le téléphone, les 6 onglets et la permission de chacun, ce qui se fait ou non depuis le mobile, le verrouillage et les notifications push.
+keywords: application mobile, mobile, téléphone, iPhone, Android, PWA, installer, écran d'accueil, /m, notifications push, push, verrouillage, inactivité, 30 minutes, onglets, Alertes, Ensemble, En direct, Support, Messages, Diffuser, services en panne, échanges, J'ai vu je m'en occupe, lecture seule, Prendre en charge, Libérer, Autres nouveautés, Ensuite sur l'ordinateur, Colis en cours, Identités en cours, Inscrits, ALERT_VIEW, METRICS_VIEW, SUPPORT_TICKET_VIEW, MODERATION_VIEW, NOTIFICATION_SEND
 routes:
   - path: /m
     label: Ouvrir la version mobile
@@ -19,7 +19,7 @@ La section **/m** de la console est une version pensée pour le téléphone. Ell
 2. Sur iPhone, cette installation est obligatoire pour recevoir les notifications : sans elle, le téléphone n'en affiche pas.
 3. Connectez-vous avec les mêmes identifiants que sur ordinateur : l'adresse e-mail et le mot de passe, puis le code à 6 chiffres de la double authentification.
 
-## Les 5 onglets et la permission qui les affiche
+## Les 6 onglets et la permission qui les affiche
 
 Chaque onglet n'apparaît que si votre compte a la permission correspondante, comme sur ordinateur.
 
@@ -27,6 +27,7 @@ Chaque onglet n'apparaît que si votre compte a la permission correspondante, co
 |---|---|
 | **Alertes** | ALERT_VIEW |
 | **Ensemble** | METRICS_VIEW |
+| **En direct** | CONFIG_MANAGE |
 | **Support** | SUPPORT_TICKET_VIEW |
 | **Messages** | MODERATION_VIEW |
 | **Diffuser** | NOTIFICATION_SEND |
@@ -46,6 +47,12 @@ Choisissez la période avec les filtres **Aujourd'hui**, **7 jours** ou **30 jou
 - **Colis en cours** : les offres acceptées plus les colis en transit.
 - **Inscrits** : inclut les comptes supprimés depuis.
 - **Identités en cours** : le nombre actuel de vérifications d'identité en cours, sans limite à la période choisie.
+
+## En direct
+
+- La même page que sur ordinateur : l'état des services, les derniers échanges et les erreurs, en lecture seule. Voir [La page En direct](/aide/en-direct).
+- Touchez une ligne pour ouvrir sa fiche, touchez-la de nouveau ou la croix pour la refermer.
+- Glissez de côté pour tourner la ville, de haut en bas pour faire défiler la page.
 
 ## Support
 
