@@ -189,7 +189,7 @@ class ConversationServiceTest {
             service.getOrCreateByBidId(bidId, travelerId);
 
             String opened = "Vous pouvez vous écrire et envoyer des photos ici. "
-                    + "Les messages vocaux et les appels s'ouvrent une fois le transport payé.";
+                    + "Les messages vocaux et les appels s'ouvrent une fois la demande confirmée.";
             verify(firestoreService).addSystemMessage("conv_" + bidId, opened);
             verify(firestoreService).createConversation(eq("conv_" + bidId),
                     argThat(data -> opened.equals(data.get("lastMessagePreview"))));

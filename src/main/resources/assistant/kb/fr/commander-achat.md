@@ -9,6 +9,7 @@ routes:
     label: Shopping
 ---
 Une fois le voyageur d'accord et le transport réglé, ouvrez votre colis et touchez « Commander chez … ». Le site de la boutique s'ouvre dans l'app.
+Votre colis a deux onglets : « Colis » (adresse à copier, dates, articles, paiement) et « Discussion » (vos messages avec le voyageur, et l'appel). Touchez une ligne pour ouvrir son détail.
 Votre liste s'affiche au-dessus de la page : « Ouvrir » mène à l'article, cochez-le quand il est dans votre panier. L'app ne remplit pas le panier à votre place.
 Au moment de la livraison, touchez un champ de la boutique : une barre s'affiche au-dessus du clavier avec le nom, la rue, le code postal, la ville et le téléphone du voyageur. Copiez une ligne, collez-la, la suivante arrive seule. Si le voyageur n'a pas partagé de numéro, donnez le vôtre.
 Vous payez la boutique vous-même. Ensuite, touchez « C'est commandé » : le voyageur est prévenu. Le numéro de commande et la capture sont facultatifs, vous pouvez les ajouter plus tard depuis le colis.
