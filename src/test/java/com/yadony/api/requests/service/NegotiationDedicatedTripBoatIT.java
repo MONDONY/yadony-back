@@ -130,17 +130,35 @@ class NegotiationDedicatedTripBoatIT {
     }
 
     private static NegotiationCreateDedicatedTripRequest boatTrip(LocalDate arrivalMax) {
+        return boatTrip(arrivalMax, "Groupage");
+    }
+
+    private static NegotiationCreateDedicatedTripRequest boatTrip(LocalDate arrivalMax, String note) {
         return new NegotiationCreateDedicatedTripRequest(
                 DEP, null, null,
                 new AddressDto("Port de Marseille", 43.3, 5.37),
                 new AddressDto("Port de Dakar", 14.69, -17.44),
-                "Groupage", List.of("vetements"), List.of(), false,
+                note, List.of("vetements"), List.of(), false,
                 DEP.plusDays(20), null, arrivalMax);
     }
 
     private NegotiationThreadResponse start(UUID requestId, NegotiationCreateDedicatedTripRequest trip) {
         return negotiationService.start(travelerId, new NegotiationStartRequest(
                 requestId, new BigDecimal("500"), DEP, new BigDecimal("40"), null, null, true, trip));
+    }
+
+    private UUID awaitingTripThread(UUID requestId) {
+        com.yadony.api.requests.entity.NegotiationThreadEntity thread =
+                new com.yadony.api.requests.entity.NegotiationThreadEntity();
+        thread.setPackageRequestId(requestId);
+        thread.setTravelerId(travelerId);
+        thread.setTravelerTravelDate(DEP);
+        thread.setTravelerAvailableKg(new BigDecimal("40"));
+        thread.setStatus(com.yadony.api.requests.entity.NegotiationThreadStatus.AWAITING_TRIP);
+        thread.setCurrentPriceEur(new BigDecimal("500"));
+        thread.setRoundsCount((short) 1);
+        thread.setLastActivityAt(java.time.LocalDateTime.now());
+        return threadRepo.saveAndFlush(thread).getId();
     }
 
     private long dedicatedTrips(UUID requestId) {
@@ -279,17 +297,7 @@ class NegotiationDedicatedTripBoatIT {
     @DisplayName("createDedicatedTrip : fil AWAITING_TRIP bateau → trajet dédié au m³ écrit et lié, fil en attente de paiement")
     void createDedicatedTrip_boat_linksPerM3Trip() {
         PackageRequestEntity request = boatRequest("0.800");
-        com.yadony.api.requests.entity.NegotiationThreadEntity thread =
-                new com.yadony.api.requests.entity.NegotiationThreadEntity();
-        thread.setPackageRequestId(request.getId());
-        thread.setTravelerId(travelerId);
-        thread.setTravelerTravelDate(DEP);
-        thread.setTravelerAvailableKg(new BigDecimal("40"));
-        thread.setStatus(com.yadony.api.requests.entity.NegotiationThreadStatus.AWAITING_TRIP);
-        thread.setCurrentPriceEur(new BigDecimal("500"));
-        thread.setRoundsCount((short) 1);
-        thread.setLastActivityAt(java.time.LocalDateTime.now());
-        UUID threadId = threadRepo.saveAndFlush(thread).getId();
+        UUID threadId = awaitingTripThread(request.getId());
 
         negotiationService.createDedicatedTrip(travelerId, threadId, boatTrip(DEP.plusDays(30)));
 
@@ -300,6 +308,54 @@ class NegotiationDedicatedTripBoatIT {
         assertThat(row.get("traveler_announcement_id")).isNotNull();
         assertThat((BigDecimal) jdbc.queryForObject("SELECT price_per_m3 FROM announcements WHERE id = ?",
                 BigDecimal.class, row.get("traveler_announcement_id"))).isEqualByComparingTo("625.00");
+    }
+
+    // ─── Voyageur coupé de messagerie : la note du trajet dédié, lue par ce seul expéditeur (règle de tout mode) ────
+
+    @Test
+    @DisplayName("start, voyageur coupé : note → 403 messaging-muted, rien d'écrit ; sans note, l'offre et le trajet partent")
+    void start_mutedTraveler_noteRefused() {
+        PackageRequestEntity request = boatRequest("0.800");
+        muteTraveler();
+
+        assertMuted(() -> start(request.getId(), boatTrip(DEP.plusDays(30))));
+        assertThat(dedicatedTrips(request.getId())).isZero();
+        assertThat(threads(request.getId())).isZero();
+
+        start(request.getId(), boatTrip(DEP.plusDays(30), null));
+        assertThat(dedicatedTrips(request.getId())).isEqualTo(1);
+        assertThat(threads(request.getId())).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("createDedicatedTrip, voyageur coupé : note → 403, le fil attend toujours ; sans note, il avance")
+    void createDedicatedTrip_mutedTraveler_noteRefused() {
+        PackageRequestEntity request = boatRequest("0.800");
+        UUID threadId = awaitingTripThread(request.getId());
+        muteTraveler();
+
+        assertMuted(() -> negotiationService.createDedicatedTrip(travelerId, threadId, boatTrip(DEP.plusDays(30))));
+        assertThat(dedicatedTrips(request.getId())).isZero();
+        assertThat(threadStatus(threadId)).isEqualTo("AWAITING_TRIP");
+
+        negotiationService.createDedicatedTrip(travelerId, threadId, boatTrip(DEP.plusDays(30), "  "));
+        assertThat(dedicatedTrips(request.getId())).isEqualTo(1);
+        assertThat(threadStatus(threadId)).isEqualTo("AWAITING_PAYMENT");
+    }
+
+    private void muteTraveler() {
+        jdbc.update("UPDATE users SET messaging_muted_until = now() + interval '2 days' WHERE id = ?", travelerId);
+    }
+
+    private static void assertMuted(org.assertj.core.api.ThrowableAssert.ThrowingCallable gesture) {
+        assertThatThrownBy(gesture).isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+            assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(ex.getErrorCode()).isEqualTo("messaging-muted");
+        });
+    }
+
+    private String threadStatus(UUID threadId) {
+        return jdbc.queryForObject("SELECT status FROM negotiation_threads WHERE id = ?", String.class, threadId);
     }
 
     @Test

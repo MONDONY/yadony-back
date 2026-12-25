@@ -1274,6 +1274,8 @@ class NegotiationServiceTest {
         @Test
         @DisplayName("sender counter après PROPOSAL traveler → OK, rounds++, message COUNTER")
         void counter_validAlternance_savesAndIncrementsRounds() {
+            // Lu parce que la contre-offre porte un texte (sanction de messagerie).
+            when(userRepository.findById(SENDER_ID)).thenReturn(java.util.Optional.empty());
             when(config.maxNegotiationRounds()).thenReturn(5);
             when(threadRepo.findById(THREAD_ID)).thenReturn(java.util.Optional.of(thread));
             lenient().when(requestRepo.findById(REQUEST_ID)).thenReturn(java.util.Optional.of(request));
@@ -1299,6 +1301,8 @@ class NegotiationServiceTest {
         @Test
         @DisplayName("counter_anyRequest_exposesOfferMode : demande « peu importe », la contre-offre garde le mode et le résumé du trajet lié")
         void counter_anyRequest_exposesOfferMode() {
+            // Lu parce que la contre-offre porte un texte (sanction de messagerie).
+            when(userRepository.findById(SENDER_ID)).thenReturn(java.util.Optional.empty());
             UUID tripId = UUID.randomUUID();
             thread.setTravelerAnnouncementId(tripId);
             request.setTransportMode(null);

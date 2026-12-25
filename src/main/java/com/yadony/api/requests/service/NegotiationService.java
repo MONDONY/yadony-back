@@ -7,6 +7,7 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.CommissionRateResolver;
 import com.yadony.api.common.StorageService;
+import com.yadony.api.common.MessagingMute;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.commission.CommissionPromoLabel;
 import com.yadony.api.common.commission.CommissionReductions;
@@ -137,6 +138,19 @@ public class NegotiationService {
         this.self = self;
     }
 
+    /** Sanction de messagerie sur un texte joint ({@link MessagingMute}) ; sans texte, le compte n'est pas relu. */
+    private void assertMayWrite(UUID authorId, String words) {
+        if (words != null && !words.isBlank()) {
+            userRepository.findById(authorId).ifPresent(author -> MessagingMute.assertMayWrite(author, words));
+        }
+    }
+
+    /** Texte d'un refus tel que l'autre partie le lira : retiré si l'auteur est coupé, le refus passe toujours. */
+    private String visibleWords(UUID authorId, String words) {
+        return words == null || words.isBlank() ? words
+            : MessagingMute.visibleWords(userRepository.findById(authorId).orElse(null), words);
+    }
+
     /**
      * D4 : voyageur suspendu de publication (retour de colis non rendu, décision
      * admin). Ferme le contournement du trajet dédié — le seul chemin qui créait
@@ -212,6 +226,7 @@ public class NegotiationService {
     public NegotiationThreadResponse start(UUID travelerId, NegotiationStartRequest req) {
         UserEntity traveler = userRepository.findById(travelerId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "user/not-found"));
+        MessagingMute.assertMayWrite(traveler, req.body());
 
         if (traveler.getKycStatus() != KycStatus.VERIFIED) {
             // L'expéditeur qui a gardé « profils vérifiés uniquement » reçoit la même
@@ -386,6 +401,7 @@ public class NegotiationService {
     }
 
     public NegotiationThreadResponse counter(UUID callerId, UUID threadId, NegotiationCounterRequest req) {
+        assertMayWrite(callerId, req.body());
         NegotiationThreadEntity thread = threadRepo.findById(threadId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "thread/not-found"));
 
@@ -485,7 +501,7 @@ public class NegotiationService {
         }
 
         NegotiationMessageEntity msg = NegotiationMessageEntity.create(
-            threadId, callerId, NegotiationMessageKind.REJECT, null, req.reason());
+            threadId, callerId, NegotiationMessageKind.REJECT, null, visibleWords(callerId, req.reason()));
         messageRepo.save(msg);
 
         thread.setStatus(NegotiationThreadStatus.REJECTED);
@@ -647,6 +663,7 @@ public class NegotiationService {
      */
     @Transactional
     public NegotiationThreadResponse accept(UUID callerId, UUID threadId, NegotiationAcceptRequest req) {
+        assertMayWrite(callerId, req == null ? null : req.body());
         NegotiationThreadEntity thread = threadRepo.findById(threadId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "thread/not-found"));
         PackageRequestEntity request = requestRepo.findById(thread.getPackageRequestId())
@@ -1065,6 +1082,8 @@ public class NegotiationService {
     com.yadony.api.matching.AnnouncementEntity buildDedicatedTripAnnouncement(
             PackageRequestEntity request, UserEntity traveler, BigDecimal agreedPriceEur,
             NegotiationCreateDedicatedTripRequest req) {
+        // Trajet réservé à un seul expéditeur : sa note est un message à cette personne.
+        MessagingMute.assertMayWrite(traveler, req.description());
         com.yadony.api.matching.AnnouncementEntity ann = new com.yadony.api.matching.AnnouncementEntity();
         ann.setTravelerId(traveler.getId());
         ann.setTravelerIsPro(traveler.isProAccount());
@@ -2303,12 +2322,13 @@ public class NegotiationService {
             "DEDICATED_TRIP_ORPHANED_ON_REFUSAL");
 
         // Persister la raison du refus comme message visible dans le thread
-        if (reason != null && !reason.isBlank()) {
+        String visibleReason = visibleWords(callerId, reason);
+        if (visibleReason != null && !visibleReason.isBlank()) {
             NegotiationMessageEntity refusalMsg = new NegotiationMessageEntity();
             refusalMsg.setThreadId(threadId);
             refusalMsg.setFromUserId(callerId);
             refusalMsg.setKind(NegotiationMessageKind.REJECT);
-            refusalMsg.setBody(reason);
+            refusalMsg.setBody(visibleReason);
             messageRepo.save(refusalMsg);
         }
 
