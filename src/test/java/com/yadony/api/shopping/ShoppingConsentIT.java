@@ -235,6 +235,45 @@ class ShoppingConsentIT {
     }
 
     @Test
+    @DisplayName("numéro à appeler pour la livraison : gardé au format international, sans fuite ; absent ou vidé : aucun")
+    void deliveryPhoneIsOptionalAndNormalized() throws Exception {
+        UUID bidId = shoppingThread();
+        consentOk(bidId);
+        assertThat(parcelRow(bidId).get("reception_phone")).as("ancienne app, sans le champ").isNull();
+
+        Map<String, Object> withPhone = address();
+        withPhone.put("phone", " +33 6 12.34-56 78 ");
+        String response = consent(fx.travelerUid(), bidId, withPhone).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(parcelRow(bidId).get("reception_phone")).isEqualTo("+33612345678");
+        assertThat(response).doesNotContain("612345678");
+        assertThat(jdbc.queryForList("""
+                SELECT COALESCE(payload::text, '') FROM audit_log
+                WHERE entity_id = ? AND action = 'SHOPPING_RECEPTION_CONSENTED'
+                """, String.class, bidId)).hasSize(2)
+                .allSatisfy(payload -> assertThat(payload).doesNotContain("612345678"));
+
+        Map<String, Object> cleared = address();
+        cleared.put("phone", " \u200B ");
+        consent(fx.travelerUid(), bidId, cleared).andExpect(status().isOk());
+        assertThat(parcelRow(bidId).get("reception_phone")).as("vidé par le voyageur").isNull();
+    }
+
+    @Test
+    @DisplayName("numéro sans indicatif, trop court ou avec du texte : 422 shopping-invalid-phone, rien d'enregistré")
+    void invalidDeliveryPhoneIs422() throws Exception {
+        UUID bidId = shoppingThread();
+        for (String phone : List.of("06 12 34 56 78", "+33 6", "+33 6 12 34 56 78 poste 4", "+3361234567890123")) {
+            Map<String, Object> body = address();
+            body.put("phone", phone);
+            consent(fx.travelerUid(), bidId, body).andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("shopping-invalid-phone"));
+        }
+        assertThat(parcelRow(bidId).get("consent_at")).isNull();
+        assertThat(parcelRow(bidId).get("reception_phone")).isNull();
+    }
+
+    @Test
     @DisplayName("adresse du carnet du voyageur : copiée sur la fiche, la modifier ensuite ne la change pas")
     void pickupAddressIsCopiedFromTheTravelerAddressBook() throws Exception {
         UUID bidId = shoppingThread();

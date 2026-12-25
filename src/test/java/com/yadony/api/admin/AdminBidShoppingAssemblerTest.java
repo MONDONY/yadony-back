@@ -67,6 +67,7 @@ class AdminBidShoppingAssemblerTest {
         parcel.setReceptionCity("Paris");
         parcel.setReceptionCountry("FR");
         parcel.setReceptionRecipientName("Fatou Sylla");
+        parcel.setReceptionPhone("+33612345678");
         when(parcels.findByBidId(bidId)).thenReturn(Optional.of(parcel));
         when(items.findByBidIdOrderByPositionAsc(bidId)).thenReturn(List.of());
         when(orders.findByBidIdOrderByCreatedAtAsc(bidId)).thenReturn(List.of());
@@ -124,6 +125,7 @@ class AdminBidShoppingAssemblerTest {
         assertThat(view.addressStatus()).isEqualTo(AddressStatus.VISIBLE);
         assertThat(view.address().street()).isEqualTo("12 rue des Lilas");
         assertThat(view.address().recipientName()).isEqualTo("Fatou Sylla");
+        assertThat(view.address().phone()).isEqualTo("+33612345678");
         assertThat(view.addressRevealedAt()).isEqualTo(T0.plusMinutes(5));
         assertThat(view.cartUrl()).isEqualTo("https://www.zara.com/cart");
         assertThat(view.cartCapture()).isEqualTo(new AdminBidShoppingResponse.Capture(CaptureStatus.AVAILABLE,

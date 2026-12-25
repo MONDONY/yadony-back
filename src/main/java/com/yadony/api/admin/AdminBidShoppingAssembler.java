@@ -89,7 +89,7 @@ public class AdminBidShoppingAssembler {
     private static AdminBidShoppingResponse.Address address(ShoppingParcelEntity parcel) {
         return new AdminBidShoppingResponse.Address(parcel.getReceptionLabel(), parcel.getReceptionStreet(),
                 parcel.getReceptionExtra(), parcel.getReceptionPostalCode(), parcel.getReceptionCity(),
-                parcel.getReceptionCountry(), parcel.getReceptionRecipientName());
+                parcel.getReceptionCountry(), parcel.getReceptionRecipientName(), parcel.getReceptionPhone());
     }
 
     private Capture capture(String key, LocalDateTime purgedAt, boolean personalData) {

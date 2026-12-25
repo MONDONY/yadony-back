@@ -93,7 +93,8 @@ class ShoppingReceptionErasureIT {
         jdbc.update("""
                 UPDATE shopping_parcels SET reception_label = 'Chez moi', reception_street = '12 rue des Lilas',
                     reception_extra = 'Bât. B', reception_postal_code = '75019', reception_city = 'Paris',
-                    reception_country = 'FR', reception_recipient_name = 'Awa Diallo', consent_at = ?,
+                    reception_country = 'FR', reception_recipient_name = 'Awa Diallo',
+                    reception_phone = '+33612345678', consent_at = ?,
                     address_revealed_at = ? WHERE bid_id = ?
                 """, now, revealed ? now : null, bidId);
         jdbc.update("UPDATE bids SET status = ? WHERE id = ?", bidStatus, bidId);
@@ -109,6 +110,7 @@ class ShoppingReceptionErasureIT {
         assertThat(jdbc.queryForMap("SELECT * FROM shopping_parcels WHERE bid_id = ?", bidId))
                 .containsEntry("reception_street", street)
                 .containsEntry("reception_recipient_name", name)
+                .containsEntry("reception_phone", street == null ? null : "+33612345678")
                 .containsEntry("reception_label", street == null ? null : "Chez moi")
                 .containsEntry("reception_extra", street == null ? null : "Bât. B")
                 .containsEntry("reception_postal_code", street == null ? null : "75019")

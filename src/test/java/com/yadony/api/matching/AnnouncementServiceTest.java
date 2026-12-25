@@ -419,7 +419,7 @@ class AnnouncementServiceTest {
             UUID addressId = UUID.randomUUID();
             AnnouncementEntity previous = new AnnouncementEntity();
             previous.setTransportMode(TransportMode.PLANE);
-            previous.setShoppingOption(new BigDecimal("5"), addressId, "Awa Diallo",
+            previous.setShoppingOption(new BigDecimal("5"), addressId, "Awa Diallo", "+33612345678",
                     java.time.LocalDateTime.of(2026, 12, 20, 9, 0));
             when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(traveler));
             when(announcementRepository
@@ -442,6 +442,7 @@ class AnnouncementServiceTest {
             assertThat(plane.isShoppingEnabled()).isTrue();
             assertThat(plane.getShoppingPickupAddressId()).isEqualTo(addressId);
             assertThat(plane.getShoppingRecipientName()).isEqualTo("Awa Diallo");
+            assertThat(plane.getShoppingPhone()).isEqualTo("+33612345678");
             // Pas en avion : réglage gardé, option éteinte.
             assertThat(saved.getAllValues().get(1).isShoppingEnabled()).isFalse();
         }

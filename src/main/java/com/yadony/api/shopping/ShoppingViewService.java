@@ -181,7 +181,7 @@ public class ShoppingViewService {
     private static ShoppingView.ReceptionAddress address(ShoppingParcelEntity parcel) {
         return new ShoppingView.ReceptionAddress(parcel.getReceptionLabel(), parcel.getReceptionStreet(),
                 parcel.getReceptionExtra(), parcel.getReceptionPostalCode(), parcel.getReceptionCity(),
-                parcel.getReceptionCountry(), parcel.getReceptionRecipientName());
+                parcel.getReceptionCountry(), parcel.getReceptionRecipientName(), parcel.getReceptionPhone());
     }
 
     // ── Première révélation ──────────────────────────────────────────────────

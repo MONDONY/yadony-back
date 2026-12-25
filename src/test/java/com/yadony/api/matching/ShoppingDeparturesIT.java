@@ -346,7 +346,7 @@ class ShoppingDeparturesIT {
     /** Trajet dont le voyageur a dit « Je reçois des achats en ligne ». */
     private UUID receiver(LocalDate departure, BigDecimal maxKg) {
         AnnouncementEntity trip = announcementRepository.findById(planeTrip(departure)).orElseThrow();
-        trip.setShoppingOption(maxKg, UUID.randomUUID(), "Awa Diallo", java.time.LocalDateTime.of(2026, 12, 20, 9, 0));
+        trip.setShoppingOption(maxKg, UUID.randomUUID(), "Awa Diallo", null, java.time.LocalDateTime.of(2026, 12, 20, 9, 0));
         return announcementRepository.save(trip).getId();
     }
 

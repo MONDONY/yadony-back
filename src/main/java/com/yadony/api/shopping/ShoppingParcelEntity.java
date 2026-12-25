@@ -65,6 +65,10 @@ public class ShoppingParcelEntity extends BaseEntity {
     @Column(name = "reception_recipient_name", length = 120)
     private String receptionRecipientName;
 
+    /** Numéro que le livreur du marchand appelle, choisi par le voyageur (E.164) ; null s'il n'en donne pas. */
+    @Column(name = "reception_phone", length = 16)
+    private String receptionPhone;
+
     @Column(name = "consent_at")
     private LocalDateTime consentAt;
 
@@ -211,6 +215,9 @@ public class ShoppingParcelEntity extends BaseEntity {
 
     public String getReceptionRecipientName() { return receptionRecipientName; }
     public void setReceptionRecipientName(String receptionRecipientName) { this.receptionRecipientName = receptionRecipientName; }
+
+    public String getReceptionPhone() { return receptionPhone; }
+    public void setReceptionPhone(String receptionPhone) { this.receptionPhone = receptionPhone; }
 
     public LocalDateTime getConsentAt() { return consentAt; }
     public void setConsentAt(LocalDateTime consentAt) { this.consentAt = consentAt; }
