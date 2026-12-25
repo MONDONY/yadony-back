@@ -5,6 +5,8 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.i18n.LocalizedText;
+import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -62,6 +64,7 @@ public class RecipientConversationService {
     private final AnnouncementRepository announcementRepository;
     private final BidRecipientLinkRepository linkRepository;
     private final BlockVisibility blockVisibility;
+    private final MessagesResolver messagesResolver;
     private final Clock clock;
 
     @Autowired
@@ -72,9 +75,10 @@ public class RecipientConversationService {
                                         BidRepository bidRepository,
                                         AnnouncementRepository announcementRepository,
                                         BidRecipientLinkRepository linkRepository,
-                                        BlockVisibility blockVisibility) {
+                                        BlockVisibility blockVisibility,
+                                        MessagesResolver messagesResolver) {
         this(conversationRepository, firestoreService, userRepository, auditService, bidRepository,
-                announcementRepository, linkRepository, blockVisibility, Clock.systemUTC());
+                announcementRepository, linkRepository, blockVisibility, messagesResolver, Clock.systemUTC());
     }
 
     RecipientConversationService(ConversationRepository conversationRepository,
@@ -85,6 +89,7 @@ public class RecipientConversationService {
                                  AnnouncementRepository announcementRepository,
                                  BidRecipientLinkRepository linkRepository,
                                  BlockVisibility blockVisibility,
+                                 MessagesResolver messagesResolver,
                                  Clock clock) {
         this.conversationRepository = conversationRepository;
         this.firestoreService = firestoreService;
@@ -94,6 +99,7 @@ public class RecipientConversationService {
         this.announcementRepository = announcementRepository;
         this.linkRepository = linkRepository;
         this.blockVisibility = blockVisibility;
+        this.messagesResolver = messagesResolver;
         this.clock = clock;
     }
 
@@ -208,10 +214,13 @@ public class RecipientConversationService {
             data.put("travelerName", traveler.publicDisplayName());
             data.put("createdAt", now);
             data.put("lastMessageAt", now);
-            data.put("lastMessagePreview", "Connexion établie !");
+            LocalizedText preview = messagesResolver.inEveryLanguage(recipientId,
+                    m -> m.get("conversation.connected.preview"));
+            data.put("lastMessagePreview", preview.text());
+            data.put("lastMessagePreviewByLanguage", preview.byLanguage());
             firestoreService.createConversation(firestoreId, data);
             firestoreService.addSystemMessage(firestoreId,
-                    "Connexion établie ! Voyageur et destinataire peuvent maintenant échanger pour organiser la remise du colis.");
+                    messagesResolver.inEveryLanguage(recipientId, m -> m.get("conversation.recipient-connected")));
         } catch (Exception e) {
             log.warn("Firestore recipient conversation init failed for bid {}: {}", bidId, e.getMessage());
         }

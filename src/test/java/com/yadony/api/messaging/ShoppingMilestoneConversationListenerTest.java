@@ -19,6 +19,8 @@ import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -67,14 +69,14 @@ class ShoppingMilestoneConversationListenerTest {
     void cardPaid_oneMessageUnderAFixedId() {
         bid(BidStatus.ACCEPTED, PaymentMethod.STRIPE, ParcelKind.SHOPPING);
         listener(AppLanguage.FR).onBidAccepted(accepted(false, true));
-        verify(firestoreService).addSystemMessageOnce("conv-1", "shopping-settled", PAID);
+        verify(firestoreService).addSystemMessageOnce(eq("conv-1"), eq("shopping-settled"), text(PAID));
     }
 
     @Test
     void cashConfirmed_saysConfirmed_neverPaid() {
         bid(BidStatus.ACCEPTED, PaymentMethod.CASH, ParcelKind.SHOPPING);
         listener(AppLanguage.FR).onBidAccepted(accepted(false, true));
-        verify(firestoreService).addSystemMessageOnce("conv-1", "shopping-settled", CASH);
+        verify(firestoreService).addSystemMessageOnce(eq("conv-1"), eq("shopping-settled"), text(CASH));
     }
 
     /** Mobile money : l'accord publie BidAcceptedEvent AVANT le dépôt. La conversation s'ouvre, rien n'est annoncé. */
@@ -89,15 +91,15 @@ class ShoppingMilestoneConversationListenerTest {
         bid(BidStatus.ACCEPTED, PaymentMethod.MOBILE_MONEY, ParcelKind.SHOPPING);
         listener.onMobileMoneyConfirmed(new MobileMoneyPaymentConfirmedEvent(bidId, senderId, travelerId,
                 new BigDecimal("40.00"), "XOF", true));
-        verify(firestoreService).addSystemMessageOnce("conv-1", "shopping-settled", PAID);
+        verify(firestoreService).addSystemMessageOnce(eq("conv-1"), eq("shopping-settled"), text(PAID));
     }
 
     @Test
     void firstOrder_isAnnounced_inTheSendersLanguage() {
         bid(BidStatus.ACCEPTED, PaymentMethod.STRIPE, ParcelKind.SHOPPING);
         listener(AppLanguage.EN).onFirstOrder(new ShoppingFirstOrderRecordedEvent(bidId, senderId, travelerId));
-        verify(firestoreService).addSystemMessageOnce("conv-1", "shopping-ordered",
-                "The order has been placed with the shop.");
+        verify(firestoreService).addSystemMessageOnce(eq("conv-1"), eq("shopping-ordered"),
+                text("The order has been placed with the shop."));
     }
 
     @Test

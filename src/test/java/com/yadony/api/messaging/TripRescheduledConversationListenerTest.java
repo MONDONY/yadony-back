@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
+import static com.yadony.api.messaging.SystemTextMatchers.textContaining;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -57,7 +59,7 @@ class TripRescheduledConversationListenerTest {
         listener.handleTripRescheduled(event(bidA, bidB));
 
         verify(firestoreService).addSystemMessage(eq("conv-a"),
-                eq("Le voyageur a reporté le trajet au mardi 13 octobre (voyage repoussé). L'expéditeur peut garder "
+                text("Le voyageur a reporté le trajet au mardi 13 octobre (voyage repoussé). L'expéditeur peut garder "
                         + "le colis sur la nouvelle date ou annuler sans frais depuis le suivi du colis."));
     }
 
@@ -74,7 +76,7 @@ class TripRescheduledConversationListenerTest {
         listener.handleTripRescheduled(event(bidA, bidB));
 
         verify(firestoreService).addSystemMessage(eq("conv-b"),
-                eq("Le voyageur a reporté le trajet au mardi 13 octobre (voyage repoussé)."));
+                text("Le voyageur a reporté le trajet au mardi 13 octobre (voyage repoussé)."));
     }
 
     @Test
@@ -88,6 +90,6 @@ class TripRescheduledConversationListenerTest {
         listener.handleTripRescheduled(event(bidA, bidB, "TRANSPORT_CANCELLED"));
 
         verify(firestoreService).addSystemMessage(eq("conv-a"),
-                contains("(transport annulé ou panne)"));
+                textContaining("(transport annulé ou panne)"));
     }
 }

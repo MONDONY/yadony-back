@@ -68,7 +68,7 @@ public class SenderNoShowConversationListener {
                 firestoreService.markReadOnly(conv.getFirestoreConversationId(),
                         CancellationReason.SENDER_NO_SHOW.name());
                 firestoreService.addSystemMessage(conv.getFirestoreConversationId(),
-                        messagesResolver.forUser(bid.getSenderId()).get(MESSAGE_KEY));
+                        messagesResolver.inEveryLanguage(bid.getSenderId(), m -> m.get(MESSAGE_KEY)));
             } catch (Exception e) {
                 log.error("Fermeture de la conversation {} (absence expéditeur, bid {}) impossible : {}",
                         conv.getId(), event.bidId(), e.getMessage(), e);

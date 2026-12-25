@@ -41,7 +41,7 @@ public class TripRescheduledConversationListener {
             try {
                 conversationRepository.findByBidId(target.bidId()).ifPresent(conv ->
                         firestoreService.addSystemMessage(conv.getFirestoreConversationId(),
-                                body(messagesResolver.forUser(target.senderId()), event, target)));
+                                messagesResolver.inEveryLanguage(target.senderId(), m -> body(m, event, target))));
             } catch (Exception e) {
                 log.error("Failed to post trip-rescheduled system message for bid {}: {}",
                         target.bidId(), e.getMessage());

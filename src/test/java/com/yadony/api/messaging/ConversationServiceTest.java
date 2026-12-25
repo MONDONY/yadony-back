@@ -1,5 +1,9 @@
 package com.yadony.api.messaging;
 
+import com.yadony.api.common.i18n.AppLanguage;
+import com.yadony.api.common.i18n.LocalizedText;
+import com.yadony.api.common.i18n.MessagesResolver;
+import com.yadony.api.common.i18n.TestMessages;
 import com.yadony.api.auth.UserEntity;
 import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
@@ -23,6 +27,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
+import static com.yadony.api.messaging.SystemTextMatchers.textContaining;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
@@ -71,7 +77,7 @@ class ConversationServiceTest {
 
         assertThat(result.getBidId()).isEqualTo(bidId);
         verify(firestoreService).createConversation(eq("conv_" + bidId), anyMap());
-        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), anyString());
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), any());
         verify(auditService).log(eq("conversation"), any(), eq("CONVERSATION_CREATED"), eq(senderId), anyMap());
     }
 
@@ -94,24 +100,25 @@ class ConversationServiceTest {
                 .thenReturn(new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId));
     }
 
-    private void stubQuestionsMessage() {
-        com.yadony.api.common.i18n.MessagesResolver resolver = mock(com.yadony.api.common.i18n.MessagesResolver.class);
-        com.yadony.api.common.i18n.Messages messages = mock(com.yadony.api.common.i18n.Messages.class);
-        when(resolver.forUser(senderId)).thenReturn(messages);
-        when(messages.get("conversation.questions-before-acceptance")).thenReturn("QUESTIONS-MSG");
-        service.setMessagesResolver(resolver);
+    private static final String QUESTIONS_EN = "You can ask your questions before deciding. "
+            + "The phone number stays hidden until the request is accepted.";
+
+    /** Expéditeur en anglais, voyageur en français : le cas où une seule langue ne suffit pas. */
+    private void senderReadsEnglish() {
+        service.setMessagesResolver(new MessagesResolver(TestMessages.source(),
+                id -> Optional.of(id.equals(senderId) ? AppLanguage.EN : AppLanguage.FR)));
     }
 
     @Test
     void createConversation_beforeAcceptance_postsQuestionsMessage() {
         stubNewConversation();
-        stubQuestionsMessage();
+        senderReadsEnglish();
 
         service.createConversationForBid(bidId, senderId, travelerId, true);
 
-        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), text(QUESTIONS_EN));
         verify(firestoreService).createConversation(eq("conv_" + bidId),
-                argThat(data -> "QUESTIONS-MSG".equals(data.get("lastMessagePreview"))));
+                argThat(data -> QUESTIONS_EN.equals(data.get("lastMessagePreview"))));
     }
 
     @Test
@@ -120,8 +127,65 @@ class ConversationServiceTest {
 
         service.createConversationForBid(bidId, senderId, travelerId, false);
 
-        verify(firestoreService).addSystemMessage("conv_" + bidId,
-                "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId),
+                text("Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise."));
+    }
+
+    /** Un message système est lu par les deux participants : chacun doit pouvoir le lire dans sa langue. */
+    @Test
+    void createConversation_afterAcceptance_writesTheWelcomeInBothLanguages() {
+        stubNewConversation();
+        senderReadsEnglish();
+
+        service.createConversationForBid(bidId, senderId, travelerId, false);
+
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), eq(new LocalizedText(
+                "You're connected! You can now chat to arrange the handover.",
+                Map.of("fr", "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.",
+                        "en", "You're connected! You can now chat to arrange the handover."))));
+        verify(firestoreService).createConversation(eq("conv_" + bidId), argThat(data ->
+                "You're connected!".equals(data.get("lastMessagePreview"))
+                        && Map.of("fr", "Connexion établie !", "en", "You're connected!")
+                                .equals(data.get("lastMessagePreviewByLanguage"))));
+    }
+
+    private String previewRead(Map<String, Object> meta, String acceptLanguage) {
+        ConversationEntity conv = new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId);
+        TestMessages.requestWithAcceptLanguage(acceptLanguage);
+        try {
+            return service.toResponse(conv, travelerId, Map.of(conv.getFirestoreConversationId(), meta))
+                    .lastMessagePreview();
+        } finally {
+            TestMessages.clearRequest();
+        }
+    }
+
+    @Test
+    void lastMessagePreview_ofASystemMessage_isInTheReadersLanguage() {
+        Map<String, Object> meta = Map.of("lastMessagePreview", "You're connected!",
+                "lastMessagePreviewByLanguage", Map.of("fr", "Connexion établie !", "en", "You're connected!"));
+
+        assertThat(previewRead(meta, "fr")).isEqualTo("Connexion établie !");
+        assertThat(previewRead(meta, "en")).isEqualTo("You're connected!");
+    }
+
+    /** Un participant a écrit depuis : la table des langues ne décrit plus le dernier message. */
+    @Test
+    void lastMessagePreview_ofAUserMessage_isLeftAsWritten() {
+        Map<String, Object> meta = Map.of("lastMessagePreview", "Hello, is it still available?",
+                "lastMessagePreviewByLanguage", Map.of("fr", "Connexion établie !", "en", "You're connected!"));
+
+        assertThat(previewRead(meta, "fr")).isEqualTo("Hello, is it still available?");
+    }
+
+    @Test
+    void lastMessagePreview_withoutLanguages_isLeftAsWritten() {
+        assertThat(previewRead(Map.of("lastMessagePreview", "Connexion établie !"), "en"))
+                .isEqualTo("Connexion établie !");
+        assertThat(previewRead(Map.of(), "en")).isNull();
+        Map<String, Object> incomplete = Map.of("lastMessagePreview", "You're connected!",
+                "lastMessagePreviewByLanguage", Map.of("en", "You're connected!"));
+        assertThat(previewRead(incomplete, "fr")).isEqualTo("You're connected!");
     }
 
     @Test
@@ -133,8 +197,8 @@ class ConversationServiceTest {
         service.createConversationForBid(bidId, senderId, travelerId);
 
         verifyNoInteractions(bidRepository);
-        verify(firestoreService).addSystemMessage("conv_" + bidId,
-                "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId),
+                text("Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise."));
     }
 
     @Test
@@ -144,7 +208,7 @@ class ConversationServiceTest {
         service.createConversationForBid(bidId, senderId, travelerId, true);
 
         verify(firestoreService).addSystemMessage(eq("conv_" + bidId),
-                contains("Vous pouvez poser vos questions"));
+                textContaining("Vous pouvez poser vos questions"));
     }
 
     @Test
@@ -153,28 +217,28 @@ class ConversationServiceTest {
 
         service.getOrCreateByBidId(bidId, travelerId);
 
-        verify(firestoreService).addSystemMessage("conv_" + bidId,
-                "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.");
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId),
+                text("Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise."));
     }
 
     @Test
     void getOrCreateByBidId_pendingBid_createsTheConversationWithTheQuestionsMessage() {
         stubTravelerOpensConversationOfBid(BidStatus.PENDING);
-        stubQuestionsMessage();
+        senderReadsEnglish();
 
         service.getOrCreateByBidId(bidId, travelerId);
 
-        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), text(QUESTIONS_EN));
     }
 
     @Test
     void getOrCreateByBidId_escrowedBid_createsTheConversationWithTheQuestionsMessage() {
         stubTravelerOpensConversationOfBid(BidStatus.PAYMENT_ESCROWED);
-        stubQuestionsMessage();
+        senderReadsEnglish();
 
         service.getOrCreateByBidId(bidId, travelerId);
 
-        verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), text(QUESTIONS_EN));
     }
 
     /** Refonte R3 : une demande d'achat en ligne ouvre sa discussion, quel que soit le moment. */
@@ -190,7 +254,7 @@ class ConversationServiceTest {
 
             String opened = "Vous pouvez vous écrire et envoyer des photos ici. "
                     + "Les messages vocaux et les appels s'ouvrent une fois la demande confirmée.";
-            verify(firestoreService).addSystemMessage("conv_" + bidId, opened);
+            verify(firestoreService).addSystemMessage(eq("conv_" + bidId), text(opened));
             verify(firestoreService).createConversation(eq("conv_" + bidId),
                     argThat(data -> opened.equals(data.get("lastMessagePreview"))));
         }
@@ -239,24 +303,16 @@ class ConversationServiceTest {
 
     // ── Acceptation d'une demande dont le fil a été ouvert plus tôt ──
 
-    private void stubAcceptedMessage() {
-        com.yadony.api.common.i18n.MessagesResolver resolver = mock(com.yadony.api.common.i18n.MessagesResolver.class);
-        com.yadony.api.common.i18n.Messages messages = mock(com.yadony.api.common.i18n.Messages.class);
-        when(resolver.forUser(senderId)).thenReturn(messages);
-        when(messages.get("conversation.bid-accepted-after-questions")).thenReturn("ACCEPTED-MSG");
-        service.setMessagesResolver(resolver);
-    }
-
     @Test
     void onBidAccepted_conversationOpenedEarly_postsAcceptedMessage() {
         ConversationEntity early = new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId);
         when(conversationRepository.findByBidId(bidId)).thenReturn(Optional.of(early));
-        stubAcceptedMessage();
+        senderReadsEnglish();
 
         ConversationEntity result = service.onBidAccepted(bidId, senderId, travelerId);
 
         assertThat(result).isSameAs(early);
-        verify(firestoreService).addSystemMessage("conv_" + bidId, "ACCEPTED-MSG");
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), text("Request accepted! You can now chat to arrange the handover."));
         verify(conversationRepository, never()).save(any());
     }
 
@@ -267,7 +323,7 @@ class ConversationServiceTest {
 
         service.onBidAccepted(bidId, senderId, travelerId);
 
-        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), contains("Demande acceptée"));
+        verify(firestoreService).addSystemMessage(eq("conv_" + bidId), textContaining("Demande acceptée"));
     }
 
     @Test
@@ -279,8 +335,8 @@ class ConversationServiceTest {
         service.onBidAccepted(bidId, senderId, travelerId);
 
         verify(firestoreService, times(1)).addSystemMessage(eq("conv_" + bidId),
-                eq("Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise."));
-        verify(firestoreService, times(1)).addSystemMessage(anyString(), anyString());
+                text("Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise."));
+        verify(firestoreService, times(1)).addSystemMessage(anyString(), any());
     }
 
     @Test
@@ -291,14 +347,14 @@ class ConversationServiceTest {
 
         service.onBidAccepted(bidId, senderId, travelerId);
 
-        verify(firestoreService, never()).addSystemMessage(anyString(), anyString());
+        verify(firestoreService, never()).addSystemMessage(anyString(), any());
     }
 
     @Test
     void onBidAccepted_firestoreFailure_isSwallowed() {
         ConversationEntity early = new ConversationEntity(bidId, senderId, travelerId, "conv_" + bidId);
         when(conversationRepository.findByBidId(bidId)).thenReturn(Optional.of(early));
-        doThrow(new RuntimeException("firestore down")).when(firestoreService).addSystemMessage(anyString(), anyString());
+        doThrow(new RuntimeException("firestore down")).when(firestoreService).addSystemMessage(anyString(), any());
 
         ConversationEntity result = service.onBidAccepted(bidId, senderId, travelerId);
 

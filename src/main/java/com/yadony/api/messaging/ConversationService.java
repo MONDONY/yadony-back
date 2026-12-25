@@ -8,6 +8,9 @@ import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.CallAvailability;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.i18n.LocalizedText;
+import com.yadony.api.common.i18n.MessageSourceFactory;
+import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
@@ -52,7 +55,8 @@ public class ConversationService {
 
     /** Délai d'effacement des messages après livraison, exposé à l'app (cf. ConversationMessagePurgeService). */
     private int messagePurgeAfterDays = 3;
-    private com.yadony.api.common.i18n.MessagesResolver messagesResolver;
+    private MessagesResolver messagesResolver =
+            new MessagesResolver(MessageSourceFactory.create(), userId -> Optional.empty());
 
     /** Statuts où un appel peut être permis ; la fenêtre exacte (J+3 après livraison) reste à calls/. */
     private static final java.util.Set<BidStatus> CALL_CANDIDATE_STATUSES = java.util.EnumSet.of(
@@ -89,10 +93,10 @@ public class ConversationService {
 
     /**
      * Injection par setter et non par constructeur : huit classes de test construisent ce service
-     * à la main. Sans résolveur (tests), les messages système retombent sur le français.
+     * à la main. Le résolveur par défaut (tests) prend chaque utilisateur pour francophone.
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setMessagesResolver(com.yadony.api.common.i18n.MessagesResolver messagesResolver) {
+    void setMessagesResolver(MessagesResolver messagesResolver) {
         this.messagesResolver = messagesResolver;
     }
 
@@ -488,8 +492,6 @@ public class ConversationService {
     }
 
     static final String ACCEPTED_AFTER_QUESTIONS_KEY = "conversation.bid-accepted-after-questions";
-    private static final String ACCEPTED_AFTER_QUESTIONS_FALLBACK =
-        "Demande acceptée ! Vous pouvez maintenant échanger pour organiser la remise.";
 
     /**
      * Acceptation d'une demande : crée la conversation du colis, ou reprend celle que le voyageur a
@@ -503,10 +505,8 @@ public class ConversationService {
         ConversationEntity conv = createConversationForBid(bidId, senderId, travelerId);
         if (before.isPresent() && before.get().getAskerId() == null) {
             try {
-                String text = messagesResolver == null
-                    ? ACCEPTED_AFTER_QUESTIONS_FALLBACK
-                    : messagesResolver.forUser(senderId).get(ACCEPTED_AFTER_QUESTIONS_KEY);
-                firestoreService.addSystemMessage(conv.getFirestoreConversationId(), text);
+                firestoreService.addSystemMessage(conv.getFirestoreConversationId(),
+                    messagesResolver.inEveryLanguage(senderId, m -> m.get(ACCEPTED_AFTER_QUESTIONS_KEY)));
             } catch (Exception e) {
                 log.warn("Message d'acceptation non posté pour le bid {} : {}", bidId, e.getMessage());
             }
@@ -543,7 +543,23 @@ public class ConversationService {
     }
 
     /** Premier message d'une conversation de colis, selon le moment où elle s'ouvre. */
-    private enum Welcome { CONNECTED, QUESTIONS, SHOPPING }
+    private enum Welcome {
+        CONNECTED("conversation.connected", "conversation.connected.preview"),
+        QUESTIONS("conversation.questions-before-acceptance"),
+        SHOPPING("conversation.shopping.opened");
+
+        private final String key;
+        private final String previewKey;
+
+        Welcome(String key) {
+            this(key, key);
+        }
+
+        Welcome(String key, String previewKey) {
+            this.key = key;
+            this.previewKey = previewKey;
+        }
+    }
 
     private ConversationEntity createConversationForBid(UUID bidId, UUID senderId, UUID travelerId, Welcome kind) {
         // Le masquage étant symétrique, le sens de la vérification n'a pas d'importance :
@@ -571,12 +587,8 @@ public class ConversationService {
             ConversationEntity entity = new ConversationEntity(bidId, senderId, travelerId, firestoreId);
             ConversationEntity saved  = conversationRepository.save(entity);
             // Fil ouvert par le voyageur AVANT sa décision : l'accueil ne parle pas encore de remise.
-            String welcome = switch (kind) {
-                case QUESTIONS -> questionsBeforeAcceptanceMessage(senderId);
-                case SHOPPING -> shoppingOpenedMessage(senderId);
-                case CONNECTED -> "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.";
-            };
-            String preview = kind == Welcome.CONNECTED ? "Connexion établie !" : welcome;
+            LocalizedText welcome = messagesResolver.inEveryLanguage(senderId, m -> m.get(kind.key));
+            LocalizedText preview = messagesResolver.inEveryLanguage(senderId, m -> m.get(kind.previewKey));
 
             auditService.log("conversation", saved.getId(), "CONVERSATION_CREATED", senderId,
                 Map.of("bidId", bidId.toString(), "firestoreId", firestoreId));
@@ -591,7 +603,8 @@ public class ConversationService {
                     "travelerName",        fullName(traveler),
                     "createdAt",           now,
                     "lastMessageAt",       now,
-                    "lastMessagePreview",  preview
+                    "lastMessagePreview",  preview.text(),
+                    "lastMessagePreviewByLanguage", preview.byLanguage()
                 );
                 firestoreService.createConversation(firestoreId, data);
                 firestoreService.addSystemMessage(firestoreId, welcome);
@@ -601,30 +614,6 @@ public class ConversationService {
 
             return saved;
         });
-    }
-
-    static final String QUESTIONS_BEFORE_ACCEPTANCE_KEY = "conversation.questions-before-acceptance";
-    private static final String QUESTIONS_BEFORE_ACCEPTANCE_FALLBACK =
-        "Vous pouvez poser vos questions avant de décider. Le numéro de téléphone reste masqué jusqu'à l'acceptation.";
-
-    static final String SHOPPING_OPENED_KEY = "conversation.shopping.opened";
-    private static final String SHOPPING_OPENED_FALLBACK =
-        "Vous pouvez vous écrire et envoyer des photos ici. "
-            + "Les messages vocaux et les appels s'ouvrent une fois la demande confirmée.";
-
-    /** Message d'accueil de la discussion d'un achat en ligne, dans la langue de l'expéditeur. */
-    private String shoppingOpenedMessage(UUID senderId) {
-        return messagesResolver == null
-            ? SHOPPING_OPENED_FALLBACK
-            : messagesResolver.forUser(senderId).get(SHOPPING_OPENED_KEY);
-    }
-
-    /** Message d'accueil d'un fil ouvert avant l'acceptation, dans la langue de l'expéditeur. */
-    private String questionsBeforeAcceptanceMessage(UUID senderId) {
-        if (messagesResolver == null) {
-            return QUESTIONS_BEFORE_ACCEPTANCE_FALLBACK;
-        }
-        return messagesResolver.forUser(senderId).get(QUESTIONS_BEFORE_ACCEPTANCE_KEY);
     }
 
     /**
@@ -995,6 +984,20 @@ public class ConversationService {
         return conv.participantAId().equals(currentUserId) ? conv.getTravelerId() : conv.participantAId();
     }
 
+    /**
+     * Aperçu du dernier message. Celui d'un message système existe dans chaque langue et suit celle de la requête ;
+     * dès qu'un participant écrit, l'aperçu change sans que la table des langues bouge : elle ne vaut plus.
+     */
+    private String lastMessagePreview(Map<String, Object> meta) {
+        String preview = meta != null ? (String) meta.get("lastMessagePreview") : null;
+        if (preview != null && meta.get("lastMessagePreviewByLanguage") instanceof Map<?, ?> byLanguage
+                && byLanguage.containsValue(preview)
+                && byLanguage.get(messagesResolver.requestLanguage().code()) instanceof String localized) {
+            return localized;
+        }
+        return preview;
+    }
+
     private ConversationResponse buildResponse(ConversationEntity conv, UUID currentUserId,
                                                 Map<String, Object> meta, boolean visibilityChecked) {
         UUID otherUserId = otherUserId(conv, currentUserId);
@@ -1046,7 +1049,7 @@ public class ConversationService {
 
         ParticipantDTO otherParticipant = buildParticipant(otherUserId, other, revealPhone, role);
 
-        String lastMessagePreview = meta != null ? (String) meta.get("lastMessagePreview") : null;
+        String lastMessagePreview = lastMessagePreview(meta);
 
         ConversationResponse response = new ConversationResponse(
             conv.getId(),

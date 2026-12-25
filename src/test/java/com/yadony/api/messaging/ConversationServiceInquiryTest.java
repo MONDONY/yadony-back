@@ -105,7 +105,7 @@ class ConversationServiceInquiryTest {
                 .containsKeys("createdAt", "lastMessageAt", "lastMessagePreview")
                 // Pas d'aperçu en dur (français pour tous) : l'app affiche sa propre note d'introduction.
                 .containsEntry("lastMessagePreview", null);
-        verify(firestoreService, never()).addSystemMessage(anyString(), anyString());
+        verify(firestoreService, never()).addSystemMessage(anyString(), any());
         verify(auditService).log(eq("conversation"), eq(conv.getId()), eq("INQUIRY_CREATED"), eq(askerId), anyMap());
         verify(blockVisibility).isHidden(askerId, ownerId);
     }
@@ -264,7 +264,7 @@ class ConversationServiceInquiryTest {
         verify(firestoreService).updateConversation("conv_inq_acc",
                 Map.of("kind", "SENDER_TRAVELER", "quotaLifted", true, "bidId", bidId.toString()));
         verify(conversationRepository, never()).save(any());
-        verify(firestoreService, never()).addSystemMessage(anyString(), anyString());
+        verify(firestoreService, never()).addSystemMessage(anyString(), any());
     }
 
     @Test

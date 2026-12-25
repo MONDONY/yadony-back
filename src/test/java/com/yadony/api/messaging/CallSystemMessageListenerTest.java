@@ -11,6 +11,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -31,33 +32,33 @@ class CallSystemMessageListenerTest {
     @Test
     void appelTermineEnMinutes() {
         listener(AppLanguage.FR).onCallEnded(event(CallStatus.ENDED, 245));
-        verify(firestore).addSystemMessage("fs-1", "📞 Appel audio · 4 min");
+        verify(firestore).addSystemMessage(eq("fs-1"), text("📞 Appel audio · 4 min"));
     }
 
     @Test
     void appelCourtEnSecondes() {
         listener(AppLanguage.FR).onCallEnded(event(CallStatus.ENDED, 42));
-        verify(firestore).addSystemMessage("fs-1", "📞 Appel audio · 42 s");
+        verify(firestore).addSystemMessage(eq("fs-1"), text("📞 Appel audio · 42 s"));
     }
 
     @Test
     void appelTermineSansDureeConnue() {
         listener(AppLanguage.FR).onCallEnded(event(CallStatus.ENDED, null));
-        verify(firestore).addSystemMessage("fs-1", "📞 Appel audio · 0 s");
+        verify(firestore).addSystemMessage(eq("fs-1"), text("📞 Appel audio · 0 s"));
     }
 
     @Test
     void manqueEtRefuse() {
         listener(AppLanguage.FR).onCallEnded(event(CallStatus.MISSED, null));
         listener(AppLanguage.FR).onCallEnded(event(CallStatus.REJECTED, null));
-        verify(firestore).addSystemMessage("fs-1", "📞 Appel manqué");
-        verify(firestore).addSystemMessage("fs-1", "📞 Appel refusé");
+        verify(firestore).addSystemMessage(eq("fs-1"), text("📞 Appel manqué"));
+        verify(firestore).addSystemMessage(eq("fs-1"), text("📞 Appel refusé"));
     }
 
     @Test
     void enAnglais() {
         listener(AppLanguage.EN).onCallEnded(event(CallStatus.MISSED, null));
-        verify(firestore).addSystemMessage("fs-1", "📞 Missed call");
+        verify(firestore).addSystemMessage(eq("fs-1"), text("📞 Missed call"));
     }
 
     @Test

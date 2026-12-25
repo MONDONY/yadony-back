@@ -6,7 +6,10 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Résout les {@link Messages} dans la langue d'un utilisateur ou de la requête
@@ -40,6 +43,18 @@ public class MessagesResolver {
             return of(AppLanguage.FR);
         }
         return of(users.languageOf(userId).orElse(AppLanguage.FR));
+    }
+
+    /**
+     * Texte dans toutes les langues, celle de l'utilisateur donné servant de texte par défaut : à employer quand le
+     * texte est écrit une fois mais lu par plusieurs personnes.
+     */
+    public LocalizedText inEveryLanguage(UUID defaultUserId, Function<Messages, String> text) {
+        Map<String, String> byLanguage = new HashMap<>();
+        for (AppLanguage language : AppLanguage.values()) {
+            byLanguage.put(language.code(), text.apply(of(language)));
+        }
+        return new LocalizedText(byLanguage.get(forUser(defaultUserId).language().code()), byLanguage);
     }
 
     /**

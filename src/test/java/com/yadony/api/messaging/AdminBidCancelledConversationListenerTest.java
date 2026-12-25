@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -42,7 +43,7 @@ class AdminBidCancelledConversationListenerTest {
 
         listener(AppLanguage.FR).handleAdminBidCancelled(event(true, false));
 
-        verify(firestoreService).addSystemMessage(eq("conv-1"), eq("L'équipe Yadony a annulé ce colis. "
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("L'équipe Yadony a annulé ce colis. "
                 + "L'expéditeur est remboursé intégralement, aucun versement n'est fait au voyageur."));
     }
 
@@ -53,7 +54,7 @@ class AdminBidCancelledConversationListenerTest {
 
         listener(AppLanguage.EN).handleAdminBidCancelled(event(true, true));
 
-        verify(firestoreService).addSystemMessage(eq("conv-1"), eq("The Yadony team cancelled this parcel. "
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("The Yadony team cancelled this parcel. "
                 + "Support is contacting the sender and the traveler to arrange its return."));
     }
 
@@ -64,7 +65,7 @@ class AdminBidCancelledConversationListenerTest {
 
         listener(AppLanguage.FR).handleAdminBidCancelled(event(false, false));
 
-        verify(firestoreService).addSystemMessage("conv-1", "L'équipe Yadony a annulé ce colis.");
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("L'équipe Yadony a annulé ce colis."));
     }
 
     @Test

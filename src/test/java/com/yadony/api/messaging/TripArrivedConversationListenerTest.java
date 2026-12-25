@@ -1,5 +1,8 @@
 package com.yadony.api.messaging;
 
+import com.yadony.api.common.i18n.AppLanguage;
+import com.yadony.api.common.i18n.LocalizedText;
+import com.yadony.api.common.i18n.TestMessages;
 import com.yadony.api.matching.events.TripArrivedEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -8,6 +11,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,7 +27,8 @@ class TripArrivedConversationListenerTest {
 
     @BeforeEach
     void setUp() {
-        listener = new TripArrivedConversationListener(conversationRepository, firestoreService);
+        listener = new TripArrivedConversationListener(conversationRepository, firestoreService,
+                TestMessages.resolver(AppLanguage.EN));
     }
 
     @Test
@@ -35,7 +40,13 @@ class TripArrivedConversationListenerTest {
         listener.handleTripArrived(new TripArrivedEvent(UUID.randomUUID(),
                 List.of(new TripArrivedEvent.BidTarget(bidId, UUID.randomUUID()))));
 
-        verify(firestoreService).addSystemMessage(eq("conv-123"), anyString());
+        // L'app reconnaît ces deux phrases pour poser le lien vers le suivi : « dans le suivi », « in the tracking ».
+        verify(firestoreService).addSystemMessage(eq("conv-123"), eq(new LocalizedText(
+                "Your traveler has arrived at the destination. Check the pickup instructions in the tracking.",
+                Map.of("fr", "Votre voyageur est arrivé à destination. "
+                                + "Consultez les instructions de retrait dans le suivi.",
+                        "en", "Your traveler has arrived at the destination. "
+                                + "Check the pickup instructions in the tracking."))));
     }
 
     @Test

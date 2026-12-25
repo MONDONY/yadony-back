@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -54,7 +55,7 @@ class TripDelayedConversationListenerTest {
         listener(AppLanguage.FR).handleTripDelayed(event(bidA, bidB, to, "Quai saturé"));
 
         verify(firestoreService).addSystemMessage(eq("conv-a"),
-                eq("Le voyageur a annoncé un retard (port encombré) : nouvelle arrivée estimée du mardi 13 octobre "
+                text("Le voyageur a annoncé un retard (port encombré) : nouvelle arrivée estimée du mardi 13 octobre "
                         + "au mardi 20 octobre. Message du voyageur : Quai saturé"));
         verify(firestoreService, never()).addSystemMessage(eq("conv-b"), any());
     }
@@ -71,7 +72,7 @@ class TripDelayedConversationListenerTest {
         listener(AppLanguage.EN).handleTripDelayed(single);
 
         verify(firestoreService).addSystemMessage(eq("conv-a"),
-                eq("The traveler announced a delay (extended stopover): new estimated arrival Tuesday, October 13."));
+                text("The traveler announced a delay (extended stopover): new estimated arrival Tuesday, October 13."));
     }
 
     @Test
