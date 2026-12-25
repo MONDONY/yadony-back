@@ -1038,10 +1038,10 @@ class KnowledgeBaseFichesTest {
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("« Ouvrir »", "ne remplit pas le panier", "« C'est commandé »", "facultatifs",
                         "prochain voyage vers la même ville", "au même prix", "annuler sans frais", "60 jours",
-                        "ce jour compris", "Si le voyageur n'a pas partagé de numéro, donnez le vôtre"),
+                        "ce jour compris", "deux onglets", "« Discussion »", "Si le voyageur n'a pas partagé de numéro, donnez le vôtre"),
                 "en", List.of("\"Open\"", "does not fill the cart", "\"I've ordered\"", "optional",
                         "next trip to the same city", "at the same price", "cancel free of charge", "60 days",
-                        "that day included", "If the traveler has not shared a number, give yours"));
+                        "that day included", "two tabs", "\"Discussion\"", "If the traveler has not shared a number, give yours"));
         KbCorpus corpus = KnowledgeBaseLoader.load(new PathMatchingResourcePatternResolver(), "classpath:assistant/kb");
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
@@ -1295,11 +1295,11 @@ class KnowledgeBaseFichesTest {
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("poids estimé", "en quatre étapes", "parmi ceux que le voyageur accepte sur ce trajet",
                         "« Envoyer à … »", "vous ne payez rien à ce moment-là", "au bout de 24 heures",
-                        "votre première demande reste ouverte", "comme une discussion avec le voyageur", "copier chaque ligne",
+                        "votre première demande reste ouverte", "comme une discussion avec le voyageur", "« Ligne par ligne »", "un mot pour le voyageur",
                         "donnez le vôtre à la boutique", "Ne commandez rien avant"),
                 "en", List.of("estimated weight", "in four steps", "among the methods the traveler accepts on this trip",
                         "\"Send to …\"", "you pay nothing at that point", "after 24 hours",
-                        "your first request stays open", "as a discussion with the traveler", "copy each line",
+                        "your first request stays open", "as a discussion with the traveler", "\"Line by line\"", "a word for the traveler",
                         "give yours to the shop", "Do not order before"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()
@@ -1350,8 +1350,8 @@ class KnowledgeBaseFichesTest {
         assertThat(body("en", "recevoir-un-colis")).contains("If a cash amount is shown").contains("have it ready");
         assertThat(body("fr", "selection-shopping")).contains("Elle s'efface à la déconnexion");
         assertThat(body("en", "selection-shopping")).contains("It is erased when you sign out");
-        assertThat(body("fr", "achat-en-ligne")).contains("« Reprendre chez … »").contains("« Commander chez … »");
-        assertThat(body("en", "achat-en-ligne")).contains("\"Resume at …\"").contains("\"Order from …\"");
+        assertThat(body("fr", "achat-en-ligne")).contains("« Réserver » pour votre liste").contains("« Commander » pour un colis accepté");
+        assertThat(body("en", "achat-en-ligne")).contains("\"Book\" for your list").contains("\"Order\" for an accepted parcel");
     }
 
     /**

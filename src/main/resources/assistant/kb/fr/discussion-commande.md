@@ -9,7 +9,7 @@ routes:
     label: Messages
 ---
 Réserver envoie votre demande au voyageur sans rien débiter : le transport ne se paie qu'après l'accord. Il voit vos articles (photo, nom, prix, lien) avant de répondre.
-Votre demande est une discussion : prix proposés, messages et photos sur le même écran, aussi ouvert depuis Messages. Les messages vocaux et les appels s'ouvrent une fois le transport payé (en espèces : une fois le colis confirmé par le voyageur). Le numéro de téléphone reste caché jusque-là. L'historique y reste après le paiement.
+Votre demande est une discussion : prix proposés, messages et photos sur le même écran, aussi ouvert depuis Messages et l'onglet « Discussion » du colis. Les messages vocaux et les appels s'ouvrent une fois le transport payé (en espèces : une fois le colis confirmé par le voyageur). Le numéro de téléphone reste caché jusque-là.
 Vous pouvez vous répondre par des contre-propositions de prix sans limite de tours, avec un maximum de 20 contre-offres par heure et par personne. L'accord, lui, n'est jamais limité.
 Le fil se ferme après 7 jours sans nouvelle proposition de prix (les messages de la conversation ne comptent pas), au départ du trajet ou à la date limite de remise du colis. Chacun peut aussi le quitter en refusant ou en retirant sa proposition.
 Une fois le prix accepté, vous payez le transport par carte ou Mobile Money : le paiement réserve votre place et fait apparaître l'adresse du voyageur.

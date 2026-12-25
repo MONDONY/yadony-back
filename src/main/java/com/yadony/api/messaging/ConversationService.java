@@ -610,7 +610,7 @@ public class ConversationService {
     static final String SHOPPING_OPENED_KEY = "conversation.shopping.opened";
     private static final String SHOPPING_OPENED_FALLBACK =
         "Vous pouvez vous écrire et envoyer des photos ici. "
-            + "Les messages vocaux et les appels s'ouvrent une fois le transport payé.";
+            + "Les messages vocaux et les appels s'ouvrent une fois la demande confirmée.";
 
     /** Message d'accueil de la discussion d'un achat en ligne, dans la langue de l'expéditeur. */
     private String shoppingOpenedMessage(UUID senderId) {
