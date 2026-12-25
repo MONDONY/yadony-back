@@ -1576,6 +1576,36 @@ class NotificationDispatcherTest {
         verifyNoInteractions(notificationService);
     }
 
+    // ── sendUnreadMessageReminder — messages retenus par le délai de calme ─────
+
+    @Test
+    void sendUnreadMessageReminder_pushesNeutralText_andOpensTheConversation() {
+        UUID conversationId = UUID.randomUUID();
+        UserEntity messageSender = new UserEntity();
+        setUserId(messageSender, senderId);
+        messageSender.setFirstName("Mariama");
+        when(userRepository.findById(senderId)).thenReturn(Optional.of(messageSender));
+        when(blockVisibility.isHidden(travelerId, senderId)).thenReturn(false);
+
+        dispatcher.sendUnreadMessageReminder(travelerId, senderId, conversationId);
+
+        verify(fcmService).sendToUser(eq(travelerId), contains("Mariama"), eq("Un message non lu vous attend."),
+                eq(Map.of("type", "NEW_MESSAGE", "conversationId", conversationId.toString())));
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void sendUnreadMessageReminder_sendsNothing_whenSenderHiddenOrGone() {
+        when(blockVisibility.isHidden(travelerId, senderId)).thenReturn(true);
+        dispatcher.sendUnreadMessageReminder(travelerId, senderId, UUID.randomUUID());
+
+        when(blockVisibility.isHidden(travelerId, senderId)).thenReturn(false);
+        when(userRepository.findById(senderId)).thenReturn(Optional.empty());
+        dispatcher.sendUnreadMessageReminder(travelerId, senderId, UUID.randomUUID());
+
+        verifyNoInteractions(fcmService);
+    }
+
     // ── sendMessageNotification — sourdine (FLUTTER-CM) ───────────────────────
 
     @Test

@@ -709,4 +709,39 @@ class FirestoreServiceTest {
         assertThat(new FirestoreService(firestore).purgeMessages("conv_x")).isTrue();
         verify(convRef, org.mockito.Mockito.never()).update(anyMap());
     }
+
+    // ── unreadCount : relance des messages retenus ───────────────────────────
+
+    private static FirestoreService withUserMeta(ApiFuture<com.google.cloud.firestore.DocumentSnapshot> future) {
+        Firestore firestore = mock(Firestore.class);
+        CollectionReference userMeta = mock(CollectionReference.class);
+        DocumentReference doc = mock(DocumentReference.class);
+        when(firestore.collection("userMeta")).thenReturn(userMeta);
+        when(userMeta.document("uid-traveler")).thenReturn(doc);
+        when(doc.get()).thenReturn(future);
+        return new FirestoreService(firestore);
+    }
+
+    @Test
+    void unreadCount_readsTheConversationCounter() {
+        var snap = mock(com.google.cloud.firestore.DocumentSnapshot.class);
+        when(snap.get("unread_conv_1")).thenReturn(3L);
+
+        assertThat(withUserMeta(ApiFutures.immediateFuture(snap)).unreadCount("uid-traveler", "conv_1")).hasValue(3);
+    }
+
+    @Test
+    void unreadCount_isZero_whenTheCounterIsMissing() {
+        var snap = mock(com.google.cloud.firestore.DocumentSnapshot.class);
+
+        assertThat(withUserMeta(ApiFutures.immediateFuture(snap)).unreadCount("uid-traveler", "conv_1")).hasValue(0);
+    }
+
+    /** « Illisible » n'est pas « lu » : l'appelant doit pouvoir faire la différence. */
+    @Test
+    void unreadCount_isEmpty_whenFirestoreIsNullOrFails() {
+        assertThat(new FirestoreService(null).unreadCount("uid-traveler", "conv_1")).isEmpty();
+        assertThat(withUserMeta(ApiFutures.immediateFailedFuture(new RuntimeException("boom")))
+                .unreadCount("uid-traveler", "conv_1")).isEmpty();
+    }
 }
