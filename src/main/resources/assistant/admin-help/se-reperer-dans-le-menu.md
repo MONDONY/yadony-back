@@ -28,7 +28,7 @@ Les domaines et leurs pages, dans l'ordre du menu :
 - **Argent** : **Transactions**, **Codes promo**, **Codes de recharge**, **Récompenses**, **Corrections à approuver**, **Tarification**, **Déclaration DAC7**.
 - **Activité** : **Colis**, **Incidents**, **Alertes**, **Signalements**.
 - **Support** (titre du panneau : **Support & communauté**) : **Support**, **Modération**, **Assistant IA**, **Communications**, **Modals**.
-- **Système** : **Audit**, **Exports**, **Paramètres**, **Administrateurs**.
+- **Système** : **En direct**, **Audit**, **Exports**, **Paramètres**, **Administrateurs**.
 
 Repères visuels :
 

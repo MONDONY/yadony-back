@@ -2,6 +2,8 @@ package com.yadony.api.emailotp;
 
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import com.yadony.api.gppro.events.GpProDecisionEvent;
 import com.yadony.api.notifications.NotificationEmailLink;
 import com.yadony.api.notifications.NotificationEmailPolicy;
@@ -45,6 +47,7 @@ public class ResendEmailService {
         this.restClient = RestClient.builder()
                 // Sans délai, un Resend muet bloquait l'envoi de l'OTP (et sa transaction).
                 .requestFactory(com.yadony.api.config.OutboundHttpTimeouts.requestFactory())
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.EMAIL))
                 .baseUrl("https://api.resend.com")
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + props.getResendApiKey())
                 .build();

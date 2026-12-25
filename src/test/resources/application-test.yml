@@ -55,6 +55,9 @@ stripe:
     billing-secret: whsec_test_billing
 
 yadony:
+  # Page « En direct » : jamais d'appel réel aux prestataires pendant les tests.
+  supervision:
+    probes-enabled: false
   weekly-cap:
     enabled: true
     limit: 3
