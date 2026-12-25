@@ -46,6 +46,9 @@ public record BidCheckoutRequest(
         @Min(1) @Max(400) Integer heightCm,
         // Identifiant d'un compte Yadony destinataire : exclusif avec recipientName / recipientPhone (service).
         @Size(max = 64) String recipientUsername,
+        // Code promo accepté par le devis (/bids/quote), facultatif (ancienne app : absent, prix plein). Relu
+        // strictement au paiement : devenu invalide, 422 promo-* plutôt qu'un débit au prix plein. 40 = bids.promo_code.
+        @Size(max = 40) String promoCode,
         // Bloc facultatif : sa présence fait de ce colis un colis achat en ligne (shopping), contrôlé par
         // ShoppingGate#validateCreation derrière le drapeau yadony.shopping.enabled (carte implicite ici). Placé AVANT
         // la valeur du colis et la case douane, qui doivent rester en DERNIER.
@@ -60,6 +63,19 @@ public record BidCheckoutRequest(
         // Case « risque de saisie douanière » cochée ; sans effet à 500 € et moins.
         Boolean customsRiskAcknowledged
 ) {
+    /** Constructeur sans code promo (forme d'avant le code promo par carte). */
+    public BidCheckoutRequest(UUID announcementId, BigDecimal weightKg,
+                              String description, String contentCategory, String recipientName,
+                              String recipientPhone, Boolean disclaimerSigned, List<String> photoKeys,
+                              List<BidGridItemRequest> gridItems, Boolean savePaymentMethod, String itemSize,
+                              Integer lengthCm, Integer widthCm, Integer heightCm, String recipientUsername,
+                              ShoppingDetailsRequest shopping,
+                              BigDecimal parcelValue, Boolean customsRiskAcknowledged) {
+        this(announcementId, weightKg, description, contentCategory, recipientName, recipientPhone,
+                disclaimerSigned, photoKeys, gridItems, savePaymentMethod, itemSize, lengthCm, widthCm, heightCm,
+                recipientUsername, null, shopping, parcelValue, customsRiskAcknowledged);
+    }
+
     /** Constructeur sans bloc achat en ligne (forme d'avant le shopping). */
     public BidCheckoutRequest(UUID announcementId, BigDecimal weightKg,
                               String description, String contentCategory, String recipientName,

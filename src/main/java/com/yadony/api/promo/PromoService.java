@@ -265,6 +265,19 @@ public class PromoService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int releaseForBid(UUID bidId, String reason) {
+        return doRelease(bidId, reason);
+    }
+
+    /**
+     * Même libération, dans la transaction de l'appelant : l'expéditeur change ou retire son code avant de payer.
+     * Si le nouveau prix échoue (Stripe, code refusé), l'ancien rachat est rétabli avec le reste.
+     */
+    @Transactional
+    public int releaseForPromoChange(UUID bidId) {
+        return doRelease(bidId, "PROMO_CHANGED");
+    }
+
+    private int doRelease(UUID bidId, String reason) {
         int releasedCount = 0;
         for (PromoRedemptionEntity redemption : redemptionRepository.findByBidIdAndReleasedAtIsNull(bidId)) {
             PromoCodeEntity locked = promoCodeRepository.findByIdForUpdate(redemption.getPromoCodeId())
