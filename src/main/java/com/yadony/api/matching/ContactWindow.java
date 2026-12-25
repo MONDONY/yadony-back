@@ -81,12 +81,13 @@ public final class ContactWindow {
     }
 
     /**
-     * Fenêtre de la conversation expéditeur ↔ voyageur (photos, vocaux, appels in-app) : la fenêtre
-     * de contact ({@link #isOpen(BidEntity, int, LocalDateTime)}), plus la négociation d'un achat
-     * en ligne ({@link #isShoppingNegotiation(BidEntity)}) et son accord en attente de règlement
-     * ({@link #isShoppingAgreementAwaitingPayment(BidEntity)}), sans trou jusqu'à ACCEPTED. Ne révèle
-     * AUCUN numéro : {@link #phoneVisible} et {@link #isOpen} (bouton téléphone) restent inchangés.
-     * Jamais lue pour la conversation destinataire.
+     * Fenêtre des photos de la conversation expéditeur ↔ voyageur : la fenêtre de contact
+     * ({@link #isOpen(BidEntity, int, LocalDateTime)}), plus la négociation d'un achat en ligne
+     * ({@link #isShoppingNegotiation(BidEntity)}) et son accord en attente de règlement
+     * ({@link #isShoppingAgreementAwaitingPayment(BidEntity)}), sans trou jusqu'à ACCEPTED. Les vocaux et
+     * les appels, eux, attendent {@link #isOpen} : le transport payé, ou le colis en espèces confirmé
+     * (refonte R3). Ne révèle AUCUN numéro : {@link #phoneVisible} reste inchangé. Jamais lue pour la
+     * conversation destinataire.
      */
     public static boolean isChatOpen(BidEntity bid, int graceDays, LocalDateTime nowUtc) {
         return isOpen(bid, graceDays, nowUtc) || isShoppingNegotiation(bid)

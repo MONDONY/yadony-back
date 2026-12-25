@@ -109,7 +109,7 @@ class ConversationVoiceServiceTest {
 
         when(conversationRepository.findByIdAndParticipant(conv.getId(), sender.getId())).thenReturn(Optional.of(conv));
         doThrow(new YadonyBusinessException(HttpStatus.FORBIDDEN, "media-not-allowed", "t", "d"))
-                .when(policy).assertAllowed(conv, sender);
+                .when(policy).assertVoiceAllowed(conv, sender);
         assertThatThrownBy(() -> service.sendVoice(conv.getId(), sender, file, 5_000, null))
                 .isInstanceOfSatisfying(YadonyBusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo("media-not-allowed"));

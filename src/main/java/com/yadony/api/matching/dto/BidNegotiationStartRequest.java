@@ -88,6 +88,13 @@ public record BidNegotiationStartRequest(
         @Valid ShoppingDetailsRequest shopping,
 
         /**
+         * Mot du client pour le voyageur, facultatif : il ouvre la discussion, avec la première proposition
+         * (même règle que le texte d'une contre-offre). Absent chez une ancienne app.
+         */
+        @Size(max = 280, message = "{validation.negotiation.message.max}")
+        String message,
+
+        /**
          * Valeur estimée du colis, dans la devise du trajet ; facultative (ancienne app : absente = acceptée).
          * Au-delà de 500 € (équivalent euros), {@code customsRiskAcknowledged} est exigé
          * ({@code CustomsValuePolicy}). Deux décimales au plus : la colonne NUMERIC(14,2) arrondirait 500,004 à
@@ -112,8 +119,29 @@ public record BidNegotiationStartRequest(
                                       Boolean customsRiskAcknowledged) {
         this(weightKg, description, contentCategory, recipientName, recipientPhone, disclaimerSigned,
                 paymentMethod, phoneNumber, countryCode, photoKeys, proposedTotalEur, customItems,
-                gridItems, itemSize, lengthCm, widthCm, heightCm, recipientUsername, null, parcelValue,
+                gridItems, itemSize, lengthCm, widthCm, heightCm, recipientUsername, null, null, parcelValue,
                 customsRiskAcknowledged);
+    }
+
+    /** Constructeur de compatibilité (sans mot pour le voyageur) : la forme d'avant la refonte R3. */
+    public BidNegotiationStartRequest(BigDecimal weightKg, String description, String contentCategory,
+                                      String recipientName, String recipientPhone, Boolean disclaimerSigned,
+                                      String paymentMethod, String phoneNumber, String countryCode,
+                                      List<String> photoKeys, BigDecimal proposedTotalEur,
+                                      List<BidCustomItemRequest> customItems,
+                                      List<BidGridItemRequest> gridItems, String itemSize,
+                                      Integer lengthCm, Integer widthCm, Integer heightCm,
+                                      String recipientUsername, ShoppingDetailsRequest shopping,
+                                      BigDecimal parcelValue, Boolean customsRiskAcknowledged) {
+        this(weightKg, description, contentCategory, recipientName, recipientPhone, disclaimerSigned,
+                paymentMethod, phoneNumber, countryCode, photoKeys, proposedTotalEur, customItems,
+                gridItems, itemSize, lengthCm, widthCm, heightCm, recipientUsername, shopping, null, parcelValue,
+                customsRiskAcknowledged);
+    }
+
+    /** Mot du client, sans blancs autour ; {@code null} s'il n'a rien écrit. */
+    public String openingWords() {
+        return message == null || message.isBlank() ? null : message.strip();
     }
 
     /** Constructeur de compatibilité (sans valeur du colis) : la forme d'avant la signature douane. */

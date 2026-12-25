@@ -281,6 +281,41 @@ class ConversationMediaPolicyTest {
                 null, null)).isEmpty();
     }
 
+    /** Refonte R3 : les photos servent à montrer l'article dès la demande, les vocaux attendent le paiement. */
+    @Test
+    void shoppingBeforePayment_photosOpen_voiceClosed() {
+        BidEntity shopping = bid(BidStatus.NEGOTIATING, com.yadony.api.matching.ParcelKind.SHOPPING);
+        when(bidRepository.findById(bidId)).thenReturn(Optional.of(shopping));
+        assertVoiceOnlyRefused(shopping);
+
+        shopping.setNegotiatedGrossEur(new java.math.BigDecimal("40.00"));
+        for (BidStatus agreed : new BidStatus[]{BidStatus.AWAITING_PAYMENT, BidStatus.PENDING}) {
+            shopping.setStatus(agreed);
+            assertVoiceOnlyRefused(shopping);
+        }
+    }
+
+    private void assertVoiceOnlyRefused(BidEntity shopping) {
+        assertThat(policy.check(conv, sender, shopping, null)).as(shopping.getStatus().name()).isEmpty();
+        assertThat(policy.checkVoice(conv, sender, shopping, null, false)).as(shopping.getStatus().name())
+                .contains(ConversationMediaPolicy.Denial.OUT_OF_WINDOW);
+        assertThatCode(() -> policy.assertAllowed(conv, senderUser)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> policy.assertVoiceAllowed(conv, senderUser))
+                .isInstanceOfSatisfying(com.yadony.api.common.YadonyBusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ConversationMediaPolicy.ERROR_CODE));
+    }
+
+    @ParameterizedTest(name = "{0} : vocaux et photos ensemble")
+    @EnumSource(value = BidStatus.class, names = {"ACCEPTED", "HANDED_OVER", "IN_TRANSIT", "ARRIVED"})
+    void oncePaid_voiceFollowsPhotos(BidStatus status) {
+        for (com.yadony.api.matching.ParcelKind kind : com.yadony.api.matching.ParcelKind.values()) {
+            BidEntity paid = bid(status, kind);
+            when(bidRepository.findById(bidId)).thenReturn(Optional.of(paid));
+            assertThat(policy.checkVoice(conv, sender, paid, null, false)).isEmpty();
+            assertThatCode(() -> policy.assertVoiceAllowed(conv, senderUser)).doesNotThrowAnyException();
+        }
+    }
+
     @Test
     void ordinaryNegotiationKeepsMediaClosed() {
         for (com.yadony.api.matching.ParcelKind kind

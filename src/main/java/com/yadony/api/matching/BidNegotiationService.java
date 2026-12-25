@@ -280,10 +280,11 @@ public class BidNegotiationService {
         bidPhotoService.attachPhotos(saved.getId(), sender.getId(), request.photoKeys());
         // Détection automatique d'envoi d'argent (signalements/, après le commit).
         eventPublisher.publishEvent(new com.yadony.api.matching.events.BidDescriptionSubmittedEvent(
-                saved.getId(), sender.getId(), saved.getDescription()));
+                saved.getId(), sender.getId(), request.openingWords() == null
+                        ? saved.getDescription() : saved.getDescription() + "\n" + request.openingWords()));
 
         BidNegotiationMessageEntity message = postMessage(saved, sender.getId(),
-                BidNegotiationMessageKind.PROPOSAL, request.proposedTotalEur(), null);
+                BidNegotiationMessageKind.PROPOSAL, request.proposedTotalEur(), request.openingWords());
 
         // Valeur estimée et signature du risque douanier : ajoutées seulement si présentes (pas de null).
         Map<String, Object> proposalAudit = new java.util.HashMap<>();

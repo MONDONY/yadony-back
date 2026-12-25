@@ -1,7 +1,10 @@
 package com.yadony.api.messaging;
 
+import com.google.api.gax.rpc.AlreadyExistsException;
 import com.google.cloud.Timestamp;
 import com.google.cloud.firestore.Firestore;
+import com.google.cloud.firestore.FirestoreException;
+import io.grpc.Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.lang.Nullable;
@@ -11,6 +14,7 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 
 @Service
 public class FirestoreService {
@@ -94,6 +98,43 @@ public class FirestoreService {
         } catch (Exception e) {
             throw new RuntimeException("Firestore addSystemMessage failed", e);
         }
+    }
+
+    /**
+     * Message système écrit une seule fois : {@code messageId} est l'identifiant du document, une seconde écriture
+     * (événement rejoué) est ignorée.
+     */
+    public void addSystemMessageOnce(String conversationId, String messageId, String body) {
+        if (firestore == null) {
+            log.warn("Firestore disabled — skipping addSystemMessageOnce");
+            return;
+        }
+        try {
+            Map<String, Object> msg = new HashMap<>();
+            msg.put("senderId", SystemMessages.SENDER_ID);
+            msg.put("body", body);
+            msg.put("imageUrl", null);
+            msg.put("type", "SYSTEM");
+            msg.put("sentAt", Instant.now().toString());
+            msg.put("readAt", null);
+            firestore.collection("conversations").document(conversationId)
+                     .collection("messages").document(messageId).create(msg).get();
+        } catch (ExecutionException e) {
+            if (alreadyExists(e.getCause())) {
+                log.debug("Message système {} déjà écrit dans {}", messageId, conversationId);
+                return;
+            }
+            throw new RuntimeException("Firestore addSystemMessageOnce failed", e);
+        } catch (Exception e) {
+            throw new RuntimeException("Firestore addSystemMessageOnce failed", e);
+        }
+    }
+
+    /** Le client Firestore rend l'erreur gRPC telle quelle, ou enveloppée dans la sienne selon l'opération. */
+    private static boolean alreadyExists(Throwable cause) {
+        return cause instanceof AlreadyExistsException
+                || (cause instanceof FirestoreException f && f.getStatus() != null
+                    && f.getStatus().getCode() == Status.Code.ALREADY_EXISTS);
     }
 
     /** Préfixe d'aperçu du dernier message pour une photo (liste des conversations). */

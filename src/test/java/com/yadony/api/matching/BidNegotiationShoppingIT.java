@@ -246,6 +246,34 @@ class BidNegotiationShoppingIT {
                 null, shopping, shopping != null ? VALUE : null, null);
     }
 
+    private static BidNegotiationStartRequest withWords(String words) {
+        return new BidNegotiationStartRequest(new BigDecimal("5"), "Vêtements", "OTHER", "Awa", "+221771234567",
+                true, "STRIPE", null, null, null, new BigDecimal("45.00"), null, null, null, null, null, null,
+                null, zara(), words, VALUE, null);
+    }
+
+    /** Refonte R3 : le mot du client ouvre la discussion, avec sa première proposition ; les deux parties le lisent. */
+    @Test
+    void openingWordsTravelWithTheFirstProposal() throws Exception {
+        Sender sender = sender();
+        AnnouncementEntity trip = trip(false);
+        String body = propose(sender.uid(), trip.getId(), withWords("  Bonjour, tout tient dans un sac.  "))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.messages[0].body").value("Bonjour, tout tient dans un sac."))
+                .andReturn().getResponse().getContentAsString();
+        String bidId = objectMapper.readTree(body).get("bidId").asText();
+        mockMvc.perform(get("/bids/{id}/negotiation", bidId).with(as(travelerUid())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages[0].kind").value("PROPOSAL"))
+                .andExpect(jsonPath("$.messages[0].body").value("Bonjour, tout tient dans un sac."));
+
+        propose(sender().uid(), trip.getId(), withWords("   "))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.messages[0].body").doesNotExist());
+        propose(sender().uid(), trip.getId(), withWords("a".repeat(281)))
+                .andExpect(status().is4xxClientError());
+    }
+
     private static RequestPostProcessor as(String uid) {
         return authentication(new UsernamePasswordAuthenticationToken(uid, null,
                 List.of(new SimpleGrantedAuthority("ROLE_SENDER"), new SimpleGrantedAuthority("ROLE_TRAVELER"))));
@@ -459,6 +487,15 @@ class BidNegotiationShoppingIT {
         assertThat(jdbc.queryForObject("SELECT commission_status FROM bids WHERE id = ?", String.class, bidId))
                 .isEqualTo("CHARGED");
         assertThat(walletBalance()).isLessThan(new BigDecimal("500"));
+
+        // Refonte R3 : la discussion du colis est là dès la confirmation, vocaux ouverts, sans que personne n'écrive.
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM conversations WHERE bid_id = ?", Long.class, bidId))
+                        .isEqualTo(1L));
+        mockMvc.perform(get("/conversations/bid/{id}", bidId).with(as(travelerUid())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.parcelKind").value("SHOPPING"))
+                .andExpect(jsonPath("$.voiceAllowed").value(true));
     }
 
     @Test

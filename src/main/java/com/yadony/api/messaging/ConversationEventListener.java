@@ -20,6 +20,11 @@ public class ConversationEventListener {
     @EventListener
     @Async
     public void handleBidAccepted(BidAcceptedEvent event) {
+        // Achat en ligne : une seule conversation depuis la demande, ses étapes viennent de
+        // ShoppingMilestoneConversationListener (« organiser la remise » n'y a pas de sens).
+        if (event.isShopping()) {
+            return;
+        }
         try {
             conversationService.onBidAccepted(
                 event.getBidId(), event.getSenderId(), event.getTravelerId()

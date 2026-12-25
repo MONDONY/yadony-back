@@ -177,6 +177,25 @@ class ConversationServiceTest {
         verify(firestoreService).addSystemMessage("conv_" + bidId, "QUESTIONS-MSG");
     }
 
+    /** Refonte R3 : une demande d'achat en ligne ouvre sa discussion, quel que soit le moment. */
+    @Test
+    void getOrCreateByBidId_shoppingRequest_saysWhenVoiceAndCallsOpen() {
+        for (BidStatus status : new BidStatus[]{BidStatus.NEGOTIATING, BidStatus.PENDING, BidStatus.ACCEPTED}) {
+            org.mockito.Mockito.clearInvocations(firestoreService);
+            stubTravelerOpensConversationOfBid(status);
+            when(bidRepository.findById(bidId).orElseThrow().getParcelKind())
+                    .thenReturn(com.yadony.api.matching.ParcelKind.SHOPPING);
+
+            service.getOrCreateByBidId(bidId, travelerId);
+
+            String opened = "Vous pouvez vous écrire et envoyer des photos ici. "
+                    + "Les messages vocaux et les appels s'ouvrent une fois le transport payé.";
+            verify(firestoreService).addSystemMessage("conv_" + bidId, opened);
+            verify(firestoreService).createConversation(eq("conv_" + bidId),
+                    argThat(data -> opened.equals(data.get("lastMessagePreview"))));
+        }
+    }
+
     private void stubTravelerOpensConversationOfBid(BidStatus status) {
         when(conversationRepository.findByBidIdAndParticipant(bidId, travelerId)).thenReturn(Optional.empty());
         when(conversationRepository.findByBidIdAndParticipantIgnoreDeleted(bidId, travelerId))
@@ -184,7 +203,7 @@ class ConversationServiceTest {
         BidEntity bid = mock(BidEntity.class);
         when(bid.getSenderId()).thenReturn(senderId);
         when(bid.getAnnouncementId()).thenReturn(UUID.randomUUID());
-        when(bid.getStatus()).thenReturn(status);
+        org.mockito.Mockito.lenient().when(bid.getStatus()).thenReturn(status);
         when(bidRepository.findById(bidId)).thenReturn(Optional.of(bid));
         com.yadony.api.matching.AnnouncementEntity ann = mock(com.yadony.api.matching.AnnouncementEntity.class);
         when(ann.getTravelerId()).thenReturn(travelerId);

@@ -138,6 +138,9 @@ public class ConversationService {
 
         // Le statut vient du bid déjà chargé ici : une demande encore en attente ouvre un fil de
         // questions, sans promesse de remise.
+        if (bid.getParcelKind() == com.yadony.api.matching.ParcelKind.SHOPPING) {
+            return openShoppingConversation(bidId, senderId, travelerId);
+        }
         boolean beforeAcceptance = bid.getStatus() == BidStatus.PENDING
                 || bid.getStatus() == BidStatus.PAYMENT_ESCROWED;
         return createConversationForBid(bidId, senderId, travelerId, beforeAcceptance);
@@ -525,6 +528,24 @@ public class ConversationService {
     @Transactional
     public ConversationEntity createConversationForBid(UUID bidId, UUID senderId, UUID travelerId,
                                                        boolean beforeAcceptance) {
+        return createConversationForBid(bidId, senderId, travelerId,
+                beforeAcceptance ? Welcome.QUESTIONS : Welcome.CONNECTED);
+    }
+
+    /**
+     * Conversation d'un achat en ligne, la même de la demande à la livraison (refonte R3) : reprise si elle existe,
+     * sinon ouverte avec un accueil qui dit quand viennent les vocaux et les appels. Ses étapes suivantes y sont
+     * écrites par {@link ShoppingMilestoneConversationListener}.
+     */
+    @Transactional
+    public ConversationEntity openShoppingConversation(UUID bidId, UUID senderId, UUID travelerId) {
+        return createConversationForBid(bidId, senderId, travelerId, Welcome.SHOPPING);
+    }
+
+    /** Premier message d'une conversation de colis, selon le moment où elle s'ouvre. */
+    private enum Welcome { CONNECTED, QUESTIONS, SHOPPING }
+
+    private ConversationEntity createConversationForBid(UUID bidId, UUID senderId, UUID travelerId, Welcome kind) {
         // Le masquage étant symétrique, le sens de la vérification n'a pas d'importance :
         // si l'un des deux a bloqué l'autre et qu'aucune transaction ne les lie, aucun fil
         // ne doit naître. Sur le chemin « bid accepté », la transaction est active, donc
@@ -550,10 +571,12 @@ public class ConversationService {
             ConversationEntity entity = new ConversationEntity(bidId, senderId, travelerId, firestoreId);
             ConversationEntity saved  = conversationRepository.save(entity);
             // Fil ouvert par le voyageur AVANT sa décision : l'accueil ne parle pas encore de remise.
-            String welcome = beforeAcceptance
-                ? questionsBeforeAcceptanceMessage(senderId)
-                : "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.";
-            String preview = beforeAcceptance ? welcome : "Connexion établie !";
+            String welcome = switch (kind) {
+                case QUESTIONS -> questionsBeforeAcceptanceMessage(senderId);
+                case SHOPPING -> shoppingOpenedMessage(senderId);
+                case CONNECTED -> "Connexion établie ! Vous pouvez maintenant échanger pour organiser la remise.";
+            };
+            String preview = kind == Welcome.CONNECTED ? "Connexion établie !" : welcome;
 
             auditService.log("conversation", saved.getId(), "CONVERSATION_CREATED", senderId,
                 Map.of("bidId", bidId.toString(), "firestoreId", firestoreId));
@@ -583,6 +606,18 @@ public class ConversationService {
     static final String QUESTIONS_BEFORE_ACCEPTANCE_KEY = "conversation.questions-before-acceptance";
     private static final String QUESTIONS_BEFORE_ACCEPTANCE_FALLBACK =
         "Vous pouvez poser vos questions avant de décider. Le numéro de téléphone reste masqué jusqu'à l'acceptation.";
+
+    static final String SHOPPING_OPENED_KEY = "conversation.shopping.opened";
+    private static final String SHOPPING_OPENED_FALLBACK =
+        "Vous pouvez vous écrire et envoyer des photos ici. "
+            + "Les messages vocaux et les appels s'ouvrent une fois le transport payé.";
+
+    /** Message d'accueil de la discussion d'un achat en ligne, dans la langue de l'expéditeur. */
+    private String shoppingOpenedMessage(UUID senderId) {
+        return messagesResolver == null
+            ? SHOPPING_OPENED_FALLBACK
+            : messagesResolver.forUser(senderId).get(SHOPPING_OPENED_KEY);
+    }
 
     /** Message d'accueil d'un fil ouvert avant l'acceptation, dans la langue de l'expéditeur. */
     private String questionsBeforeAcceptanceMessage(UUID senderId) {
@@ -1049,6 +1084,8 @@ public class ConversationService {
                 deliveredAt == null ? null : deliveredAt.plusDays(messagePurgeAfterDays),
                 conv.isMessagesPurged())
             .withTripTransportMode(tripTransportMode)
+            .withParcel(voiceAllowed(conv, currentUserId, bidOpt.orElse(null), visibilityChecked),
+                bidOpt.map(BidEntity::getParcelKind).map(Enum::name).orElse(null))
             .withInquiry(conv.getAnnouncementId(),
                 conv.isInquiry() && !conv.isQuotaLifted() ? InquiryPolicy.MESSAGE_LIMIT : null,
                 conv.isQuotaLifted());
@@ -1075,6 +1112,20 @@ public class ConversationService {
             return mediaPolicy.check(conv, currentUserId, bid, null, visibilityChecked).isEmpty();
         } catch (Exception e) {
             log.warn("mediaAllowed indisponible pour {} : {}", conv.getId(), e.toString());
+            return false;
+        }
+    }
+
+    /** Vocaux permis maintenant : même garde-fou que les photos, règle {@link ConversationMediaPolicy#checkVoice}. */
+    private boolean voiceAllowed(ConversationEntity conv, UUID currentUserId, BidEntity bid,
+                                 boolean visibilityChecked) {
+        if (!isContactCandidate(conv, bid)) {
+            return false;
+        }
+        try {
+            return mediaPolicy.checkVoice(conv, currentUserId, bid, null, visibilityChecked).isEmpty();
+        } catch (Exception e) {
+            log.warn("voiceAllowed indisponible pour {} : {}", conv.getId(), e.toString());
             return false;
         }
     }
@@ -1121,7 +1172,7 @@ public class ConversationService {
         if (bid == null || bid.getStatus() == null) return false;
         if (CALL_CANDIDATE_STATUSES.contains(bid.getStatus())) return true;
         if (conv.isRecipientConversation()) return false;
-        // Négociation d'un achat en ligne (shopping lot 3) : photos, vocaux et appels in-app.
+        // Négociation d'un achat en ligne (shopping lot 3) : photos seulement, vocaux et appels attendent le paiement.
         if (com.yadony.api.matching.ContactWindow.isShoppingNegotiation(bid)) return true;
         // Accord de cette négociation en attente de règlement : la fenêtre ne se referme pas avant ACCEPTED.
         if (com.yadony.api.matching.ContactWindow.isShoppingAgreementAwaitingPayment(bid)) return true;
