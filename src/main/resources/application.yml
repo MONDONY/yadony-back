@@ -37,6 +37,9 @@ spring:
         # SELECT par entité : user_roles et user_languages (EAGER) étaient lus deux
         # fois par utilisateur de chaque liste.
         default_batch_fetch_size: 50
+        # Nombre de requêtes SQL par échange, page « En direct » de la console.
+        session_factory:
+          statement_inspector: com.yadony.api.common.supervision.ExchangeSqlCounter
 
   # Flyway
   flyway:

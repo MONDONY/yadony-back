@@ -1,9 +1,11 @@
 package com.yadony.api.supervision;
 
+import com.yadony.api.common.supervision.ExchangeTrace;
 import com.yadony.api.common.supervision.ObservedService;
 import com.yadony.api.common.supervision.ServiceCalls;
 import com.yadony.api.common.supervision.ServiceHealth;
 import com.yadony.api.common.supervision.ServiceProbe;
+import com.yadony.api.supervision.dto.ExchangesResponse;
 import com.yadony.api.supervision.dto.SupervisionResponse;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -86,6 +88,12 @@ public class SupervisionService {
         boolean checking = runs.values().stream().anyMatch(r -> !r.finished && !r.reported);
         List<ServiceHealth> services = Arrays.stream(ObservedService.values()).map(this::health).toList();
         return new SupervisionResponse(now, startedAt, checking, services, ServiceCalls.recentErrors());
+    }
+
+    public ExchangesResponse exchanges(long after, boolean everything) {
+        // Révision lue AVANT la liste : un échange arrivé entre les deux sera relu, jamais perdu.
+        long revision = ExchangeTrace.revision();
+        return new ExchangesResponse(startedAt, revision, ExchangeTrace.changedSince(after, everything));
     }
 
     private synchronized void refresh(ServiceProbe probe, Instant now) {

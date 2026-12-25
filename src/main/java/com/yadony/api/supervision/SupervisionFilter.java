@@ -1,6 +1,7 @@
 package com.yadony.api.supervision;
 
 import com.yadony.api.common.RequestCorrelationFilter;
+import com.yadony.api.common.supervision.ExchangeTrace;
 import com.yadony.api.common.supervision.ObservedService;
 import com.yadony.api.common.supervision.ServiceCalls;
 import com.yadony.api.maintenance.MaintenanceFilter;
@@ -42,6 +43,7 @@ public class SupervisionFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         long start = System.nanoTime();
         boolean thrown = true;
+        ExchangeTrace.begin(MDC.get(RequestCorrelationFilter.MDC_KEY), request.getHeader(HttpHeaders.USER_AGENT));
         try {
             filterChain.doFilter(request, response);
             thrown = false;
@@ -50,6 +52,7 @@ public class SupervisionFilter extends OncePerRequestFilter {
             if (thrown || !request.isAsyncStarted()) {
                 observe(request, response, ServiceCalls.elapsedMs(start), thrown);
             }
+            ExchangeTrace.clear();
         }
     }
 
@@ -58,15 +61,29 @@ public class SupervisionFilter extends OncePerRequestFilter {
         if (NOTIFY_PATH.equals(path(request))) {
             ServiceCalls.response(ObservedService.MESSAGE_FUNCTION, ms, status);
         }
-        if (status < 500 || isMaintenance(response, status)) {
+        Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        String route = pattern == null ? UNMATCHED_ROUTE : pattern.toString();
+        boolean maintenance = isMaintenance(response, status);
+        if (!maintenance && !isNoise(request)) {
+            ExchangeTrace.finish(request.getMethod(), route, status, ms);
+        }
+        if (status < 500 || maintenance) {
             ServiceCalls.success(ObservedService.SERVER, ms);
             return;
         }
         Object error = request.getAttribute(DispatcherServlet.EXCEPTION_ATTRIBUTE);
         String code = error instanceof Exception e ? e.getClass().getSimpleName() : String.valueOf(status);
-        Object route = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         ServiceCalls.serverError(ms, code, MDC.get(RequestCorrelationFilter.MDC_KEY), request.getMethod(),
-                route == null ? UNMATCHED_ROUTE : route.toString(), status);
+                route, status);
+    }
+
+    /**
+     * La console se relit toute seule et un navigateur demande la permission avant chaque appel
+     * (OPTIONS) : ces requêtes rempliraient la liste des échanges sans rien apprendre.
+     */
+    private static boolean isNoise(HttpServletRequest request) {
+        return "OPTIONS".equals(request.getMethod())
+                || "GET".equals(request.getMethod()) && path(request).startsWith("/admin/");
     }
 
     /** Maintenance voulue par un administrateur : un 503, mais pas une panne. */

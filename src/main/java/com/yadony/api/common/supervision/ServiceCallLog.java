@@ -197,7 +197,7 @@ public class ServiceCallLog {
         return Math.floorDiv(at.getEpochSecond(), 60);
     }
 
-    private static String clean(String code) {
+    static String clean(String code) {
         if (code == null || code.isBlank()) {
             return "UNKNOWN";
         }
