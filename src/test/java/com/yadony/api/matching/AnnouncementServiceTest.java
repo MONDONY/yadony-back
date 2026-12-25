@@ -2467,6 +2467,78 @@ class AnnouncementServiceTest {
             assertThat(result.traveler().businessCountry()).isEqualTo("FR");
         }
 
+        @Test
+        @DisplayName("trajet dédié, voyageur coupé de messagerie : nouvelle note → 403 messaging-muted, rien n'est écrit")
+        void update_dedicatedTrip_mutedOwner_newNote_throws403() {
+            AnnouncementEntity a = stubOwnedBy(mutedTraveler());
+            a.setLinkedPackageRequestId(UUID.randomUUID());
+
+            assertThatThrownBy(() -> announcementService.updateAnnouncement(
+                    ANNOUNCEMENT_ID, FIREBASE_UID, updateRequestWithNote("Écrivez-moi ailleurs.")))
+                    .isInstanceOfSatisfying(YadonyBusinessException.class, ex -> {
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                        assertThat(ex.getErrorCode()).isEqualTo("messaging-muted");
+                    });
+
+            verify(announcementRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("trajet dédié, voyageur coupé : note inchangée ou retirée → le reste du trajet se modifie")
+        void update_dedicatedTrip_mutedOwner_sameOrNoNote_updates() {
+            AnnouncementEntity a = stubOwnedBy(mutedTraveler());
+            a.setLinkedPackageRequestId(UUID.randomUUID());
+            a.setDescription("Je pars le matin.");
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            announcementService.updateAnnouncement(
+                    ANNOUNCEMENT_ID, FIREBASE_UID, updateRequestWithNote("Je pars le matin."));
+            assertThat(a.getDescription()).isEqualTo("Je pars le matin.");
+
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID, updateRequestWithNote(null));
+            assertThat(a.getDescription()).isNull();
+        }
+
+        @Test
+        @DisplayName("trajet public, voyageur coupé : la note reste modifiable, elle ne s'adresse à personne")
+        void update_publicTrip_mutedOwner_newNote_updates() {
+            AnnouncementEntity a = stubOwnedBy(mutedTraveler());
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            announcementService.updateAnnouncement(
+                    ANNOUNCEMENT_ID, FIREBASE_UID, updateRequestWithNote("Je pars le matin."));
+
+            assertThat(a.getDescription()).isEqualTo("Je pars le matin.");
+        }
+
+        private UserEntity mutedTraveler() {
+            UserEntity traveler = buildTraveler();
+            traveler.setMessagingMutedUntil(java.time.Instant.now().plus(java.time.Duration.ofDays(2)));
+            return traveler;
+        }
+
+        private AnnouncementEntity stubOwnedBy(UserEntity traveler) {
+            AnnouncementEntity a = buildAnnouncement(traveler);
+            when(announcementRepository.findById(ANNOUNCEMENT_ID)).thenReturn(Optional.of(a));
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(traveler));
+            return a;
+        }
+
+        private AnnouncementRequest updateRequestWithNote(String note) {
+            AnnouncementRequest base = updateRequest("Lyon", "Abidjan", null, null);
+            return new AnnouncementRequest(
+                    base.departureCity(), base.arrivalCity(), base.departureDate(),
+                    base.departureTime(), base.arrivalTime(),
+                    base.pickupAddress(), base.deliveryAddress(),
+                    base.availableKg(), base.pricePerKg(), base.transportMode(),
+                    note, null, null, null, null, null,
+                    null, null,
+                    base.handoverDeadline(),
+                    null,
+                    null,
+                    null);
+        }
+
         private AnnouncementRequest updateRequest(String dep, String arr, String depCode, String arrCode) {
             return new AnnouncementRequest(
                     dep, arr, LocalDate.now().plusDays(15),

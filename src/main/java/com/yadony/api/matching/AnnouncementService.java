@@ -12,6 +12,7 @@ import com.yadony.api.payments.cash.PaymentMethod;
 import com.yadony.api.payments.cash.exception.CommissionMethodMissingException;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.BlockVisibility;
+import com.yadony.api.common.MessagingMute;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.StorageService;
 import com.yadony.api.config.ContentCategoryNormalizer;
@@ -2071,6 +2072,13 @@ public class AnnouncementService {
                 id, List.copyOf(BidStatus.IN_FLIGHT));
         if (hasAcceptedBids) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "modification-impossible", "problem.modification-impossible");
+        }
+
+        // Trajet dédié : sa note s'adresse au seul expéditeur à qui il est réservé (même règle qu'à sa création,
+        // NegotiationService#buildDedicatedTripAnnouncement). Note inchangée : le reste du trajet se modifie.
+        if (announcement.getLinkedPackageRequestId() != null
+                && !java.util.Objects.equals(announcement.getDescription(), request.description())) {
+            MessagingMute.assertMayWrite(user, request.description());
         }
 
         final com.yadony.api.matching.TransportMode oldTransportMode = announcement.getTransportMode();

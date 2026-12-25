@@ -7,7 +7,8 @@ import java.time.Instant;
 
 /**
  * Messagerie coupée par un admin ({@link UserEntity#isMessagingMuted}) : le texte libre joint à une négociation est une
- * façon d'écrire à l'autre partie, soumis à la même sanction qu'un message, une photo ou un appel.
+ * façon d'écrire à l'autre partie, soumis à la même sanction qu'un message, une photo ou un appel. La note d'un trajet
+ * dédié, réservé à un seul expéditeur, en est une aussi ; celle d'un trajet public ne s'adresse à personne.
  *
  * <p>Deux règles. Une proposition ou un accord portant un texte est refusé ({@link #assertMayWrite}) : la personne
  * recommence sans lui. Un refus n'est jamais bloqué, seul son texte est retiré ({@link #visibleWords}).

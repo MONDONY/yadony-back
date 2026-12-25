@@ -47,7 +47,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Compte dont la messagerie est coupée par un admin : le texte joint à une négociation de demande d'envoi est une
  * façon d'écrire à l'autre partie. Il est refusé avec une offre, une contre-offre ou une acceptation (le geste sans
- * texte passe), et retiré d'un refus, qui n'est jamais bloqué.
+ * texte passe), et retiré d'un refus, qui n'est jamais bloqué. La note d'un trajet dédié suit la même règle, vérifiée
+ * sur PostgreSQL dans {@link NegotiationDedicatedTripBoatIT} (H2 ne connaît pas les verrous de sa création).
  */
 @SpringBootTest
 @ActiveProfiles("test")

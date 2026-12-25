@@ -1082,6 +1082,8 @@ public class NegotiationService {
     com.yadony.api.matching.AnnouncementEntity buildDedicatedTripAnnouncement(
             PackageRequestEntity request, UserEntity traveler, BigDecimal agreedPriceEur,
             NegotiationCreateDedicatedTripRequest req) {
+        // Trajet réservé à un seul expéditeur : sa note est un message à cette personne.
+        MessagingMute.assertMayWrite(traveler, req.description());
         com.yadony.api.matching.AnnouncementEntity ann = new com.yadony.api.matching.AnnouncementEntity();
         ann.setTravelerId(traveler.getId());
         ann.setTravelerIsPro(traveler.isProAccount());
