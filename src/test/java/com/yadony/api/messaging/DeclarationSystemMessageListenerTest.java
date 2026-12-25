@@ -14,6 +14,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -60,11 +63,11 @@ class DeclarationSystemMessageListenerTest {
         listener.onDeclarationChanged(event(DeclarationStage.HANDOVER, DeclarationStatus.CONFIRMED));
         listener.onDeclarationChanged(event(DeclarationStage.DELIVERY, DeclarationStatus.AUTO_CONFIRMED));
 
-        verify(firestoreService).addSystemMessage("conv-1", "L'expéditeur dit avoir remis le colis. "
-                + "Le voyageur doit confirmer sa réception dans l'app.");
-        verify(firestoreService).addSystemMessage("conv-1", "Remise confirmée : le voyageur a reçu le colis.");
-        verify(firestoreService).addSystemMessage("conv-1", "Livraison validée d'office : "
-                + "l'expéditeur n'a pas répondu dans le délai.");
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("L'expéditeur dit avoir remis le colis. "
+                + "Le voyageur doit confirmer sa réception dans l'app."));
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("Remise confirmée : le voyageur a reçu le colis."));
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("Livraison validée d'office : "
+                + "l'expéditeur n'a pas répondu dans le délai."));
     }
 
     @Test
@@ -81,7 +84,7 @@ class DeclarationSystemMessageListenerTest {
             }
             listener.onDeclarationChanged(event(DeclarationStage.DELIVERY, DeclarationStatus.AUTO_CONFIRMED));
             verify(firestoreService, org.mockito.Mockito.times(11)).addSystemMessage(
-                    org.mockito.ArgumentMatchers.eq("conv-1"), anyString());
+                    org.mockito.ArgumentMatchers.eq("conv-1"), any());
         }
     }
 
@@ -91,8 +94,8 @@ class DeclarationSystemMessageListenerTest {
 
         listener(AppLanguage.EN).onDeclarationChanged(event(DeclarationStage.DELIVERY, DeclarationStatus.DENIED));
 
-        verify(firestoreService).addSystemMessage("conv-1", "The sender says they did not receive the parcel. "
-                + "The traveler can contest or withdraw their declaration.");
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("The sender says they did not receive the parcel. "
+                + "The traveler can contest or withdraw their declaration."));
     }
 
     @Test
@@ -124,14 +127,14 @@ class DeclarationSystemMessageListenerTest {
 
         listener(AppLanguage.FR).onDeclarationChanged(event(DeclarationStage.HANDOVER, DeclarationStatus.WITHDRAWN));
 
-        verify(firestoreService).addSystemMessage("conv-1",
-                "L'expéditeur retire sa déclaration : le colis n'a pas encore été remis.");
+        verify(firestoreService).addSystemMessage(eq("conv-1"),
+                text("L'expéditeur retire sa déclaration : le colis n'a pas encore été remis."));
     }
 
     @Test
     void firestoreFailure_isSwallowed_neverBreaksTheCaller() {
         conversationExists();
-        doThrow(new RuntimeException("Firestore down")).when(firestoreService).addSystemMessage(anyString(), anyString());
+        doThrow(new RuntimeException("Firestore down")).when(firestoreService).addSystemMessage(anyString(), any());
 
         assertThatNoException().isThrownBy(() ->
                 listener(AppLanguage.FR).onDeclarationChanged(event(DeclarationStage.HANDOVER, DeclarationStatus.PENDING)));

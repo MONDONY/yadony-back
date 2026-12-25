@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -66,11 +67,11 @@ class SenderNoShowConversationListenerTest {
         listener(AppLanguage.FR).onCancellationConfirmed(event(bidId, CancellationReason.SENDER_NO_SHOW));
 
         verify(firestoreService).markReadOnly("conv-1", "SENDER_NO_SHOW");
-        verify(firestoreService).addSystemMessage("conv-1", "Conversation fermée : l'absence de l'expéditeur "
-                + "à la remise a été confirmée. Les messages restent lisibles.");
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("Conversation fermée : l'absence de l'expéditeur "
+                + "à la remise a été confirmée. Les messages restent lisibles."));
         // La conversation destinataire n'est pas concernée.
         verify(firestoreService, never()).markReadOnly(eq("conv-recipient"), anyString());
-        verify(firestoreService, never()).addSystemMessage(eq("conv-recipient"), anyString());
+        verify(firestoreService, never()).addSystemMessage(eq("conv-recipient"), any());
     }
 
     @Test
@@ -81,8 +82,8 @@ class SenderNoShowConversationListenerTest {
 
         listener(AppLanguage.EN).onCancellationConfirmed(event(bidId, CancellationReason.SENDER_NO_SHOW));
 
-        verify(firestoreService).addSystemMessage("conv-1", "Conversation closed: the sender's absence at "
-                + "drop-off was confirmed. Messages remain readable.");
+        verify(firestoreService).addSystemMessage(eq("conv-1"), text("Conversation closed: the sender's absence at "
+                + "drop-off was confirmed. Messages remain readable."));
     }
 
     @Test

@@ -29,7 +29,8 @@ public class CallSystemMessageListener {
     public void onCallEnded(CallEndedEvent event) {
         if (event.firestoreConversationId() == null) return;
         try {
-            firestore.addSystemMessage(event.firestoreConversationId(), text(messages.forUser(event.calleeId()), event));
+            firestore.addSystemMessage(event.firestoreConversationId(),
+                    messages.inEveryLanguage(event.calleeId(), m -> text(m, event)));
         } catch (Exception e) {
             log.warn("Message système d'appel {} impossible : {}", event.callId(), e.toString());
         }

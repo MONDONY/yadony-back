@@ -11,6 +11,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.yadony.api.messaging.SystemTextMatchers.text;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -47,7 +48,7 @@ class BidCancelledBeforePaymentConversationListenerTest {
         listener.onBidCancelledBeforePayment(event(bidId));
 
         verify(firestoreService).addSystemMessage(eq("conv-1"),
-                eq("L'expéditeur a annulé la demande avant le paiement. Aucun montant n'a été débité."));
+                text("L'expéditeur a annulé la demande avant le paiement. Aucun montant n'a été débité."));
     }
 
     @Test

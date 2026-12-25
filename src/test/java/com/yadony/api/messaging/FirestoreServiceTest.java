@@ -7,6 +7,7 @@ import com.google.cloud.firestore.CollectionReference;
 import com.google.cloud.firestore.DocumentReference;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.WriteResult;
+import com.yadony.api.common.i18n.LocalizedText;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -24,6 +25,30 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class FirestoreServiceTest {
 
+    private static final LocalizedText PAID = new LocalizedText("Payé", Map.of("fr", "Payé", "en", "Paid"));
+
+    /** {@code body} reste lu par les anciennes apps ; les nouvelles prennent la langue du lecteur. */
+    @Test
+    void addSystemMessage_writesEveryLanguageBesideTheDefaultText() {
+        Firestore firestore = mock(Firestore.class);
+        CollectionReference conversations = mock(CollectionReference.class);
+        DocumentReference conversation = mock(DocumentReference.class);
+        CollectionReference messages = mock(CollectionReference.class);
+        when(firestore.collection("conversations")).thenReturn(conversations);
+        when(conversations.document("conv_x")).thenReturn(conversation);
+        when(conversation.collection("messages")).thenReturn(messages);
+        when(messages.add(org.mockito.ArgumentMatchers.<Map<String, Object>>any()))
+                .thenReturn(ApiFutures.immediateFuture(mock(DocumentReference.class)));
+
+        new FirestoreService(firestore).addSystemMessage("conv_x", PAID);
+
+        ArgumentCaptor<Map<String, Object>> doc = ArgumentCaptor.captor();
+        verify(messages).add(doc.capture());
+        assertThat(doc.getValue()).containsEntry("type", "SYSTEM").containsEntry("body", "Payé")
+                .containsEntry("bodyByLanguage", Map.of("fr", "Payé", "en", "Paid"))
+                .containsEntry("senderId", SystemMessages.SENDER_ID).containsKey("sentAt");
+    }
+
     @Test
     void createConversation_doesNotThrow_whenFirestoreIsNull() {
         var service = new FirestoreService(null);
@@ -33,7 +58,7 @@ class FirestoreServiceTest {
     @Test
     void addSystemMessage_doesNotThrow_whenFirestoreIsNull() {
         var service = new FirestoreService(null);
-        service.addSystemMessage("conv_test", "Hello system");
+        service.addSystemMessage("conv_test", PAID);
     }
 
     @Test
@@ -89,7 +114,7 @@ class FirestoreServiceTest {
 
     @Test
     void addSystemMessageOnce_createsTheDocumentUnderItsId_andIgnoresAReplay() {
-        new FirestoreService(null).addSystemMessageOnce("conv_x", "shopping-settled", "Payé");
+        new FirestoreService(null).addSystemMessageOnce("conv_x", "shopping-settled", PAID);
 
         Firestore firestore = mock(Firestore.class);
         CollectionReference conversations = mock(CollectionReference.class);
@@ -108,15 +133,16 @@ class FirestoreServiceTest {
                 .thenReturn(ApiFutures.immediateFailedFuture(new IllegalStateException("panne")));
         FirestoreService service = new FirestoreService(firestore);
 
-        service.addSystemMessageOnce("conv_x", "shopping-settled", "Payé");
-        service.addSystemMessageOnce("conv_x", "shopping-settled", "Payé");
+        service.addSystemMessageOnce("conv_x", "shopping-settled", PAID);
+        service.addSystemMessageOnce("conv_x", "shopping-settled", PAID);
 
         ArgumentCaptor<Map<String, Object>> doc = ArgumentCaptor.captor();
         verify(message, org.mockito.Mockito.times(2)).create(doc.capture());
         assertThat(doc.getValue()).containsEntry("type", "SYSTEM").containsEntry("body", "Payé")
+                .containsEntry("bodyByLanguage", Map.of("fr", "Payé", "en", "Paid"))
                 .containsEntry("senderId", SystemMessages.SENDER_ID).containsKey("sentAt");
         org.assertj.core.api.Assertions.assertThatThrownBy(
-                () -> service.addSystemMessageOnce("conv_x", "shopping-settled", "Payé"))
+                () -> service.addSystemMessageOnce("conv_x", "shopping-settled", PAID))
                 .isInstanceOf(RuntimeException.class);
     }
 

@@ -5,6 +5,10 @@ import com.yadony.api.auth.UserRepository;
 import com.yadony.api.common.AuditService;
 import com.yadony.api.common.BlockVisibility;
 import com.yadony.api.common.YadonyBusinessException;
+import com.yadony.api.common.i18n.AppLanguage;
+import com.yadony.api.common.i18n.LocalizedText;
+import com.yadony.api.common.i18n.MessagesResolver;
+import com.yadony.api.common.i18n.TestMessages;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.BidEntity;
@@ -64,6 +68,8 @@ class RecipientConversationServiceTest {
     void setUp() {
         service = new RecipientConversationService(conversationRepository, firestoreService, userRepository,
                 auditService, bidRepository, announcementRepository, linkRepository, blockVisibility,
+                new MessagesResolver(TestMessages.source(),
+                        id -> Optional.of(id.equals(recipientId) ? AppLanguage.EN : AppLanguage.FR)),
                 Clock.fixed(Instant.parse("2026-10-01T10:00:00Z"), ZoneOffset.UTC));
         bid = new BidEntity();
         ReflectionTestUtils.setField(bid, "id", bidId);
@@ -107,7 +113,17 @@ class RecipientConversationServiceTest {
                 .containsEntry("bidId", bidId.toString())
                 .containsEntry("senderName", "Fatou D.")
                 .containsEntry("travelerName", "Moussa K.");
-        verify(firestoreService).addSystemMessage(eq("rconv_" + bidId), anyString());
+        // Le destinataire lit l'anglais, le voyageur le français : le message d'accueil porte les deux.
+        assertThat(data.getValue())
+                .containsEntry("lastMessagePreview", "You're connected!")
+                .containsEntry("lastMessagePreviewByLanguage",
+                        Map.of("fr", "Connexion établie !", "en", "You're connected!"));
+        verify(firestoreService).addSystemMessage(eq("rconv_" + bidId), eq(new LocalizedText(
+                "You're connected! The traveler and the recipient can now chat to arrange the parcel handover.",
+                Map.of("fr", "Connexion établie ! Voyageur et destinataire peuvent maintenant échanger "
+                                + "pour organiser la remise du colis.",
+                        "en", "You're connected! The traveler and the recipient can now chat "
+                                + "to arrange the parcel handover."))));
         verify(auditService).log(eq("conversation"), any(), eq("CONVERSATION_CREATED"), eq(travelerId), anyMap());
         verify(blockVisibility).assertVisible(travelerId, recipientId);
     }

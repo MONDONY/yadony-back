@@ -4,6 +4,7 @@ import com.google.api.gax.rpc.AlreadyExistsException;
 import com.google.cloud.Timestamp;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreException;
+import com.yadony.api.common.i18n.LocalizedText;
 import io.grpc.Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,21 +81,14 @@ public class FirestoreService {
         }
     }
 
-    public void addSystemMessage(String conversationId, String body) {
+    public void addSystemMessage(String conversationId, LocalizedText text) {
         if (firestore == null) {
             log.warn("Firestore disabled — skipping addSystemMessage");
             return;
         }
         try {
-            Map<String, Object> msg = new HashMap<>();
-            msg.put("senderId", SystemMessages.SENDER_ID);
-            msg.put("body", body);
-            msg.put("imageUrl", null);
-            msg.put("type", "SYSTEM");
-            msg.put("sentAt", Instant.now().toString());
-            msg.put("readAt", null);
             firestore.collection("conversations").document(conversationId)
-                     .collection("messages").add(msg).get();
+                     .collection("messages").add(systemMessage(text)).get();
         } catch (Exception e) {
             throw new RuntimeException("Firestore addSystemMessage failed", e);
         }
@@ -104,21 +98,14 @@ public class FirestoreService {
      * Message système écrit une seule fois : {@code messageId} est l'identifiant du document, une seconde écriture
      * (événement rejoué) est ignorée.
      */
-    public void addSystemMessageOnce(String conversationId, String messageId, String body) {
+    public void addSystemMessageOnce(String conversationId, String messageId, LocalizedText text) {
         if (firestore == null) {
             log.warn("Firestore disabled — skipping addSystemMessageOnce");
             return;
         }
         try {
-            Map<String, Object> msg = new HashMap<>();
-            msg.put("senderId", SystemMessages.SENDER_ID);
-            msg.put("body", body);
-            msg.put("imageUrl", null);
-            msg.put("type", "SYSTEM");
-            msg.put("sentAt", Instant.now().toString());
-            msg.put("readAt", null);
             firestore.collection("conversations").document(conversationId)
-                     .collection("messages").document(messageId).create(msg).get();
+                     .collection("messages").document(messageId).create(systemMessage(text)).get();
         } catch (ExecutionException e) {
             if (alreadyExists(e.getCause())) {
                 log.debug("Message système {} déjà écrit dans {}", messageId, conversationId);
@@ -128,6 +115,22 @@ public class FirestoreService {
         } catch (Exception e) {
             throw new RuntimeException("Firestore addSystemMessageOnce failed", e);
         }
+    }
+
+    /**
+     * {@code body} garde une seule langue, pour les versions de l'app qui ne connaissent pas {@code bodyByLanguage} ;
+     * les suivantes affichent la langue du lecteur.
+     */
+    private static Map<String, Object> systemMessage(LocalizedText text) {
+        Map<String, Object> msg = new HashMap<>();
+        msg.put("senderId", SystemMessages.SENDER_ID);
+        msg.put("body", text.text());
+        msg.put("bodyByLanguage", text.byLanguage());
+        msg.put("imageUrl", null);
+        msg.put("type", "SYSTEM");
+        msg.put("sentAt", Instant.now().toString());
+        msg.put("readAt", null);
+        return msg;
     }
 
     /** Le client Firestore rend l'erreur gRPC telle quelle, ou enveloppée dans la sienne selon l'opération. */

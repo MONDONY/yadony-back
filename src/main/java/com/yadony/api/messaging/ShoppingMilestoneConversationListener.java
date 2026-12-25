@@ -85,15 +85,13 @@ public class ShoppingMilestoneConversationListener {
             }
             ConversationEntity conversation =
                     conversationService.openShoppingConversation(bidId, bid.getSenderId(), travelerId);
-            if (key == null) {
-                if (bid.getStatus() != BidStatus.ACCEPTED) {
-                    return;
-                }
-                key = bid.getPaymentMethod() == PaymentMethod.CASH
-                        ? "conversation.shopping.settled.cash" : "conversation.shopping.settled.paid";
+            if (key == null && bid.getStatus() != BidStatus.ACCEPTED) {
+                return;
             }
+            String textKey = key != null ? key : bid.getPaymentMethod() == PaymentMethod.CASH
+                    ? "conversation.shopping.settled.cash" : "conversation.shopping.settled.paid";
             firestoreService.addSystemMessageOnce(conversation.getFirestoreConversationId(), messageId,
-                    messagesResolver.forUser(bid.getSenderId()).get(key));
+                    messagesResolver.inEveryLanguage(bid.getSenderId(), m -> m.get(textKey)));
         } catch (Exception e) {
             log.warn("Shopping: étape {} non écrite dans la conversation du colis {} ({})", messageId, bidId,
                     e.getClass().getSimpleName());

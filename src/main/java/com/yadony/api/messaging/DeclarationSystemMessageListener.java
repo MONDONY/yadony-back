@@ -1,6 +1,5 @@
 package com.yadony.api.messaging;
 
-import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.tracking.declaration.events.DeclarationChangedEvent;
@@ -57,11 +56,13 @@ public class DeclarationSystemMessageListener {
             }
             UUID senderId = bidRepository.findPartiesById(event.bidId())
                     .map(BidRepository.BidParties::getSenderId).orElse(null);
-            Messages messages = messagesResolver.forUser(senderId);
             String key = KEY_PREFIX + event.stage().name().toLowerCase(Locale.ROOT) + "."
                     + event.status().name().toLowerCase(Locale.ROOT).replace('_', '-');
-            messages.find(key).ifPresent(text ->
-                    firestoreService.addSystemMessage(conversation.get().getFirestoreConversationId(), text));
+            if (messagesResolver.forUser(senderId).find(key).isEmpty()) {
+                return;
+            }
+            firestoreService.addSystemMessage(conversation.get().getFirestoreConversationId(),
+                    messagesResolver.inEveryLanguage(senderId, m -> m.get(key)));
         } catch (Exception e) {
             log.error("Message système de la déclaration {} (colis {}) impossible : {}",
                     event.declarationId(), event.bidId(), e.getMessage(), e);

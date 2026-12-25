@@ -40,7 +40,7 @@ public class BidCancelledBeforePaymentConversationListener {
         try {
             conversationRepository.findByBidId(event.bidId()).ifPresent(conv ->
                     firestoreService.addSystemMessage(conv.getFirestoreConversationId(),
-                            messagesResolver.forUser(event.senderId()).get(MESSAGE_KEY)));
+                            messagesResolver.inEveryLanguage(event.senderId(), m -> m.get(MESSAGE_KEY))));
         } catch (Exception e) {
             log.error("Message système d'annulation avant paiement non posté pour le bid {} : {}",
                     event.bidId(), e.getMessage());

@@ -3,6 +3,7 @@ package com.yadony.api.common.i18n;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -46,6 +47,20 @@ class MessagesResolverTest {
 
         assertThat(resolver.forUser(null).language()).isEqualTo(AppLanguage.FR);
         verify(users, never()).languageOf(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** Texte lu par plusieurs personnes (message système) : toutes les langues, celle de l'utilisateur par défaut. */
+    @Test
+    void inEveryLanguage_toutesLesLangues_etCelleDeLUtilisateurParDefaut() {
+        UUID english = UUID.randomUUID();
+        MessagesResolver resolver = new MessagesResolver(TestMessages.source(),
+                id -> id.equals(english) ? Optional.of(AppLanguage.EN) : Optional.empty());
+        Map<String, String> both = Map.of("fr", "📞 Appel manqué", "en", "📞 Missed call");
+
+        assertThat(resolver.inEveryLanguage(english, m -> m.get("call.system.missed")))
+                .isEqualTo(new LocalizedText("📞 Missed call", both));
+        assertThat(resolver.inEveryLanguage(null, m -> m.get("call.system.missed")))
+                .isEqualTo(new LocalizedText("📞 Appel manqué", both));
     }
 
     @Test

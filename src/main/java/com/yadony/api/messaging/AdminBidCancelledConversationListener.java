@@ -37,7 +37,7 @@ public class AdminBidCancelledConversationListener {
         try {
             conversationRepository.findByBidId(event.bidId()).ifPresent(conv ->
                     firestoreService.addSystemMessage(conv.getFirestoreConversationId(),
-                            messagesResolver.forUser(event.senderId()).get(key(event))));
+                            messagesResolver.inEveryLanguage(event.senderId(), m -> m.get(key(event)))));
         } catch (Exception e) {
             log.error("Failed to post admin-cancellation system message for bid {}: {}",
                     event.bidId(), e.getMessage());

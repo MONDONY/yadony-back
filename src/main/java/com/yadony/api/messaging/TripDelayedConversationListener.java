@@ -41,7 +41,7 @@ public class TripDelayedConversationListener {
             try {
                 conversationRepository.findByBidId(target.bidId()).ifPresent(conv ->
                         firestoreService.addSystemMessage(conv.getFirestoreConversationId(),
-                                body(messagesResolver.forUser(target.senderId()), event)));
+                                messagesResolver.inEveryLanguage(target.senderId(), m -> body(m, event))));
             } catch (Exception e) {
                 log.error("Failed to post trip-delayed system message for bid {}: {}",
                         target.bidId(), e.getMessage());
