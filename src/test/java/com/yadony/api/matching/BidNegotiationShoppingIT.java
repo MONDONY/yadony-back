@@ -274,6 +274,36 @@ class BidNegotiationShoppingIT {
                 .andExpect(status().is4xxClientError());
     }
 
+    /**
+     * Messagerie coupée par un admin : les textes d'une négociation sont une façon d'écrire, ils sont refusés comme
+     * partout ailleurs. Le prix seul reste permis, la sanction porte sur les messages.
+     */
+    @Test
+    void mutedAccountCannotWriteThroughTheNegotiation() throws Exception {
+        AnnouncementEntity trip = trip(false);
+        Sender muted = sender();
+        mute(muted.uid());
+        propose(muted.uid(), trip.getId(), withWords("Écrivez-moi ailleurs."))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type", endsWith("messaging-muted")));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bids WHERE announcement_id = ?", Long.class,
+                trip.getId())).isZero();
+        UUID bidId = bidId(propose(muted.uid(), trip.getId(), withWords(null)).andExpect(status().isCreated()));
+
+        consent(bidId);
+        mute(travelerUid());
+        assertRefused(() -> negotiationService.counter(bidId, travelerUid(),
+                new BidNegotiationCounterRequest(new BigDecimal("60"), "Écrivez-moi ailleurs.")),
+                HttpStatus.FORBIDDEN, "messaging-muted");
+        assertThat(negotiationService.counter(bidId, travelerUid(),
+                new BidNegotiationCounterRequest(new BigDecimal("60"), null)).status()).isEqualTo("NEGOTIATING");
+    }
+
+    private void mute(String uid) {
+        assertThat(jdbc.update("UPDATE users SET messaging_muted_until = ? WHERE firebase_uid = ?",
+                java.sql.Timestamp.from(java.time.Instant.now().plusSeconds(3600)), uid)).isEqualTo(1);
+    }
+
     private static RequestPostProcessor as(String uid) {
         return authentication(new UsernamePasswordAuthenticationToken(uid, null,
                 List.of(new SimpleGrantedAuthority("ROLE_SENDER"), new SimpleGrantedAuthority("ROLE_TRAVELER"))));

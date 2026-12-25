@@ -149,6 +149,7 @@ public class BidNegotiationService {
                                           BidNegotiationStartRequest request,
                                           HttpServletRequest httpRequest) {
         UserEntity sender = findUser(firebaseUid);
+        assertMayWrite(sender, request.openingWords());
         AnnouncementEntity announcement = announcementRepository.findByIdForUpdate(announcementId)
                 .orElseThrow(() -> YadonyBusinessException.localized(HttpStatus.NOT_FOUND, "announcement-not-found", "problem.announcement-not-found"));
 
@@ -311,6 +312,7 @@ public class BidNegotiationService {
     @Transactional
     public BidNegotiationResponse counter(UUID bidId, String firebaseUid,
                                           BidNegotiationCounterRequest request) {
+        assertMayWrite(findUser(firebaseUid), request.body());
         Participant ctx = loadParticipantLocked(bidId, firebaseUid);
         assertThreadOpen(ctx);
         // FLUTTER-GA : passé la date limite de dépôt, plus de contre-offre ni d'accord —
@@ -897,6 +899,17 @@ public class BidNegotiationService {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "forbidden", "problem.forbidden.a-cette-discussion");
         }
         return new Participant(bid, announcement, user.getId(), isTraveler);
+    }
+
+    /**
+     * Messagerie coupée par un admin : le texte joint à une proposition est une façon d'écrire, refusé comme un
+     * message, une photo ou un appel. Une proposition de prix sans texte reste permise.
+     */
+    private static void assertMayWrite(UserEntity author, String words) {
+        if (words != null && !words.isBlank() && author.isMessagingMuted(java.time.Instant.now())) {
+            throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, "messaging-muted",
+                    "problem.negotiation-messaging-muted");
+        }
     }
 
     private void assertThreadOpen(Participant ctx) {
