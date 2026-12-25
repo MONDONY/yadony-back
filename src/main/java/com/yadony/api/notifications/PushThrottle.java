@@ -7,7 +7,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -20,8 +22,12 @@ import java.util.UUID;
  * l'app, où elle retrouve tout ; au-delà du délai, le push suivant remplace l'ancien grâce à
  * {@link PushCollapseKey}.
  *
+ * <p>Messages d'une conversation : si l'un d'eux a été retenu, la conversation est rendue par
+ * {@link #takeDueConversations()} à la fin du délai, pour une relance unique. Sans elle, une
+ * personne qui n'a pas entendu la première sonnerie n'apprenait jamais l'existence des suivants.
+ *
  * <p>Mémoire du processus (Caffeine) : un redémarrage remet les délais à zéro, ce qui coûte au
- * pire un push de plus. Un type critique n'est jamais retenu : il porte un repli SMS.
+ * pire un push de plus ou une relance perdue. Un type critique n'est jamais retenu : il porte un repli SMS.
  */
 @Component
 public class PushThrottle {
@@ -54,7 +60,13 @@ public class PushThrottle {
     static final Set<String> DISCOVERY_TYPES = Set.of("CORRIDOR_ALERT", "TRAVELER_NEW_ANNOUNCEMENT", "PACKAGE_MATCH",
             "SEARCH_SUGGESTION");
 
+    /** Conversation dont au moins un message a été retenu pour {@code recipientId}. */
+    public record HeldConversation(UUID recipientId, UUID conversationId) {}
+
     private final Map<Rule, Cache<String, Boolean>> recent = new EnumMap<>(Rule.class);
+
+    /** Conversations en attente de relance, sous la même clé que leur délai dans {@link #recent}. */
+    private final Cache<String, HeldConversation> heldConversations;
 
     @Autowired
     public PushThrottle() {
@@ -69,6 +81,11 @@ public class PushThrottle {
                     .expireAfterWrite(rule.window)
                     .build());
         }
+        heldConversations = Caffeine.newBuilder()
+                .ticker(ticker)
+                .maximumSize(200_000)
+                .expireAfterWrite(Duration.ofHours(1))
+                .build();
     }
 
     /**
@@ -81,9 +98,43 @@ public class PushThrottle {
             return false;
         }
         return streamFor(type, data == null ? Map.of() : data)
-                .map(stream -> recent.get(stream.rule()).asMap()
-                        .putIfAbsent(userId + "|" + stream.key(), Boolean.TRUE) != null)
+                .map(stream -> {
+                    String key = userId + "|" + stream.key();
+                    boolean held = recent.get(stream.rule()).asMap().putIfAbsent(key, Boolean.TRUE) != null;
+                    if ("NEW_MESSAGE".equals(type)) {
+                        trackConversation(key, userId, data, held);
+                    }
+                    return held;
+                })
                 .orElse(false);
+    }
+
+    /** Message retenu : relance à prévoir. Message qui sonne : il annonce aussi les précédents. */
+    private void trackConversation(String key, UUID userId, Map<String, String> data, boolean held) {
+        if (!held) {
+            heldConversations.invalidate(key);
+            return;
+        }
+        NotificationGroupKey.uuid(data, "conversationId").ifPresent(id ->
+                heldConversations.put(key, new HeldConversation(userId, UUID.fromString(id))));
+    }
+
+    /**
+     * Retire et rend les conversations dont un message a été retenu et dont le délai de calme est
+     * terminé. Chacune n'est rendue qu'une fois ; l'appelant décide s'il y a encore lieu de relancer.
+     */
+    public List<HeldConversation> takeDueConversations() {
+        Cache<String, Boolean> chat = recent.get(Rule.CHAT);
+        List<HeldConversation> due = new ArrayList<>();
+        for (String key : heldConversations.asMap().keySet()) {
+            if (chat.getIfPresent(key) == null) {
+                HeldConversation held = heldConversations.asMap().remove(key);
+                if (held != null) {
+                    due.add(held);
+                }
+            }
+        }
+        return due;
     }
 
     record Stream(Rule rule, String key) {}

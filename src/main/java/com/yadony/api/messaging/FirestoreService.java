@@ -706,6 +706,30 @@ public class FirestoreService {
         }
     }
 
+    /**
+     * Messages non lus d'une conversation pour {@code uid} ({@code userMeta/{uid}}), crédités par la
+     * Cloud Function et remis à zéro par l'app à l'ouverture du fil. Vide si Firestore est désactivé
+     * ou si la lecture échoue : « illisible » n'est pas « lu ».
+     */
+    public java.util.OptionalLong unreadCount(String uid, String conversationId) {
+        if (firestore == null) {
+            return java.util.OptionalLong.empty();
+        }
+        try {
+            // Délai borné : l'appelant est une tâche planifiée, qui ne doit pas rester pendue.
+            var meta = firestore.collection("userMeta").document(uid).get()
+                    .get(5, java.util.concurrent.TimeUnit.SECONDS);
+            return java.util.OptionalLong.of(
+                    meta.get("unread_" + conversationId) instanceof Number n ? n.longValue() : 0L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return java.util.OptionalLong.empty();
+        } catch (Exception e) {
+            log.warn("Firestore unreadCount failed for {}: {}", conversationId, e.toString());
+            return java.util.OptionalLong.empty();
+        }
+    }
+
     /** Retire le non-lu d'une conversation du compteur {@code userMeta/{uid}}. Meilleur effort. */
     private static void clearUnread(Firestore firestore, String uid, String conversationId) {
         String key = "unread_" + conversationId;
