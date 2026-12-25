@@ -7,7 +7,6 @@ import com.google.firebase.messaging.AndroidConfig;
 import com.google.firebase.messaging.AndroidNotification;
 import com.google.firebase.messaging.ApnsConfig;
 import com.google.firebase.messaging.Aps;
-import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
 import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.Notification;
@@ -163,7 +162,7 @@ public class FcmService {
                 .build();
 
         try {
-            String messageId = FirebaseMessaging.getInstance().send(message);
+            String messageId = FcmCalls.send(message);
             log.info("[FCM] Topic '{}' → messageId={}", topic, messageId);
         } catch (FirebaseMessagingException e) {
             log.error("[FCM] Topic '{}' send failed: {}", topic, e.getMessage(), e);
@@ -220,7 +219,7 @@ public class FcmService {
         }
 
         try {
-            String messageId = FirebaseMessaging.getInstance().send(builder.build());
+            String messageId = FcmCalls.send(builder.build());
             log.info("[FCM] Sent to user={} messageId={}", userId, messageId);
             return true;
         } catch (FirebaseMessagingException e) {

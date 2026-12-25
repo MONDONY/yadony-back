@@ -1,5 +1,6 @@
 package com.yadony.api.config;
 
+import com.yadony.api.common.supervision.StorageCallInterceptor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -48,7 +49,8 @@ public class StorageConfig {
                 .credentialsProvider(credentials)
                 .serviceConfiguration(S3Configuration.builder()
                         .pathStyleAccessEnabled(true)
-                        .build());
+                        .build())
+                .overrideConfiguration(o -> o.addExecutionInterceptor(new StorageCallInterceptor()));
 
         if (endpoint != null && !endpoint.isBlank()) {
             builder.endpointOverride(URI.create(endpoint));

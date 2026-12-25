@@ -1,5 +1,7 @@
 package com.yadony.api.payments.pawapay;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
@@ -58,6 +60,7 @@ public class PawapayConfig {
         return RestClient.builder()
                 .baseUrl(props.baseUrl())
                 .requestFactory(factory)
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.MOBILE_MONEY))
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + props.apiToken())
                 .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
