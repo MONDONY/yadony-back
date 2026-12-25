@@ -1012,18 +1012,40 @@ public class NotificationDispatcher {
         // message (refonte du sheet, 2026-09). L'aperçu est coupé au mot, jamais
         // au milieu, à la longueur que deux lignes tiennent.
         String truncated = NotificationCaps.truncateAtWord(preview, NotificationCaps.BODY_MAX);
-        Messages m = messagesFor(recipientId);
+        fcmService.sendToUser(recipientId, newMessageTitle(messagesFor(recipientId), senderName), truncated,
+                Map.of("type", "NEW_MESSAGE", "conversationId", conversationId));
+
+        return firebaseUidOf(recipientId);
+    }
+
+    private static String newMessageTitle(Messages m, String senderName) {
         // « Message from » (13) + un nom au maximum de shortDisplayName (16) dépasse
         // TITLE_MAX (28) : le français ("Message de ", 11) tient toujours, seul l'anglais
         // a besoin de cette borne — mais on l'applique dans les deux langues par cohérence
         // avec le reste du catalogue (jamais de titre au-delà du cap).
-        String title = NotificationCaps.truncateAtWord(
+        return NotificationCaps.truncateAtWord(
                 m.get("notification.new-message.title", NotificationCaps.shortDisplayName(senderName)),
                 NotificationCaps.TITLE_MAX);
-        fcmService.sendToUser(recipientId, title, truncated,
-                Map.of("type", "NEW_MESSAGE", "conversationId", conversationId));
+    }
 
-        return firebaseUidOf(recipientId);
+    /**
+     * Relance d'une conversation dont des messages ont été retenus par le délai de calme
+     * ({@link PushThrottle}) et ne sont toujours pas lus. Même type et même identifiant que le push
+     * d'un message : elle le remplace sur le téléphone, ouvre la même conversation et suit les mêmes
+     * règles (réglage, nuit, plafond, nouveau délai de calme). Texte neutre, sans aperçu : le message
+     * a pu être modifié ou supprimé entre-temps.
+     */
+    public void sendUnreadMessageReminder(UUID recipientId, UUID senderId, UUID conversationId) {
+        // Le blocage a pu être posé pendant le délai.
+        if (blockVisibility.isHidden(recipientId, senderId)) {
+            return;
+        }
+        userRepository.findById(senderId).ifPresent(sender -> {
+            Messages m = messagesFor(recipientId);
+            fcmService.sendToUser(recipientId, newMessageTitle(m, sender.publicDisplayName()),
+                    m.get("notification.message-reminder.body"),
+                    Map.of("type", "NEW_MESSAGE", "conversationId", conversationId.toString()));
+        });
     }
 
     private String firebaseUidOf(UUID userId) {

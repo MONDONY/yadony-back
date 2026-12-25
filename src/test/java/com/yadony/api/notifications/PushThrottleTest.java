@@ -129,4 +129,65 @@ class PushThrottleTest {
         assertThat(throttle.hold(user, "CORRIDOR_ALERT", digest)).isFalse();
         assertThat(throttle.hold(user, "CORRIDOR_ALERT", digest)).isFalse();
     }
+
+    // ── Fils dont un message a été retenu : relance à la fin du silence ─────
+
+    private Map<String, String> message(String conversationId) {
+        return Map.of("type", "NEW_MESSAGE", "conversationId", conversationId);
+    }
+
+    /** Le cas du 25/12 : trois messages en trois minutes et demie, un seul push. */
+    @Test
+    void heldMessage_isDueOnce_whenTheQuietDelayEnds() {
+        UUID conv = UUID.randomUUID();
+        throttle.hold(user, "NEW_MESSAGE", message(conv.toString()));
+        advance(Duration.ofSeconds(147));
+        throttle.hold(user, "NEW_MESSAGE", message(conv.toString()));
+        advance(Duration.ofSeconds(64));
+        throttle.hold(user, "NEW_MESSAGE", message(conv.toString()));
+
+        assertThat(throttle.takeDueConversations()).isEmpty();
+
+        advance(Duration.ofSeconds(90));
+        assertThat(throttle.takeDueConversations())
+                .containsExactly(new PushThrottle.HeldConversation(user, conv));
+        assertThat(throttle.takeDueConversations()).isEmpty();
+    }
+
+    @Test
+    void singleMessage_isNeverDue() {
+        throttle.hold(user, "NEW_MESSAGE", message(UUID.randomUUID().toString()));
+        advance(Duration.ofMinutes(6));
+
+        assertThat(throttle.takeDueConversations()).isEmpty();
+    }
+
+    /** Un message arrivé juste après le silence sonne lui-même : pas de relance en plus. */
+    @Test
+    void messageThatRingsAfterTheDelay_cancelsTheReminder() {
+        UUID conv = UUID.randomUUID();
+        throttle.hold(user, "NEW_MESSAGE", message(conv.toString()));
+        throttle.hold(user, "NEW_MESSAGE", message(conv.toString()));
+        advance(Duration.ofMinutes(6));
+        assertThat(throttle.hold(user, "NEW_MESSAGE", message(conv.toString()))).isFalse();
+
+        advance(Duration.ofMinutes(6));
+        assertThat(throttle.takeDueConversations()).isEmpty();
+    }
+
+    /** Négociation, demandes, rafales : une ligne existe déjà dans le feed, aucune relance. */
+    @Test
+    void otherHeldStreams_areNeverDue() {
+        Map<String, String> bid = Map.of("bidId", UUID.randomUUID().toString(),
+                "announcementId", UUID.randomUUID().toString());
+        for (String type : new String[] {"bid_negotiation_message", "BID_CREATED", "TRIP_CANCELLED"}) {
+            throttle.hold(user, type, bid);
+            throttle.hold(user, type, bid);
+        }
+        throttle.hold(user, "NEW_MESSAGE", message(conversation));
+        assertThat(throttle.hold(user, "NEW_MESSAGE", message(conversation))).isTrue();
+        advance(Duration.ofMinutes(20));
+
+        assertThat(throttle.takeDueConversations()).isEmpty();
+    }
 }
