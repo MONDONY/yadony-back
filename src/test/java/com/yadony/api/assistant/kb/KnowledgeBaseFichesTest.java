@@ -1193,12 +1193,14 @@ class KnowledgeBaseFichesTest {
                 "en", List.of("at least 2 days after the estimated delivery date", "Temu 10 to 25",
                         "AliExpress 15 to 35", "cannot be changed", "single shop", "\"Create an alert\""));
         Map<String, List<String>> discussion = Map.of(
-                "fr", List.of("sans rien débiter", "des vocaux", "vous appeler depuis l'app",
-                        "reste caché jusqu'au paiement du transport", "sans limite de tours",
+                "fr", List.of("sans rien débiter", "Votre demande est une discussion", "aussi ouvert depuis Messages",
+                        "Les messages vocaux et les appels s'ouvrent une fois le transport payé",
+                        "reste caché jusque-là", "sans limite de tours",
                         "20 contre-offres par heure", "7 jours sans nouvelle proposition de prix",
                         "le voyageur le sait avant d'accepter"),
-                "en", List.of("without charging anything", "voice messages", "call each other from the app",
-                        "stays hidden until the transport is paid", "no limit on rounds",
+                "en", List.of("without charging anything", "Your request is a discussion", "also open from Messages",
+                        "Voice messages and calls open once the transport is paid",
+                        "stays hidden until then", "no limit on rounds",
                         "20 counter-offers per hour", "7 days without a new price offer",
                         "the traveler knows before accepting"));
         for (String locale : List.of("fr", "en")) {
@@ -1293,11 +1295,11 @@ class KnowledgeBaseFichesTest {
         Map<String, List<String>> faits = Map.of(
                 "fr", List.of("poids estimé", "en quatre étapes", "parmi ceux que le voyageur accepte sur ce trajet",
                         "« Envoyer à … »", "vous ne payez rien à ce moment-là", "au bout de 24 heures",
-                        "votre première demande reste ouverte", "« Votre demande »", "copier chaque ligne",
+                        "votre première demande reste ouverte", "comme une discussion avec le voyageur", "copier chaque ligne",
                         "donnez le vôtre à la boutique", "Ne commandez rien avant"),
                 "en", List.of("estimated weight", "in four steps", "among the methods the traveler accepts on this trip",
                         "\"Send to …\"", "you pay nothing at that point", "after 24 hours",
-                        "your first request stays open", "\"Your request\"", "copy each line",
+                        "your first request stays open", "as a discussion with the traveler", "copy each line",
                         "give yours to the shop", "Do not order before"));
         for (String locale : List.of("fr", "en")) {
             KbArticle fiche = corpus.articles(locale).stream()

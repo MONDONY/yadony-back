@@ -29,6 +29,14 @@ class ConversationEventListenerTest {
         verify(conversationService).onBidAccepted(bidId, senderId, travelerId);
     }
 
+    /** Achat en ligne : ses étapes ont leur propre écouteur, « organiser la remise » n'y a pas de sens. */
+    @Test
+    void handleBidAccepted_shopping_isLeftToItsOwnListener() {
+        listener.handleBidAccepted(new BidAcceptedEvent(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), false, true));
+        org.mockito.Mockito.verifyNoInteractions(conversationService);
+    }
+
     @Test
     void handleBidAccepted_doesNotThrow_whenServiceFails() {
         UUID bidId = UUID.randomUUID();

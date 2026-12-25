@@ -67,8 +67,45 @@ public record ConversationResponse(
         // Nombre maximal de messages d'une INQUIRY dont le quota n'est pas levé ; null sinon.
         Integer inquiryMessageLimit,
         // Quota levé (un bid existe) : l'app n'affiche plus le compteur. Faux sinon.
-        boolean inquiryQuotaLifted
+        boolean inquiryQuotaLifted,
+        // Messages vocaux permis maintenant (refonte R3) : distinct de mediaAllowed pour un achat en ligne, dont les
+        // photos s'ouvrent dès la demande et les vocaux une fois le transport payé. Absent chez un ancien back :
+        // l'app retombe sur mediaAllowed.
+        boolean voiceAllowed,
+        // Nature du colis (nom de ParcelKind : STANDARD, SHOPPING), null sans bid. L'app ouvre la discussion d'un
+        // achat en ligne avec sa demande (résumé, prix, décision). Absent chez un ancien back : discussion ordinaire.
+        String parcelKind
 ) {
+    /** Forme d'avant les vocaux séparés et la nature du colis : vocaux comme les photos. */
+    public ConversationResponse(UUID id, UUID bidId, String firestoreConversationId,
+                                ParticipantDTO otherParticipant, String lastMessagePreview,
+                                LocalDateTime lastMessageAt, boolean hasUnread, String tripOrigin,
+                                String tripDestination, String tripDate, Double tripWeightKg,
+                                String bidStatus, boolean readOnly, boolean deletedBySelf,
+                                String kind, String viewerRole, boolean callAvailable,
+                                boolean notificationsMuted, boolean mediaAllowed,
+                                String parcelStatus, boolean returnPending, LocalDateTime deliveredAt,
+                                LocalDateTime messagesPurgeAt, boolean messagesPurged,
+                                String tripTransportMode, UUID announcementId,
+                                Integer inquiryMessageLimit, boolean inquiryQuotaLifted) {
+        this(id, bidId, firestoreConversationId, otherParticipant, lastMessagePreview, lastMessageAt,
+                hasUnread, tripOrigin, tripDestination, tripDate, tripWeightKg, bidStatus, readOnly,
+                deletedBySelf, kind, viewerRole, callAvailable, notificationsMuted, mediaAllowed,
+                parcelStatus, returnPending, deliveredAt, messagesPurgeAt, messagesPurged,
+                tripTransportMode, announcementId, inquiryMessageLimit, inquiryQuotaLifted,
+                mediaAllowed, null);
+    }
+
+    /** Copie portant les vocaux permis et la nature du colis, lus sur le bid déjà chargé. */
+    public ConversationResponse withParcel(boolean voiceAllowed, String parcelKind) {
+        return new ConversationResponse(id, bidId, firestoreConversationId, otherParticipant,
+                lastMessagePreview, lastMessageAt, hasUnread, tripOrigin, tripDestination, tripDate,
+                tripWeightKg, bidStatus, readOnly, deletedBySelf, kind, viewerRole, callAvailable,
+                notificationsMuted, mediaAllowed, parcelStatus, returnPending, deliveredAt,
+                messagesPurgeAt, messagesPurged, tripTransportMode, announcementId,
+                inquiryMessageLimit, inquiryQuotaLifted, voiceAllowed, parcelKind);
+    }
+
     /** Forme d'avant la messagerie avant réservation : pas d'annonce, pas de quota. */
     public ConversationResponse(UUID id, UUID bidId, String firestoreConversationId,
                                 ParticipantDTO otherParticipant, String lastMessagePreview,
@@ -95,7 +132,7 @@ public record ConversationResponse(
                 tripWeightKg, bidStatus, readOnly, deletedBySelf, kind, viewerRole, callAvailable,
                 notificationsMuted, mediaAllowed, parcelStatus, returnPending, deliveredAt,
                 messagesPurgeAt, messagesPurged, tripTransportMode, announcementId,
-                inquiryMessageLimit, inquiryQuotaLifted);
+                inquiryMessageLimit, inquiryQuotaLifted, voiceAllowed, parcelKind);
     }
 
     /** Forme d'avant le mode du trajet : pas de mode. */
@@ -121,7 +158,7 @@ public record ConversationResponse(
                 tripWeightKg, bidStatus, readOnly, deletedBySelf, kind, viewerRole, callAvailable,
                 notificationsMuted, mediaAllowed, parcelStatus, returnPending, deliveredAt,
                 messagesPurgeAt, messagesPurged, tripTransportMode, announcementId,
-                inquiryMessageLimit, inquiryQuotaLifted);
+                inquiryMessageLimit, inquiryQuotaLifted, voiceAllowed, parcelKind);
     }
 
     /** Forme d'avant la purge des messages après livraison. */
@@ -147,7 +184,7 @@ public record ConversationResponse(
                 tripWeightKg, bidStatus, readOnly, deletedBySelf, kind, viewerRole, callAvailable,
                 notificationsMuted, mediaAllowed, parcelStatus, returnPending, deliveredAt,
                 messagesPurgeAt, messagesPurged, tripTransportMode, announcementId,
-                inquiryMessageLimit, inquiryQuotaLifted);
+                inquiryMessageLimit, inquiryQuotaLifted, voiceAllowed, parcelKind);
     }
 
     /** Forme d'avant le statut du colis (FLUTTER-EZ) : pas de statut, pas de retour. */
@@ -171,7 +208,7 @@ public record ConversationResponse(
                 tripWeightKg, bidStatus, readOnly, deletedBySelf, kind, viewerRole, callAvailable,
                 notificationsMuted, mediaAllowed, parcelStatus, returnPending, deliveredAt,
                 messagesPurgeAt, messagesPurged, tripTransportMode, announcementId,
-                inquiryMessageLimit, inquiryQuotaLifted);
+                inquiryMessageLimit, inquiryQuotaLifted, voiceAllowed, parcelKind);
     }
 
     /** Forme d'avant les photos (FLUTTER-B4) : photos non permises. */

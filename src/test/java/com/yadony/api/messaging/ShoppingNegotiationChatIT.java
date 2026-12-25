@@ -10,6 +10,9 @@ import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
 import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.matching.BidEntity;
+import com.yadony.api.matching.BidNegotiationMessageEntity;
+import com.yadony.api.matching.BidNegotiationMessageKind;
+import com.yadony.api.matching.BidNegotiationMessageRepository;
 import com.yadony.api.matching.BidRepository;
 import com.yadony.api.matching.BidStatus;
 import com.yadony.api.matching.ParcelKind;
@@ -43,8 +46,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Shopping lot 3 (C8) : pendant la négociation d'un achat en ligne ({@code NEGOTIATING} +
- * {@code SHOPPING}), expéditeur et voyageur ont photos, vocaux et appels dans la conversation
- * du bid ; le numéro reste caché. Un bid ordinaire en négociation reste fermé, et la fenêtre
+ * {@code SHOPPING}), expéditeur et voyageur s'écrivent et s'envoient des photos dans la conversation
+ * du bid ; vocaux et appels attendent le paiement du transport (refonte R3), le numéro reste caché. Un bid ordinaire en négociation reste fermé, et la fenêtre
  * se referme quand la négociation se termine. Configuration (propriétés et simulacre) identique à
  * {@code CallControllerIntegrationTest} : même contexte Spring en cache, pas un de plus en CI.
  */
@@ -63,6 +66,7 @@ class ShoppingNegotiationChatIT {
     @Autowired AnnouncementRepository announcementRepository;
     @Autowired BidRepository bidRepository;
     @Autowired ConversationRepository conversationRepository;
+    @Autowired BidNegotiationMessageRepository negotiationMessages;
     @MockitoBean StreamClient streamClient;
 
     private UserEntity sender;
@@ -75,18 +79,53 @@ class ShoppingNegotiationChatIT {
     }
 
     @Test
-    void shoppingNegotiationOpensMediaAndCalls_phoneStaysHidden() throws Exception {
+    void shoppingNegotiationOpensPhotosOnly_phoneStaysHidden() throws Exception {
         BidEntity bid = persistBid(BidStatus.NEGOTIATING, ParcelKind.SHOPPING);
         ConversationEntity conv = conversationFor(bid);
 
         for (UserEntity viewer : List.of(sender, traveler)) {
             mockMvc.perform(get("/conversations/{id}", conv.getId()).with(authentication(as(viewer))))
                     .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.parcelKind").value("SHOPPING"))
                     .andExpect(jsonPath("$.mediaAllowed").value(true))
-                    .andExpect(jsonPath("$.callAvailable").value(true))
+                    .andExpect(jsonPath("$.voiceAllowed").value(false))
+                    .andExpect(jsonPath("$.callAvailable").value(false))
                     .andExpect(jsonPath("$.otherParticipant.phoneAvailable").value(false));
             mockMvc.perform(get("/bids/{id}/contact", bid.getId()).with(authentication(as(viewer))))
                     .andExpect(status().isForbidden());
+        }
+    }
+
+    /** Transport payé (ou colis en espèces confirmé) : la même conversation ouvre aussi vocaux et appels. */
+    @Test
+    void oncePaid_sameConversationOpensVoiceAndCalls() throws Exception {
+        BidEntity bid = agreed(persistBid(BidStatus.AWAITING_PAYMENT, ParcelKind.SHOPPING));
+        ConversationEntity conv = conversationFor(bid);
+        bid.setStatus(BidStatus.ACCEPTED);
+        bidRepository.saveAndFlush(bid);
+
+        for (UserEntity viewer : List.of(sender, traveler)) {
+            mockMvc.perform(get("/conversations/bid/{id}", bid.getId()).with(authentication(as(viewer))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(conv.getId().toString()))
+                    .andExpect(jsonPath("$.mediaAllowed").value(true))
+                    .andExpect(jsonPath("$.voiceAllowed").value(true))
+                    .andExpect(jsonPath("$.callAvailable").value(true));
+        }
+    }
+
+    /** Le fil des prix reste lisible par les deux parties après le paiement : l'historique ne disparaît pas. */
+    @Test
+    void oncePaid_priceHistoryStaysReadable() throws Exception {
+        BidEntity bid = agreed(persistBid(BidStatus.IN_TRANSIT, ParcelKind.SHOPPING));
+        negotiationMessages.save(BidNegotiationMessageEntity.create(bid.getId(), sender.getId(),
+                BidNegotiationMessageKind.PROPOSAL, new BigDecimal("45.00"), "Bonjour, tout tient dans un sac."));
+
+        for (UserEntity viewer : List.of(sender, traveler)) {
+            mockMvc.perform(get("/bids/{id}/negotiation", bid.getId()).with(authentication(as(viewer))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.messages[0].kind").value("PROPOSAL"))
+                    .andExpect(jsonPath("$.messages[0].body").value("Bonjour, tout tient dans un sac."));
         }
     }
 
@@ -96,6 +135,8 @@ class ShoppingNegotiationChatIT {
 
         mockMvc.perform(get("/conversations/{id}", conv.getId()).with(authentication(as(sender))))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.parcelKind").value("STANDARD"))
+                .andExpect(jsonPath("$.voiceAllowed").value(false))
                 .andExpect(jsonPath("$.mediaAllowed").value(false))
                 .andExpect(jsonPath("$.callAvailable").value(false));
     }
@@ -112,11 +153,11 @@ class ShoppingNegotiationChatIT {
     }
 
     /**
-     * Après l'accord (prix figé, AWAITING_PAYMENT carte ou mobile money, PENDING transitoire) : photos, vocaux et appels
-     * restent ouverts jusqu'à ACCEPTED, numéro toujours caché ; un colis ordinaire dans le même état reste fermé.
+     * Après l'accord (prix figé, AWAITING_PAYMENT carte ou mobile money, PENDING transitoire) : les photos restent
+     * ouvertes, vocaux, appels et numéro attendent ACCEPTED ; un colis ordinaire dans le même état reste fermé.
      */
     @Test
-    void shoppingAgreementAwaitingPaymentStaysOpen_ordinaryClosed() throws Exception {
+    void shoppingAgreementAwaitingPaymentKeepsPhotosOnly_ordinaryClosed() throws Exception {
         for (BidStatus status : List.of(BidStatus.AWAITING_PAYMENT, BidStatus.PENDING)) {
             BidEntity shopping = agreed(persistBid(status, ParcelKind.SHOPPING));
             ConversationEntity conv = conversationFor(shopping);
@@ -124,7 +165,8 @@ class ShoppingNegotiationChatIT {
                 mockMvc.perform(get("/conversations/{id}", conv.getId()).with(authentication(as(viewer))))
                         .andExpect(status().isOk())
                         .andExpect(jsonPath("$.mediaAllowed").value(true))
-                        .andExpect(jsonPath("$.callAvailable").value(true))
+                        .andExpect(jsonPath("$.voiceAllowed").value(false))
+                        .andExpect(jsonPath("$.callAvailable").value(false))
                         .andExpect(jsonPath("$.otherParticipant.phoneAvailable").value(false));
                 mockMvc.perform(get("/bids/{id}/contact", shopping.getId()).with(authentication(as(viewer))))
                         .andExpect(status().isForbidden());
@@ -154,7 +196,9 @@ class ShoppingNegotiationChatIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(2))
                 .andExpect(jsonPath("$.content[?(@.id == '%s')].mediaAllowed", shoppingConv.getId()).value(hasItem(true)))
-                .andExpect(jsonPath("$.content[?(@.id == '%s')].callAvailable", shoppingConv.getId()).value(hasItem(true)))
+                .andExpect(jsonPath("$.content[?(@.id == '%s')].callAvailable", shoppingConv.getId()).value(hasItem(false)))
+                .andExpect(jsonPath("$.content[?(@.id == '%s')].voiceAllowed", shoppingConv.getId()).value(hasItem(false)))
+                .andExpect(jsonPath("$.content[?(@.id == '%s')].parcelKind", shoppingConv.getId()).value(hasItem("SHOPPING")))
                 .andExpect(jsonPath("$.content[?(@.id == '%s')].mediaAllowed", ordinaryConv.getId()).value(hasItem(false)))
                 .andExpect(jsonPath("$.content[?(@.id == '%s')].callAvailable", ordinaryConv.getId()).value(hasItem(false)));
     }

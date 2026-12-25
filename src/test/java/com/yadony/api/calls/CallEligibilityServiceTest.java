@@ -367,9 +367,25 @@ class CallEligibilityServiceTest {
 
     // ── Discussion d'une commande en ligne (shopping lot 3, C8) ─────────────
 
+    /** Refonte R3 : avant le paiement du transport on s'écrit, on ne s'appelle pas encore. */
     @Test
-    void shoppingNegotiationOpensCalls_bothWays() {
+    void shoppingBeforePayment_callsClosed_bothWays() {
+        bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
         bid.setStatus(BidStatus.NEGOTIATING);
+        assertThat(service.check(sender, conv.getId()).reason()).isEqualTo(OUT_OF_WINDOW);
+        assertThat(service.check(traveler, conv.getId()).reason()).isEqualTo(OUT_OF_WINDOW);
+
+        // Accord conclu, transport encore à payer.
+        bid.setNegotiatedGrossEur(new java.math.BigDecimal("40.00"));
+        for (BidStatus agreed : new BidStatus[]{BidStatus.AWAITING_PAYMENT, BidStatus.PENDING}) {
+            bid.setStatus(agreed);
+            assertThat(service.check(sender, conv.getId()).reason()).as(agreed.name()).isEqualTo(OUT_OF_WINDOW);
+        }
+    }
+
+    @Test
+    void shoppingOncePaidOpensCalls_bothWays() {
+        bid.setStatus(BidStatus.ACCEPTED);
         bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
         var e = service.check(sender, conv.getId());
         assertThat(e.allowed()).isTrue();
@@ -411,8 +427,8 @@ class CallEligibilityServiceTest {
     }
 
     @Test
-    void shoppingNegotiation_blockedMutedClosedOrThirdPartyStillDenied() {
-        bid.setStatus(BidStatus.NEGOTIATING);
+    void shoppingOncePaid_blockedMutedClosedOrThirdPartyStillDenied() {
+        bid.setStatus(BidStatus.ACCEPTED);
         bid.setParcelKind(com.yadony.api.matching.ParcelKind.SHOPPING);
         assertThat(service.check(UUID.randomUUID(), conv.getId()).reason()).isEqualTo(NOT_PARTICIPANT);
 

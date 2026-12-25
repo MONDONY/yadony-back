@@ -88,6 +88,39 @@ class FirestoreServiceTest {
     }
 
     @Test
+    void addSystemMessageOnce_createsTheDocumentUnderItsId_andIgnoresAReplay() {
+        new FirestoreService(null).addSystemMessageOnce("conv_x", "shopping-settled", "Payé");
+
+        Firestore firestore = mock(Firestore.class);
+        CollectionReference conversations = mock(CollectionReference.class);
+        DocumentReference conversation = mock(DocumentReference.class);
+        CollectionReference messages = mock(CollectionReference.class);
+        DocumentReference message = mock(DocumentReference.class);
+        when(firestore.collection("conversations")).thenReturn(conversations);
+        when(conversations.document("conv_x")).thenReturn(conversation);
+        when(conversation.collection("messages")).thenReturn(messages);
+        when(messages.document("shopping-settled")).thenReturn(message);
+        when(message.create(org.mockito.ArgumentMatchers.<Map<String, Object>>any()))
+                .thenReturn(ApiFutures.immediateFuture(mock(WriteResult.class)))
+                .thenReturn(ApiFutures.immediateFailedFuture(new com.google.api.gax.rpc.AlreadyExistsException(
+                        new RuntimeException("exists"),
+                        com.google.api.gax.grpc.GrpcStatusCode.of(io.grpc.Status.Code.ALREADY_EXISTS), false)))
+                .thenReturn(ApiFutures.immediateFailedFuture(new IllegalStateException("panne")));
+        FirestoreService service = new FirestoreService(firestore);
+
+        service.addSystemMessageOnce("conv_x", "shopping-settled", "Payé");
+        service.addSystemMessageOnce("conv_x", "shopping-settled", "Payé");
+
+        ArgumentCaptor<Map<String, Object>> doc = ArgumentCaptor.captor();
+        verify(message, org.mockito.Mockito.times(2)).create(doc.capture());
+        assertThat(doc.getValue()).containsEntry("type", "SYSTEM").containsEntry("body", "Payé")
+                .containsEntry("senderId", SystemMessages.SENDER_ID).containsKey("sentAt");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> service.addSystemMessageOnce("conv_x", "shopping-settled", "Payé"))
+                .isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
     void setChatPhoneSharing_doesNotThrow_whenFirestoreIsNull() {
         new FirestoreService(null).setChatPhoneSharing(true);
     }

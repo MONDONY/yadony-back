@@ -21,7 +21,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Qui peut envoyer une photo dans une conversation, et quand (FLUTTER-B4).
+ * Qui peut envoyer une photo ou un message vocal dans une conversation, et quand (FLUTTER-B4).
  *
  * <p>Même fenêtre que les appels ({@link ContactWindow}) : du bid accepté ET payé
  * (ACCEPTED, HANDED_OVER, IN_TRANSIT, ARRIVED) jusqu'à la livraison + {@code graceDays}
@@ -32,6 +32,9 @@ import java.util.UUID;
  * exclu par construction : le mobile money
  * publie {@code BidAcceptedEvent} avant le paiement, seul le statut ACCEPTED atteste que
  * l'argent est pris, quel que soit le mode (carte, espèces avec commission, mobile money).
+ *
+ * <p>Les vocaux ({@link #checkVoice}, {@link #assertVoiceAllowed}) n'ont pas cette ouverture anticipée : pour un
+ * achat en ligne aussi, ils attendent le transport payé, comme les appels (refonte R3).
  *
  * <p>Vaut pour les deux types de conversation d'un bid (expéditeur ↔ voyageur et
  * destinataire ↔ voyageur). Refusée sur une conversation fermée, en lecture seule ou
@@ -101,6 +104,21 @@ public class ConversationMediaPolicy {
     }
 
     /**
+     * Même évaluation pour un message vocal : seulement dans la fenêtre de contact
+     * ({@link ContactWindow#isOpen(BidEntity, int, LocalDateTime)}), sans l'ouverture anticipée des photos
+     * d'un achat en ligne.
+     */
+    public Optional<Denial> checkVoice(ConversationEntity conv, UUID userId, BidEntity bid, UserEntity user,
+                                       boolean visibilityChecked) {
+        Optional<Denial> media = check(conv, userId, bid, user, visibilityChecked);
+        if (media.isPresent() || (conv != null && conv.isRecipientConversation())) {
+            return media;
+        }
+        LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
+        return ContactWindow.isOpen(bid, graceDays, now) ? Optional.empty() : Optional.of(Denial.OUT_OF_WINDOW);
+    }
+
+    /**
      * Évaluation complète. Les filtres sans requête passent d'abord : la liste des
      * conversations l'appelle pour chaque fil, seuls ceux d'une commande en cours lisent
      * l'utilisateur et les blocages.
@@ -155,7 +173,16 @@ public class ConversationMediaPolicy {
     /** Lève un 403 {@code media-not-allowed} si la politique refuse. */
     public void assertAllowed(ConversationEntity conv, UserEntity user) {
         BidEntity bid = conv.getBidId() == null ? null : bidRepository.findById(conv.getBidId()).orElse(null);
-        Optional<Denial> denial = check(conv, user.getId(), bid, user);
+        refuse(check(conv, user.getId(), bid, user));
+    }
+
+    /** Lève le même 403 {@code media-not-allowed} si un message vocal n'est pas (encore) permis. */
+    public void assertVoiceAllowed(ConversationEntity conv, UserEntity user) {
+        BidEntity bid = conv.getBidId() == null ? null : bidRepository.findById(conv.getBidId()).orElse(null);
+        refuse(checkVoice(conv, user.getId(), bid, user, false));
+    }
+
+    private void refuse(Optional<Denial> denial) {
         if (denial.isPresent()) {
             throw YadonyBusinessException.localized(HttpStatus.FORBIDDEN, ERROR_CODE, "problem.media-not-allowed", graceDays);
         }

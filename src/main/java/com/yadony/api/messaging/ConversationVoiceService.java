@@ -98,7 +98,7 @@ public class ConversationVoiceService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "Conversation not found or access denied"));
         conversationService.assertMessagingAllowed(conv, sender.getId());
-        mediaPolicy.assertAllowed(conv, sender);
+        mediaPolicy.assertVoiceAllowed(conv, sender);
 
         String replyTo = MediaSendSupport.normalizeReplyTo(replyToId);
         if (durationMs < MIN_DURATION_MS || durationMs > MAX_DURATION_MS) {

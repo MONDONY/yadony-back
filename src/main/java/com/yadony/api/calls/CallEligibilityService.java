@@ -132,7 +132,7 @@ public class CallEligibilityService implements CallAvailability {
         if (conv.isRecipientConversation()) {
             return ContactWindow.isOpen(bid.getStatus(), bid.getDeliveredAt(), properties.deliveryGraceDays(), now);
         }
-        // Négociation d'un achat en ligne (shopping lot 3) : appel in-app permis, numéro toujours caché.
-        return ContactWindow.isChatOpen(bid, properties.deliveryGraceDays(), now);
+        // Achat en ligne compris : avant le paiement du transport on s'écrit, on ne s'appelle pas (refonte R3).
+        return ContactWindow.isOpen(bid, properties.deliveryGraceDays(), now);
     }
 }
