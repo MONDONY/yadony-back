@@ -35,12 +35,20 @@ public final class ServiceCalls {
     }
 
     public static void success(ObservedService service, long durationMs) {
-        callLog.success(service, durationMs, probing(service), Instant.now());
+        boolean probe = probing(service);
+        callLog.success(service, durationMs, probe, Instant.now());
+        if (!probe) {
+            ExchangeTrace.step(service, durationMs, null);
+        }
     }
 
     public static void failure(ObservedService service, long durationMs, String code) {
-        callLog.failure(service, durationMs, probing(service), code,
+        boolean probe = probing(service);
+        callLog.failure(service, durationMs, probe, code,
                 MDC.get(RequestCorrelationFilter.MDC_KEY), Instant.now());
+        if (!probe) {
+            ExchangeTrace.step(service, durationMs, ServiceCallLog.clean(code));
+        }
     }
 
     /** Classe une réponse HTTP selon les statuts d'échec du service. */

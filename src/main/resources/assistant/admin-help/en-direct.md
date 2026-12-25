@@ -5,7 +5,7 @@ category: systeme
 order: 5
 summary: "La ville en 3D montre l'état réel du serveur, de la base et des prestataires. Un bâtiment rouge est en panne ; la liste des erreurs dit où, quand et quoi vérifier."
 permission: CONFIG_MANAGE
-keywords: en direct, supervision, état des services, panne, service en panne, serveur, base de données, Stripe, Mobile Money, pawaPay, Didit, photos, Cloudflare, notifications, Firebase, messages, e-mails, Resend, erreur, erreurs, ville 3D, rouge, lent, instable, temps réel, surveillance, monitoring
+keywords: en direct, échange, échanges, suivre un message, suivre un paiement, trajet d'un message, supervision, état des services, panne, service en panne, serveur, base de données, Stripe, Mobile Money, pawaPay, Didit, photos, Cloudflare, notifications, Firebase, messages, e-mails, Resend, erreur, erreurs, ville 3D, rouge, lent, instable, temps réel, surveillance, monitoring
 routes:
   - path: /en-direct
     label: Ouvrir En direct
@@ -22,6 +22,17 @@ La page **En direct** (menu **Système**) montre si les services de Yadony march
 - **En panne** : les derniers appels ont tous échoué.
 - **Pas de mesure** : aucun appel récent, on ne peut rien dire.
 - **Désactivé** : le service n'est pas utilisé sur cet environnement.
+
+## Suivre un échange
+
+L'onglet **Échanges** montre les dernières actions : message, demande de kilos, paiement, photo, trajet publié... Cliquez sur une ligne : son trajet s'allume dans la ville et chaque étape s'affiche avec sa durée. **Tout** ajoute les lectures d'écran, **Figer** arrête la liste.
+
+- **Terminé** : tout s'est bien passé.
+- **Refusé** : refus normal, par exemple une carte refusée. Ce n'est pas une panne.
+- **Incomplet** : l'action est faite, mais un service a échoué en chemin, par exemple la notification.
+- **Échec** : l'action n'est pas faite.
+
+Un trait en pointillés est une étape déduite : le serveur ne la voit pas. Aucun nom, numéro, montant ni message n'est affiché.
 
 Une camionnette est un appel réel vers le service. Quand il y en a beaucoup, seules quelques-unes sont dessinées.
 
