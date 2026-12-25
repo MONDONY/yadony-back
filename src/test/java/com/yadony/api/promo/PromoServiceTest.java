@@ -713,6 +713,20 @@ class PromoServiceTest {
         }
 
         @Test
+        void promo_change_releases_the_previous_code_with_its_own_reason() {
+            PromoCodeEntity p = activePromo(new BigDecimal("0.06"));
+            PromoRedemptionEntity r = activeRedemption(p);
+            when(redemptionRepository.findByBidIdAndReleasedAtIsNull(bidId)).thenReturn(List.of(r));
+            when(promoCodeRepository.findByIdForUpdate(p.getId())).thenReturn(Optional.of(p));
+            when(redemptionRepository.markReleasedIfActive(eq(r.getId()), any(OffsetDateTime.class), eq("PROMO_CHANGED")))
+                    .thenReturn(1);
+            when(promoCodeRepository.findRedeemedCountById(p.getId())).thenReturn(1);
+
+            assertThat(service.releaseForPromoChange(bidId)).isEqualTo(1);
+            assertThat(p.getRedeemedCount()).isZero();
+        }
+
+        @Test
         void replayed_or_concurrent_release_does_not_decrement_twice() {
             PromoCodeEntity p = activePromo(new BigDecimal("0.06"));
             PromoRedemptionEntity r = activeRedemption(p);

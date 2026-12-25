@@ -16,6 +16,8 @@ import com.yadony.api.payments.currency.CurrencyPaymentRails;
 import com.yadony.api.payments.PaymentService;
 import com.yadony.api.payments.dto.CreatePaymentRequest;
 import com.yadony.api.payments.dto.PaymentResponse;
+import com.yadony.api.promo.PromoCodeTarget;
+import com.yadony.api.promo.PromoService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.CacheEvict;
@@ -28,6 +30,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -50,6 +54,7 @@ public class BidCheckoutService {
     private final BidRecipientDesignation recipientDesignation;
     /** Valeur estimée du colis : au-delà de 500 €, signature du risque de saisie douanière exigée. */
     private final CustomsValuePolicy customsValuePolicy;
+    private final PromoService promoService;
 
     /** Colis achat en ligne (port implémenté par shopping/) : règles de création et fiche du colis. */
     private ShoppingGate shoppingGate;
@@ -71,7 +76,9 @@ public class BidCheckoutService {
                               CommissionGridService commissionGridService,
                               org.springframework.context.ApplicationEventPublisher eventPublisher,
                               BidRecipientDesignation recipientDesignation,
-                              CustomsValuePolicy customsValuePolicy) {
+                              CustomsValuePolicy customsValuePolicy,
+                              PromoService promoService) {
+        this.promoService = promoService;
         this.recipientDesignation = recipientDesignation;
         this.customsValuePolicy = customsValuePolicy;
         this.eventPublisher = eventPublisher;
@@ -181,6 +188,8 @@ public class BidCheckoutService {
             shoppingGate.requireWeightAccepted(announcement, req.weightKg());
         }
 
+        String promoCode = normalizePromoCode(req.promoCode());
+
         // Idempotency: if an AWAITING_PAYMENT bid exists (e.g. payment sheet crashed),
         // resume it instead of creating a new one. Relu ICI, sous le verrou de l'annonce : deux
         // checkouts simultanés sans colis préalable ne créent jamais de doublon.
@@ -219,7 +228,16 @@ public class BidCheckoutService {
             CreatePaymentRequest resumeReq = new CreatePaymentRequest();
             resumeReq.setBidId(existing.getId());
             resumeReq.setSavePaymentMethod(req.savePaymentMethod());
-            PaymentResponse resumed = paymentService.createEscrow(resumeReq, firebaseUid);
+            // Code ajouté, changé ou retiré après avoir quitté la feuille de paiement : le prix figé au premier
+            // essai ne vaut plus, l'expéditeur a vu un autre total. Un prix négocié ne porte pas de code promo.
+            boolean promoChanged = existing.getNegotiatedGrossEur() == null
+                    && !Objects.equals(promoCode, existing.getPromoCode());
+            if (promoChanged) {
+                requireUsablePromo(promoCode, sender.getId());
+            }
+            PaymentResponse resumed = promoChanged
+                    ? paymentService.createEscrowWithNewPromo(resumeReq, firebaseUid, promoCode)
+                    : paymentService.createEscrow(resumeReq, firebaseUid);
             return new BidCheckoutResponse(
                 existing.getId(),
                 resumed.getClientSecret(),
@@ -273,10 +291,15 @@ public class BidCheckoutService {
                                : hasGrid          ? BidPricingMode.GRID
                                :                    BidPricingMode.KG;
 
+        // Avant tout colis et tout appel Stripe : l'expéditeur a vu le total remisé, on ne le débite pas du prix
+        // plein parce que le code a expiré entre le devis et le paiement.
+        requireUsablePromo(promoCode, sender.getId());
+
         String ip = resolveClientIp(httpRequest);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         BidEntity bid = new BidEntity();
+        bid.setPromoCode(promoCode);
         bid.setAnnouncementId(announcement.getId());
         bid.setSenderId(sender.getId());
         // La devise est celle de l'annonce, jamais le défaut de l'entité.
@@ -498,6 +521,18 @@ public class BidCheckoutService {
             // faire dans CETTE transaction doit survivre au 409, sinon l'expéditeur lit
             // « déjà payé » et retrouve un colis toujours « à payer ».
             throw new BidAlreadyPaidException();
+        }
+    }
+
+    /** Code promo comme il est rangé sur le colis : sans espaces, en majuscules ; vide = aucun code. */
+    private static String normalizePromoCode(String raw) {
+        return raw == null || raw.isBlank() ? null : raw.strip().toUpperCase(Locale.ROOT);
+    }
+
+    /** Refuse (422/404 {@code promo-*}) un code que l'expéditeur ne peut pas utiliser. Sans code : rien. */
+    private void requireUsablePromo(String promoCode, UUID senderId) {
+        if (promoCode != null) {
+            promoService.validateAndGetDiscount(promoCode, senderId, PromoCodeTarget.SENDER);
         }
     }
 
