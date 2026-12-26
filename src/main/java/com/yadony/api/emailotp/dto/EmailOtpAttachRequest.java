@@ -12,6 +12,8 @@ import jakarta.validation.constraints.Size;
  * valide pourrait s'attribuer l'adresse d'un tiers.
  */
 public record EmailOtpAttachRequest(
-        @NotBlank @Email @Size(max = 255) String email,
+        @NotBlank @Email @Size(max = 255)
+        @Pattern(regexp = "\\p{ASCII}*", message = "{validation.email.ascii-only}")
+        String email,
         @NotBlank @Pattern(regexp = "\\d{6}", message = "{validation.code.six-digits-required}") String code
 ) {}
