@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,6 +20,16 @@ public class ExchangeLog {
     static final int MAX_ACTIONS = 500;
     static final int MAX_OTHERS = 200;
     static final int MAX_READ = 100;
+    /** Échanges en attente d'écriture : au-delà (base coupée longtemps), les plus anciens sont perdus. */
+    static final int MAX_UNSAVED = 5_000;
+
+    /**
+     * Échange prêt à être écrit dans l'historique.
+     *
+     * @param revision version lue : si l'échange a changé depuis, il reste à réécrire
+     */
+    public record Unsaved(ExchangeView view, boolean action, long revision) {
+    }
 
     /** Échange en cours. Modifié par le fil de la requête puis par ses suites différées. */
     static final class Exchange {
@@ -31,6 +42,7 @@ public class ExchangeLog {
         private ExchangeOrigin actor;
         private long id;
         private long revision;
+        private long changedNanos;
         private ExchangeKind kind;
         private String method;
         private String route;
@@ -53,6 +65,8 @@ public class ExchangeLog {
 
     private final Deque<Exchange> actions = new ArrayDeque<>();
     private final Deque<Exchange> others = new ArrayDeque<>();
+    private final Map<Long, Exchange> unsaved = new LinkedHashMap<>();
+    private boolean recording;
     private long revision;
     private long nextId = 1;
 
@@ -73,6 +87,7 @@ public class ExchangeLog {
             return;
         }
         e.revision = ++revision;
+        toSave(e, nowNanos);
         // Une suite différée a échoué : l'échange passe avec les actions, où il sera vu et gardé.
         if (failed == 1 && !e.action && others.remove(e)) {
             keep(e, true);
@@ -89,6 +104,48 @@ public class ExchangeLog {
         e.revision = ++revision;
         e.stored = true;
         keep(e, e.kind != null || broken(e));
+        toSave(e, System.nanoTime());
+    }
+
+    /** L'historique est branché : sans lui, rien n'est mis de côté pour être écrit. */
+    synchronized void record(boolean on) {
+        recording = on;
+        if (!on) {
+            unsaved.clear();
+        }
+    }
+
+    private void toSave(Exchange e, long nowNanos) {
+        if (!recording) {
+            return;
+        }
+        e.changedNanos = nowNanos;
+        unsaved.put(e.id, e);
+        if (unsaved.size() > MAX_UNSAVED) {
+            unsaved.remove(unsaved.keySet().iterator().next());
+        }
+    }
+
+    /**
+     * Échanges à écrire, du plus ancien au plus récent. Ceux qui ont bougé il y a moins de
+     * {@code settleNanos} attendent : leur notification part souvent juste après la réponse.
+     */
+    synchronized List<Unsaved> unsaved(long nowNanos, long settleNanos, int max) {
+        return unsaved.values().stream()
+                .filter(e -> nowNanos - e.changedNanos >= settleNanos)
+                .limit(max)
+                .map(e -> new Unsaved(view(e), e.action, e.revision))
+                .toList();
+    }
+
+    /** Écrits : ceux qui ont changé entre-temps restent à réécrire. */
+    synchronized void saved(List<Unsaved> written) {
+        for (Unsaved w : written) {
+            Exchange e = unsaved.get(w.view().id());
+            if (e != null && e.revision == w.revision()) {
+                unsaved.remove(w.view().id());
+            }
+        }
     }
 
     private void keep(Exchange e, boolean action) {

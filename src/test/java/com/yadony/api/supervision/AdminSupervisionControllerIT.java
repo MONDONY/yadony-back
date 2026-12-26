@@ -105,4 +105,25 @@ class AdminSupervisionControllerIT {
         assertThat(existing).containsAll(
                 Arrays.stream(ExchangeKind.values()).flatMap(k -> k.routes().stream()).toList());
     }
+
+    @Test
+    void historyIsOffInTestsButItsContractHolds() throws Exception {
+        var admin = user("admin").authorities(() -> "ROLE_ADMIN", () -> "CONFIG_MANAGE");
+        String period = "?from=2030-01-01T10:00:00Z&to=2030-01-01T11:00:00Z";
+        mockMvc.perform(get("/admin/supervision/usage" + period).with(admin))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.available").value(false))
+                .andExpect(jsonPath("$.services", hasSize(0)));
+        mockMvc.perform(get("/admin/supervision/history" + period + "&service=SMS&oldestFirst=true").with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false));
+        mockMvc.perform(get("/admin/supervision/usage?from=2030-01-02T10:00:00Z&to=2030-01-01T10:00:00Z").with(admin))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("supervision-invalid-period"));
+        for (String path : new String[] {"usage", "history"}) {
+            mockMvc.perform(get("/admin/supervision/" + path + period)
+                    .with(user("admin").authorities(() -> "ROLE_ADMIN"))).andExpect(status().isForbidden());
+        }
+    }
 }

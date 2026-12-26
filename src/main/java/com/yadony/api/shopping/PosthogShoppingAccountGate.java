@@ -1,5 +1,7 @@
 package com.yadony.api.shopping;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -107,6 +109,7 @@ class PosthogShoppingAccountGate implements ShoppingAccountGate {
                                 .build(ClientHttpRequestFactorySettings.defaults()
                                         .withConnectTimeout(TIMEOUT)
                                         .withReadTimeout(TIMEOUT))))
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.OTHER))
                 .build();
     }
 

@@ -8,6 +8,7 @@ import java.net.http.HttpTimeoutException;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Point d'entrée statique du suivi des services : les clients HTTP sortants sont construits à
@@ -102,6 +103,30 @@ public final class ServiceCalls {
     /** Une vérification qui ne rend pas la main : signalée depuis un autre thread. */
     public static void probeTimedOut(ObservedService service, long durationMs) {
         callLog.failure(service, durationMs, true, TIMEOUT, null, Instant.now());
+    }
+
+    private static final LongAdder SQL = new LongAdder();
+
+    /** La base n'a pas de client à observer : son activité est le nombre de requêtes SQL. */
+    static void countSql() {
+        SQL.increment();
+    }
+
+    public static void record(boolean on) {
+        callLog.record(on);
+    }
+
+    /** Comptages par minute à ajouter à l'historique ; les rendre par {@link #giveBack} en cas d'échec. */
+    public static List<ServiceCallLog.MinuteCount> takeCounts() {
+        long sql = SQL.sumThenReset();
+        if (sql > 0) {
+            callLog.count(ObservedService.DATABASE, Instant.now(), sql, 0, 0);
+        }
+        return callLog.takeCounts();
+    }
+
+    public static void giveBack(List<ServiceCallLog.MinuteCount> counts) {
+        callLog.giveBack(counts);
     }
 
     public static ServiceHealth health(ObservedService service) {

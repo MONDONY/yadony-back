@@ -131,4 +131,29 @@ class ExchangeLogTest {
         assertThat(log.changedSince(0, false)).extracting(ExchangeView::origin)
                 .containsExactly(ExchangeOrigin.TRAVELER_APP, ExchangeOrigin.WEB, ExchangeOrigin.STRIPE);
     }
+
+    @Test
+    @DisplayName("à écrire : une fois posé, et de nouveau s'il change pendant l'écriture")
+    void unsaved() {
+        done("POST", "/announcements", 201);
+        assertThat(log.unsaved(Long.MAX_VALUE, 0, 10)).as("historique éteint").isEmpty();
+        log.record(true);
+        Exchange e = done("POST", "/announcements", 201);
+        done("GET", "/bids/me", 200);
+        assertThat(log.unsaved(System.nanoTime(), 60_000 * MS, 10)).isEmpty();
+
+        List<ExchangeLog.Unsaved> batch = log.unsaved(System.nanoTime(), 0, 10);
+        assertThat(batch).extracting(ExchangeLog.Unsaved::action).containsExactly(true, false);
+        log.step(e, ObservedService.NOTIFICATIONS, 1, null, System.nanoTime());
+        log.saved(batch);
+        assertThat(log.unsaved(System.nanoTime(), 0, 10)).singleElement()
+                .satisfies(u -> assertThat(u.view().steps()).hasSize(1));
+
+        for (int i = 0; i < ExchangeLog.MAX_UNSAVED + 10; i++) {
+            done("GET", "/bids/me", 200);
+        }
+        assertThat(log.unsaved(System.nanoTime(), 0, Integer.MAX_VALUE)).hasSize(ExchangeLog.MAX_UNSAVED);
+        log.record(false);
+        assertThat(log.unsaved(System.nanoTime(), 0, 10)).isEmpty();
+    }
 }

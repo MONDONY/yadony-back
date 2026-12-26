@@ -1,5 +1,7 @@
 package com.yadony.api.common.stripe;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import com.yadony.api.common.HttpErrorSummary;
 import io.sentry.Sentry;
 import io.sentry.SentryLevel;
@@ -172,6 +174,7 @@ public class AdminAlertService {
                         .build(ClientHttpRequestFactorySettings.defaults()
                                 .withConnectTimeout(Duration.ofSeconds(5))
                                 .withReadTimeout(Duration.ofSeconds(10))))
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.OTHER))
                 .build();
     }
 

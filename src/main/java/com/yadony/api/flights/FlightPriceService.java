@@ -1,5 +1,6 @@
 package com.yadony.api.flights;
 
+import com.yadony.api.common.supervision.ExchangeTrace;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
@@ -76,7 +77,8 @@ public class FlightPriceService {
     FlightPriceService(TravelpayoutsClient client, Duration ttl, Executor executor) {
         this.client = client;
         this.cache = Caffeine.newBuilder().expireAfterWrite(ttl).maximumSize(5_000).build();
-        this.executor = executor;
+        // Recherche en parallèle : chaque appel reste rattaché à l'échange qui l'a demandée.
+        this.executor = task -> executor.execute(ExchangeTrace.carry(task));
     }
 
     public boolean isAvailable() {

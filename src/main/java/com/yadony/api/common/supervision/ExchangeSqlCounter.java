@@ -8,6 +8,7 @@ public class ExchangeSqlCounter implements StatementInspector {
     @Override
     public String inspect(String sql) {
         ExchangeTrace.countSql();
+        ServiceCalls.countSql();
         return sql;
     }
 }
