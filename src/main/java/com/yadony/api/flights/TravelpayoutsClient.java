@@ -1,5 +1,7 @@
 package com.yadony.api.flights;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.slf4j.Logger;
@@ -62,7 +64,9 @@ public class TravelpayoutsClient {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5_000);
         factory.setReadTimeout(10_000);
-        return RestClient.builder().requestFactory(factory).build();
+        return RestClient.builder().requestFactory(factory)
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.FLIGHTS))
+                .build();
     }
 
     public boolean isConfigured() {

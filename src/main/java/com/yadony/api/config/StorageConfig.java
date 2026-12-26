@@ -1,5 +1,7 @@
 package com.yadony.api.config;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import com.yadony.api.common.supervision.StorageCallInterceptor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -36,7 +38,9 @@ public class StorageConfig {
      */
     @Bean
     public RestTemplate restTemplate() {
-        return new RestTemplate(OutboundHttpTimeouts.requestFactory());
+        RestTemplate template = new RestTemplate(OutboundHttpTimeouts.requestFactory());
+        template.getInterceptors().add(new ServiceCallInterceptor(ObservedService.SMS));
+        return template;
     }
 
     @Bean

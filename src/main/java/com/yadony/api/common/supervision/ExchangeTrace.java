@@ -1,5 +1,6 @@
 package com.yadony.api.common.supervision;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -57,7 +58,7 @@ public final class ExchangeTrace {
     }
 
     /** La même tâche, rattachée à l'échange du fil qui la confie (traitements après la réponse). */
-    static Runnable carry(Runnable task) {
+    public static Runnable carry(Runnable task) {
         ExchangeLog.Exchange current = CURRENT.get();
         if (current == null) {
             return task;
@@ -75,6 +76,19 @@ public final class ExchangeTrace {
                 }
             }
         };
+    }
+
+    /** Met de côté les échanges à écrire dans l'historique. */
+    public static void record(boolean on) {
+        exchangeLog.record(on);
+    }
+
+    public static List<ExchangeLog.Unsaved> unsaved(Duration settle, int max) {
+        return exchangeLog.unsaved(System.nanoTime(), settle.toNanos(), max);
+    }
+
+    public static void saved(List<ExchangeLog.Unsaved> written) {
+        exchangeLog.saved(written);
     }
 
     public static long revision() {

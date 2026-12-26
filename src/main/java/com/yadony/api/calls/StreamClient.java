@@ -1,5 +1,7 @@
 package com.yadony.api.calls;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.http.client.ClientHttpRequestFactorySettings;
@@ -89,6 +91,7 @@ public class StreamClient {
                                 .build(ClientHttpRequestFactorySettings.defaults()
                                         .withConnectTimeout(Duration.ofSeconds(5))
                                         .withReadTimeout(Duration.ofSeconds(10)))))
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.CALLS))
                 .build();
     }
 }

@@ -1,5 +1,7 @@
 package com.yadony.api.payments.currency;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -55,7 +57,9 @@ public class EcbRateClient {
                 new org.springframework.http.client.SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5_000);
         factory.setReadTimeout(10_000);
-        return RestClient.builder().requestFactory(factory).build();
+        return RestClient.builder().requestFactory(factory)
+                .requestInterceptor(new ServiceCallInterceptor(ObservedService.OTHER))
+                .build();
     }
 
     EcbRateClient(RestClient restClient, String url) {
