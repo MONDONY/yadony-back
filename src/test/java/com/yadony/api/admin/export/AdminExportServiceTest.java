@@ -197,10 +197,10 @@ class AdminExportServiceTest {
         a.setPricePerKg(new BigDecimal("9.50"));
         a.setCurrency("eur");
         a.setPickupAddressLabel("12 rue de la Paix, Paris");
-        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+        when(announcementRepository.findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(any(), any(), any()))
                 .thenReturn(List.of(a));
 
-        String csv = text(service().exportAnnouncements(null, null));
+        String csv = text(service().exportAnnouncements(null, null, null));
 
         assertThat(csv).startsWith("\uFEFF");
         assertThat(csv).contains("id,voyageurId,modeTransport,villeDepart,paysDepart,villeArrivee,paysArrivee");
@@ -215,33 +215,79 @@ class AdminExportServiceTest {
     @Test
     void exportAnnouncements_nullAmounts_writeEmptyCells() {
         AnnouncementEntity a = new AnnouncementEntity();
-        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+        when(announcementRepository.findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(any(), any(), any()))
                 .thenReturn(List.of(a));
 
-        String csv = text(service().exportAnnouncements(null, null));
+        String csv = text(service().exportAnnouncements(null, null, null));
 
         assertThat(csv.lines().count()).isEqualTo(2);
     }
 
     @Test
-    void exportAnnouncements_passesDateRangeAsInclusiveBounds() {
-        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+    void exportAnnouncements_filtersOnDepartureDate_andAllStatusesByDefault() {
+        when(announcementRepository.findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(any(), any(), any()))
                 .thenReturn(List.of());
 
-        service().exportAnnouncements(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+        service().exportAnnouncements(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), null);
 
-        verify(announcementRepository).findAllByCreatedAtBetweenOrderByCreatedAtAsc(
-                LocalDate.of(2026, 12, 1).atStartOfDay(), LocalDate.of(2027, 1, 1).atStartOfDay());
+        verify(announcementRepository).findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31),
+                java.util.EnumSet.allOf(AnnouncementStatus.class));
+    }
+
+    @Test
+    void exportAnnouncements_noDates_usesOpenBoundsSoFutureTripsAreIncluded() {
+        when(announcementRepository.findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(any(), any(), any()))
+                .thenReturn(List.of());
+
+        service().exportAnnouncements(null, null, List.of());
+
+        verify(announcementRepository).findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(
+                LocalDate.of(2000, 1, 1), LocalDate.of(2100, 12, 31),
+                java.util.EnumSet.allOf(AnnouncementStatus.class));
+    }
+
+    @Test
+    void exportAnnouncements_statusFilter_isCaseInsensitiveAndTrimmed() {
+        when(announcementRepository.findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(any(), any(), any()))
+                .thenReturn(List.of());
+
+        service().exportAnnouncements(null, null, List.of("active", " IN_PROGRESS ", ""));
+
+        verify(announcementRepository).findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(
+                any(), any(), eq(java.util.EnumSet.of(AnnouncementStatus.ACTIVE, AnnouncementStatus.IN_PROGRESS)));
+    }
+
+    @Test
+    void exportAnnouncements_unknownStatus_isRejectedNotIgnored() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> service().exportAnnouncements(null, null, List.of("ACTIVE", "FINISHED")))
+                .isInstanceOf(com.yadony.api.common.YadonyBusinessException.class)
+                .extracting(e -> ((com.yadony.api.common.YadonyBusinessException) e).getStatus())
+                .isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST);
+        org.mockito.Mockito.verifyNoInteractions(announcementRepository);
+    }
+
+    @Test
+    void exportPackageRequests_filtersOnCreationDate_andStatus() {
+        when(packageRequestRepository.findAllByCreatedAtBetweenAndStatusInOrderByCreatedAtAsc(any(), any(), any()))
+                .thenReturn(List.of());
+
+        service().exportPackageRequests(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), List.of("open", "NEGOTIATING"));
+
+        verify(packageRequestRepository).findAllByCreatedAtBetweenAndStatusInOrderByCreatedAtAsc(
+                LocalDate.of(2026, 12, 1).atStartOfDay(), LocalDate.of(2027, 1, 1).atStartOfDay(),
+                java.util.EnumSet.of(PackageRequestStatus.OPEN, PackageRequestStatus.NEGOTIATING));
     }
 
     @Test
     void exportAnnouncements_neutralisesFormulaInCityName() {
         AnnouncementEntity a = new AnnouncementEntity();
         a.setDepartureCity("=HYPERLINK(\"http://x\")");
-        when(announcementRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+        when(announcementRepository.findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(any(), any(), any()))
                 .thenReturn(List.of(a));
 
-        String csv = text(service().exportAnnouncements(null, null));
+        String csv = text(service().exportAnnouncements(null, null, null));
 
         assertThat(csv).contains("'=HYPERLINK");
     }
@@ -265,10 +311,10 @@ class AdminExportServiceTest {
         r.setRecipientName("Awa Diop");
         r.setRecipientPhone("+221770000000");
         r.setPickupAddressLabel("3 avenue Jean Jaurès, Lyon");
-        when(packageRequestRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+        when(packageRequestRepository.findAllByCreatedAtBetweenAndStatusInOrderByCreatedAtAsc(any(), any(), any()))
                 .thenReturn(List.of(r));
 
-        String csv = text(service().exportPackageRequests(null, null));
+        String csv = text(service().exportPackageRequests(null, null, null));
 
         assertThat(csv).startsWith("\uFEFF");
         assertThat(csv).contains("id,expediteurId,villeDepart,villeArrivee,dateSouhaitee,poidsKg,taille");
@@ -283,10 +329,10 @@ class AdminExportServiceTest {
 
     @Test
     void exportPackageRequests_empty_writesOnlyHeader() {
-        when(packageRequestRepository.findAllByCreatedAtBetweenOrderByCreatedAtAsc(any(), any()))
+        when(packageRequestRepository.findAllByCreatedAtBetweenAndStatusInOrderByCreatedAtAsc(any(), any(), any()))
                 .thenReturn(List.of());
 
-        String csv = text(service().exportPackageRequests(null, null));
+        String csv = text(service().exportPackageRequests(null, null, null));
 
         assertThat(csv.lines().count()).isEqualTo(1);
     }

@@ -8,10 +8,14 @@ import com.yadony.api.disputes.DisputeEntity;
 import com.yadony.api.disputes.DisputeRepository;
 import com.yadony.api.matching.AnnouncementEntity;
 import com.yadony.api.matching.AnnouncementRepository;
+import com.yadony.api.matching.AnnouncementStatus;
 import com.yadony.api.payments.PaymentEntity;
+import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.payments.PaymentRepository;
 import com.yadony.api.requests.entity.PackageRequestEntity;
+import com.yadony.api.requests.entity.PackageRequestStatus;
 import com.yadony.api.requests.repository.PackageRequestRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -32,6 +36,10 @@ public class AdminExportService {
 
     /** Borne basse par défaut quand `from` est absent — antérieure au lancement de la plateforme. */
     private static final LocalDate DEFAULT_FROM = LocalDate.of(2020, 1, 1);
+
+    /** Bornes ouvertes sur la date de départ des annonces quand `from` ou `to` est absent. */
+    private static final LocalDate DEPARTURE_MIN = LocalDate.of(2000, 1, 1);
+    private static final LocalDate DEPARTURE_MAX = LocalDate.of(2100, 12, 31);
 
     private final PaymentRepository paymentRepository;
     private final UserRepository userRepository;
@@ -145,9 +153,12 @@ public class AdminExportService {
      * Annonces (trajets) créées sur la période. Aucune donnée personnelle : le voyageur n'est
      * identifié que par son id (nom et téléphone restent dans l'export users).
      */
-    public byte[] exportAnnouncements(LocalDate from, LocalDate to) {
+    public byte[] exportAnnouncements(LocalDate from, LocalDate to, List<String> statuses) {
+        // `from`/`to` portent ici sur la date de DÉPART (un trajet futur ou passé), pas sur sa création.
         List<AnnouncementEntity> announcements = announcementRepository
-                .findAllByCreatedAtBetweenOrderByCreatedAtAsc(lower(from), upper(to));
+                .findAllByDepartureDateBetweenAndStatusInOrderByDepartureDateAscCreatedAtAsc(
+                        from != null ? from : DEPARTURE_MIN, to != null ? to : DEPARTURE_MAX,
+                        parseStatuses(statuses, AnnouncementStatus.class));
         CsvWriter sb = new CsvWriter("id,voyageurId,modeTransport,villeDepart,paysDepart,villeArrivee,paysArrivee,"
                 + "dateDepart,dateArrivee,statut,capaciteKg,kgDisponibles,kgReserves,prixParKg,devise,"
                 + "negociable,voyageurPro,voyageurGpPro,masquee,vues,creeLe");
@@ -182,9 +193,10 @@ public class AdminExportService {
      * Demandes d'envoi créées sur la période. Pas de destinataire ni d'adresse : l'expéditeur
      * n'est identifié que par son id.
      */
-    public byte[] exportPackageRequests(LocalDate from, LocalDate to) {
+    public byte[] exportPackageRequests(LocalDate from, LocalDate to, List<String> statuses) {
         List<PackageRequestEntity> requests = packageRequestRepository
-                .findAllByCreatedAtBetweenOrderByCreatedAtAsc(lower(from), upper(to));
+                .findAllByCreatedAtBetweenAndStatusInOrderByCreatedAtAsc(
+                        lower(from), upper(to), parseStatuses(statuses, PackageRequestStatus.class));
         CsvWriter sb = new CsvWriter("id,expediteurId,villeDepart,villeArrivee,dateSouhaitee,poidsKg,taille,"
                 + "modeTransport,categorieContenu,prixCible,devise,negociable,statut,valeurColis,"
                 + "deviseValeurColis,vues,creeLe");
@@ -212,6 +224,26 @@ public class AdminExportService {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /**
+     * Statuts demandés (valeurs de l'enum, casse libre) ; absents ou vides : tous. Une valeur inconnue
+     * est refusée plutôt qu'ignorée : un export « tous » à la place du filtre voulu serait trompeur.
+     */
+    private static <E extends Enum<E>> java.util.Set<E> parseStatuses(List<String> raw, Class<E> type) {
+        java.util.Set<E> parsed = java.util.EnumSet.noneOf(type);
+        if (raw != null) {
+            for (String value : raw) {
+                if (value == null || value.isBlank()) continue;
+                try {
+                    parsed.add(Enum.valueOf(type, value.trim().toUpperCase(java.util.Locale.ROOT)));
+                } catch (IllegalArgumentException e) {
+                    throw YadonyBusinessException.localized(
+                            HttpStatus.BAD_REQUEST, "invalid-export-status", "problem.admin.invalid-export-status");
+                }
+            }
+        }
+        return parsed.isEmpty() ? java.util.EnumSet.allOf(type) : parsed;
+    }
 
     private static LocalDateTime lower(LocalDate from) {
         return (from != null ? from : DEFAULT_FROM).atStartOfDay();

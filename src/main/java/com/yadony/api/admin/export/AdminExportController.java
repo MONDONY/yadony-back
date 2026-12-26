@@ -18,13 +18,17 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
 /**
  * Exports CSV du back-office admin (conformité / comptabilité).
- * GET /admin/exports/{type} — type ∈ transactions | users | disputes | payouts | announcements | package-requests.
+ * GET /admin/exports/{type}?from&to&status — type ∈ transactions | users | disputes | payouts |
+ * announcements | package-requests. {@code status} (valeurs séparées par des virgules) ne
+ * s'applique qu'à announcements et package-requests ; les autres types l'ignorent.
+ * {@code from}/{@code to} : date de création, sauf announcements (date de départ).
  */
 @RestController
 @RequestMapping("/admin/exports")
@@ -44,6 +48,7 @@ public class AdminExportController {
             @PathVariable String type,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) List<String> status,
             Authentication authentication) {
 
         // Résolu avant l'export : un export de données sans acteur identifié n'a pas lieu.
@@ -53,15 +58,16 @@ public class AdminExportController {
             case "users" -> exportService.exportUsers(from, to);
             case "disputes" -> exportService.exportDisputes(from, to);
             case "payouts" -> exportService.exportPayouts(from, to);
-            case "announcements" -> exportService.exportAnnouncements(from, to);
-            case "package-requests" -> exportService.exportPackageRequests(from, to);
+            case "announcements" -> exportService.exportAnnouncements(from, to, status);
+            case "package-requests" -> exportService.exportPackageRequests(from, to, status);
             default -> throw YadonyBusinessException.localized(HttpStatus.BAD_REQUEST, "invalid-export-type", "problem.admin.invalid-export-type");
         };
 
         auditService.log("EXPORT", null, "EXPORT_RUN", adminId, Map.of(
                 "type", type,
                 "from", Objects.toString(from, ""),
-                "to", Objects.toString(to, "")));
+                "to", Objects.toString(to, ""),
+                "status", status != null ? String.join(",", status) : ""));
 
         String filename = type
                 + (from != null ? "_" + from : "")

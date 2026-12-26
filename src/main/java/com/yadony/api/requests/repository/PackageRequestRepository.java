@@ -21,9 +21,13 @@ public interface PackageRequestRepository
 
     Page<PackageRequestEntity> findBySenderIdOrderByCreatedAtDesc(UUID senderId, Pageable pageable);
 
-    /** Export CSV admin : demandes créées sur la période, ordre chronologique (supprimées exclues par @SQLRestriction). */
-    List<PackageRequestEntity> findAllByCreatedAtBetweenOrderByCreatedAtAsc(
-            java.time.LocalDateTime from, java.time.LocalDateTime to);
+    /**
+     * Export CSV admin : demandes créées sur la période ([from, to[) et dont le statut est l'un de ceux demandés,
+     * ordre chronologique (supprimées exclues par @SQLRestriction).
+     */
+    List<PackageRequestEntity> findAllByCreatedAtBetweenAndStatusInOrderByCreatedAtAsc(
+            java.time.LocalDateTime from, java.time.LocalDateTime to,
+            java.util.Collection<com.yadony.api.requests.entity.PackageRequestStatus> statuses);
 
     /** Même liste avec départage par identifiant : pagination stable à dates égales (fiche admin). */
     Page<PackageRequestEntity> findBySenderIdOrderByCreatedAtDescIdDesc(UUID senderId, Pageable pageable);
