@@ -1,5 +1,6 @@
 package com.yadony.api.config;
 
+import com.yadony.api.common.supervision.ServiceCallInterceptor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -43,8 +44,12 @@ class OutboundHttpTimeoutsTest {
     void smsRestTemplateUsesTheTimeouts() {
         RestTemplate restTemplate = new StorageConfig().restTemplate();
 
-        assertThat(restTemplate.getRequestFactory()).isInstanceOf(SimpleClientHttpRequestFactory.class);
-        assertThat(ReflectionTestUtils.getField(restTemplate.getRequestFactory(), "readTimeout")).isEqualTo(15_000);
+        // Le suivi des appels (page « En direct ») enveloppe la fabrique : les délais se lisent dessous.
+        assertThat(restTemplate.getInterceptors()).hasOnlyElementsOfType(ServiceCallInterceptor.class).hasSize(1);
+        Object factory = ReflectionTestUtils.getField(restTemplate.getRequestFactory(), "requestFactory");
+        assertThat(factory).isInstanceOf(SimpleClientHttpRequestFactory.class);
+        assertThat(ReflectionTestUtils.getField(factory, "connectTimeout")).isEqualTo(5_000);
+        assertThat(ReflectionTestUtils.getField(factory, "readTimeout")).isEqualTo(15_000);
     }
 
     @Test
