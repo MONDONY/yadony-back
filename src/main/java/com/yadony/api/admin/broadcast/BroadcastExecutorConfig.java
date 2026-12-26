@@ -9,13 +9,12 @@ import java.util.concurrent.ThreadPoolExecutor;
 /**
  * Executeur dedie au broadcast, volontairement etroit.
  *
- * <p>⚠️ Spring Boot auto-configure deja un {@code applicationTaskExecutor} (aliase
- * {@code taskExecutor}) que tous les {@code @Async} sans qualifieur utilisent — dont les
- * listeners de {@code NotificationDispatcher}. Ajouter ce second executeur ne les
- * deplace PAS : Spring resout le defaut par le nom {@code taskExecutor}. En contrepartie,
- * tout point d'entree de broadcast DOIT porter le qualifieur explicite
- * {@code @Async("broadcastExecutor")}, sans quoi un envoi de masse partagerait la file des
- * notifications transactionnelles et les retarderait.
+ * <p>⚠️ Les {@code @Async} sans qualifieur, dont les listeners de {@code NotificationDispatcher},
+ * passent par le pool de {@code AsyncConfig}. Spring Boot ne cree pas ici son
+ * {@code applicationTaskExecutor} : declarer cet executeur suffit a l'en empecher. Tout point
+ * d'entree de broadcast DOIT donc porter le qualifieur explicite {@code @Async("broadcastExecutor")},
+ * sans quoi un envoi de masse partagerait la file des notifications transactionnelles et les
+ * retarderait.
  *
  * <p>Un seul thread : un broadcast doit rester une trainee de fond, jamais une rafale qui
  * concurrence le trafic applicatif. File courte + {@code CallerRunsPolicy} : au-dela de
