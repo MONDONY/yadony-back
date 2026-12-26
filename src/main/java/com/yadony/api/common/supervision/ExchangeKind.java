@@ -70,8 +70,10 @@ public enum ExchangeKind {
 
     SIGN_UP(ExchangeOrigin.APP, "POST /auth/register"),
     CODE_SENT(ExchangeOrigin.APP, "POST /auth/email-otp/send", "POST /auth/sms-otp/send"),
+    CODE_CHECKED(ExchangeOrigin.APP, "POST /auth/email-otp/verify", "POST /auth/sms-otp/verify"),
     IDENTITY_CHECK(ExchangeOrigin.APP, "POST /kyc/session"),
-    IDENTITY_EVENT(ExchangeOrigin.IDENTITY, "POST /kyc/webhook/didit");
+    IDENTITY_EVENT(ExchangeOrigin.IDENTITY, "POST /kyc/webhook/didit"),
+    ASSISTANT_ASKED(ExchangeOrigin.APP, "POST /assistant/ask");
 
     private static final Map<String, ExchangeKind> BY_ROUTE = Arrays.stream(values())
             .flatMap(k -> k.routes.stream().map(r -> Map.entry(r, k)))

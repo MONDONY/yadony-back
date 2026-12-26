@@ -19,7 +19,19 @@ public enum ObservedService {
     NOTIFICATIONS(Set.of(), 5_000),
     MESSAGING(Set.of(), 5_000),
     MESSAGE_FUNCTION(Set.of(401, 403), 5_000),
-    EMAIL(Set.of(401, 403, 429), 5_000);
+    EMAIL(Set.of(401, 403, 429), 5_000),
+    /** Twilio et Africa's Talking. Un 429 de Verify vise un numéro qui insiste, pas notre compte. */
+    SMS(Set.of(401, 403), 5_000),
+    /** Appels audio et vidéo (Stream). */
+    CALLS(Set.of(401, 403, 429), 5_000),
+    /** Recherche d'adresses (Google Places). */
+    ADDRESSES(Set.of(401, 403, 429), 5_000),
+    /** Prix des vols (Travelpayouts). */
+    FLIGHTS(Set.of(401, 403, 429), 5_000),
+    /** Fournisseurs d'intelligence artificielle de l'assistant. */
+    ASSISTANT(Set.of(), 15_000),
+    /** Petits services réunis : alertes Telegram, taux de change de la BCE, PostHog. */
+    OTHER(Set.of(401, 403, 429), 5_000);
 
     private final Set<Integer> failingStatuses;
     private final long slowMs;

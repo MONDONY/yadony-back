@@ -1,5 +1,7 @@
 package com.yadony.api.assistant.llm;
 
+import com.yadony.api.common.supervision.ObservedService;
+import com.yadony.api.common.supervision.ServiceCalls;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -33,10 +35,26 @@ public class LlmClients {
     }
 
     String complete(LlmProviderConfig provider, String system, String user, Duration timeout) {
-        if (isAnthropic(provider.baseUrl())) {
-            return anthropic.complete(provider, system, user, timeout);
+        long start = System.nanoTime();
+        try {
+            String answer = isAnthropic(provider.baseUrl())
+                    ? anthropic.complete(provider, system, user, timeout)
+                    : openAi.complete(provider, system, user, timeout);
+            ServiceCalls.success(ObservedService.ASSISTANT, ServiceCalls.elapsedMs(start));
+            return answer;
+        } catch (LlmCallException e) {
+            ServiceCalls.failure(ObservedService.ASSISTANT, ServiceCalls.elapsedMs(start), codeOf(e));
+            throw e;
         }
-        return openAi.complete(provider, system, user, timeout);
+    }
+
+    private static String codeOf(LlmCallException e) {
+        return switch (e.status()) {
+            case LlmCallException.NETWORK -> ServiceCalls.UNREACHABLE;
+            case LlmCallException.INVALID_OUTPUT -> "INVALID_OUTPUT";
+            case LlmCallException.BLOCKED_ADDRESS -> "BLOCKED_ADDRESS";
+            default -> String.valueOf(e.status());
+        };
     }
 
     /**

@@ -72,6 +72,7 @@ yadony:
   # Page « En direct » : jamais d'appel réel aux prestataires pendant les tests.
   supervision:
     probes-enabled: false
+    history-enabled: false
   # Les scénarios Cucumber créent des dizaines de comptes depuis la même IP (127.0.0.1) :
   # les limites par IP de production (6 inscriptions, 12 envois et 30 vérifications de code
   # par heure) les bloqueraient en 429. Valeurs de production prouvées par ratelimit/*Test.

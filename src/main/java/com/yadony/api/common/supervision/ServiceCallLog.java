@@ -2,10 +2,12 @@ package com.yadony.api.common.supervision;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -26,6 +28,21 @@ public class ServiceCallLog {
     /** Le serveur reçoit beaucoup d'appels : une erreur isolée ne le dit pas instable. */
     static final int SERVER_MIN_FAILURES = 5;
     static final double SERVER_FAILURE_RATE = 0.05;
+
+    /** Un mois de minutes pour un service : largement assez pour une base coupée quelques heures. */
+    static final int MAX_UNSAVED = 45_000;
+
+    /** Comptage d'un service sur une minute, à ajouter à l'historique. */
+    public record MinuteCount(ObservedService service, Instant minute, long calls, long failures, long totalMs) {
+
+        MinuteCount plus(MinuteCount other) {
+            return new MinuteCount(service, minute, calls + other.calls, failures + other.failures,
+                    totalMs + other.totalMs);
+        }
+    }
+
+    private record MinuteKey(ObservedService service, Instant minute) {
+    }
 
     private static final int CONSECUTIVE_FAILURES_DOWN = 2;
     private static final Pattern UNSAFE_CODE = Pattern.compile("[^A-Za-z0-9_.-]");
@@ -56,6 +73,8 @@ public class ServiceCallLog {
 
     private final Map<ObservedService, Activity> activities = new EnumMap<>(ObservedService.class);
     private final Deque<ServiceError> errors = new ArrayDeque<>();
+    private final Map<MinuteKey, MinuteCount> unsaved = new HashMap<>();
+    private boolean recording;
     private long nextErrorId = 1;
 
     public synchronized void success(ObservedService service, long durationMs, boolean probe, Instant now) {
@@ -70,6 +89,7 @@ public class ServiceCallLog {
         minute.observedFailures++;
         if (!probe) {
             minute.failures++;
+            count(service, now, 0, 1, 0);
         }
         a.consecutiveFailures++;
         a.lastFailureAt = now;
@@ -89,6 +109,7 @@ public class ServiceCallLog {
         Activity a = observe(ObservedService.SERVER, durationMs, false, now);
         Minute minute = a.minutes.peekLast();
         minute.failures++;
+        count(ObservedService.SERVER, now, 0, 1, 0);
         minute.observedFailures++;
         a.consecutiveFailures++;
         a.lastFailureAt = now;
@@ -107,6 +128,37 @@ public class ServiceCallLog {
         }
         add(new ServiceError(nextErrorId++, now, ObservedService.SERVER, a.lastFailureCode, requestId,
                 method, route, httpStatus));
+    }
+
+    synchronized void record(boolean on) {
+        recording = on;
+        if (!on) {
+            unsaved.clear();
+        }
+    }
+
+    synchronized void count(ObservedService service, Instant at, long calls, long failures, long totalMs) {
+        if (recording) {
+            add(new MinuteCount(service, at.truncatedTo(ChronoUnit.MINUTES), calls, failures, totalMs));
+        }
+    }
+
+    private void add(MinuteCount count) {
+        MinuteKey key = new MinuteKey(count.service(), count.minute());
+        if (unsaved.containsKey(key) || unsaved.size() < MAX_UNSAVED) {
+            unsaved.merge(key, count, MinuteCount::plus);
+        }
+    }
+
+    /** Comptages à écrire. Retirés : les rendre par {@link #giveBack} si l'écriture échoue. */
+    synchronized List<MinuteCount> takeCounts() {
+        List<MinuteCount> counts = List.copyOf(unsaved.values());
+        unsaved.clear();
+        return counts;
+    }
+
+    synchronized void giveBack(List<MinuteCount> counts) {
+        counts.forEach(this::add);
     }
 
     /** Dernières erreurs, la plus récente d'abord. */
@@ -173,6 +225,7 @@ public class ServiceCallLog {
             minute.calls++;
             minute.totalMs += ms;
             a.total++;
+            count(service, now, 1, 0, ms);
         }
         a.lastMs = ms;
         a.lastCallAt = now;
