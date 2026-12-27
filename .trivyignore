@@ -19,3 +19,10 @@ CVE-2026-47884
 # text/event-stream, ni WebFlux). Ajoutée le 2026-10-09 : à RETIRER dès qu'un Spring
 # Boot 3.5.x embarque un spring-webmvc corrigé.
 CVE-2026-47890
+
+# CVE-2026-59313 (spring-webmvc 6.2.19, corruption de flux Server-Sent Events avec le
+# framework web fonctionnel) : aucun correctif publié en 6.2.x (corrigée seulement en
+# 7.0.9, Spring Boot 4). Le back n'utilise pas ce framework (ni RouterFunction, ni
+# HandlerFunction, ni ServerResponse) et n'expose aucun flux SSE. Ajoutée le 2026-12-27 :
+# à RETIRER dès qu'un Spring Boot 3.5.x embarque un spring-webmvc corrigé.
+CVE-2026-59313

@@ -166,6 +166,16 @@ class BlockServiceTest {
     }
 
     @Test
+    void blockedRelationIdsFor_gardeAussiLesContrepartiesEnTransaction() {
+        UUID trading = UUID.randomUUID();
+        when(blockRepo.findBlockedRelationIds(me)).thenReturn(List.of(other, trading));
+
+        assertThat(service.blockedRelationIdsFor(me)).containsExactlyInAnyOrder(other, trading);
+        assertThat(service.blockedRelationIdsFor(null)).isEmpty();
+        verifyNoInteractions(bidRepository);
+    }
+
+    @Test
     void unblock_supprimeLaRelation() {
         when(blockRepo.deleteByBlockerIdAndBlockedId(me, other)).thenReturn(1);
         service.unblock(me, other);

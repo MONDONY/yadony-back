@@ -565,6 +565,14 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
                       @Param("gapBefore") java.time.LocalDateTime gapBefore);
 
     /**
+     * Dernière connexion de ceux qui acceptent de la montrer ; les autres sont absents du résultat.
+     * Projection : la messagerie relit la présence chaque minute, sans charger les utilisateurs.
+     */
+    @Query("SELECT u.id AS id, u.lastSeenAt AS lastSeenAt FROM UserEntity u "
+            + "WHERE u.id IN :ids AND u.showLastSeen = true AND u.lastSeenAt IS NOT NULL")
+    java.util.List<UserPresenceView> findPresenceByIds(@Param("ids") java.util.Collection<UUID> ids);
+
+    /**
      * Envois menés à bien par un utilisateur (FLUTTER-NV) : colis livrés ({@code COMPLETED})
      * dont il était l'expéditeur ou le voyageur. Une seule requête agrégée ; un colis compte
      * une fois, l'expéditeur ne pouvant pas transporter son propre colis.
