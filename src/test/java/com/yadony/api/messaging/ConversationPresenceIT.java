@@ -165,6 +165,7 @@ class ConversationPresenceIT {
         AnnouncementEntity trip = persistTrip();
         ConversationEntity inquiry = conversationRepository.saveAndFlush(ConversationEntity.forInquiry(
                 awa.getId(), trip.getId(), moussa.getId(), "conv_inq_" + UUID.randomUUID()));
+        conversationRepository.markInquiryFirstMessage(inquiry.getId(), LocalDateTime.now(ZoneOffset.UTC));
         BidEntity bid = persistBid(BidStatus.IN_TRANSIT, null);
         ConversationEntity recipient = conversationRepository.saveAndFlush(ConversationEntity.forRecipient(
                 bid.getId(), awa.getId(), moussa.getId(), "conv_rcp_" + UUID.randomUUID()));
@@ -172,6 +173,17 @@ class ConversationPresenceIT {
         presence(awa).andExpect(jsonPath("$.items.length()").value(2));
         presenceOf(awa, inquiry.getId()).andExpect(jsonPath("$.items[0].online").value(true));
         presenceOf(awa, recipient.getId()).andExpect(jsonPath("$.items[0].online").value(true));
+    }
+
+    /** Le voyageur ne voit pas encore ce fil : il ignorerait qu'on suit sa présence, sans pouvoir bloquer. */
+    @Test
+    void questionOuverteSansMessage_absente() throws Exception {
+        seen(moussa, 10);
+        ConversationEntity inquiry = conversationRepository.saveAndFlush(ConversationEntity.forInquiry(
+                awa.getId(), persistTrip().getId(), moussa.getId(), "conv_inq_" + UUID.randomUUID()));
+
+        presence(awa).andExpect(jsonPath("$.items.length()").value(0));
+        presenceOf(awa, inquiry.getId()).andExpect(jsonPath("$.items.length()").value(0));
     }
 
     @Test

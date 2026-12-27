@@ -104,9 +104,14 @@ public class ConversationPresenceService {
                 .collect(Collectors.toMap(BidEntity::getId, Function.identity()));
     }
 
-    /** Même règle que {@code readOnly} dans la réponse d'une conversation, plus les fils vidés. */
+    /**
+     * Même règle que {@code readOnly} dans la réponse d'une conversation, plus les fils vidés et les
+     * questions jamais écrites : l'autre ignore ce fil, il suffirait de l'ouvrir pour suivre sa
+     * présence à son insu.
+     */
     private static boolean isOpen(ConversationEntity conv, UUID userId, BidEntity bid) {
         return !conv.isMessagesPurged()
+                && !conv.isInquiryWithoutMessage()
                 && !conv.isReadOnlyFor(userId)
                 && !ConversationService.isClosedBySenderNoShow(conv, bid)
                 && !ConversationService.isClosedByNeverAccepted(conv, bid);

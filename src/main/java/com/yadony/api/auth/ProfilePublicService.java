@@ -95,7 +95,10 @@ public class ProfilePublicService {
         // Filtré ici, jamais côté app : sans consentement, le pays ne part pas.
         String residenceCountry = user.isShowResidenceCountry() ? user.getCountry() : null;
         Integer measuredResponseMinutes = measuredResponseMinutes(userId);
-        Integer lastSeenDaysAgo = lastSeenDaysAgo(user);
+        // Un colis en cours garde le profil visible malgré un blocage : la dernière connexion, elle,
+        // est tue comme dans la messagerie. La montrer ici trahirait le blocage.
+        Integer lastSeenDaysAgo = blockVisibility.blockedRelationIdsFor(viewerId).contains(userId)
+                ? null : lastSeenDaysAgo(user);
 
         return new ProfilePublicResponse(
                 userId.toString(),
