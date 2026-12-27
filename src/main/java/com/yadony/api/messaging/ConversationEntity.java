@@ -149,6 +149,11 @@ public class ConversationEntity extends BaseEntity {
         return kind == ConversationKind.INQUIRY;
     }
 
+    /** Question ouverte où le demandeur n'a encore rien écrit : son destinataire ne la voit pas. */
+    public boolean isInquiryWithoutMessage() {
+        return isInquiry() && inquiryFirstMessageAt == null;
+    }
+
     public boolean isQuotaLifted() {
         return quotaLiftedAt != null;
     }

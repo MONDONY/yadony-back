@@ -154,4 +154,10 @@ public class BlockService implements BlockVisibility {
                 .filter(id -> !stillTrading.contains(id))
                 .collect(Collectors.toSet());
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> blockedRelationIdsFor(UUID viewerId) {
+        return viewerId == null ? Set.of() : Set.copyOf(blockRepo.findBlockedRelationIds(viewerId));
+    }
 }

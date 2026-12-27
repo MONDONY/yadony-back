@@ -39,7 +39,7 @@ class AuthControllerRegisterRaceTest {
     private AuthController controller() {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(UID, null, java.util.List.of()));
-        return new AuthController(authService, guestClaimService, usernameService);
+        return new AuthController(authService, guestClaimService, usernameService, mock(UserActivityService.class));
     }
 
     @AfterEach

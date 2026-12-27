@@ -342,6 +342,19 @@ class ProfilePublicServiceTest {
         assertThat(profilePublicService.getProfilePublic(USER_ID, VIEWER_ID).lastSeenDaysAgo()).isNull();
     }
 
+    /** Colis en cours : le profil reste ouvert, mais « Actif aujourd'hui » trahirait un blocage que la messagerie tait. */
+    @Test
+    @DisplayName("dernière connexion : tue en cas de blocage, même quand un colis en cours garde le profil visible")
+    void getProfilePublic_lastSeenDaysAgo_blocked() {
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(ratingService.getUserRatings(eq(USER_ID), eq(0), eq(3), eq(VIEWER_ID)))
+                .thenReturn(stubRatingSummary());
+        setFieldQuiet(user, "lastSeenAt", java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
+        when(blockVisibility.blockedRelationIdsFor(VIEWER_ID)).thenReturn(Set.of(USER_ID));
+
+        assertThat(profilePublicService.getProfilePublic(USER_ID, VIEWER_ID).lastSeenDaysAgo()).isNull();
+    }
+
     @Test
     @DisplayName("fiabilité expéditeur : le compteur d'incidents n'est plus servi, mais reste compté sur l'utilisateur")
     void getProfilePublic_senderIncidentCount_notExposed() throws Exception {

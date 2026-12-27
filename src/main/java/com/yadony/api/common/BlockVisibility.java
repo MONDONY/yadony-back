@@ -31,4 +31,11 @@ public interface BlockVisibility {
 
     /** IDs à retirer des listes présentées à {@code viewerId}. */
     Set<UUID> hiddenUserIdsFor(UUID viewerId);
+
+    /**
+     * Tous les IDs en relation de blocage avec {@code viewerId}, dans un sens ou dans l'autre,
+     * transaction en cours comprise. Pour ce qui reste masqué même quand la coordination continue
+     * (présence dans la messagerie).
+     */
+    Set<UUID> blockedRelationIdsFor(UUID viewerId);
 }

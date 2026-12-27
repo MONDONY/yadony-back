@@ -41,12 +41,14 @@ public class AuthController {
     private final GuestClaimService guestClaimService;
 
     private final UsernameService usernameService;
+    private final UserActivityService userActivityService;
 
     public AuthController(AuthService authService, GuestClaimService guestClaimService,
-                          UsernameService usernameService) {
+                          UsernameService usernameService, UserActivityService userActivityService) {
         this.authService = authService;
         this.guestClaimService = guestClaimService;
         this.usernameService = usernameService;
+        this.userActivityService = userActivityService;
     }
 
     /**
@@ -102,6 +104,16 @@ public class AuthController {
     public ResponseEntity<UserResponse> getProfile() {
         String firebaseUid = requireFirebaseUid();
         return ResponseEntity.ok(authService.getProfile(firebaseUid));
+    }
+
+    /**
+     * Signal de présence, envoyé toutes les 50 secondes par l'app au premier plan et par l'onglet
+     * visible du site Pro. Toujours 204 pour une session valide.
+     */
+    @PostMapping("/me/presence")
+    public ResponseEntity<Void> recordPresence() {
+        userActivityService.recordPresence(requireFirebaseUid());
+        return ResponseEntity.noContent().build();
     }
 
     @PatchMapping("/me")
