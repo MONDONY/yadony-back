@@ -980,7 +980,7 @@ public class ConversationService {
     }
 
     /** Interlocuteur de la conversation, déduit de l'entité sans requête. */
-    private static UUID otherUserId(ConversationEntity conv, UUID currentUserId) {
+    static UUID otherUserId(ConversationEntity conv, UUID currentUserId) {
         return conv.participantAId().equals(currentUserId) ? conv.getTravelerId() : conv.participantAId();
     }
 

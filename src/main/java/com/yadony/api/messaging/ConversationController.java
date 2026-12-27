@@ -8,6 +8,7 @@ import com.yadony.api.common.YadonyBusinessException;
 import java.util.List;
 import com.yadony.api.messaging.dto.BatchConversationRequest;
 import com.yadony.api.messaging.dto.BatchConversationResponse;
+import com.yadony.api.messaging.dto.ConversationPresenceResponse;
 import com.yadony.api.messaging.dto.ConversationResponse;
 import com.yadony.api.messaging.dto.InquiryRequest;
 import com.yadony.api.messaging.dto.LastMessageRequest;
@@ -38,19 +39,22 @@ public class ConversationController {
     private final BlockVisibility blockVisibility;
     private final ConversationBatchService batchService;
     private final InquiryCapability inquiryCapability;
+    private final ConversationPresenceService presenceService;
 
     public ConversationController(ConversationRepository conversationRepository,
                                    ConversationService conversationService,
                                    UserRepository userRepository,
                                    BlockVisibility blockVisibility,
                                    ConversationBatchService batchService,
-                                   InquiryCapability inquiryCapability) {
+                                   InquiryCapability inquiryCapability,
+                                   ConversationPresenceService presenceService) {
         this.conversationRepository = conversationRepository;
         this.conversationService = conversationService;
         this.userRepository = userRepository;
         this.blockVisibility = blockVisibility;
         this.batchService = batchService;
         this.inquiryCapability = inquiryCapability;
+        this.presenceService = presenceService;
     }
 
     // GET /conversations — paginated list for the authenticated user
@@ -95,6 +99,14 @@ public class ConversationController {
 
         Page<ConversationResponse> responsePage = new PageImpl<>(content, pageable, sorted.size());
         return ResponseEntity.ok(PageResponse.from(responsePage));
+    }
+
+    // GET /conversations/presence : « en ligne » et dernière connexion des interlocuteurs, pour les
+    // fils actifs ou pour un seul (?conversationId=). Lecture légère, relue chaque minute par l'app.
+    @GetMapping("/presence")
+    public ResponseEntity<ConversationPresenceResponse> getPresence(
+            @RequestParam(required = false) UUID conversationId) {
+        return ResponseEntity.ok(presenceService.forUser(resolveCurrentUser().getId(), conversationId));
     }
 
     // GET /conversations/{id} — single conversation
