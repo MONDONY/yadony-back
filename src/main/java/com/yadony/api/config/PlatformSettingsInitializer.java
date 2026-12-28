@@ -208,6 +208,8 @@ public class PlatformSettingsInitializer {
                 String.valueOf(smsOtpMaxSendsPerHourGlobalProperty));
         defaults.put(PlatformSettingKey.SMS_OTP_MAX_SENDS_PER_DAY_GLOBAL,
                 String.valueOf(smsOtpMaxSendsPerDayGlobalProperty));
+        defaults.put(PlatformSettingKey.SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR,
+                String.valueOf(PlatformSettingKey.DEFAULT_SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR));
         // Amorcé une seule fois depuis YADONY_SMS_BLOCKED_COUNTRY_CODES, comme les réglages SMS
         // ci-dessus : le back-office fait ensuite autorité.
         defaults.put(PlatformSettingKey.SMS_BLOCKED_COUNTRY_CODES, smsBlockedCountryCodesProperty);

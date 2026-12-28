@@ -68,4 +68,23 @@ class SmsOtpRepositoryLimitsTest {
         assertThat(repository.countSuccessfulSince(PHONE, now.minusMinutes(10))).isEqualTo(2);
         assertThat(repository.countSuccessfulSince("+221700000009", now.minusMinutes(10))).isZero();
     }
+
+    @Test
+    @DisplayName("countOtherUnverifiedNumbersSince : numéros du pays sans code validé, chacun une fois, hors demandeur")
+    void countsOtherUnverifiedNumbersOfTheCountry() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime later = now.plusMinutes(10);
+        token("+2250700000001", later, null);
+        token("+2250700000001", later, null); // renvoi : même numéro, compté une fois
+        token("+2250700000002", later, null);
+        token("+2250700000003", later, null); // premier code perdu, renvoi validé : vrai utilisateur
+        token("+2250700000003", later, now);
+        token("+2250700000004", later, null); // le demandeur lui-même
+        token("+221700000005", later, null);  // autre pays
+
+        assertThat(repository.countOtherUnverifiedNumbersSince("+225", "+2250700000004", now.minusHours(1)))
+                .isEqualTo(2);
+        assertThat(repository.countOtherUnverifiedNumbersSince("+225", "+2250700000004", now.plusHours(1)))
+                .isZero();
+    }
 }
