@@ -377,6 +377,50 @@ class NotificationDispatcherTest {
         verify(fcmService).sendToUser(eq(travelerId), eq("Litige résolu"), any(), any());
     }
 
+    /** Un seul problème, un seul message : deux litiges automatiques sur un même colis (26 et 27/12). */
+    @Test
+    void onDisputeOpened_parcelAlreadyInDispute_notifiesNobody() {
+        OpenDisputeLookup lookup = mock(OpenDisputeLookup.class);
+        when(lookup.hasEarlierOpenDispute(bidId, "SENDER_NO_SHOW_UNCONTESTED")).thenReturn(true);
+
+        dispatcherWith(lookup).onDisputeOpened(
+                new DisputeOpenedEvent(bidId, senderId, travelerId, "SENDER_NO_SHOW_UNCONTESTED"));
+
+        verify(notificationService, never()).persist(any(), any(), any(), any(), any(), anyBoolean());
+        verify(fcmService, never()).sendToUser(any(), any(), any(), any());
+    }
+
+    @Test
+    void onDisputeOpened_firstDisputeOfTheParcel_notifiesBothParties() {
+        dispatcherWith(mock(OpenDisputeLookup.class)).onDisputeOpened(
+                new DisputeOpenedEvent(bidId, senderId, travelerId, "HANDOVER_UNCONFIRMED"));
+
+        verify(notificationService).persist(eq(senderId), eq("DISPUTE_OPENED"), any(), any(), any(), eq(true));
+        verify(notificationService).persist(eq(travelerId), eq("DISPUTE_OPENED"), any(), any(), any(), eq(true));
+    }
+
+    @Test
+    void onDisputeResolved_anotherDisputeStillOpen_waitsForTheLastOne() {
+        UUID disputeId = UUID.randomUUID();
+        OpenDisputeLookup lookup = mock(OpenDisputeLookup.class);
+        when(lookup.hasOtherOpenDispute(bidId, disputeId)).thenReturn(true);
+        DisputeResolvedEvent event = new DisputeResolvedEvent(
+                disputeId, bidId, senderId, travelerId, "RESOLVED_FOR_TRAVELER", "HANDOVER_UNCONFIRMED");
+
+        dispatcherWith(lookup).onDisputeResolved(event);
+        verify(notificationService, never()).persist(any(), any(), any(), any(), any(), anyBoolean());
+
+        when(lookup.hasOtherOpenDispute(bidId, disputeId)).thenReturn(false);
+        dispatcherWith(lookup).onDisputeResolved(event);
+        verify(notificationService).persist(eq(senderId), eq("DISPUTE_RESOLVED"), any(), any(), any(), eq(false));
+        verify(notificationService).persist(eq(travelerId), eq("DISPUTE_RESOLVED"), any(), any(), any(), eq(false));
+    }
+
+    private NotificationDispatcher dispatcherWith(OpenDisputeLookup lookup) {
+        return new NotificationDispatcher(fcmService, smsService, userRepository, notificationService,
+                blockVisibility, TestMessages.resolver(), null, lookup);
+    }
+
     // ── AnnouncementInProgressEvent ───────────────────────────────────────────
 
     /**

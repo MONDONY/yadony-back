@@ -77,6 +77,8 @@ public class NotificationDispatcher {
     private final BlockVisibility blockVisibility;
     private final MessagesResolver messagesResolver;
     private final NotificationEmailService notificationEmails;
+    /** {@code null} dans les tests qui n'exercent pas les litiges. */
+    private final OpenDisputeLookup openDisputes;
 
     /** Sans e-mails : tests qui n'exercent que le push et le feed. */
     public NotificationDispatcher(FcmService fcmService, SmsService smsService,
@@ -88,14 +90,27 @@ public class NotificationDispatcher {
                 messagesResolver, null);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
+    /** Sans lecture des litiges ouverts : chaque litige prévient les parties. */
     public NotificationDispatcher(FcmService fcmService, SmsService smsService,
                                   UserRepository userRepository,
                                   NotificationService notificationService,
                                   BlockVisibility blockVisibility,
                                   MessagesResolver messagesResolver,
                                   NotificationEmailService notificationEmails) {
+        this(fcmService, smsService, userRepository, notificationService, blockVisibility,
+                messagesResolver, notificationEmails, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public NotificationDispatcher(FcmService fcmService, SmsService smsService,
+                                  UserRepository userRepository,
+                                  NotificationService notificationService,
+                                  BlockVisibility blockVisibility,
+                                  MessagesResolver messagesResolver,
+                                  NotificationEmailService notificationEmails,
+                                  OpenDisputeLookup openDisputes) {
         this.notificationEmails = notificationEmails;
+        this.openDisputes = openDisputes;
         this.fcmService = fcmService;
         this.smsService = smsService;
         this.userRepository = userRepository;
@@ -839,6 +854,11 @@ public class NotificationDispatcher {
 
     @EventListener @Async
     public void onDisputeOpened(DisputeOpenedEvent event) {
+        // Colis déjà en litige pour un autre motif : les parties le savent, un second « Litige ouvert » ferait doublon.
+        if (openDisputes != null && openDisputes.hasEarlierOpenDispute(event.getBidId(), event.getType())) {
+            log.info("Colis {} déjà en litige : ouverture {} non notifiée", event.getBidId(), event.getType());
+            return;
+        }
         Map<String, String> data = Map.of("type", "DISPUTE_OPENED", "bidId", event.getBidId().toString());
         var forSender = NotificationTexts.disputeOpenedForSender(messagesFor(event.getSenderId()));
         var forTraveler = NotificationTexts.disputeOpenedForTraveler(messagesFor(event.getTravelerId()));
@@ -849,6 +869,11 @@ public class NotificationDispatcher {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Async
     public void onDisputeResolved(DisputeResolvedEvent event) {
+        // Un autre litige reste ouvert sur ce colis : « Litige résolu » attend le dernier.
+        if (openDisputes != null && openDisputes.hasOtherOpenDispute(event.bidId(), event.disputeId())) {
+            log.info("Colis {} encore en litige : résolution de {} non notifiée", event.bidId(), event.disputeId());
+            return;
+        }
         Map<String, String> data = disputeData(
                 "DISPUTE_RESOLVED", event.disputeId(), event.bidId());
         notifyDisputeParties(event.senderId(), event.travelerId(), NotificationTexts::disputeResolved, data);

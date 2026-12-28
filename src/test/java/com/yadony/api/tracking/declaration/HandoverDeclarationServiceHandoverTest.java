@@ -305,6 +305,14 @@ class HandoverDeclarationServiceHandoverTest {
         verify(notificationDispatcher, never()).notifyUser(any(), any(), any(), any());
     }
 
+    /** Avant la date limite, l'expéditeur a déjà le rappel « Plus que 2 h pour déposer ». */
+    @Test
+    void askSender_beforeTheDeadline_waitsForTheDeadlineToNotify() {
+        bid.setHandoverDeadline(NOW_UTC.plusHours(1));
+
+        assertThat(service.askSender(bidId).getNextReminderAt()).isEqualTo(NOW_UTC.plusHours(1));
+    }
+
     @Test
     void askSender_whenOpenExists_isIdempotent() {
         HandoverDeclarationEntity existing = declaration(DeclarationStatus.ASKED);
