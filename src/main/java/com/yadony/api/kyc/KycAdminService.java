@@ -107,6 +107,9 @@ public class KycAdminService {
 
         String previousSessionId = kyc.getVerificationSessionId();
         KycVerificationStatus previousStatus = kyc.getStatus();
+        // Second clic : tout est déjà à zéro, l'utilisateur a déjà été prévenu.
+        boolean alreadyReset = user.getKycStatus() == KycStatus.NOT_STARTED
+                && previousStatus == KycVerificationStatus.PENDING && previousSessionId == null;
 
         // Best-effort : une session injoignable ou déjà terminée ne doit jamais bloquer la
         // remise à zéro locale (même politique que KycService.abandonSession).
@@ -134,8 +137,10 @@ public class KycAdminService {
                         "previousStatus", previousStatus.name(),
                         "previousSessionId", previousSessionId != null ? previousSessionId : ""));
 
-        var text = com.yadony.api.notifications.NotificationTexts.kycReset(notificationDispatcher.messagesFor(userId));
-        notificationDispatcher.notifyUser(userId, text.title(), text.body(), Map.of("type", "KYC_RESET"));
+        if (!alreadyReset) {
+            var text = com.yadony.api.notifications.NotificationTexts.kycReset(notificationDispatcher.messagesFor(userId));
+            notificationDispatcher.notifyUser(userId, text.title(), text.body(), Map.of("type", "KYC_RESET"));
+        }
 
         log.info("KYC reset for user {} by admin {}", userId, adminId);
 

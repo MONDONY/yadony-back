@@ -95,8 +95,9 @@ public class DeclarationReminderRunner {
 
     /**
      * Première question à l'expéditeur : colis {@code ACCEPTED}, remise non scannée, aucune déclaration, trajet non
-     * parti, {@code firstAskBeforeDeadline} (2 h) avant la date limite de dépôt. La question part dans le même passage
-     * (sauf pause de nuit : elle part alors à 07:00 par la relance échue).
+     * parti, {@code firstAskBeforeDeadline} (2 h) avant la date limite de dépôt. L'app l'affiche aussitôt ; sa
+     * notification part à la date limite par la relance échue (07:00 si elle tombe dans la pause de nuit), ou dans ce
+     * passage si la date limite est déjà atteinte.
      */
     public void askSendersDue(Instant now) {
         LocalDateTime nowUtc = utc(now);
@@ -205,7 +206,8 @@ public class DeclarationReminderRunner {
 
     /**
      * Première notification d'une question qui vient d'être posée ({@code ASKED}, aucune relance partie) : elle part
-     * tout de suite, comme la spec le demande, sauf dans la pause de nuit où la relance échue de 07:00 la portera.
+     * tout de suite, sauf dans la pause de nuit, où la relance échue de 07:00 la portera, et sauf si elle est planifiée
+     * plus tard (question à l'expéditeur avant la date limite de dépôt).
      */
     private void sendFirstQuestion(HandoverDeclarationEntity d, Instant now) {
         if (d == null || d.getStatus() != DeclarationStatus.ASKED || d.getReminderCount() != 0) {
@@ -218,6 +220,9 @@ public class DeclarationReminderRunner {
             return;
         }
         LocalDateTime nowUtc = utc(now);
+        if (d.getNextReminderAt() != null && d.getNextReminderAt().isAfter(nowUtc)) {
+            return;
+        }
         ZoneId zone = d.getStage() == DeclarationStage.HANDOVER
                 ? TripTimezones.zoneOf(announcement.getTimezone()) : service.deliveryZoneOf(announcement);
         if (!ReminderSchedule.outOfQuietHours(nowUtc, zone, properties.quietStart(), properties.quietEnd())

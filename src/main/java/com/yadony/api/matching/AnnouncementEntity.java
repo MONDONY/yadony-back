@@ -54,6 +54,13 @@ public class AnnouncementEntity extends BaseEntity {
     @Column(name = "published_at")
     private java.time.LocalDateTime publishedAt;
 
+    /**
+     * Villes et date de départ du trajet tel qu'il a été annoncé pour la dernière fois (V451) : dépublié puis republié
+     * à l'identique, il ne prévient plus personne ({@link #markAnnounced}). {@code null} = jamais annoncé.
+     */
+    @Column(name = "announced_trip", length = 600)
+    private String announcedTrip;
+
     @Column(name = "traveler_id", nullable = false)
     private UUID travelerId;
 
@@ -749,6 +756,23 @@ public class AnnouncementEntity extends BaseEntity {
         if (publishedAt == null && status != AnnouncementStatus.DRAFT) {
             publishedAt = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
         }
+        if (status != AnnouncementStatus.DRAFT) {
+            markAnnounced();
+        }
+    }
+
+    /**
+     * Note que ce trajet est annoncé avec ses villes et sa date actuelles.
+     *
+     * @return faux s'il l'avait déjà été à l'identique : abonnés, alertes et expéditeurs fidèles sont déjà prévenus
+     */
+    boolean markAnnounced() {
+        String trip = departureCity + "|" + arrivalCity + "|" + departureDate;
+        if (trip.equals(announcedTrip)) {
+            return false;
+        }
+        announcedTrip = trip;
+        return true;
     }
 
     AnnouncementStatus getPersistedStatus() { return persistedStatus; }

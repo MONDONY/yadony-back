@@ -2438,6 +2438,7 @@ public class AnnouncementService {
         if (!alreadyCountedThisMonth) {
             announcement.setPublishedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
         }
+        boolean newOffer = announcement.markAnnounced();
         AnnouncementEntity saved = announcementRepository.save(announcement);
 
         auditService.log("USER", user.getId(), "ANNOUNCEMENT_PUBLISHED", saved.getId(),
@@ -2446,8 +2447,13 @@ public class AnnouncementService {
                        "departureDate", saved.getDepartureDate().toString()));
 
         // Le brouillon devient réel : c'est ici (et non à sa création) que les expéditeurs
-        // doivent en être informés — cf. matching/notifications/alertes corridor.
-        publishMatchingEvents(saved, user);
+        // doivent en être informés — cf. matching/notifications/alertes corridor. Dépublié puis republié à
+        // l'identique, ils le sont déjà : seul le nombre de trajets actifs du voyageur change.
+        if (newOffer) {
+            publishMatchingEvents(saved, user);
+        } else {
+            eventPublisher.publishEvent(new TripActivityChangedEvent(saved.getId(), saved.getTravelerId()));
+        }
 
         return getAnnouncementDetail(saved.getId(), firebaseUid);
     }

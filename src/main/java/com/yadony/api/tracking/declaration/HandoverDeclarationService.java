@@ -127,8 +127,10 @@ public class HandoverDeclarationService {
     // ── Expéditeur ───────────────────────────────────────────────────────────
 
     /**
-     * Question « Avez-vous remis votre colis ? » posée par la tâche des relances : déclaration {@code ASKED}
-     * relancée tout de suite (hors pause de nuit). Une déclaration déjà ouverte est rendue telle quelle.
+     * Question « Avez-vous remis votre colis ? » posée par la tâche des relances : déclaration {@code ASKED}, visible
+     * tout de suite dans l'app. Sa notification attend la date limite de dépôt (et la fin de la pause de nuit) : 2 h
+     * avant, l'expéditeur reçoit déjà « Plus que 2 h pour déposer » ({@code HANDOVER_REMINDER_H2}). Une déclaration
+     * déjà ouverte est rendue telle quelle.
      *
      * <p>{@code noRollbackFor} : la tâche des relances appelle cette méthode dans sa transaction {@code REQUIRES_NEW}
      * et attrape l'erreur métier attendue (colis plus accepté, signalement d'absence ouvert). Tous ces refus sont levés
@@ -150,7 +152,11 @@ public class HandoverDeclarationService {
 
         HandoverDeclarationEntity d = newDeclaration(bid, DeclarationStage.HANDOVER, DeclarationParty.SENDER);
         d.setStatus(DeclarationStatus.ASKED);
-        d.setNextReminderAt(ReminderSchedule.outOfQuietHours(now(), zoneOf(announcement),
+        LocalDateTime notifyAt = now();
+        if (bid.getHandoverDeadline() != null && bid.getHandoverDeadline().isAfter(notifyAt)) {
+            notifyAt = bid.getHandoverDeadline();
+        }
+        d.setNextReminderAt(ReminderSchedule.outOfQuietHours(notifyAt, zoneOf(announcement),
                 properties.quietStart(), properties.quietEnd()));
         d = declarations.save(d);
         audit(d, "HANDOVER_ASKED", null, Map.of());
