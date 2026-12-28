@@ -146,8 +146,27 @@ class DeclarationReminderRunnerTest {
         verify(bidRepository).lockForUpdate(bidId);
     }
 
+    /**
+     * Doublon du 24/12 : « Colis remis ? » partait 2 h avant la date limite, en même temps que le rappel « Plus que
+     * 2 h pour déposer ». La question est posée dans l'app tout de suite, sa notification attend la date limite.
+     */
     @Test
-    void askSendersDue_sendsFirstQuestionImmediately() {
+    void askSendersDue_beforeDeadline_asksInTheAppButNotifiesOnlyAtTheDeadline() {
+        when(declarations.findHandoverAskCandidates(NOW_UTC.plusHours(2), NOW_UTC.minusHours(24)))
+                .thenReturn(List.of(bidId));
+
+        runner.askSendersDue(NOW);
+
+        HandoverDeclarationEntity saved = savedDeclaration();
+        assertThat(saved.getStatus()).isEqualTo(DeclarationStatus.ASKED);
+        assertThat(saved.getReminderCount()).isZero();
+        assertThat(saved.getNextReminderAt()).isEqualTo(NOW_UTC.plusMinutes(90));
+        verify(notificationDispatcher, never()).notifyUser(any(), anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    void askSendersDue_deadlineAlreadyPassed_sendsFirstQuestionImmediately() {
+        bid.setHandoverDeadline(NOW_UTC.minusMinutes(5));
         when(declarations.findHandoverAskCandidates(NOW_UTC.plusHours(2), NOW_UTC.minusHours(24)))
                 .thenReturn(List.of(bidId));
 
@@ -188,7 +207,7 @@ class DeclarationReminderRunnerTest {
         DeclarationReminderRunner cadence = runnerFor(realService(start));
         when(declarations.findHandoverAskCandidates(any(), any())).thenReturn(List.of(bidId));
 
-        cadence.askSendersDue(start); // la question
+        cadence.askSendersDue(start); // la question est posée, sa notification attend la date limite
         HandoverDeclarationEntity d = savedDeclaration();
         when(declarations.findById(declId)).thenReturn(Optional.of(d));
         java.util.List<LocalDateTime> next = new java.util.ArrayList<>();
@@ -198,10 +217,11 @@ class DeclarationReminderRunnerTest {
             next.add(d.getNextReminderAt());
         }
 
-        // Envois à 06:00 (la question), 08:00, 12:00 et le lendemain 07:00 à Paris ; un jour de silence, puis rien.
-        assertThat(next).containsExactly(
-                LocalDateTime.of(2026, 12, 1, 8, 0), LocalDateTime.of(2026, 12, 1, 12, 0),
-                LocalDateTime.of(2026, 12, 2, 6, 0), LocalDateTime.of(2026, 12, 3, 6, 0), null);
+        // Envois à 07:00 UTC (la question, à la date limite), 09:00, 13:00 et le lendemain 07:00 ; un jour de
+        // silence, puis rien.
+        assertThat(next).containsExactly(LocalDateTime.of(2026, 12, 1, 7, 0),
+                LocalDateTime.of(2026, 12, 1, 9, 0), LocalDateTime.of(2026, 12, 1, 13, 0),
+                LocalDateTime.of(2026, 12, 2, 7, 0), LocalDateTime.of(2026, 12, 3, 7, 0), null);
         verify(notificationDispatcher, times(4)).notifyUser(eq(senderId), anyString(), anyString(), anyMap());
         assertThat(d.getStatus()).isEqualTo(DeclarationStatus.ASKED);
     }

@@ -229,6 +229,21 @@ class KycAdminServiceTest {
     }
 
     @Test
+    @DisplayName("reset cliqué deux fois : une seule notification à l'utilisateur")
+    void resetForUser_twice_notifiesOnce() {
+        UserEntity user = buildUser(KycStatus.VERIFIED);
+        KycVerificationEntity kyc = buildKyc(user.getId(), KycVerificationStatus.VERIFIED, null);
+        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(kycRepository.findByUserId(user.getId())).thenReturn(Optional.of(kyc));
+
+        service.resetForUser(user.getId(), ADMIN_ID, "motif");
+        KycAdminStatusResponse second = service.resetForUser(user.getId(), ADMIN_ID, "motif");
+
+        assertThat(second.kycStatus()).isEqualTo("NOT_STARTED");
+        verify(notificationDispatcher, times(1)).notifyUser(eq(user.getId()), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("reset : l'échec de l'annulation Stripe ne bloque pas la remise à zéro locale")
     void resetForUser_stripeCancelFails_stillResetsLocally() {
         UserEntity user = buildUser(KycStatus.PENDING);

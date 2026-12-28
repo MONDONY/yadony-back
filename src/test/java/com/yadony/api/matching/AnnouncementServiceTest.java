@@ -4619,6 +4619,44 @@ class AnnouncementServiceTest {
         }
 
         @Test
+        @DisplayName("même trajet dépublié puis republié → personne n'est prévenu une seconde fois")
+        void publishAnnouncement_sameTripRepublished_announcesOnce() {
+            UserEntity user = verifiedProUser();
+            AnnouncementEntity draft = draftEntityOwnedBy(user);
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+            when(announcementRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            announcementService.publishAnnouncement(draft.getId(), FIREBASE_UID);
+            draft.setStatus(AnnouncementStatus.DRAFT);
+            announcementService.publishAnnouncement(draft.getId(), FIREBASE_UID);
+
+            assertThat(draft.getStatus()).isEqualTo(AnnouncementStatus.ACTIVE);
+            verify(eventPublisher, times(1)).publishEvent(any(com.yadony.api.matching.events.AnnouncementCreatedEvent.class));
+            verify(eventPublisher, times(1)).publishEvent(any(AnnouncementPublishedEvent.class));
+            // Le compteur « trajets actifs » du voyageur est quand même remis à jour.
+            verify(eventPublisher, times(1)).publishEvent(
+                    new com.yadony.api.matching.events.TripActivityChangedEvent(draft.getId(), user.getId()));
+        }
+
+        @Test
+        @DisplayName("trajet republié à une autre date → c'est une nouvelle offre, elle est annoncée")
+        void publishAnnouncement_republishedOnAnotherDate_announcesAgain() {
+            UserEntity user = verifiedProUser();
+            AnnouncementEntity draft = draftEntityOwnedBy(user);
+            when(userRepository.findByFirebaseUid(FIREBASE_UID)).thenReturn(Optional.of(user));
+            when(announcementRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+            when(announcementRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            announcementService.publishAnnouncement(draft.getId(), FIREBASE_UID);
+            draft.setStatus(AnnouncementStatus.DRAFT);
+            draft.setDepartureDate(draft.getDepartureDate().plusDays(10));
+            announcementService.publishAnnouncement(draft.getId(), FIREBASE_UID);
+
+            verify(eventPublisher, times(2)).publishEvent(any(AnnouncementPublishedEvent.class));
+        }
+
+        @Test
         @DisplayName("brouillon bateau dont le badge a été retiré → 403 boat-carrier-not-verified à la publication")
         void publishAnnouncement_boatDraft_badgeRemoved_throws403() {
             UserEntity user = verifiedProUser();
