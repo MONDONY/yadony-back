@@ -39,7 +39,8 @@ public class RequestEventsListener {
         // Nouvelle offre déclenchée par le voyageur : supprimée si les deux comptes sont
         // masqués l'un pour l'autre.
         var text = NotificationTexts.negotiationStarted(dispatcher.messagesFor(e.senderId()),
-            e.proposedGross() != null ? e.proposedGross() : e.proposedPriceEur(), e.currency());
+            e.proposedGross() != null ? e.proposedGross() : e.proposedPriceEur(), e.currency(),
+            e.otherCityTrip());
         dispatcher.notifyUnlessBlocked(
             e.senderId(),
             e.travelerId(),
@@ -100,7 +101,8 @@ public class RequestEventsListener {
     @Async
     public void onNegotiationAwaitingPayment(NegotiationAwaitingPaymentEvent e) {
         var text = NotificationTexts.negotiationAwaitingPayment(dispatcher.messagesFor(e.senderId()),
-            e.grossToPay() != null ? e.grossToPay() : e.agreedPriceEur(), e.currency());
+            e.grossToPay() != null ? e.grossToPay() : e.agreedPriceEur(), e.currency(),
+            e.otherCityTrip());
         dispatcher.notifyUser(
             e.senderId(),
             text.title(),
@@ -120,7 +122,7 @@ public class RequestEventsListener {
     @EventListener
     @Async
     public void onNegotiationTripChanged(com.yadony.api.requests.event.NegotiationTripChangedEvent e) {
-        var text = NotificationTexts.negotiationTripChanged(dispatcher.messagesFor(e.senderId()));
+        var text = NotificationTexts.negotiationTripChanged(dispatcher.messagesFor(e.senderId()), e.otherCityTrip());
         dispatcher.notifyUser(
             e.senderId(),
             text.title(),

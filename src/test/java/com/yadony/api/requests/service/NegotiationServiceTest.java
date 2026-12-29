@@ -4345,12 +4345,45 @@ class NegotiationServiceTest {
             return ann;
         }
 
+        private void nearbyEnabled(boolean enabled) {
+            var settings = org.mockito.Mockito.mock(com.yadony.api.config.PlatformSettingsService.class);
+            org.mockito.Mockito.lenient().when(settings.nearbyPackageMatchEnabled()).thenReturn(enabled);
+            service.setPlatformSettings(settings);
+        }
+
+        @Test
+        @DisplayName("réglage éteint : un trajet proche est refusé comme avant")
+        void nearbyTrip_settingOff_isRefused() {
+            UUID travelerId = UUID.randomUUID();
+            UUID annId = UUID.randomUUID();
+            PackageRequestEntity req = parisDakarRequest("10");
+            req.setArrivalCity("Thiès");
+            nearbyTrip(travelerId, annId);
+            nearbyEnabled(false);
+
+            assertThatThrownBy(() -> service.validateAndFetchExistingTrip(annId, travelerId, req))
+                .hasMessageContaining("announcement/corridor-mismatch");
+        }
+
+        @Test
+        @DisplayName("villes du trajet dites à l'expéditeur seulement quand une ville diffère")
+        void otherCityTrip_onlyWhenACityDiffers() {
+            PackageRequestEntity req = parisDakarRequest("10");
+            var trip = parisDakarTrip(UUID.randomUUID(), "20");
+
+            assertThat(NegotiationService.otherCityTrip(trip, req)).isNull();
+            assertThat(NegotiationService.otherCityTrip(null, req)).isNull();
+            req.setArrivalCity("Thiès");
+            assertThat(NegotiationService.otherCityTrip(trip, req)).isEqualTo("Paris → Dakar");
+        }
+
         /** Demande Paris → Thiès, trajet Paris → Dakar (FR → SN), pays connus. */
         private com.yadony.api.matching.AnnouncementEntity nearbyTrip(UUID travelerId, UUID annId) {
             com.yadony.api.matching.AnnouncementEntity ann = parisDakarTrip(travelerId, "20");
             ann.setDepartureCountryCode("FR");
             ann.setArrivalCountryCode("SN");
             when(announcementRepo.findById(annId)).thenReturn(Optional.of(ann));
+            nearbyEnabled(true);
             org.mockito.Mockito.lenient().when(announcementRepo.findCountryCodeByCityName("Paris"))
                 .thenReturn(Optional.of("FR"));
             org.mockito.Mockito.lenient().when(announcementRepo.findCountryCodeByCityName("Thiès"))

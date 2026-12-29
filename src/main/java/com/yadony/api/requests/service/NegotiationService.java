@@ -138,6 +138,34 @@ public class NegotiationService {
         this.self = self;
     }
 
+    /**
+     * Réglage {@code nearby_package_match_enabled} : accepter un trajet proche. Sans réglage injecté (tests
+     * unitaires construits à la main), éteint.
+     */
+    private com.yadony.api.config.PlatformSettingsService platformSettings;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setPlatformSettings(com.yadony.api.config.PlatformSettingsService platformSettings) {
+        this.platformSettings = platformSettings;
+    }
+
+    /** « Paris → Dakar » quand une ville du trajet lié n'est pas celle de la demande, sinon null. */
+    static String otherCityTrip(com.yadony.api.matching.AnnouncementEntity trip, PackageRequestEntity request) {
+        if (trip == null || com.yadony.api.matching.CorridorProximity.sameCities(trip.getDepartureCity(),
+                trip.getArrivalCity(), request.getDepartureCity(), request.getArrivalCity())) {
+            return null;
+        }
+        return com.yadony.api.common.MatchingTextUtil.corridorLabel(trip.getDepartureCity(), trip.getArrivalCity());
+    }
+
+    /** Une ville identique, l'autre dans le même pays, et la fonctionnalité allumée au back-office. */
+    private boolean isNearbyTripAllowed(com.yadony.api.matching.AnnouncementEntity trip, PackageRequestEntity request) {
+        return platformSettings != null && platformSettings.nearbyPackageMatchEnabled()
+            && com.yadony.api.matching.CorridorProximity.isNearby(
+                com.yadony.api.matching.CorridorProximity.Route.of(trip),
+                com.yadony.api.matching.CorridorProximity.Route.of(request, announcementRepo::findCountryCodeByCityName));
+    }
+
     /** Sanction de messagerie sur un texte joint ({@link MessagingMute}) ; sans texte, le compte n'est pas relu. */
     private void assertMayWrite(UUID authorId, String words) {
         if (words != null && !words.isBlank()) {
@@ -368,7 +396,8 @@ public class NegotiationService {
         eventPublisher.publishEvent(new NegotiationStartedEvent(
             saved.getId(), saved.getPackageRequestId(),
             request.getSenderId(), travelerId, req.proposedPriceEur(),
-            saved.getCurrency(), senderGross(saved, request.getSenderId(), req.proposedPriceEur())
+            saved.getCurrency(), senderGross(saved, request.getSenderId(), req.proposedPriceEur()),
+            otherCityTrip(linkedTripAnn, request)
         ));
 
         auditService.log("NEGOTIATION_THREAD", saved.getId(), "CREATED", travelerId,
@@ -722,7 +751,8 @@ public class NegotiationService {
                 thread.getId(), request.getId(),
                 request.getSenderId(), thread.getTravelerId(),
                 thread.getCurrentPriceEur(), thread.getTravelerAnnouncementId(),
-                thread.getCurrency(), senderGross(thread, request.getSenderId(), thread.getCurrentPriceEur())
+                thread.getCurrency(), senderGross(thread, request.getSenderId(), thread.getCurrentPriceEur()),
+                otherCityTrip(announcementRepo.findById(thread.getTravelerAnnouncementId()).orElse(null), request)
             ));
         } else {
             eventPublisher.publishEvent(new NegotiationAwaitingTripEvent(
@@ -784,7 +814,8 @@ public class NegotiationService {
             thread.getId(), request.getId(),
             request.getSenderId(), thread.getTravelerId(),
             thread.getCurrentPriceEur(), travelerAnnouncementId,
-            thread.getCurrency(), senderGross(thread, request.getSenderId(), thread.getCurrentPriceEur())
+            thread.getCurrency(), senderGross(thread, request.getSenderId(), thread.getCurrentPriceEur()),
+                otherCityTrip(ann, request)
         ));
         auditService.log("NEGOTIATION_THREAD", threadId, "TRIP_LINKED", callerId,
             Map.of("announcementId", travelerAnnouncementId.toString(),
@@ -844,7 +875,8 @@ public class NegotiationService {
             Map.of("announcementId", ann.getId().toString()));
 
         eventPublisher.publishEvent(new com.yadony.api.requests.event.NegotiationTripChangedEvent(
-            thread.getId(), request.getId(), request.getSenderId(), thread.getTravelerId(), ann.getId()));
+            thread.getId(), request.getId(), request.getSenderId(), thread.getTravelerId(), ann.getId(),
+            otherCityTrip(ann, request)));
 
         List<NegotiationMessageResponse> messages = messageRepo.findByThreadIdOrderByCreatedAtAsc(threadId)
             .stream().map(this::toMessageResponse).toList();
@@ -937,10 +969,7 @@ public class NegotiationService {
         // voyageur en a été prévenu et l'expéditeur voit la ville qui diffère avant d'accepter.
         if (!com.yadony.api.matching.CorridorProximity.sameCities(
                 ann.getDepartureCity(), ann.getArrivalCity(), request.getDepartureCity(), request.getArrivalCity())
-            && !com.yadony.api.matching.CorridorProximity.isNearby(
-                com.yadony.api.matching.CorridorProximity.Route.of(ann),
-                com.yadony.api.matching.CorridorProximity.Route.of(request.getDepartureCity(),
-                    request.getArrivalCity(), announcementRepo::findCountryCodeByCityName))) {
+            && !isNearbyTripAllowed(ann, request)) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                 "announcement/corridor-mismatch");
         }
@@ -1096,12 +1125,12 @@ public class NegotiationService {
         ann.setTravelerIsGpPro(traveler.isGpPro());
         ann.setDepartureCity(request.getDepartureCity());
         ann.setArrivalCity(request.getArrivalCity());
-        // La demande de colis ne porte pas de code pays : déduit du référentiel des villes,
+        // Pays choisi par l'expéditeur (V452), sinon déduit du référentiel des villes,
         // sans quoi tout trajet dédié naissait sans pays (FLUTTER-EH : 32/32 en staging).
         ann.setDepartureCountryCode(com.yadony.api.matching.TripCountryCodes.resolve(
-                null, request.getDepartureCity(), announcementRepo::findCountryCodeByCityName));
+                request.getDepartureCountryCode(), request.getDepartureCity(), announcementRepo::findCountryCodeByCityName));
         ann.setArrivalCountryCode(com.yadony.api.matching.TripCountryCodes.resolve(
-                null, request.getArrivalCity(), announcementRepo::findCountryCodeByCityName));
+                request.getArrivalCountryCode(), request.getArrivalCity(), announcementRepo::findCountryCodeByCityName));
         // Heure de départ saisie en heure locale de la ville de départ : fuseau déduit de
         // la ville, et instant de départ posé (il restait nul sur tout trajet dédié).
         ann.setTimezone(com.yadony.api.matching.TripTimezones.resolve(
@@ -1259,7 +1288,8 @@ public class NegotiationService {
             thread.getId(), request.getId(),
             request.getSenderId(), thread.getTravelerId(),
             thread.getCurrentPriceEur(), savedAnn.getId(),
-            thread.getCurrency(), senderGross(thread, request.getSenderId(), thread.getCurrentPriceEur())
+            thread.getCurrency(), senderGross(thread, request.getSenderId(), thread.getCurrentPriceEur()),
+                null
         ));
         auditService.log("NEGOTIATION_THREAD", threadId, "DEDICATED_TRIP_CREATED", callerId,
             Map.of("announcementId", savedAnn.getId().toString(),

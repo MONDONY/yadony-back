@@ -142,10 +142,10 @@ public enum PlatformSettingKey {
 
     /**
      * {@code NEARBY_PACKAGE_MATCH_ENABLED} : prévenir un voyageur d'une demande dont une seule ville est celle de son
-     * trajet, l'autre étant dans le même pays (Paris vers Thiès pour un trajet Paris vers Dakar). Commande la
-     * notification seulement : une offre avec un tel trajet est toujours acceptée. Faux par défaut, aucune property,
-     * réglé depuis le panel admin. À n'allumer qu'une fois publiée l'app qui sait proposer ce trajet : les versions
-     * d'avant le cachent et le voyageur serait bloqué.
+     * trajet, l'autre étant dans le même pays (Paris vers Thiès pour un trajet Paris vers Dakar). Commande tout :
+     * la notification, l'offre avec un tel trajet et les pays servis à l'app pour le proposer. Faux par défaut, aucune
+     * property, réglé depuis le panel admin. À n'allumer qu'une fois l'app qui le gère publiée et adoptée : les versions
+     * d'avant cachent ce trajet au voyageur et n'avertissent pas l'expéditeur que la ville diffère.
      */
 
     /**

@@ -106,18 +106,18 @@ public class PushThrottle {
         if (userId == null || type == null || NotificationTypes.isCritical(type)) {
             return false;
         }
-        // Limite du jour déjà atteinte : retenir AVANT d'ouvrir le délai de la demande, sinon une alerte de
-        // route sur cette même demande se tairait alors que rien n'a sonné.
+        // La sonnerie du jour se prend AVANT d'ouvrir le délai de la demande : prise après, une demande qui
+        // la trouve épuisée aurait déjà fait taire une alerte de route sur cette même demande.
         boolean nearby = isNearbyMatch(type, data);
-        if (nearby && recent.get(Rule.NEARBY).getIfPresent(userId.toString()) != null) {
+        if (nearby && recent.get(Rule.NEARBY).asMap().putIfAbsent(userId.toString(), Boolean.TRUE) != null) {
             return true;
         }
         return streamFor(type, data == null ? Map.of() : data)
                 .map(stream -> {
                     String key = userId + "|" + stream.key();
                     boolean held = recent.get(stream.rule()).asMap().putIfAbsent(key, Boolean.TRUE) != null;
-                    if (nearby && !held) {
-                        held = recent.get(Rule.NEARBY).asMap().putIfAbsent(userId.toString(), Boolean.TRUE) != null;
+                    if (nearby && held) {
+                        release(userId, type, data); // la demande a déjà sonné : la sonnerie du jour reste due
                     }
                     if ("NEW_MESSAGE".equals(type)) {
                         trackConversation(key, userId, data, held);
@@ -125,6 +125,16 @@ public class PushThrottle {
                     return held;
                 })
                 .orElse(false);
+    }
+
+    /**
+     * Le push laissé passer par {@link #hold} n'est finalement pas parti (heures calmes, plafond du jour) :
+     * rend la sonnerie du jour des colis d'une ville voisine. Les autres délais ne changent pas.
+     */
+    public void release(UUID userId, String type, Map<String, String> data) {
+        if (userId != null && isNearbyMatch(type, data)) {
+            recent.get(Rule.NEARBY).invalidate(userId.toString());
+        }
     }
 
     private static boolean isNearbyMatch(String type, Map<String, String> data) {

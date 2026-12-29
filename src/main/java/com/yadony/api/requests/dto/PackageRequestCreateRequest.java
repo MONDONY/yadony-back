@@ -67,15 +67,35 @@ public record PackageRequestCreateRequest(
     // Au-delà de 500 € (équivalent euros), une demande publiée exige customsRiskAcknowledged (CustomsValuePolicy) ;
     // un brouillon l'enregistre sans signature, exigée à sa publication. Deux décimales au plus : la colonne
     // NUMERIC(14,2) arrondirait 500,004 à 500,00 après un verdict « au-dessus de 500 € ».
-    // Ces trois champs doivent rester en DERNIER.
+    // Ces trois champs, puis les deux pays, doivent rester en DERNIER.
     @DecimalMin(value = "0.01", message = "{validation.amount.min-cent}") @DecimalMax("100000000")
     @Digits(integer = 12, fraction = 2) BigDecimal parcelValue,
     // Devise de parcelValue ; absente = devise de la demande. Validée au service contre SupportedCurrency
     // (422 currency-unsupported), comme currency.
     String parcelValueCurrency,
     // Case « risque de saisie douanière » cochée ; sans effet à 500 € et moins.
-    Boolean customsRiskAcknowledged
+    Boolean customsRiskAcknowledged,
+    // Pays ISO-2 des villes, tels que choisis dans la liste. Facultatifs (ancienne app, ville remplie sans
+    // passer par la liste) ; une valeur inexploitable est ignorée. Modification : absent = conservé tant que
+    // la ville ne change pas.
+    String departureCountryCode,
+    String arrivalCountryCode
 ) {
+    /** Constructeur de compatibilité (sans pays) — l'ancienne forme canonique. */
+    public PackageRequestCreateRequest(
+            String departureCity, String arrivalCity, LocalDate desiredDate, Integer dateToleranceDays,
+            BigDecimal weightKg, String contentCategory, String description, BigDecimal totalBudgetEur,
+            String photoUrl, String pickupNeighborhood, String deliveryNeighborhood, boolean negotiable,
+            Set<PaymentMethod> acceptedPaymentMethods, List<String> photoKeys, Boolean saveAsDraft,
+            String promoCode, String currency, String transportMode, String itemSize,
+            Integer lengthCm, Integer widthCm, Integer heightCm,
+            BigDecimal parcelValue, String parcelValueCurrency, Boolean customsRiskAcknowledged) {
+        this(departureCity, arrivalCity, desiredDate, dateToleranceDays, weightKg, contentCategory,
+            description, totalBudgetEur, photoUrl, pickupNeighborhood, deliveryNeighborhood, negotiable,
+            acceptedPaymentMethods, photoKeys, saveAsDraft, promoCode, currency, transportMode, itemSize,
+            lengthCm, widthCm, heightCm, parcelValue, parcelValueCurrency, customsRiskAcknowledged, null, null);
+    }
+
     /**
      * Constructeur de compatibilité (sans valeur du colis) — l'ancienne forme canonique : valeur, devise et
      * signature absentes (null), comme chez une ancienne application.

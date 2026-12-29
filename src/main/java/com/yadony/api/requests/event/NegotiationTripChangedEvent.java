@@ -13,5 +13,10 @@ public record NegotiationTripChangedEvent(
     UUID packageRequestId,
     UUID senderId,
     UUID travelerId,
-    UUID travelerAnnouncementId
+    UUID travelerAnnouncementId,
+    /**
+     * Trajet lié (« Paris → Dakar ») quand une de ses villes n'est pas celle de la demande, sinon null. Dit à
+     * l'expéditeur dans la notification : une ancienne app n'a pas l'avertissement à l'écran.
+     */
+    String otherCityTrip
 ) {}

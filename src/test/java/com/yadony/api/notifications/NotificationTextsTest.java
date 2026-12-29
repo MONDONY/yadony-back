@@ -226,6 +226,11 @@ class NotificationTextsTest {
         map.put("negotiationEnded", NotificationTexts.negotiationEnded(m, NOM));
         map.put("negotiationExpired", NotificationTexts.negotiationExpired(m));
         map.put("packageMatch", NotificationTexts.packageMatch(m, DEPART, ARRIVEE));
+        String autreTrajet = DEPART + " → " + ARRIVEE;
+        map.put("negotiationStarted autre ville", NotificationTexts.negotiationStarted(m, MONTANT, "EUR", autreTrajet));
+        map.put("negotiationAwaitingPayment autre ville",
+                NotificationTexts.negotiationAwaitingPayment(m, MONTANT, "EUR", autreTrajet));
+        map.put("negotiationTripChanged autre ville", NotificationTexts.negotiationTripChanged(m, autreTrajet));
         map.put("packageMatchNearby", NotificationTexts.packageMatchNearby(m, DEPART, ARRIVEE));
         map.put("travelerInvite", NotificationTexts.travelerInvite(m, NOM, DEPART, ARRIVEE));
         map.put("senderInvite", NotificationTexts.senderInvite(m, NOM, DEPART, ARRIVEE));

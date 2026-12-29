@@ -57,7 +57,7 @@ class RequestEventsListenerTest {
         // Net 10 000 F CFA, brut 11 200 F CFA : l'expéditeur paie le brut, en francs CFA.
         var event = new NegotiationAwaitingPaymentEvent(
             UUID.randomUUID(), UUID.randomUUID(), senderId, UUID.randomUUID(),
-            new BigDecimal("10000"), UUID.randomUUID(), "XOF", new BigDecimal("11200")
+            new BigDecimal("10000"), UUID.randomUUID(), "XOF", new BigDecimal("11200"), null
         );
 
         listener.onNegotiationAwaitingPayment(event);
@@ -72,7 +72,7 @@ class RequestEventsListenerTest {
         UUID senderId = UUID.randomUUID();
         var event = new NegotiationStartedEvent(
             UUID.randomUUID(), UUID.randomUUID(), senderId, UUID.randomUUID(),
-            new BigDecimal("5000"), "XAF", new BigDecimal("5600")
+            new BigDecimal("5000"), "XAF", new BigDecimal("5600"), null
         );
 
         listener.onNegotiationStarted(event);
@@ -80,6 +80,28 @@ class RequestEventsListenerTest {
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(dispatcher).notifyUnlessBlocked(eq(senderId), any(), anyString(), body.capture(), anyMap());
         assertThat(body.getValue()).contains("5\u00A0600\u00A0FCFA").doesNotContain("€");
+    }
+
+    /** Trajet proche : une ancienne app n'a pas l'avertissement, la notification nomme donc les villes du trajet. */
+    @Test
+    void otherCityTrip_isNamedInEveryNotificationToTheSender() {
+        UUID senderId = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+
+        listener.onNegotiationStarted(new NegotiationStartedEvent(id, id, senderId, UUID.randomUUID(),
+            new BigDecimal("30"), "EUR", new BigDecimal("33"), "Paris → Dakar"));
+        listener.onNegotiationAwaitingPayment(new NegotiationAwaitingPaymentEvent(id, id, senderId, UUID.randomUUID(),
+            new BigDecimal("30"), id, "EUR", new BigDecimal("33"), "Paris → Dakar"));
+        listener.onNegotiationTripChanged(new com.yadony.api.requests.event.NegotiationTripChangedEvent(
+            id, id, senderId, UUID.randomUUID(), id, "Paris → Dakar"));
+
+        ArgumentCaptor<String> started = ArgumentCaptor.forClass(String.class);
+        verify(dispatcher).notifyUnlessBlocked(eq(senderId), any(), anyString(), started.capture(), anyMap());
+        ArgumentCaptor<String> others = ArgumentCaptor.forClass(String.class);
+        verify(dispatcher, org.mockito.Mockito.times(2))
+            .notifyUser(eq(senderId), anyString(), others.capture(), anyMap());
+        assertThat(started.getValue()).contains("33").contains("Paris vers Dakar");
+        assertThat(others.getAllValues()).allSatisfy(b -> assertThat(b).contains("Paris vers Dakar"));
     }
 
     @Test

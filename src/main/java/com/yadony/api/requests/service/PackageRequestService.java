@@ -440,6 +440,7 @@ public class PackageRequestService {
         CommissionGrid grid = commissionGridService.current().orElse(null);
         BigDecimal netTarget = netTargetFor(req.totalBudgetEur(), currency, grid);
         entity.setCurrency(currency);
+        applyCountries(entity, req);
         entity.setDepartureCity(req.departureCity());
         entity.setArrivalCity(req.arrivalCity());
         entity.setDesiredDate(req.desiredDate());
@@ -607,6 +608,7 @@ public class PackageRequestService {
             }
         });
 
+        applyCountries(entity, req);
         entity.setDepartureCity(req.departureCity());
         entity.setArrivalCity(req.arrivalCity());
         entity.setDesiredDate(req.desiredDate());
@@ -850,10 +852,13 @@ public class PackageRequestService {
             viewerThread.map(t -> t.getStatus().name()).orElse(null),
             resolveViewerCapabilities(callerUid),
             isOwner);
-        // Pays des deux villes : l'app s'en sert pour proposer un trajet proche (CorridorProximity).
-        var route = com.yadony.api.matching.CorridorProximity.Route.of(entity.getDepartureCity(),
-            entity.getArrivalCity(), announcementRepository::findCountryCodeByCityName);
-        response = response.withCountryCodes(route.departureCountry(), route.arrivalCountry());
+        // Pays des deux villes : l'app s'en sert pour proposer un trajet proche (CorridorProximity). Réglage
+        // éteint : absents, elle ne propose alors que les trajets aux deux villes identiques.
+        if (platformSettings.nearbyPackageMatchEnabled()) {
+            var route = com.yadony.api.matching.CorridorProximity.Route.of(entity,
+                announcementRepository::findCountryCodeByCityName);
+            response = response.withCountryCodes(route.departureCountry(), route.arrivalCountry());
+        }
         // Même repère de lecture que le fil : budget converti « environ » dans la
         // devise du lecteur quand elle diffère de celle de la demande.
         String viewerCurrency = activeCurrencyResolver.resolveDisplay(callerUid);
@@ -1428,6 +1433,14 @@ public class PackageRequestService {
                     "request/invalid-photo-url");
         }
         return photoUrl;
+    }
+
+    /** Pays choisis avec les villes. À appeler AVANT d'écraser les villes : un pays absent suit la ville gardée. */
+    private static void applyCountries(PackageRequestEntity entity, PackageRequestCreateRequest req) {
+        entity.setDepartureCountryCode(com.yadony.api.matching.TripCountryCodes.chosen(req.departureCountryCode(),
+            req.departureCity(), entity.getDepartureCity(), entity.getDepartureCountryCode()));
+        entity.setArrivalCountryCode(com.yadony.api.matching.TripCountryCodes.chosen(req.arrivalCountryCode(),
+            req.arrivalCity(), entity.getArrivalCity(), entity.getArrivalCountryCode()));
     }
 
     private static void requireTargetPrice(BigDecimal targetPriceEur) {

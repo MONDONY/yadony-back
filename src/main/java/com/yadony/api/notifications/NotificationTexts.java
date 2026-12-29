@@ -674,6 +674,17 @@ public final class NotificationTexts {
 
     // ── Trajets : demandes de colis et négociation ───────────────────────────
 
+    /** @param otherCityTrip trajet lié (« Paris → Dakar ») si une de ses villes n'est pas celle de la demande, sinon null */
+    public static NotificationText negotiationStarted(Messages m, BigDecimal proposed, String currency,
+                                                      String otherCityTrip) {
+        if (otherCityTrip != null) {
+            return new NotificationText(m.get("notification.negotiation-started.title"),
+                    m.get("notification.negotiation-started.body-other-city", amount(proposed, currency),
+                            corridorFromLabel(m, otherCityTrip)));
+        }
+        return negotiationStarted(m, proposed, currency);
+    }
+
     public static NotificationText negotiationStarted(Messages m, BigDecimal proposed, String currency) {
         return new NotificationText(m.get("notification.negotiation-started.title"),
                 m.get("notification.negotiation-started.body", amount(proposed, currency)));
@@ -690,9 +701,29 @@ public final class NotificationTexts {
     }
 
     /** {@code grossToPay} : ce que l'expéditeur va payer, commission comprise. */
+    /** @param otherCityTrip voir {@link #negotiationStarted(Messages, BigDecimal, String, String)} */
+    public static NotificationText negotiationAwaitingPayment(Messages m, BigDecimal grossToPay, String currency,
+                                                              String otherCityTrip) {
+        if (otherCityTrip != null) {
+            return new NotificationText(m.get("notification.negotiation-awaiting-payment.title"),
+                    m.get("notification.negotiation-awaiting-payment.body-other-city", amount(grossToPay, currency),
+                            corridorFromLabel(m, otherCityTrip)));
+        }
+        return negotiationAwaitingPayment(m, grossToPay, currency);
+    }
+
     public static NotificationText negotiationAwaitingPayment(Messages m, BigDecimal grossToPay, String currency) {
         return new NotificationText(m.get("notification.negotiation-awaiting-payment.title"),
                 m.get("notification.negotiation-awaiting-payment.body", amount(grossToPay, currency)));
+    }
+
+    /** @param otherCityTrip voir {@link #negotiationStarted(Messages, BigDecimal, String, String)} */
+    public static NotificationText negotiationTripChanged(Messages m, String otherCityTrip) {
+        if (otherCityTrip != null) {
+            return new NotificationText(m.get("notification.negotiation-trip-changed.title"),
+                    m.get("notification.negotiation-trip-changed.body-other-city", corridorFromLabel(m, otherCityTrip)));
+        }
+        return negotiationTripChanged(m);
     }
 
     public static NotificationText negotiationTripChanged(Messages m) {

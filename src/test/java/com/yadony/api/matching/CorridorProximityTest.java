@@ -1,6 +1,7 @@
 package com.yadony.api.matching;
 
 import com.yadony.api.matching.CorridorProximity.Route;
+import com.yadony.api.requests.entity.PackageRequestEntity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -21,7 +22,10 @@ class CorridorProximityTest {
     }
 
     private static Route route(String departure, String arrival) {
-        return Route.of(departure, arrival, CorridorProximityTest::lookup);
+        PackageRequestEntity request = new PackageRequestEntity();
+        request.setDepartureCity(departure);
+        request.setArrivalCity(arrival);
+        return Route.of(request, CorridorProximityTest::lookup);
     }
 
     @ParameterizedTest(name = "trajet {0} vers {1}, demande {2} vers {3} : {4}")
@@ -63,6 +67,25 @@ class CorridorProximityTest {
 
         trip.setDepartureCountryCode("US");
         assertThat(CorridorProximity.isNearby(Route.of(trip), route("Paris", "Thiès"))).isFalse();
+    }
+
+    /** Saint-Denis : le référentiel rend La Réunion, la plus peuplée ; le pays choisi par l'expéditeur prime. */
+    @Test
+    void isNearby_usesTheCountryChosenBySender() {
+        AnnouncementEntity trip = new AnnouncementEntity();
+        trip.setDepartureCity("Paris");
+        trip.setArrivalCity("Dakar");
+        trip.setDepartureCountryCode("FR");
+        trip.setArrivalCountryCode("SN");
+        PackageRequestEntity request = new PackageRequestEntity();
+        request.setDepartureCity("Saint-Denis");
+        request.setArrivalCity("Dakar");
+        java.util.function.Function<String, Optional<String>> homonym =
+                city -> "Saint-Denis".equals(city) ? Optional.of("RE") : lookup(city);
+        assertThat(CorridorProximity.isNearby(Route.of(trip), Route.of(request, homonym))).isFalse();
+
+        request.setDepartureCountryCode("FR");
+        assertThat(CorridorProximity.isNearby(Route.of(trip), Route.of(request, homonym))).isTrue();
     }
 
     @Test

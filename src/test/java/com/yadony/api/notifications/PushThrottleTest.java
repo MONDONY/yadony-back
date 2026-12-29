@@ -167,6 +167,26 @@ class PushThrottleTest {
         assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()))).isFalse();
     }
 
+    /** Heures calmes ou plafond du jour : rien n'a sonné, la prochaine demande proche doit pouvoir sonner. */
+    @Test
+    void releasedNearbyRing_isAvailableAgain() {
+        throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        throttle.release(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()))).isFalse();
+    }
+
+    @Test
+    void release_ofAnotherType_keepsTheNearbyRing() {
+        throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        throttle.release(user, "PACKAGE_MATCH", Map.of("requestId", UUID.randomUUID().toString()));
+        throttle.release(user, "NEW_MESSAGE", Map.of());
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()))).isTrue();
+    }
+
     @Test
     void exactMatch_isNotLimitedByTheNearbyRing() {
         throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));

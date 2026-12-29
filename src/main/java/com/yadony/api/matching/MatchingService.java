@@ -228,8 +228,8 @@ public class MatchingService {
         if (request == null || request.getStatus() != PackageRequestStatus.OPEN) {
             return List.of();
         }
-        CorridorProximity.Route wanted = CorridorProximity.Route.of(request.getDepartureCity(),
-                request.getArrivalCity(), announcementRepository::findCountryCodeByCityName);
+        CorridorProximity.Route wanted = CorridorProximity.Route.of(request,
+                announcementRepository::findCountryCodeByCityName);
         if (!wanted.hasCountries()) {
             return List.of();
         }

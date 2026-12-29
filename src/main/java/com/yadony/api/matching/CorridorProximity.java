@@ -1,5 +1,7 @@
 package com.yadony.api.matching;
 
+import com.yadony.api.requests.entity.PackageRequestEntity;
+
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Function;
@@ -24,11 +26,14 @@ public final class CorridorProximity {
                     TripCountryCodes.normalize(trip.getArrivalCountryCode()));
         }
 
-        /** Demande de colis : elle n'enregistre pas ses pays, ils se déduisent du référentiel des villes. */
-        public static Route of(String departureCity, String arrivalCity,
-                               Function<String, Optional<String>> countryLookup) {
-            return new Route(departureCity, arrivalCity,
-                    countryOf(departureCity, countryLookup), countryOf(arrivalCity, countryLookup));
+        /**
+         * Demande de colis : les pays choisis par l'expéditeur, sinon (ancienne app, demande d'avant V452)
+         * déduits du nom de la ville dans le référentiel.
+         */
+        public static Route of(PackageRequestEntity request, Function<String, Optional<String>> countryLookup) {
+            return new Route(request.getDepartureCity(), request.getArrivalCity(),
+                    countryOf(request.getDepartureCountryCode(), request.getDepartureCity(), countryLookup),
+                    countryOf(request.getArrivalCountryCode(), request.getArrivalCity(), countryLookup));
         }
 
         boolean hasCountries() {
@@ -65,8 +70,8 @@ public final class CorridorProximity {
         return sameDeparture != sameArrival;
     }
 
-    private static String countryOf(String city, Function<String, Optional<String>> lookup) {
-        return TripCountryCodes.resolve(null, cityName(city), lookup);
+    private static String countryOf(String chosen, String city, Function<String, Optional<String>> lookup) {
+        return TripCountryCodes.resolve(chosen, cityName(city), lookup);
     }
 
     private static String cityName(String city) {
