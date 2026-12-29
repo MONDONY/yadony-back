@@ -5,6 +5,7 @@ import io.sentry.Sentry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -12,6 +13,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +45,10 @@ import java.util.UUID;
  * réparable ni même diagnosticable ; le critère est réévalué au moment du {@code DELETE} ; et
  * tout échec est journalisé en ERROR et remonté dans Sentry, pour qu'une purge qui meurt ne
  * meure pas en silence.
+ *
+ * <p><b>Une ligne retenue n'arrête pas les autres.</b> Si une clé étrangère que le critère ne
+ * connaît pas refuse la suppression, le lot est coupé en deux jusqu'à isoler la ligne en
+ * cause : elle reste, les autres partent. Le critère, lui, n'est jamais assoupli.
  */
 @Component
 public class GuestUserCleanupScheduler {
@@ -97,30 +103,54 @@ public class GuestUserCleanupScheduler {
 
         LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusDays(retentionDays);
         try {
-            transactionTemplate.executeWithoutResult(status -> purgeBatch(cutoff));
+            // Les identifiants remontent en chaînes (cf. UserRepository#findAbandonedGuestRowIds :
+            // le pilote H2 ne rend pas une colonne uuid convertible en UUID sur requête native).
+            List<UUID> candidates = userRepository.findAbandonedGuestRowIds(cutoff)
+                    .stream().map(UUID::fromString).toList();
+            if (candidates.isEmpty()) {
+                // DEBUG et non INFO : « rien à purger » est le cas normal. Mais il faut bien une
+                // trace, sinon « purge vide » et « purge qui ne tourne plus » sont indiscernables.
+                log.debug("Purge des lignes invitées: aucune ligne éligible (créées avant {})", cutoff);
+                return;
+            }
+            List<DataIntegrityViolationException> held = new ArrayList<>();
+            purge(candidates, cutoff, held);
+            if (!held.isEmpty()) {
+                DataIntegrityViolationException last = held.getLast();
+                log.error("Purge des lignes invitées: {} ligne(s) conservée(s), retenue(s) par une clé étrangère "
+                        + "absente du critère. Compléter UserRepository.ABANDONED_GUEST_ROW_PREDICATE.",
+                        held.size(), last);
+                Sentry.captureException(last);
+            }
         } catch (RuntimeException e) {
-            // Une clé étrangère non anticipée, une base indisponible : sans ce log, la purge
-            // cesserait de tourner sans que personne ne l'apprenne, cette nuit-là et toutes
-            // les suivantes. L'échec est bruyant, et rien n'a été supprimé (rollback).
-            log.error("Purge des lignes invitées: ÉCHEC, aucune ligne supprimée (seuil {}). "
-                    + "Vérifier les clés étrangères de la table users.", cutoff, e);
+            // Une base indisponible, par exemple : sans ce log, la purge cesserait de tourner sans
+            // que personne ne l'apprenne, cette nuit-là et toutes les suivantes. L'échec est
+            // bruyant ; les lots déjà validés ont leur entrée d'audit, le reste est intact.
+            log.error("Purge des lignes invitées: ÉCHEC, arrêtée avant la fin (seuil {}).", cutoff, e);
             Sentry.captureException(e);
         }
     }
 
-    /** Sélection, suppression et trace, dans une seule et même transaction. */
-    private void purgeBatch(LocalDateTime cutoff) {
-        // Les identifiants remontent en chaînes (cf. UserRepository#findAbandonedGuestRowIds :
-        // le pilote H2 ne rend pas une colonne uuid convertible en UUID sur requête native).
-        List<UUID> candidates = userRepository.findAbandonedGuestRowIds(cutoff)
-                .stream().map(UUID::fromString).toList();
-        if (candidates.isEmpty()) {
-            // DEBUG et non INFO : « rien à purger » est le cas normal. Mais il faut bien une
-            // trace, sinon « purge vide » et « purge qui ne tourne plus » sont indiscernables.
-            log.debug("Purge des lignes invitées: aucune ligne éligible (créées avant {})", cutoff);
-            return;
+    /**
+     * Supprime ces lignes d'un seul tenant ; si une clé étrangère refuse, recommence moitié par moitié. Chaque lot a sa
+     * transaction, donc son entrée d'audit : ce qui est écrit correspond toujours à ce qui a été détruit.
+     */
+    private void purge(List<UUID> candidates, LocalDateTime cutoff, List<DataIntegrityViolationException> held) {
+        try {
+            transactionTemplate.executeWithoutResult(status -> purgeBatch(candidates, cutoff));
+        } catch (DataIntegrityViolationException e) {
+            if (candidates.size() == 1) {
+                held.add(e);
+                return;
+            }
+            int half = candidates.size() / 2;
+            purge(candidates.subList(0, half), cutoff, held);
+            purge(candidates.subList(half, candidates.size()), cutoff, held);
         }
+    }
 
+    /** Suppression et trace, dans une seule et même transaction. */
+    private void purgeBatch(List<UUID> candidates, LocalDateTime cutoff) {
         userRepository.deleteAbandonedGuestRows(candidates, cutoff);
 
         // Ce qui a réellement disparu, et non ce qu'on comptait supprimer : entre les deux

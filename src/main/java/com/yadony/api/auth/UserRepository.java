@@ -263,7 +263,7 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
      *       le discriminant qu'il est aujourd'hui. Un compte supprimé par
      *       {@code AccountFinalizationService} est ainsi protégé quatre fois plutôt qu'une
      *       (rôles intacts, statut BANNED, prénom et nom de pseudonymisation) ;</li>
-     *   <li><b>aucune trace d'activité dans les tables liées</b> — treize tables, dix-sept
+     *   <li><b>aucune trace d'activité dans les tables liées</b> — quinze tables, dix-neuf
      *       colonnes. Un vrai compte peut n'avoir aucun favori tout en ayant publié, enchéri, discuté ou
      *       encaissé. Sans ces conditions, si l'invariant des rôles venait à céder, deux modes
      *       de défaillance s'ouvraient : sur une clé étrangère <b>sans</b> cascade
@@ -271,7 +271,10 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
      *       {@code conversations}, {@code disputes}, {@code wallet_accounts},
      *       {@code notifications}, {@code corridor_alerts}) le {@code DELETE} du lot échouait
      *       <b>en entier</b>, et la purge mourait sans plus jamais rien supprimer ; sur une clé
-     *       étrangère <b>avec</b> cascade les enfants disparaissaient <b>en silence</b>.</li>
+     *       étrangère <b>avec</b> cascade les enfants disparaissaient <b>en silence</b>.
+     *       {@code announcement_views} et {@code package_request_views} (V280) sont d'une autre
+     *       nature : un vrai invité y laisse une ligne en ouvrant un trajet ou une demande. Il
+     *       est conservé, avec son décompte de vues.</li>
      * </ul>
      *
      * <p><b>La famille « avec cascade » est traitée exhaustivement</b>, parce qu'elle est la
@@ -287,9 +290,9 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
      * <p><b>La famille « sans cascade » ne l'est pas</b>, et ce n'est pas un oubli : une
      * quinzaine d'autres tables référencent {@code users} sans cascade
      * ({@code traveler_subscriptions}, {@code delivery_addresses}, {@code trip_templates},
-     * {@code wallet_transactions}, {@code negotiation_threads}…). Leur présence ferait échouer
-     * le lot de façon <b>visible</b> — log ERROR et remontée Sentry via
-     * {@link GuestUserCleanupScheduler} — donc dégradée, jamais destructrice. Les énumérer
+     * {@code wallet_transactions}, {@code negotiation_threads}…). La ligne concernée est
+     * conservée de façon <b>visible</b> — log ERROR et remontée Sentry via
+     * {@link GuestUserCleanupScheduler}, qui purge quand même les autres — jamais détruite. Les énumérer
      * toutes allongerait le prédicat sans rien protéger de plus, et cette longueur serait
      * elle-même une source d'erreur.
      *
@@ -338,6 +341,8 @@ public interface UserRepository extends JpaRepository<UserEntity, UUID> {
             AND NOT EXISTS (SELECT 1 FROM user_business_preferences bp WHERE bp.user_id = users.id)
             AND NOT EXISTS (SELECT 1 FROM user_blocks ub
                             WHERE ub.blocker_id = users.id OR ub.blocked_id = users.id)
+            AND NOT EXISTS (SELECT 1 FROM announcement_views av WHERE av.viewer_id = users.id)
+            AND NOT EXISTS (SELECT 1 FROM package_request_views pv WHERE pv.viewer_id = users.id)
             """;
 
     /**

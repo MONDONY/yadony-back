@@ -326,7 +326,7 @@ class GuestUserCleanupSchedulerTest {
     }
 
     @Test
-    @DisplayName("le critère couvre les treize tables liées inventoriées")
+    @DisplayName("le critère couvre les quinze tables liées inventoriées")
     void predicateCoversEveryInventoriedRelatedTable() {
         // Cette énumération est le seul rempart contre les deux modes de défaillance ci-dessus,
         // et rien dans le code ne signalerait qu'une ligne en a disparu. Ce test le signale.
@@ -352,7 +352,9 @@ class GuestUserCleanupSchedulerTest {
                 .contains("FROM user_notification_preferences np WHERE np.user_id = users.id")
                 .contains("FROM user_business_preferences bp WHERE bp.user_id = users.id")
                 .contains("ub.blocker_id = users.id")
-                .contains("ub.blocked_id = users.id");
+                .contains("ub.blocked_id = users.id")
+                .contains("FROM announcement_views av WHERE av.viewer_id = users.id")
+                .contains("FROM package_request_views pv WHERE pv.viewer_id = users.id");
     }
 
     // ------------------------------------------------------------------
