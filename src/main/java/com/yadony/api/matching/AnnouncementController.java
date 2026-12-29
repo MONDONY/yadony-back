@@ -121,6 +121,8 @@ public class AnnouncementController {
             // score (défaut) : classement interne ; date, price : tri manuel dans chaque bloc.
             @RequestParam(defaultValue = "score") String sortBy,
             @RequestParam(defaultValue = "asc") String sortDir,
+            // false : simple lecture d'une route (accueil), rien n'est retenu comme recherche.
+            @RequestParam(defaultValue = "true") boolean recordSearch,
             Pageable pageable
     ) {
         // null (et non false) quand aucun filtre : même valeur, donc même clé de cache,
@@ -139,8 +141,10 @@ public class AnnouncementController {
         // La page vient peut-être du cache (5 min) : l'état des j'aime est relu à chaque requête.
         var response = com.yadony.api.matching.dto.TripSearchPageResponse.from(
                 announcementService.withFreshLikes(page, firebaseUid));
-        publishSearch(firebaseUid, departureCity, arrivalCity, departureDateFrom, departureDateTo,
-                pageable, response.bookableElements() != null ? response.bookableElements() : response.totalElements());
+        if (recordSearch) {
+            publishSearch(firebaseUid, departureCity, arrivalCity, departureDateFrom, departureDateTo, pageable,
+                    response.bookableElements() != null ? response.bookableElements() : response.totalElements());
+        }
         return ResponseEntity.ok(response);
     }
 
@@ -190,7 +194,8 @@ public class AnnouncementController {
      * Retient la recherche d'un utilisateur connecté pour lui suggérer plus tard un trajet
      * (package {@code alerts}). Seulement la première page d'une vraie liste sur un corridor
      * complet : l'app appelle aussi cet endpoint avec {@code size=1} pour de simples compteurs,
-     * qui ne sont pas des recherches. Ne fait jamais échouer la recherche.
+     * qui ne sont pas des recherches. Pas appelée avec {@code recordSearch=false} (l'app lit
+     * d'elle-même les départs d'une route). Ne fait jamais échouer la recherche.
      */
     private void publishSearch(String firebaseUid, String departureCity, String arrivalCity,
                                LocalDate dateFrom, LocalDate dateTo, Pageable pageable, long bookable) {
