@@ -215,6 +215,46 @@ public class MatchingService {
                 .toList();
     }
 
+    /**
+     * Voyageurs dont un trajet est « proche » de la demande ({@link CorridorProximity}) : une ville identique,
+     * l'autre dans le même pays. Mêmes critères que {@link #findTravelersMatchingPackage} (poids, taille, mode,
+     * dates), plus ce que l'offre exigera ensuite : trajet ouvert, dépôt possible, même devise.
+     *
+     * <p>Sans l'expéditeur, ni les voyageurs qui ont aussi un trajet aux deux villes identiques : ceux-là
+     * reçoivent déjà la notification exacte.
+     */
+    public List<UUID> findNearbyTravelers(UUID requestId) {
+        PackageRequestEntity request = packageRequestRepository.findById(requestId).orElse(null);
+        if (request == null || request.getStatus() != PackageRequestStatus.OPEN) {
+            return List.of();
+        }
+        CorridorProximity.Route wanted = CorridorProximity.Route.of(request.getDepartureCity(),
+                request.getArrivalCity(), announcementRepository::findCountryCodeByCityName);
+        if (!wanted.hasCountries()) {
+            return List.of();
+        }
+        List<UUID> nearby = openForDeposit(announcementRepository.findActiveByCountries(
+                        wanted.departureCountry(), wanted.arrivalCountry(), LocalDate.now()))
+                .stream()
+                .filter(a -> CorridorProximity.isNearby(CorridorProximity.Route.of(a), wanted))
+                .filter(a -> sameCurrency(request, a))
+                .filter(a -> matches(request, a))
+                .map(AnnouncementEntity::getTravelerId)
+                .filter(id -> !id.equals(request.getSenderId()))
+                .distinct()
+                .toList();
+        if (nearby.isEmpty()) {
+            return nearby;
+        }
+        Set<UUID> exact = Set.copyOf(findTravelersMatchingPackage(requestId));
+        return nearby.stream().filter(id -> !exact.contains(id)).toList();
+    }
+
+    private static boolean sameCurrency(PackageRequestEntity request, AnnouncementEntity announcement) {
+        return request.getCurrency() == null || announcement.getCurrency() == null
+                || request.getCurrency().equalsIgnoreCase(announcement.getCurrency());
+    }
+
     /** Score de date d'une demande sans date (« Date flexible ») : exacte = 25, proche = 15. */
     static final int FLEXIBLE_DATE_SCORE = 20;
 

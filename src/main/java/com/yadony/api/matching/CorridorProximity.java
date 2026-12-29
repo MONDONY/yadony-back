@@ -14,9 +14,6 @@ import java.util.function.Function;
  */
 public final class CorridorProximity {
 
-    /** La ville qui diffère entre le trajet et la demande. */
-    public enum Gap { DEPARTURE, ARRIVAL }
-
     /** Deux villes et leurs pays ISO-2 (nuls quand ils sont inconnus). */
     public record Route(String departureCity, String arrivalCity, String departureCountry, String arrivalCountry) {
 
@@ -53,23 +50,19 @@ public final class CorridorProximity {
     }
 
     /**
-     * La ville qui diffère, ou vide si le trajet n'est pas proche : deux villes identiques, deux villes
-     * différentes, un pays différent ou inconnu, ou un trajet à l'intérieur d'un seul pays (tout le pays
-     * correspondrait).
+     * Faux aussi quand les deux villes sont identiques (ce n'est pas « proche », c'est le même trajet), quand
+     * un pays est inconnu, ou pour un trajet à l'intérieur d'un seul pays (tout le pays correspondrait).
      */
-    public static Optional<Gap> gap(Route trip, Route request) {
+    public static boolean isNearby(Route trip, Route request) {
         if (!trip.hasCountries() || !request.hasCountries()
                 || !trip.departureCountry().equals(request.departureCountry())
                 || !trip.arrivalCountry().equals(request.arrivalCountry())
                 || trip.departureCountry().equals(trip.arrivalCountry())) {
-            return Optional.empty();
+            return false;
         }
         boolean sameDeparture = cityKey(trip.departureCity()).equals(cityKey(request.departureCity()));
         boolean sameArrival = cityKey(trip.arrivalCity()).equals(cityKey(request.arrivalCity()));
-        if (sameDeparture == sameArrival) {
-            return Optional.empty();
-        }
-        return Optional.of(sameDeparture ? Gap.ARRIVAL : Gap.DEPARTURE);
+        return sameDeparture != sameArrival;
     }
 
     private static String countryOf(String city, Function<String, Optional<String>> lookup) {

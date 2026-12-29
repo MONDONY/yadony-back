@@ -42,6 +42,32 @@ class AnnouncementRepositoryCorridorTest {
         return a;
     }
 
+    private AnnouncementEntity franceTo(String arrival, String arrivalCountry, AnnouncementStatus status) {
+        AnnouncementEntity a = newAnnouncement("Paris", arrival, status);
+        a.setDepartureCountryCode("FR");
+        a.setArrivalCountryCode(arrivalCountry);
+        return a;
+    }
+
+    @Test
+    void findActiveByCountries_keepsOnlyActiveUpcomingTripsBetweenTheTwoCountries() {
+        AnnouncementEntity later = franceTo("Dakar", "SN", AnnouncementStatus.ACTIVE);
+        later.setDepartureDate(LocalDate.now().plusDays(9));
+        AnnouncementEntity lowerCase = franceTo("Thiès", "sn", AnnouncementStatus.ACTIVE);
+        AnnouncementEntity full = franceTo("Dakar", "SN", AnnouncementStatus.FULL);
+        AnnouncementEntity gone = franceTo("Dakar", "SN", AnnouncementStatus.ACTIVE);
+        gone.setDepartureDate(LocalDate.now().minusDays(1));
+        AnnouncementEntity deleted = franceTo("Dakar", "SN", AnnouncementStatus.ACTIVE);
+        deleted.setDeletedAt(java.time.LocalDateTime.now());
+        AnnouncementEntity elsewhere = franceTo("Abidjan", "CI", AnnouncementStatus.ACTIVE);
+        AnnouncementEntity unknown = franceTo("Dakar", null, AnnouncementStatus.ACTIVE);
+        repository.saveAllAndFlush(List.of(later, lowerCase, full, gone, deleted, elsewhere, unknown));
+
+        assertThat(repository.findActiveByCountries("FR", "SN", LocalDate.now()))
+                .extracting(AnnouncementEntity::getId)
+                .containsExactly(lowerCase.getId(), later.getId());
+    }
+
     @Test
     void activeRow_matchesCaseInsensitive() {
         repository.saveAndFlush(newAnnouncement("Paris", "Bamako", AnnouncementStatus.ACTIVE));

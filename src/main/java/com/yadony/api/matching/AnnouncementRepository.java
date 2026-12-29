@@ -498,6 +498,23 @@ public interface AnnouncementRepository extends JpaRepository<AnnouncementEntity
             @Param("arrivalCity") String arrivalCity);
 
     /**
+     * Trajets ouverts entre deux pays, du départ le plus proche au plus lointain : candidats au « trajet
+     * proche » ({@link CorridorProximity}). ACTIVE seulement : une offre sur un trajet complet est refusée.
+     */
+    @Query("""
+        SELECT a FROM AnnouncementEntity a
+        WHERE UPPER(a.departureCountryCode) = :departureCountry
+          AND UPPER(a.arrivalCountryCode)   = :arrivalCountry
+          AND a.status = com.yadony.api.matching.AnnouncementStatus.ACTIVE
+          AND a.departureDate >= :today
+        ORDER BY a.departureDate ASC, a.createdAt ASC
+    """)
+    List<AnnouncementEntity> findActiveByCountries(
+        @Param("departureCountry") String departureCountry,
+        @Param("arrivalCountry") String arrivalCountry,
+        @Param("today") LocalDate today);
+
+    /**
      * Variante « zone de remise » de {@link #findActiveByCorridor} : ACTIVE/FULL
      * sur le corridor (ville→ville, insensible à la casse) ET dont le point de
      * remise (pickup) est à ≤ {@code radiusKm} du centre (haversine, rayon Terre

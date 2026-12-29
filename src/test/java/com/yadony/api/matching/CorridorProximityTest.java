@@ -1,6 +1,5 @@
 package com.yadony.api.matching;
 
-import com.yadony.api.matching.CorridorProximity.Gap;
 import com.yadony.api.matching.CorridorProximity.Route;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,44 +25,44 @@ class CorridorProximityTest {
     }
 
     @ParameterizedTest(name = "trajet {0} vers {1}, demande {2} vers {3} : {4}")
-    @CsvSource(nullValues = "-", value = {
-            "Paris, Dakar, Paris, Thiès, ARRIVAL",
-            "Paris, Dakar, Lyon, Dakar, DEPARTURE",
-            "Paris, Dakar, ' paris , France', Thiès, ARRIVAL",
-            "Paris, Dakar, Paris, Dakar, -",
-            "Paris, Dakar, Paris, Abidjan, -",
-            "Paris, Dakar, Lyon, Thiès, -",
-            "Paris, Dakar, Dakar, Paris, -",
-            "Paris, Dakar, Paris, Villeinconnue, -",
+    @CsvSource({
+            "Paris, Dakar, Paris, Thiès, true",
+            "Paris, Dakar, Lyon, Dakar, true",
+            "Paris, Dakar, ' paris , France', Thiès, true",
+            "Paris, Dakar, Paris, Dakar, false",
+            "Paris, Dakar, Paris, Abidjan, false",
+            "Paris, Dakar, Lyon, Thiès, false",
+            "Paris, Dakar, Dakar, Paris, false",
+            "Paris, Dakar, Paris, Villeinconnue, false",
             // Trajet intérieur : sinon toute la France correspondrait.
-            "Paris, Lyon, Paris, Marseille, -",
+            "Paris, Lyon, Paris, Marseille, false",
     })
-    void gap_followsTheSameCountryRule(String tripFrom, String tripTo, String from, String to, Gap expected) {
-        assertThat(CorridorProximity.gap(route(tripFrom, tripTo), route(from, to)))
-                .isEqualTo(Optional.ofNullable(expected));
+    void isNearby_followsTheSameCountryRule(String tripFrom, String tripTo, String from, String to,
+                                           boolean expected) {
+        assertThat(CorridorProximity.isNearby(route(tripFrom, tripTo), route(from, to))).isEqualTo(expected);
     }
 
     @Test
-    void gap_tripWithoutCountry_isEmpty() {
+    void isNearby_tripWithoutCountry_isEmpty() {
         AnnouncementEntity trip = new AnnouncementEntity();
         trip.setDepartureCity("Paris");
         trip.setArrivalCity("Dakar");
 
-        assertThat(CorridorProximity.gap(Route.of(trip), route("Paris", "Thiès"))).isEmpty();
+        assertThat(CorridorProximity.isNearby(Route.of(trip), route("Paris", "Thiès"))).isFalse();
     }
 
     /** Le pays enregistré sur le trajet prime : Paris (Texas) n'est pas le Paris de la demande. */
     @Test
-    void gap_usesTheCountryStoredOnTheTrip() {
+    void isNearby_usesTheCountryStoredOnTheTrip() {
         AnnouncementEntity trip = new AnnouncementEntity();
         trip.setDepartureCity("Paris");
         trip.setArrivalCity("Dakar");
         trip.setDepartureCountryCode("fr");
         trip.setArrivalCountryCode("SN");
-        assertThat(CorridorProximity.gap(Route.of(trip), route("Paris", "Thiès"))).contains(Gap.ARRIVAL);
+        assertThat(CorridorProximity.isNearby(Route.of(trip), route("Paris", "Thiès"))).isTrue();
 
         trip.setDepartureCountryCode("US");
-        assertThat(CorridorProximity.gap(Route.of(trip), route("Paris", "Thiès"))).isEmpty();
+        assertThat(CorridorProximity.isNearby(Route.of(trip), route("Paris", "Thiès"))).isFalse();
     }
 
     @Test
