@@ -933,8 +933,8 @@ public class NegotiationService {
         }
         // Taille et poids max par colis du trajet, y compris en kilo libre (422 parcel-too-*).
         com.yadony.api.matching.ParcelFitRules.assertFits(ann, request.getWeightKg(), request.getItemSize());
-        if (!cityKey(ann.getDepartureCity()).equals(cityKey(request.getDepartureCity()))
-            || !cityKey(ann.getArrivalCity()).equals(cityKey(request.getArrivalCity()))) {
+        if (!com.yadony.api.matching.CorridorProximity.sameCities(
+                ann.getDepartureCity(), ann.getArrivalCity(), request.getDepartureCity(), request.getArrivalCity())) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                 "announcement/corridor-mismatch");
         }
@@ -3030,14 +3030,6 @@ public class NegotiationService {
             m.getKind(), m.getProposedPriceEur(), m.getBody(),
             m.getCreatedAt()
         );
-    }
-
-    /** Normalizes a city string for comparison by keeping only the part before
-     *  the first comma and lowercasing. "Paris, France" → "paris". */
-    private static String cityKey(String city) {
-        if (city == null) return "";
-        int comma = city.indexOf(',');
-        return (comma >= 0 ? city.substring(0, comma) : city).strip().toLowerCase();
     }
 
     /**
