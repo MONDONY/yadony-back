@@ -1156,6 +1156,26 @@ class KnowledgeBaseFichesTest {
                 .extracting(h -> h.article().id()).contains("option-achats-voyageur");
     }
 
+    /** Colis d'une ville voisine : la fiche dit où le colis est livré, et répond aux deux rôles. */
+    @Test
+    void trajetVilleVoisine_ditOuLeColisEstLivre_enFrEtEn() {
+        Map<String, List<String>> faits = Map.of(
+                "fr", List.of("même pays", "« Un colis sur votre route »", "pas dans celles de la demande",
+                        "avant d'accepter et avant de payer", "24 heures"),
+                "en", List.of("same country", "\"A parcel on your way\"", "not those of the request",
+                        "before you accept and before you pay", "24 hours"));
+        for (String locale : List.of("fr", "en")) {
+            KbArticle fiche = article(locale, "trajet-ville-voisine").orElseThrow();
+            assertThat(fiche.body()).as(locale).contains(faits.get(locale)).doesNotContain("\u2014");
+            assertThat(fiche.body().length()).as(locale).isLessThanOrEqualTo(2000);
+        }
+        KnowledgeBase kb = productionKb();
+        assertThat(kb.search("fr", "Mon trajet arrive dans une ville différente du colis, puis-je le prendre ?", null, 4))
+                .extracting(h -> h.article().id()).contains("trajet-ville-voisine");
+        assertThat(kb.search("en", "Can I take a parcel to a different city in the same country?", null, 4))
+                .extracting(h -> h.article().id()).contains("trajet-ville-voisine");
+    }
+
     @Test
     void lesQuestionsSurLaSelectionShoppingTrouventSaFiche() {
         KnowledgeBase kb = productionKb();
