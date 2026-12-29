@@ -811,6 +811,40 @@ class PackageRequestServiceTest {
         }
 
         @Test
+        @DisplayName("le détail porte les pays des deux villes, même avec un budget converti")
+        void getById_convertedBudget_keepsCountryCodes() {
+            UUID viewer = UUID.randomUUID();
+            PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
+            entity.setDepartureCity("Paris, France");
+            entity.setArrivalCity("Thiès");
+            entity.setCurrency("XOF");
+            entity.setTargetPriceEur(new java.math.BigDecimal("65596"));
+            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(announcementRepository.findCountryCodeByCityName("Paris")).thenReturn(Optional.of("FR"));
+            when(announcementRepository.findCountryCodeByCityName("Thiès")).thenReturn(Optional.of("SN"));
+            when(activeCurrencyResolver.resolveDisplay(viewer)).thenReturn("EUR");
+            when(exchangeRateService.convert(any(java.math.BigDecimal.class),
+                org.mockito.ArgumentMatchers.eq("XOF"), org.mockito.ArgumentMatchers.eq("EUR")))
+                .thenReturn(new java.math.BigDecimal("100.00"));
+
+            var resp = service.getById(viewer, entity.getId());
+
+            assertThat(resp.departureCountryCode()).isEqualTo("FR");
+            assertThat(resp.arrivalCountryCode()).isEqualTo("SN");
+            assertThat(resp.convertedDisplayPrice()).isEqualByComparingTo("100.00");
+        }
+
+        @Test
+        @DisplayName("ville absente du référentiel : pays nul, le détail s'ouvre")
+        void getById_unknownCity_leavesCountryNull() {
+            PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
+            entity.setArrivalCity("Villeinconnue");
+            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+
+            assertThat(service.getById(SENDER_ID, entity.getId()).arrivalCountryCode()).isNull();
+        }
+
+        @Test
         @DisplayName("voyageur EUR sur demande XOF → budget converti « environ » joint au détail")
         void getById_readerInEur_getsConvertedBudget() {
             UUID viewer = UUID.randomUUID();

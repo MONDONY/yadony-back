@@ -850,6 +850,10 @@ public class PackageRequestService {
             viewerThread.map(t -> t.getStatus().name()).orElse(null),
             resolveViewerCapabilities(callerUid),
             isOwner);
+        // Pays des deux villes : l'app s'en sert pour proposer un trajet proche (CorridorProximity).
+        var route = com.yadony.api.matching.CorridorProximity.Route.of(entity.getDepartureCity(),
+            entity.getArrivalCity(), announcementRepository::findCountryCodeByCityName);
+        response = response.withCountryCodes(route.departureCountry(), route.arrivalCountry());
         // Même repère de lecture que le fil : budget converti « environ » dans la
         // devise du lecteur quand elle diffère de celle de la demande.
         String viewerCurrency = activeCurrencyResolver.resolveDisplay(callerUid);

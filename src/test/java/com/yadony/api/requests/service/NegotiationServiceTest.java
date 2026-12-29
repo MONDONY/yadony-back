@@ -4296,7 +4296,7 @@ class NegotiationServiceTest {
     class ValidateAndFetchExistingTripTests {
 
         @Test
-        @DisplayName("rejectsCorridorMismatch — annonce Lyon→Dakar, colis Paris→Dakar")
+        @DisplayName("rejectsCorridorMismatch : annonce Lyon vers Dakar sans code pays, colis Paris vers Dakar")
         void validateAndFetchExistingTrip_rejectsCorridorMismatch() {
             UUID travelerId = UUID.randomUUID();
             UUID annId = UUID.randomUUID();
@@ -4343,6 +4343,71 @@ class NegotiationServiceTest {
             ann.setArrivalCity("Dakar");
             ann.setDepartureDate(LocalDate.now().plusDays(5));
             return ann;
+        }
+
+        /** Demande Paris → Thiès, trajet Paris → Dakar (FR → SN), pays connus. */
+        private com.yadony.api.matching.AnnouncementEntity nearbyTrip(UUID travelerId, UUID annId) {
+            com.yadony.api.matching.AnnouncementEntity ann = parisDakarTrip(travelerId, "20");
+            ann.setDepartureCountryCode("FR");
+            ann.setArrivalCountryCode("SN");
+            when(announcementRepo.findById(annId)).thenReturn(Optional.of(ann));
+            org.mockito.Mockito.lenient().when(announcementRepo.findCountryCodeByCityName("Paris"))
+                .thenReturn(Optional.of("FR"));
+            org.mockito.Mockito.lenient().when(announcementRepo.findCountryCodeByCityName("Thiès"))
+                .thenReturn(Optional.of("SN"));
+            return ann;
+        }
+
+        @Test
+        @DisplayName("trajet proche : une ville identique, l'autre dans le même pays, l'offre passe")
+        void nearbyTrip_isAccepted() {
+            UUID travelerId = UUID.randomUUID();
+            UUID annId = UUID.randomUUID();
+            PackageRequestEntity req = parisDakarRequest("10");
+            req.setArrivalCity("Thiès");
+            com.yadony.api.matching.AnnouncementEntity ann = nearbyTrip(travelerId, annId);
+
+            assertThat(service.validateAndFetchExistingTrip(annId, travelerId, req)).isSameAs(ann);
+        }
+
+        @Test
+        @DisplayName("trajet vers un autre pays : toujours refusé")
+        void tripToAnotherCountry_isRefused() {
+            UUID travelerId = UUID.randomUUID();
+            UUID annId = UUID.randomUUID();
+            PackageRequestEntity req = parisDakarRequest("10");
+            req.setArrivalCity("Thiès");
+            com.yadony.api.matching.AnnouncementEntity ann = nearbyTrip(travelerId, annId);
+            ann.setArrivalCity("Abidjan");
+            ann.setArrivalCountryCode("CI");
+
+            assertThatThrownBy(() -> service.validateAndFetchExistingTrip(annId, travelerId, req))
+                .hasMessageContaining("announcement/corridor-mismatch");
+        }
+
+        @Test
+        @DisplayName("trajet proche dans une autre devise : toujours refusé")
+        void nearbyTrip_inAnotherCurrency_isStillRefused() {
+            UUID travelerId = UUID.randomUUID();
+            UUID annId = UUID.randomUUID();
+            PackageRequestEntity req = parisDakarRequest("10");
+            req.setArrivalCity("Thiès");
+            nearbyTrip(travelerId, annId).setCurrency("XOF");
+
+            assertThatThrownBy(() -> service.validateAndFetchExistingTrip(annId, travelerId, req))
+                .hasMessageContaining("announcement/currency-mismatch");
+        }
+
+        @Test
+        @DisplayName("deux villes identiques : le référentiel des pays n'est pas lu")
+        void exactTrip_neverLooksUpCountries() {
+            UUID travelerId = UUID.randomUUID();
+            UUID annId = UUID.randomUUID();
+            nearbyTrip(travelerId, annId);
+
+            service.validateAndFetchExistingTrip(annId, travelerId, parisDakarRequest("10"));
+
+            verify(announcementRepo, never()).findCountryCodeByCityName(any());
         }
 
         @Test

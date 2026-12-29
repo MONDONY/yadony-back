@@ -94,8 +94,51 @@ public record PackageRequestResponse(
      * Lu sur l'équivalent figé à la saisie, jamais reconverti au taux du jour ; false sans valeur. Absent chez
      * un ancien back : l'app le lit {@code false}.
      */
-    boolean highValueParcel
+    boolean highValueParcel,
+    /**
+     * Pays ISO-2 des deux villes, déduits du référentiel des villes ; servis par le détail seulement, absents
+     * ailleurs ou quand la ville est inconnue. L'app s'en sert pour proposer un trajet proche
+     * ({@link com.yadony.api.matching.CorridorProximity}). Additifs, en fin de record.
+     */
+    String departureCountryCode,
+    String arrivalCountryCode
 ) {
+    /** Constructeur de compatibilité, sans pays (null) : l'arité d'avant le trajet proche. */
+    public PackageRequestResponse(
+            UUID id, UUID senderId,
+            String departureCity, String arrivalCity,
+            LocalDate desiredDate, int dateToleranceDays,
+            BigDecimal weightKg, ParcelSize parcelSize,
+            TransportMode transportMode,
+            String contentCategory,
+            String description, BigDecimal targetPriceEur, String photoUrl,
+            String pickupNeighborhood, String deliveryNeighborhood,
+            PackageRequestStatus status,
+            LocalDateTime createdAt,
+            boolean negotiable,
+            Set<PaymentMethod> acceptedPaymentMethods,
+            BigDecimal grossPriceEur,
+            List<PackageRequestPhotoResponse> photos,
+            UUID viewerThreadId,
+            String viewerThreadStatus,
+            String promoCode,
+            String currency,
+            Set<PaymentMethod> availablePaymentMethods,
+            BigDecimal convertedDisplayPrice,
+            String convertedCurrency,
+            boolean moderationRemoved,
+            UUID commissionGridId,
+            String itemSize,
+            Integer lengthCm, Integer widthCm, Integer heightCm, BigDecimal volumeM3,
+            BigDecimal parcelValue, String parcelValueCurrency, boolean highValueParcel) {
+        this(id, senderId, departureCity, arrivalCity, desiredDate, dateToleranceDays, weightKg, parcelSize,
+            transportMode, contentCategory, description, targetPriceEur, photoUrl, pickupNeighborhood,
+            deliveryNeighborhood, status, createdAt, negotiable, acceptedPaymentMethods, grossPriceEur, photos,
+            viewerThreadId, viewerThreadStatus, promoCode, currency, availablePaymentMethods,
+            convertedDisplayPrice, convertedCurrency, moderationRemoved, commissionGridId, itemSize,
+            lengthCm, widthCm, heightCm, volumeM3, parcelValue, parcelValueCurrency, highValueParcel, null, null);
+    }
+
     /** Constructeur de compatibilité, sans valeur du colis (null, pas de pastille) : l'arité d'avant la douane. */
     public PackageRequestResponse(
             UUID id, UUID senderId,
@@ -291,6 +334,19 @@ public record PackageRequestResponse(
             deliveryNeighborhood, status, createdAt, negotiable, acceptedPaymentMethods, grossPriceEur, photos,
             viewerThreadId, viewerThreadStatus, promoCode, currency, availablePaymentMethods,
             convertedDisplayPrice, convertedCurrency, moderationRemoved, commissionGridId, itemSize,
-            lengthCm, widthCm, heightCm, volumeM3, parcelValue, parcelValueCurrency, highValueParcel);
+            lengthCm, widthCm, heightCm, volumeM3, parcelValue, parcelValueCurrency, highValueParcel,
+            departureCountryCode, arrivalCountryCode);
+    }
+
+    /** Même réponse, avec les pays des deux villes. */
+    public PackageRequestResponse withCountryCodes(String departureCountryCode, String arrivalCountryCode) {
+        return new PackageRequestResponse(
+            id, senderId, departureCity, arrivalCity, desiredDate, dateToleranceDays, weightKg, parcelSize,
+            transportMode, contentCategory, description, targetPriceEur, photoUrl, pickupNeighborhood,
+            deliveryNeighborhood, status, createdAt, negotiable, acceptedPaymentMethods, grossPriceEur, photos,
+            viewerThreadId, viewerThreadStatus, promoCode, currency, availablePaymentMethods,
+            convertedDisplayPrice, convertedCurrency, moderationRemoved, commissionGridId, itemSize,
+            lengthCm, widthCm, heightCm, volumeM3, parcelValue, parcelValueCurrency, highValueParcel,
+            departureCountryCode, arrivalCountryCode);
     }
 }

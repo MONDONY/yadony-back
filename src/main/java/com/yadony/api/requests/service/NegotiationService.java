@@ -933,8 +933,14 @@ public class NegotiationService {
         }
         // Taille et poids max par colis du trajet, y compris en kilo libre (422 parcel-too-*).
         com.yadony.api.matching.ParcelFitRules.assertFits(ann, request.getWeightKg(), request.getItemSize());
+        // Deux villes identiques, ou un trajet proche (une ville identique, l'autre dans le même pays) : le
+        // voyageur en a été prévenu et l'expéditeur voit la ville qui diffère avant d'accepter.
         if (!com.yadony.api.matching.CorridorProximity.sameCities(
-                ann.getDepartureCity(), ann.getArrivalCity(), request.getDepartureCity(), request.getArrivalCity())) {
+                ann.getDepartureCity(), ann.getArrivalCity(), request.getDepartureCity(), request.getArrivalCity())
+            && !com.yadony.api.matching.CorridorProximity.isNearby(
+                com.yadony.api.matching.CorridorProximity.Route.of(ann),
+                com.yadony.api.matching.CorridorProximity.Route.of(request.getDepartureCity(),
+                    request.getArrivalCity(), announcementRepo::findCountryCodeByCityName))) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                 "announcement/corridor-mismatch");
         }
