@@ -9,6 +9,7 @@ import com.yadony.api.common.Msisdn;
 import com.yadony.api.common.YadonyBusinessException;
 import com.yadony.api.common.i18n.Messages;
 import com.yadony.api.common.i18n.MessagesResolver;
+import com.yadony.api.config.CallingCodeList;
 import com.yadony.api.notifications.InvalidSmsRecipientException;
 import com.yadony.api.notifications.SmsDeliveryException;
 import com.yadony.api.notifications.SmsService;
@@ -136,6 +137,61 @@ public class SmsOtpService {
         return new YadonyBusinessException(
                 HttpStatus.SERVICE_UNAVAILABLE, "sms-otp-disabled", "SMS OTP Unavailable", detail,
                 Map.of("reason", "country-blocked", "callingCode", callingCode));
+    }
+
+    /** Plafond sur 24 h, en multiple du plafond horaire : arrête aussi une attaque lente. */
+    private static final int COUNTRY_BURST_DAY_FACTOR = 4;
+
+    /** Réglage {@code sms_otp_max_new_numbers_per_country_per_hour}, lu à chaque envoi. */
+    private int maxNewNumbersPerCountryPerHour() {
+        return platformSettings != null
+                ? platformSettings.smsOtpMaxNewNumbersPerCountryPerHour()
+                : properties.getMaxNewNumbersPerCountryPerHour();
+    }
+
+    /**
+     * Pompage du 28/12/2026 : 43 codes vers 28 numéros ivoiriens en 8 minutes, aucun validé, depuis
+     * des adresses qui tournaient. Quand trop de numéros d'un pays ont reçu un code sans le valider
+     * (1 h, ou 24 h pour une attaque lente), ce pays passe en « numéros inscrits seulement » (voir
+     * {@link #mayReceiveCode}) et le back-office est alerté. Les autres pays ne sont pas touchés.
+     *
+     * <p>Le pays est l'indicatif de {@code allowed-country-codes} : sans cette liste (dev, tests),
+     * aucun plafond par pays. La recherche Firebase n'a lieu qu'une fois le plafond atteint.
+     */
+    private void guardAgainstCountryBurst(String phoneNumber, String signedInUid, boolean reviewAccount,
+                                          LocalDateTime now) {
+        String callingCode = CallingCodeList.match(properties.getAllowedCountryCodes(), phoneNumber).orElse(null);
+        if (reviewAccount || callingCode == null) {
+            return;
+        }
+        int perHour = maxNewNumbersPerCountryPerHour();
+        SmsOtpCountryBurstEvent burst = countryBurst(callingCode, phoneNumber, now, perHour, 1);
+        if (burst == null) {
+            burst = countryBurst(callingCode, phoneNumber, now, perHour * COUNTRY_BURST_DAY_FACTOR, 24);
+        }
+        if (burst == null || mayReceiveCode(phoneNumber, signedInUid)) {
+            return;
+        }
+        log.warn("Code SMS refusé vers {} : {} nouveaux numéros +{} sans code validé en {} h (plafond {})",
+                maskPhone(phoneNumber), burst.unverifiedNumbers(), callingCode, burst.windowHours(),
+                burst.threshold());
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(burst);
+        }
+        // Même code que les SMS coupés : l'app l'affiche déjà, avec l'accès à l'email, Google ou Apple.
+        throw new YadonyBusinessException(
+                HttpStatus.SERVICE_UNAVAILABLE, "sms-otp-disabled", "SMS OTP Unavailable",
+                messagesResolver.forRequest().get("sms.otp.delivery-failed"));
+    }
+
+    /** La rafale en cours vers ce pays sur la fenêtre, {@code null} sous le plafond. */
+    private SmsOtpCountryBurstEvent countryBurst(String callingCode, String phoneNumber, LocalDateTime now,
+                                                 int threshold, int windowHours) {
+        long unverified = smsOtpRepository.countOtherUnverifiedNumbersSince(
+                "+" + callingCode, phoneNumber, now.minusHours(windowHours));
+        return unverified < threshold
+                ? null
+                : new SmsOtpCountryBurstEvent(callingCode, unverified, threshold, windowHours);
     }
 
     /** Seuil de suspension, lu à chaque envoi comme {@link #registeredNumbersOnly()}. */
@@ -315,6 +371,7 @@ public class SmsOtpService {
         }
         // Inutile de facturer un SMS dont le code serait refusé à la vérification.
         ensureLoginBudget(phoneNumber, now);
+        guardAgainstCountryBurst(phoneNumber, signedInUid, reviewCode.isPresent(), now);
         int perHourGlobal = maxSendsPerHourGlobal();
         int perDayGlobal = maxSendsPerDayGlobal();
         if (smsOtpRepository.countAllSince(now.minusHours(1)) >= perHourGlobal

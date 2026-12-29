@@ -48,6 +48,12 @@ import java.util.Arrays;
  * {@code YADONY_SMS_OTP_MAX_SENDS_PER_HOUR_GLOBAL} / {@code _PER_DAY_GLOBAL} (30 et 150), bornes
  * 1 à 1000 et 1 à 10000, puis pilotés depuis le back-office.
  *
+ * <p>{@code SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR} : nombre de nouveaux numéros d'un même pays
+ * (sans compte, sans code validé) qui peuvent recevoir un code SMS sur 1 h glissante, et quatre fois
+ * plus sur 24 h. Au-delà, seuls les numéros déjà inscrits de ce pays reçoivent un code et le
+ * back-office est alerté ; les autres pays ne sont pas touchés. Parade au pompage du 28/12/2026
+ * (28 numéros ivoiriens en 8 minutes, aucun code validé). Défaut 5, bornes 1 à 500.
+ *
  * <p>{@code SMS_BLOCKED_COUNTRY_CODES} : indicatifs (« 221,225 ») vers lesquels aucun SMS ne part,
  * ni code de connexion (503 {@code sms-otp-disabled}, {@code reason: country-blocked}) ni SMS de
  * notification. Les SMS Twilio vers l'Afrique étaient facturés et marqués « Delivered » sans
@@ -106,6 +112,8 @@ public enum PlatformSettingKey {
     SMS_OTP_MAX_NUMBERS_PER_ACCOUNT("sms_otp_max_numbers_per_account", PlatformSettingType.INTEGER),
     SMS_OTP_MAX_SENDS_PER_HOUR_GLOBAL("sms_otp_max_sends_per_hour_global", PlatformSettingType.INTEGER),
     SMS_OTP_MAX_SENDS_PER_DAY_GLOBAL("sms_otp_max_sends_per_day_global", PlatformSettingType.INTEGER),
+    SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR("sms_otp_max_new_numbers_per_country_per_hour",
+            PlatformSettingType.INTEGER),
     SMS_BLOCKED_COUNTRY_CODES("sms_blocked_country_codes", PlatformSettingType.CALLING_CODES),
     PRO_ENABLED("pro_enabled", PlatformSettingType.BOOLEAN),
     KYC_DIDIT_ENABLED("kyc_didit_enabled", PlatformSettingType.BOOLEAN),
@@ -187,6 +195,9 @@ public enum PlatformSettingKey {
     public static final int MAX_SMS_OTP_MAX_SENDS_PER_HOUR_GLOBAL = 1000;
     public static final int DEFAULT_SMS_OTP_MAX_SENDS_PER_DAY_GLOBAL = 150;
     public static final int MAX_SMS_OTP_MAX_SENDS_PER_DAY_GLOBAL = 10000;
+
+    public static final int DEFAULT_SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR = 5;
+    public static final int MAX_SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR = 500;
 
     /**
      * Indicatifs africains de {@code yadony.sms.allowed-country-codes} : Maroc, Algérie, Tunisie,

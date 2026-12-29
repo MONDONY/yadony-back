@@ -1361,6 +1361,121 @@ class SmsOtpServiceTest {
     }
 
     /**
+     * Pompage du 28/12/2026 : 43 codes vers 28 numéros ivoiriens en 8 minutes, aucun validé, depuis
+     * des adresses qui tournaient. Ni la limite par numéro, ni celle par adresse, ni le plafond
+     * global (50 / h) ne l'ont arrêté avant la suspension du compte Twilio.
+     */
+    @Nested
+    @DisplayName("sendOtp — rafale de nouveaux numéros vers un même pays")
+    class CountryBurst {
+
+        private static final String CI_PHONE = "+2250700000001";
+        private final org.springframework.context.ApplicationEventPublisher publisher =
+                mock(org.springframework.context.ApplicationEventPublisher.class);
+
+        /** 5 nouveaux numéros par heure (20 par 24 h), France et Côte d'Ivoire desservies. */
+        private SmsOtpService burstService(long lastHour, long lastDay) {
+            properties.setAllowedCountryCodes(java.util.List.of("33", "225"));
+            properties.setMaxNewNumbersPerCountryPerHour(5);
+            SmsOtpService service = newService();
+            service.setEventPublisher(publisher);
+            when(smsService.isEnabled()).thenReturn(true);
+            lenient().when(smsOtpRepository.countOtherUnverifiedNumbersSince(eq("+225"), eq(CI_PHONE), any()))
+                    .thenAnswer(i -> {
+                        LocalDateTime since = i.getArgument(2);
+                        return since.isAfter(LocalDateTime.now(ZoneOffset.UTC).minusHours(2)) ? lastHour : lastDay;
+                    });
+            lenient().when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$hashed");
+            lenient().when(smsOtpRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+            return service;
+        }
+
+        private void assertRefused(Runnable call) {
+            assertThatThrownBy(call::run)
+                    .isInstanceOf(YadonyBusinessException.class)
+                    .satisfies(e -> {
+                        YadonyBusinessException ex = (YadonyBusinessException) e;
+                        assertThat(ex.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                        // Code que les versions installées de l'app affichent déjà en bandeau.
+                        assertThat(ex.getErrorCode()).isEqualTo("sms-otp-disabled");
+                        assertThat(ex.getMessage()).contains("e-mail", "Google", "Apple");
+                    });
+            verify(smsOtpRepository, never()).save(any());
+            verify(smsService, never()).sendOrThrow(any(), any());
+        }
+
+        @Test
+        @DisplayName("sous le plafond → code envoyé, sans alerte ni recherche de compte")
+        void underTheCap_sends() {
+            SmsOtpService service = burstService(4, 4);
+
+            assertThat(service.sendOtp(CI_PHONE)).isNotNull();
+
+            verify(smsService).sendOrThrow(eq(CI_PHONE), anyString());
+            verifyNoInteractions(publisher, firebaseContact);
+        }
+
+        @Test
+        @DisplayName("plafond horaire atteint, numéro inconnu → 503, aucun SMS, alerte")
+        void hourlyCapReached_refusesAndAlerts() {
+            SmsOtpService service = burstService(5, 5);
+            when(firebaseContact.findUidByPhone(CI_PHONE)).thenReturn(Optional.empty());
+
+            assertRefused(() -> service.sendOtp(CI_PHONE));
+
+            verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 5, 5, 1));
+        }
+
+        @Test
+        @DisplayName("attaque lente : 4 fois le plafond horaire sur 24 h → 503 et alerte")
+        void slowAttack_dailyCapReached() {
+            SmsOtpService service = burstService(2, 20);
+            when(firebaseContact.findUidByPhone(CI_PHONE)).thenReturn(Optional.empty());
+
+            assertRefused(() -> service.sendOtp(CI_PHONE));
+
+            verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 20, 20, 24));
+        }
+
+        @Test
+        @DisplayName("plafond atteint, numéro déjà inscrit → il se connecte quand même")
+        void registeredNumber_stillReceivesCode() {
+            SmsOtpService service = burstService(50, 50);
+            when(firebaseContact.findUidByPhone(CI_PHONE)).thenReturn(Optional.of("uid-inscrit"));
+
+            assertThat(service.sendOtp(CI_PHONE)).isNotNull();
+
+            verify(smsService).sendOrThrow(eq(CI_PHONE), anyString());
+        }
+
+        @Test
+        @DisplayName("rafale vers la Côte d'Ivoire → un nouveau numéro français passe toujours")
+        void otherCountry_notAffected() {
+            SmsOtpService service = burstService(50, 50);
+
+            assertThat(service.sendOtp("+33600000001")).isNotNull();
+
+            verify(smsService).sendOrThrow(eq("+33600000001"), anyString());
+        }
+
+        @Test
+        @DisplayName("le plafond du back-office fait autorité sur la propriété")
+        void adminSetting_overridesProperty() {
+            SmsOtpService service = burstService(5, 5);
+            com.yadony.api.config.PlatformSettingsService settings =
+                    mock(com.yadony.api.config.PlatformSettingsService.class);
+            when(settings.smsOtpMaxNewNumbersPerCountryPerHour()).thenReturn(10);
+            when(settings.smsOtpMaxSendsPerHourGlobal()).thenReturn(1000);
+            when(settings.smsOtpMaxSendsPerDayGlobal()).thenReturn(10000);
+            service.setPlatformSettings(settings);
+
+            assertThat(service.sendOtp(CI_PHONE)).isNotNull();
+
+            verify(smsService).sendOrThrow(eq(CI_PHONE), anyString());
+        }
+    }
+
+    /**
      * Demande du propriétaire (08/11/2026) : alerte quand un même téléphone SANS compte (écran de
      * connexion) demande des codes pour plusieurs numéros. Alerte seulement, rien n'est bloqué.
      */

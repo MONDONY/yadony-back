@@ -74,6 +74,14 @@ public class SmsOtpProperties {
     private int maxSendsPerDayGlobal = 1000;
 
     /**
+     * Nouveaux numéros d'un même pays (sans compte, sans code validé) qui peuvent recevoir un code
+     * par heure, et quatre fois plus par 24 h. Au-delà, seuls les inscrits de ce pays reçoivent un
+     * code. Comme {@link #registeredNumbersOnly}, sert seulement sans le réglage
+     * {@code sms_otp_max_new_numbers_per_country_per_hour} du back-office, qui fait autorité.
+     */
+    private int maxNewNumbersPerCountryPerHour = 5;
+
+    /**
      * Vrai : un code ne part que vers un numéro déjà porté par un compte Firebase, ou
      * vers le numéro qu'un compte connecté (ni invité, ni déjà doté d'un numéro) ajoute
      * à son profil. Une inscription se fait alors par email, Google ou Apple.
@@ -143,6 +151,8 @@ public class SmsOtpProperties {
     public void setMaxSendsPerHourGlobal(int maxSendsPerHourGlobal) { this.maxSendsPerHourGlobal = maxSendsPerHourGlobal; }
     public int getMaxSendsPerDayGlobal() { return maxSendsPerDayGlobal; }
     public void setMaxSendsPerDayGlobal(int maxSendsPerDayGlobal) { this.maxSendsPerDayGlobal = maxSendsPerDayGlobal; }
+    public int getMaxNewNumbersPerCountryPerHour() { return maxNewNumbersPerCountryPerHour; }
+    public void setMaxNewNumbersPerCountryPerHour(int maxNewNumbersPerCountryPerHour) { this.maxNewNumbersPerCountryPerHour = maxNewNumbersPerCountryPerHour; }
     public boolean isRegisteredNumbersOnly() { return registeredNumbersOnly; }
     public void setRegisteredNumbersOnly(boolean registeredNumbersOnly) { this.registeredNumbersOnly = registeredNumbersOnly; }
     public int getMaxNumbersPerAccount() { return maxNumbersPerAccount; }

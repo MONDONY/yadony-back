@@ -25,7 +25,7 @@ La page **Paramètres plateforme** (menu **Système**) regroupe les réglages gl
 ## Les principaux réglages
 
 - **SMS activés (authentification par code)** : couper les SMS coupe aussi la connexion par code SMS.
-- **Code SMS réservé aux numéros déjà inscrits**, **Pays sans SMS (indicatifs bloqués)**, plafonds de SMS par heure et par 24 h, **Numéros différents avant suspension ou alerte**, **SMS de repli**.
+- **Code SMS réservé aux numéros déjà inscrits**, **Pays sans SMS (indicatifs bloqués)**, plafonds de SMS par heure et par 24 h, nouveaux numéros par pays et par heure (`sms_otp_max_new_numbers_per_country_per_hour`), **Numéros différents avant suspension ou alerte**, **SMS de repli**.
 - **Taux de commission** : le taux unique, utilisé tant qu'aucune grille n'est en vigueur. Une grille par paliers se règle dans l'[onglet Tarification](/aide/tarification).
 - **Seuil d'urgence** et **Plafond de remboursement**.
 - **Offre PRO ouverte**, **Billets d'avion** (onglet Billets dans l'application).
@@ -44,6 +44,13 @@ La page **Paramètres plateforme** (menu **Système**) regroupe les réglages gl
 4. Lisez la fenêtre de confirmation, qui explique la conséquence, puis confirmez. Pour les réglages sensibles, il faut recopier une phrase.
 
 > **Attention :** désactiver les SMS empêche les utilisateurs de se connecter par code SMS. Bloquer un pays coupe aussi ses notifications SMS.
+
+## Alerte « Pompage de SMS probable »
+
+Trop de nouveaux numéros d'un même pays ont demandé un code SMS sans le valider : 5 en une heure, ou 20 en 24 h, avec le réglage de départ. Les numéros sans compte de ce pays ne reçoivent plus de code et sont invités à passer par e-mail, Google ou Apple. Les inscrits et les autres pays ne sont pas touchés, et l'envoi reprend tout seul quand la rafale cesse.
+
+- **L'attaque dure** : ajoutez l'indicatif dans **Pays sans SMS (indicatifs bloqués)**.
+- **Ce sont de vrais inscrits** (campagne, par exemple) : relevez le réglage `sms_otp_max_new_numbers_per_country_per_hour`, entre 1 et 500.
 
 ## Stockage photos
 

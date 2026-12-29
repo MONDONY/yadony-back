@@ -161,6 +161,16 @@ public class PlatformSettingsService {
     }
 
     /**
+     * Nouveaux numéros d'un même pays servis en codes SMS par heure (défaut 5). Voir
+     * {@link PlatformSettingKey#SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR}.
+     */
+    public int smsOtpMaxNewNumbersPerCountryPerHour() {
+        return boundedOrDefault(PlatformSettingKey.SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR,
+                PlatformSettingKey.MAX_SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR,
+                PlatformSettingKey.DEFAULT_SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR);
+    }
+
+    /**
      * Numéro WhatsApp de l'équipe, vide si aucun n'est réglé (l'application masque alors la carte). Lu à chaque
      * appel : une modification dans le back-office s'applique sans redémarrage. Voir
      * {@link PlatformSettingKey#SUPPORT_WHATSAPP_NUMBER}.
@@ -436,6 +446,8 @@ public class PlatformSettingsService {
             case SMS_OTP_MAX_NUMBERS_PER_ACCOUNT -> String.valueOf(smsOtpMaxNumbersPerAccount());
             case SMS_OTP_MAX_SENDS_PER_HOUR_GLOBAL -> String.valueOf(smsOtpMaxSendsPerHourGlobal());
             case SMS_OTP_MAX_SENDS_PER_DAY_GLOBAL -> String.valueOf(smsOtpMaxSendsPerDayGlobal());
+            case SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR ->
+                    String.valueOf(smsOtpMaxNewNumbersPerCountryPerHour());
             case SMS_BLOCKED_COUNTRY_CODES -> String.join(",", smsBlockedCountryCodes());
             case PRO_ENABLED -> String.valueOf(proEnabled());
             case KYC_DIDIT_ENABLED -> String.valueOf(kycDiditEnabled());
@@ -589,6 +601,9 @@ public class PlatformSettingsService {
             case SMS_OTP_MAX_SENDS_PER_DAY_GLOBAL -> boundedInt(value, 1,
                     PlatformSettingKey.MAX_SMS_OTP_MAX_SENDS_PER_DAY_GLOBAL,
                     "Le plafond de SMS de code par 24 h doit être un entier entre 1 et 10000");
+            case SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR -> boundedInt(value, 1,
+                    PlatformSettingKey.MAX_SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR,
+                    "Le nombre de nouveaux numéros par pays et par heure doit être un entier entre 1 et 500");
             case SMS_BLOCKED_COUNTRY_CODES -> callingCodes(value);
             case PRO_ENABLED -> {
                 if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {

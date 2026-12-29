@@ -43,6 +43,22 @@ public interface SmsOtpRepository extends JpaRepository<SmsOtpEntity, UUID> {
     long countAllSince(@Param("since") LocalDateTime since);
 
     /**
+     * Numéros différents, hors {@code phone}, qui commencent par {@code prefix} (« +225 ») et ont
+     * reçu un code depuis {@code since} sans en valider aucun. Un afflux de vrais inscrits valide
+     * ses codes et n'y compte pas ; un pompage de SMS n'en valide jamais. Le demandeur est exclu :
+     * son propre renvoi ne doit pas le bloquer.
+     */
+    @Query("""
+            SELECT COUNT(DISTINCT s.phoneNumber) FROM SmsOtpEntity s
+            WHERE s.phoneNumber LIKE CONCAT(:prefix, '%') AND s.phoneNumber <> :phone
+              AND s.createdAt > :since
+              AND NOT EXISTS (SELECT 1 FROM SmsOtpEntity v
+                              WHERE v.phoneNumber = s.phoneNumber AND v.usedAt > :since)
+            """)
+    long countOtherUnverifiedNumbersSince(@Param("prefix") String prefix, @Param("phone") String phone,
+                                          @Param("since") LocalDateTime since);
+
+    /**
      * Invalide les codes encore actifs : à l'envoi d'un nouveau code (seul le dernier
      * reste valable) et après une vérification réussie (sinon le code précédent,
      * toujours dans sa validité, redevenait le « dernier non utilisé »).
