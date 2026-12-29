@@ -195,6 +195,23 @@ class ConfigControllerPlatformSettingsIT {
         assertThat(settings.flightsEnabled()).isFalse();
     }
 
+    /** Colis d'une ville voisine : éteint par défaut, allumé depuis le back-office. */
+    @Test
+    void nearbyPackageMatch_isOffByDefault_andFollowsTheBackOffice() {
+        assertThat(settings.nearbyPackageMatchEnabled()).isFalse();
+
+        settings.update(Map.of(PlatformSettingKey.NEARBY_PACKAGE_MATCH_ENABLED, "TRUE"), UUID.randomUUID());
+        try {
+            assertThat(settings.nearbyPackageMatchEnabled()).isTrue();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> settings.update(
+                    Map.of(PlatformSettingKey.NEARBY_PACKAGE_MATCH_ENABLED, "oui"), UUID.randomUUID()))
+                    .hasMessageContaining("attend true ou false");
+        } finally {
+            settings.update(Map.of(PlatformSettingKey.NEARBY_PACKAGE_MATCH_ENABLED, "false"), UUID.randomUUID());
+        }
+        assertThat(settings.nearbyPackageMatchEnabled()).isFalse();
+    }
+
     /** Partage de numéro dans le chat : éteint par défaut, allumé depuis le back-office. */
     @Test
     void chatPhoneSharing_isOffByDefault_andFollowsTheBackOffice() throws Exception {

@@ -44,7 +44,9 @@ public class PushThrottle {
          * couvrent, une alerte et un abonnement au voyageur, un colis compatible) : une seule
          * sonnerie, les autres restent dans le feed.
          */
-        SAME_SUBJECT(Duration.ofHours(24));
+        SAME_SUBJECT(Duration.ofHours(24)),
+        /** Colis d'une ville voisine : une sonnerie par personne et par jour, toutes demandes confondues. */
+        NEARBY(Duration.ofHours(24));
 
         final Duration window;
 
@@ -59,6 +61,13 @@ public class PushThrottle {
     /** Découverte d'un trajet ou d'une demande : alertes, abonnements, colis compatibles. */
     static final Set<String> DISCOVERY_TYPES = Set.of("CORRIDOR_ALERT", "TRAVELER_NEW_ANNOUNCEMENT", "PACKAGE_MATCH",
             "SEARCH_SUGGESTION");
+
+    /**
+     * Donnée d'un {@code PACKAGE_MATCH} élargi : le trajet du voyageur n'a qu'une ville en commun avec la
+     * demande, l'autre est dans le même pays.
+     */
+    public static final String MATCH_KEY = "match";
+    public static final String MATCH_NEARBY = "NEARBY";
 
     /** Conversation dont au moins un message a été retenu pour {@code recipientId}. */
     public record HeldConversation(UUID recipientId, UUID conversationId) {}
@@ -97,16 +106,29 @@ public class PushThrottle {
         if (userId == null || type == null || NotificationTypes.isCritical(type)) {
             return false;
         }
+        // Limite du jour déjà atteinte : retenir AVANT d'ouvrir le délai de la demande, sinon une alerte de
+        // route sur cette même demande se tairait alors que rien n'a sonné.
+        boolean nearby = isNearbyMatch(type, data);
+        if (nearby && recent.get(Rule.NEARBY).getIfPresent(userId.toString()) != null) {
+            return true;
+        }
         return streamFor(type, data == null ? Map.of() : data)
                 .map(stream -> {
                     String key = userId + "|" + stream.key();
                     boolean held = recent.get(stream.rule()).asMap().putIfAbsent(key, Boolean.TRUE) != null;
+                    if (nearby && !held) {
+                        held = recent.get(Rule.NEARBY).asMap().putIfAbsent(userId.toString(), Boolean.TRUE) != null;
+                    }
                     if ("NEW_MESSAGE".equals(type)) {
                         trackConversation(key, userId, data, held);
                     }
                     return held;
                 })
                 .orElse(false);
+    }
+
+    private static boolean isNearbyMatch(String type, Map<String, String> data) {
+        return "PACKAGE_MATCH".equals(type) && data != null && MATCH_NEARBY.equals(data.get(MATCH_KEY));
     }
 
     /** Message retenu : relance à prévoir. Message qui sonne : il annonce aussi les précédents. */

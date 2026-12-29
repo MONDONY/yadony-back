@@ -226,6 +226,7 @@ class NotificationTextsTest {
         map.put("negotiationEnded", NotificationTexts.negotiationEnded(m, NOM));
         map.put("negotiationExpired", NotificationTexts.negotiationExpired(m));
         map.put("packageMatch", NotificationTexts.packageMatch(m, DEPART, ARRIVEE));
+        map.put("packageMatchNearby", NotificationTexts.packageMatchNearby(m, DEPART, ARRIVEE));
         map.put("travelerInvite", NotificationTexts.travelerInvite(m, NOM, DEPART, ARRIVEE));
         map.put("senderInvite", NotificationTexts.senderInvite(m, NOM, DEPART, ARRIVEE));
         map.put("travelerNewAnnouncement", NotificationTexts.travelerNewAnnouncement(m, NOM, DEPART, ARRIVEE));
@@ -441,6 +442,16 @@ class NotificationTextsTest {
             assertThat(t.body()).isNotBlank().hasSizeLessThanOrEqualTo(NotificationCaps.BODY_MAX);
             assertThat(t.title() + t.body()).doesNotContain("—").doesNotContain("→");
         }
+    }
+
+    @Test
+    void packageMatchNearby_namesTheCitiesOfTheRequest() {
+        var fr = NotificationTexts.packageMatchNearby(TestMessages.fr(), "Paris", "Thiès");
+        assertThat(fr.title()).isEqualTo("Un colis sur votre route");
+        assertThat(fr.body()).isEqualTo("Paris vers Thiès : proposez votre trajet.");
+        var en = NotificationTexts.packageMatchNearby(TestMessages.en(), "Paris", "Thiès");
+        assertThat(en.title()).isEqualTo("A parcel on your way");
+        assertThat(en.body()).isEqualTo("Paris to Thiès: offer your trip.");
     }
 
     @Test

@@ -792,6 +792,12 @@ public final class NotificationTexts {
                 m.get("notification.package-match.body", corridor(m, departure, arrival)));
     }
 
+    /** Une seule ville du trajet correspond : le corps nomme les deux villes de la demande. */
+    public static NotificationText packageMatchNearby(Messages m, String departure, String arrival) {
+        return new NotificationText(m.get("notification.package-match-nearby.title"),
+                m.get("notification.package-match-nearby.body", corridor(m, departure, arrival)));
+    }
+
     public static NotificationText travelerInvite(Messages m, String travelerName, String departure, String arrival) {
         return new NotificationText(m.get("notification.traveler-invite.title"),
                 m.get("notification.traveler-invite.body", shortDisplayName(travelerName), corridor(m, departure, arrival)));
