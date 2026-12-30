@@ -2116,12 +2116,6 @@ public class AnnouncementService {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "transport-mode-locked",
                     "problem.transport-mode-locked");
         }
-        // L'expéditeur a réservé ou négocié pour ces villes : les changer lui ferait payer un trajet qui ne va
-        // plus où il l'a demandé. Même portée que la devise ; les autres champs restent modifiables.
-        if (changesCities(announcement, request) && isCurrencyLocked(id)) {
-            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "trip-cities-locked",
-                    "problem.trip-cities-locked");
-        }
         // Règles bateau (fourchette, un seul prix, volume), sauf pour un trajet bateau d'avant le lot 3
         // (au kilo, sans fourchette ni volume) modifié par un client qui n'envoie aucun champ bateau :
         // il reste tel quel, comme l'interrupteur et le profil ne le recontrôlent pas. Sa fourchette
@@ -2141,6 +2135,13 @@ public class AnnouncementService {
         final String oldCurrency = announcement.getCurrency();
         final String newCurrency = resolveCurrencyOnUpdate(announcement, request.currency(), user.getId());
         final boolean currencyChanged = !newCurrency.equalsIgnoreCase(oldCurrency);
+        // L'expéditeur a réservé ou négocié pour ces villes : les changer lui ferait payer un trajet qui ne va
+        // plus où il l'a demandé. Même portée que la devise ; les autres champs restent modifiables. Après les
+        // verrous du mode, de l'unité de prix et de la devise, qui gardent chacun leur propre code.
+        if (changesCities(announcement, request) && isCurrencyLocked(id)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "trip-cities-locked",
+                    "problem.trip-cities-locked");
+        }
 
         final PricingMode previousPricingMode = announcement.getPricingMode();
         PricingMode updatePricingMode = request.pricingMode() != null ? request.pricingMode() : previousPricingMode;
