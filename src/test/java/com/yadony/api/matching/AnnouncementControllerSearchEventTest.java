@@ -10,9 +10,12 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -24,6 +27,8 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** La recherche publie {@link TripSearchPerformedEvent} pour les suggestions, sans jamais en dépendre. */
 class AnnouncementControllerSearchEventTest {
@@ -50,7 +55,7 @@ class AnnouncementControllerSearchEventTest {
     private void search(AnnouncementController c, String dep, String arr, Pageable pageable) {
         c.searchAnnouncements(dep, arr, LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 30),
                 null, null, null, null, null, null, null, null, null, null, null, null, null,
-                false, null, null, null, null, null, null, null, null, null, null, "score", "asc", pageable);
+                false, null, null, null, null, null, null, null, null, null, null, "score", "asc", true, pageable);
     }
 
     private static Page<AnnouncementSearchResponse> emptyPage(Pageable pageable, Long bookable) {
@@ -106,5 +111,50 @@ class AnnouncementControllerSearchEventTest {
 
         assertThatCode(() -> search(controller(emptyPage(pageable, 0L)), "Paris", "Abidjan", pageable))
                 .doesNotThrowAnyException();
+    }
+
+    private String searchOverHttp(String recordSearch) throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller(emptyPage(PageRequest.of(0, 20), 0L)))
+                .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
+                .build();
+        var request = get("/announcements").param("departureCity", "Paris").param("arrivalCity", "Abidjan");
+        if (recordSearch != null) {
+            request.param("recordSearch", recordSearch);
+        }
+        return mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    }
+
+    @Test
+    void recordSearchFalse_publishesNothing() throws Exception {
+        signIn("uid-awa");
+
+        searchOverHttp("false");
+
+        verify(publisher, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void recordSearchFalse_returnsTheSamePage() throws Exception {
+        signIn("uid-awa");
+
+        assertThat(searchOverHttp("false")).isEqualTo(searchOverHttp(null));
+    }
+
+    @Test
+    void withoutRecordSearch_theSearchIsStillPublished() throws Exception {
+        signIn("uid-awa");
+
+        searchOverHttp(null);
+
+        verify(publisher).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void recordSearchTrue_theSearchIsPublished() throws Exception {
+        signIn("uid-awa");
+
+        searchOverHttp("true");
+
+        verify(publisher).publishEvent(any(Object.class));
     }
 }
