@@ -267,6 +267,26 @@ public class AnnouncementService {
     }
 
     /**
+     * La modification mène-t-elle le trajet ailleurs ? Casse et espaces ne comptent pas. Un même nom dans un autre
+     * pays (Paris, France puis Paris, États-Unis) est une autre ville ; un pays complété ou absent n'en est pas une.
+     */
+    private static boolean changesCities(AnnouncementEntity announcement, AnnouncementRequest request) {
+        return changesCity(announcement.getDepartureCity(), announcement.getDepartureCountryCode(),
+                        request.departureCity(), request.departureCountryCode())
+                || changesCity(announcement.getArrivalCity(), announcement.getArrivalCountryCode(),
+                        request.arrivalCity(), request.arrivalCountryCode());
+    }
+
+    private static boolean changesCity(String currentCity, String currentCountry, String newCity, String newCountry) {
+        if (!currentCity.trim().equalsIgnoreCase(newCity.trim())) {
+            return true;
+        }
+        String current = TripCountryCodes.normalize(currentCountry);
+        String requested = TripCountryCodes.normalize(newCountry);
+        return current != null && requested != null && !current.equals(requested);
+    }
+
+    /**
      * Devise du trajet après une modification (FLUTTER-KV). Champ absent ou vide : inchangée
      * (compatibilité des clients qui ne l'envoient pas). Devise inconnue : 422
      * {@code currency-unsupported}. Devise différente alors que le trajet a déjà une demande,
@@ -2095,6 +2115,12 @@ public class AnnouncementService {
                 && isTransportModeLocked(id)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "transport-mode-locked",
                     "problem.transport-mode-locked");
+        }
+        // L'expéditeur a réservé ou négocié pour ces villes : les changer lui ferait payer un trajet qui ne va
+        // plus où il l'a demandé. Même portée que la devise ; les autres champs restent modifiables.
+        if (changesCities(announcement, request) && isCurrencyLocked(id)) {
+            throw YadonyBusinessException.localized(HttpStatus.CONFLICT, "trip-cities-locked",
+                    "problem.trip-cities-locked");
         }
         // Règles bateau (fourchette, un seul prix, volume), sauf pour un trajet bateau d'avant le lot 3
         // (au kilo, sans fourchette ni volume) modifié par un client qui n'envoie aucun champ bateau :

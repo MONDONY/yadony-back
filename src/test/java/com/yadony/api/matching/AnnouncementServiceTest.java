@@ -3181,6 +3181,92 @@ class AnnouncementServiceTest {
             verify(negotiationThreadRepository, never()).existsActiveByTravelerAnnouncementId(any());
         }
 
+        // ─── Villes figées : l'expéditeur a négocié ou réservé pour ces villes-là ───
+
+        private AnnouncementRequest withRoute(String departureCity, String arrivalCity,
+                                              String departureCountry, String arrivalCountry, BigDecimal availableKg) {
+            LocalDate departure = LocalDate.now().plusDays(15);
+            return new AnnouncementRequest(
+                    departureCity, arrivalCity, departure,
+                    null, null,
+                    new AddressDto("CDG", 49.009, 2.547),
+                    new AddressDto("DSS", 14.693, -17.447),
+                    availableKg, BigDecimal.valueOf(8),
+                    TransportMode.PLANE,
+                    null, null, null, null, null, null,
+                    departureCountry, arrivalCountry,
+                    departure.atTime(18, 0),
+                    null, null, null, null);
+        }
+
+        private AnnouncementRequest withRoute(String departureCity, String arrivalCity) {
+            return withRoute(departureCity, arrivalCity, null, null, BigDecimal.valueOf(10));
+        }
+
+        private void assertCitiesLocked(AnnouncementRequest request) {
+            Throwable thrown = catchThrowable(() -> announcementService.updateAnnouncement(ANNOUNCEMENT_ID,
+                    FIREBASE_UID, request));
+            assertThat(thrown).isInstanceOf(YadonyBusinessException.class);
+            assertThat(((YadonyBusinessException) thrown).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(((YadonyBusinessException) thrown).getErrorCode()).isEqualTo("trip-cities-locked");
+            verify(announcementRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("ville de départ ou d'arrivée changée, négociation d'une demande liée → 409 trip-cities-locked")
+        void cityChange_withActiveThread_isLocked() {
+            AnnouncementEntity a = stubOwnerUpdate();
+            lockedBy(false, true);
+
+            assertCitiesLocked(withRoute("Lyon", "Dakar"));
+            assertCitiesLocked(withRoute("Paris", "Abidjan"));
+            assertThat(a.getDepartureCity()).isEqualTo("Paris");
+            assertThat(a.getArrivalCity()).isEqualTo("Dakar");
+        }
+
+        @Test
+        @DisplayName("ville changée avec une demande ou une offre vivante → 409 trip-cities-locked")
+        void cityChange_withLiveBid_isLocked() {
+            stubOwnerUpdate();
+            lockedBy(true, false);
+
+            assertCitiesLocked(withRoute("Paris", "Thiès"));
+        }
+
+        @Test
+        @DisplayName("même nom de ville dans un autre pays → c'est une autre ville, 409")
+        void countryChange_withActiveThread_isLocked() {
+            AnnouncementEntity a = stubOwnerUpdate();
+            a.setDepartureCountryCode("FR");
+            lockedBy(false, true);
+
+            assertCitiesLocked(withRoute("Paris", "Dakar", "US", null, BigDecimal.valueOf(10)));
+        }
+
+        @Test
+        @DisplayName("ville changée sans demande ni négociation → acceptée")
+        void cityChange_withoutBidNorThread_isApplied() {
+            AnnouncementEntity a = stubOwnerUpdate();
+            lockedBy(false, false);
+
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID, withRoute("Lyon", "Dakar"));
+
+            assertThat(a.getDepartureCity()).isEqualTo("Lyon");
+        }
+
+        @Test
+        @DisplayName("mêmes villes (casse, espaces, pays complété) → le reste se modifie malgré la négociation")
+        void sameCities_withActiveThread_otherFieldsStillChange() {
+            AnnouncementEntity a = stubOwnerUpdate();
+            a.setDepartureCountryCode(null);
+            lockedBy(false, true);
+
+            announcementService.updateAnnouncement(ANNOUNCEMENT_ID, FIREBASE_UID,
+                    withRoute(" paris", "Dakar", "FR", null, BigDecimal.valueOf(12)));
+
+            assertThat(a.getAvailableKg()).isEqualByComparingTo("12");
+        }
+
         // ─── Mode figé vers ou depuis le bateau (règle de versement, revue BB1 I1) ───
 
         private AnnouncementRequest withMode(TransportMode mode) {
