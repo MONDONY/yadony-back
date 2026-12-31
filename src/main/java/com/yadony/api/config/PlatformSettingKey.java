@@ -62,6 +62,12 @@ import java.util.Arrays;
  * {@code allowed-country-codes}), puis piloté depuis le back-office ; ligne absente : la liste
  * par défaut, la position sûre.
  *
+ * <p>{@code WHATSAPP_OTP_COUNTRY_CODES} : indicatifs dont le code de connexion part par WhatsApp (Meta),
+ * même s'ils figurent dans {@code SMS_BLOCKED_COUNTRY_CODES}, et sans jamais de SMS de secours. Vide (le
+ * défaut) : WhatsApp est coupé. {@code WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL} et {@code _PER_DAY_GLOBAL} :
+ * plafonds propres à WhatsApp (100 et 250), pour qu'un pompage de SMS ne le coupe pas, et inversement.
+ * 250 est aussi la limite de Meta sur 24 h tant que l'entreprise n'est pas vérifiée. Aucune property.
+ *
  * <p>{@code PHOTO_PURGE_ENABLED} : faux, la purge des photos (après livraison, orphelins,
  * historique) tourne à blanc et ne supprime rien de R2. Le premier passage réel est
  * irréversible : on l'allume après avoir lu le décompte à blanc dans le panel.
@@ -115,6 +121,9 @@ public enum PlatformSettingKey {
     SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR("sms_otp_max_new_numbers_per_country_per_hour",
             PlatformSettingType.INTEGER),
     SMS_BLOCKED_COUNTRY_CODES("sms_blocked_country_codes", PlatformSettingType.CALLING_CODES),
+    WHATSAPP_OTP_COUNTRY_CODES("whatsapp_otp_country_codes", PlatformSettingType.CALLING_CODES),
+    WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL("whatsapp_otp_max_sends_per_hour_global", PlatformSettingType.INTEGER),
+    WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL("whatsapp_otp_max_sends_per_day_global", PlatformSettingType.INTEGER),
     PRO_ENABLED("pro_enabled", PlatformSettingType.BOOLEAN),
     KYC_DIDIT_ENABLED("kyc_didit_enabled", PlatformSettingType.BOOLEAN),
     CRITICAL_SMS_FALLBACK_ENABLED("critical_sms_fallback_enabled", PlatformSettingType.BOOLEAN),
@@ -206,6 +215,12 @@ public enum PlatformSettingKey {
      */
     public static final String DEFAULT_SMS_BLOCKED_COUNTRY_CODES =
             "212,213,216,221,222,223,224,225,226,227,228,229,235,236,237,241,242,243";
+
+    /** Plafond global des codes WhatsApp (toute l'app), sur 1 h puis sur 24 h. */
+    public static final int DEFAULT_WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL = 100;
+    public static final int MAX_WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL = 1000;
+    public static final int DEFAULT_WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL = 250;
+    public static final int MAX_WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL = 10000;
 
     /** Défauts des réglages photos : aucune property, le panel admin est le seul levier. */
     public static final int DEFAULT_PHOTO_RETENTION_DAYS = 7;

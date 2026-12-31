@@ -200,6 +200,33 @@ public class PlatformSettingsService {
         return CallingCodeList.match(smsBlockedCountryCodes(), phoneNumber);
     }
 
+    /**
+     * Indicatifs dont le code de connexion part par WhatsApp. Lu à chaque envoi ; ligne absente ou
+     * vide : aucun. Voir {@link PlatformSettingKey#WHATSAPP_OTP_COUNTRY_CODES}.
+     */
+    public List<String> whatsappOtpCountryCodes() {
+        return CallingCodeList.parseLenient(cache.all().get(PlatformSettingKey.WHATSAPP_OTP_COUNTRY_CODES.key()));
+    }
+
+    /** Indicatif servi par WhatsApp par lequel commence ce numéro E.164, vide sinon. */
+    public Optional<String> whatsappOtpCallingCode(String phoneNumber) {
+        return CallingCodeList.match(whatsappOtpCountryCodes(), phoneNumber);
+    }
+
+    /** Codes WhatsApp envoyés par toute l'app sur 1 h glissante avant blocage (défaut 100). */
+    public int whatsappOtpMaxSendsPerHourGlobal() {
+        return boundedOrDefault(PlatformSettingKey.WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL,
+                PlatformSettingKey.MAX_WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL,
+                PlatformSettingKey.DEFAULT_WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL);
+    }
+
+    /** Même plafond sur 24 h glissantes (défaut 250). */
+    public int whatsappOtpMaxSendsPerDayGlobal() {
+        return boundedOrDefault(PlatformSettingKey.WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL,
+                PlatformSettingKey.MAX_WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL,
+                PlatformSettingKey.DEFAULT_WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL);
+    }
+
     /** Valeur entière de la ligne entre 1 et {@code max}, sinon {@code fallback}. */
     private int boundedOrDefault(PlatformSettingKey key, int max, int fallback) {
         int value = intOr(key, fallback);
@@ -449,6 +476,9 @@ public class PlatformSettingsService {
             case SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR ->
                     String.valueOf(smsOtpMaxNewNumbersPerCountryPerHour());
             case SMS_BLOCKED_COUNTRY_CODES -> String.join(",", smsBlockedCountryCodes());
+            case WHATSAPP_OTP_COUNTRY_CODES -> String.join(",", whatsappOtpCountryCodes());
+            case WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL -> String.valueOf(whatsappOtpMaxSendsPerHourGlobal());
+            case WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL -> String.valueOf(whatsappOtpMaxSendsPerDayGlobal());
             case PRO_ENABLED -> String.valueOf(proEnabled());
             case KYC_DIDIT_ENABLED -> String.valueOf(kycDiditEnabled());
             case CRITICAL_SMS_FALLBACK_ENABLED -> String.valueOf(criticalSmsFallbackEnabled());
@@ -604,7 +634,13 @@ public class PlatformSettingsService {
             case SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR -> boundedInt(value, 1,
                     PlatformSettingKey.MAX_SMS_OTP_MAX_NEW_NUMBERS_PER_COUNTRY_PER_HOUR,
                     "Le nombre de nouveaux numéros par pays et par heure doit être un entier entre 1 et 500");
-            case SMS_BLOCKED_COUNTRY_CODES -> callingCodes(value);
+            case SMS_BLOCKED_COUNTRY_CODES, WHATSAPP_OTP_COUNTRY_CODES -> callingCodes(value);
+            case WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL -> boundedInt(value, 1,
+                    PlatformSettingKey.MAX_WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL,
+                    "Le plafond de codes WhatsApp par heure doit être un entier entre 1 et 1000");
+            case WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL -> boundedInt(value, 1,
+                    PlatformSettingKey.MAX_WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL,
+                    "Le plafond de codes WhatsApp par 24 h doit être un entier entre 1 et 10000");
             case PRO_ENABLED -> {
                 if (!"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)) {
                     throw invalid("L'activation de l'offre PRO attend true ou false");
