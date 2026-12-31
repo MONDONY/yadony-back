@@ -192,6 +192,9 @@ jobs:
           TWILIO_ACCOUNT_SID=${{ secrets.TWILIO_ACCOUNT_SID }}
           TWILIO_AUTH_TOKEN=${{ secrets.TWILIO_AUTH_TOKEN }}
           AT_API_KEY=${{ secrets.AT_API_KEY }}
+          WHATSAPP_ACCESS_TOKEN=${{ secrets.WHATSAPP_ACCESS_TOKEN }}
+          WHATSAPP_APP_SECRET=${{ secrets.WHATSAPP_APP_SECRET }}
+          WHATSAPP_WEBHOOK_VERIFY_TOKEN=${{ secrets.WHATSAPP_WEBHOOK_VERIFY_TOKEN }}
           # Didit — vérification d'identité. DIDIT_WEBHOOK_SECRET est le
           # `secret_shared_key` rendu UNE SEULE FOIS par POST /v3/webhook/destinations/ :
           # sans lui, le vérificateur refuse tout webhook (fail-closed volontaire).
@@ -311,6 +314,9 @@ jobs:
           AT_USERNAME=${{ vars.AT_USERNAME }}
           TWILIO_FROM=${{ vars.TWILIO_FROM }}
           TWILIO_VERIFY_SERVICE_SID=${{ vars.TWILIO_VERIFY_SERVICE_SID }}
+          WHATSAPP_PHONE_NUMBER_ID=${{ vars.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_OTP_TEMPLATE=${{ vars.WHATSAPP_OTP_TEMPLATE || 'yadony_code_connexion' }}
+          WHATSAPP_GRAPH_VERSION=${{ vars.WHATSAPP_GRAPH_VERSION || 'v27.0' }}
           ANDROID_SMS_APP_HASHES=${{ vars.ANDROID_SMS_APP_HASHES }}
           YADONY_SMS_OTP_REVIEW_ACCOUNTS=${{ secrets.YADONY_SMS_OTP_REVIEW_ACCOUNTS }}
           WAVE_API_URL=${{ vars.WAVE_API_URL }}

@@ -238,7 +238,10 @@ public class SecurityConfig {
                     "/admin/sentry-webhook",
                     // Webhook Stream Video (appels audio) : appel serveur à serveur, sans jeton
                     // Firebase. Authentifié par signature HMAC dans StreamWebhookController.
-                    "/calls/webhook"
+                    "/calls/webhook",
+                    // Avis de livraison WhatsApp (Meta), serveur à serveur. Authentifié par signature
+                    // HMAC, ou par le jeton de vérification en GET, dans WhatsAppWebhookController.
+                    "/notifications/whatsapp/webhook"
                 ).permitAll()
                 // Modals vidéo : la liste est publique, le visiteur sans compte voit aussi la
                 // vidéo de présentation. Jeton facultatif : FirebaseTokenFilter tourne sur toutes

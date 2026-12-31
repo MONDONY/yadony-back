@@ -22,7 +22,7 @@ import java.util.Map;
  * le back-office ({@code whatsapp_otp_country_codes}).
  *
  * <p>Les SMS vers l'Afrique sont chers et n'arrivent pas toujours. Meta ne facture que les messages
- * livrés et prévient de leur sort (voir {@code WhatsAppWebhookController}). Yadony garde la fabrication
+ * livrés et prévient de leur sort (voir {@link WhatsAppWebhookController}). Yadony garde la fabrication
  * et le contrôle du code : seul le transport change.
  *
  * <p>Sans clés ou sans pays, {@link #handles} rend faux et rien ne change. Ni le code, ni la requête,
@@ -54,8 +54,10 @@ public class WhatsAppCodeSender {
         this.objectMapper = objectMapper;
         this.accessToken = accessToken;
         this.phoneNumberId = phoneNumberId;
-        this.template = template;
-        this.graphVersion = graphVersion;
+        // Une variable GitHub absente écrit « WHATSAPP_OTP_TEMPLATE= » : définie mais vide, elle
+        // écrase le défaut de application.yml.
+        this.template = notBlank(template) ? template : "yadony_code_connexion";
+        this.graphVersion = notBlank(graphVersion) ? graphVersion : "v27.0";
     }
 
     public boolean isConfigured() {

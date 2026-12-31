@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -73,4 +74,18 @@ public interface SmsOtpRepository extends JpaRepository<SmsOtpEntity, UUID> {
     /** Connexions réussies par ce numéro depuis {@code since} (codes consommés). */
     @Query("SELECT COUNT(s) FROM SmsOtpEntity s WHERE s.phoneNumber = :phone AND s.usedAt > :since")
     long countSuccessfulSince(@Param("phone") String phone, @Param("since") LocalDateTime since);
+
+    boolean existsByProviderMessageId(String providerMessageId);
+
+    /** Enregistre l'avis de Meta, sauf si l'état en place est déjà plus avancé que {@code replaceable}. */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE SmsOtpEntity s SET s.deliveryStatus = :status, s.deliveryErrorCode = :errorCode
+            WHERE s.providerMessageId = :messageId
+              AND (s.deliveryStatus IS NULL OR s.deliveryStatus IN :replaceable)
+            """)
+    int recordDelivery(@Param("messageId") String messageId, @Param("status") CodeDeliveryStatus status,
+                       @Param("errorCode") Integer errorCode,
+                       @Param("replaceable") Collection<CodeDeliveryStatus> replaceable);
 }

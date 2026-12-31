@@ -37,6 +37,7 @@ class MaintenanceFilterTest {
             "/api/v1/internal/messaging/notify", "/api/v1/kyc/webhook/didit", "/api/v1/payments/stripe/webhook",
             "/api/v1/payments/webhook", "/api/v1/payments/onboarding/return", "/api/v1/billing/webhook",
             "/api/v1/pawapay/callbacks/deposits", "/api/v1/pawapay/return/abc", "/api/v1/calls/webhook",
+            "/api/v1/notifications/whatsapp/webhook",
             "/api/v1/public/annonce/1", "/api/v1/annonce/1", "/api/v1/demande/1",
             "/api/v1/tracking/public/abc", "/api/v1/tracking/0f5e/scan"})
     void cheminsToujoursOuverts(String uri) {

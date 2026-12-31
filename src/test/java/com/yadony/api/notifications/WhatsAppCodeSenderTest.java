@@ -114,6 +114,17 @@ class WhatsAppCodeSenderTest {
     }
 
     @Test
+    @DisplayName("modèle et version définis mais vides (variable GitHub absente) : valeurs par défaut")
+    void send_blankOptionalVariables() {
+        meta.expect(requestTo(URL)).andExpect(request -> assertThat(((MockClientHttpRequest) request).getBodyAsString())
+                .contains("yadony_code_connexion")).andRespond(withSuccess(ACCEPTED, MediaType.APPLICATION_JSON));
+
+        new WhatsAppCodeSender(restTemplate, settings, new ObjectMapper(), "jeton-meta", "1234567890", "", " ")
+                .send(PHONE, CODE, "fr");
+        meta.verify();
+    }
+
+    @Test
     @DisplayName("numéro sans WhatsApp (131026) : erreur propre au numéro")
     void send_recipientWithoutWhatsApp() {
         meta.expect(anything()).andRespond(withStatus(HttpStatus.BAD_REQUEST)

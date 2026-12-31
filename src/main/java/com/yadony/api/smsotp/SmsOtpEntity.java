@@ -1,12 +1,17 @@
 package com.yadony.api.smsotp;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.DynamicUpdate;
+
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
 @Entity
 @Table(name = "sms_otp_tokens")
+// N'écrit que les colonnes changées : la validation d'un code ne doit pas effacer un avis de livraison
+// arrivé entre sa lecture et son enregistrement.
+@DynamicUpdate
 public class SmsOtpEntity {
 
     @Id
@@ -36,6 +41,14 @@ public class SmsOtpEntity {
     @Column(name = "provider_message_id", length = 128)
     private String providerMessageId;
 
+    /** {@code null} tant que Meta n'a rien dit, et toujours pour un SMS. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "delivery_status", length = 10)
+    private CodeDeliveryStatus deliveryStatus;
+
+    @Column(name = "delivery_error_code")
+    private Integer deliveryErrorCode;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -59,5 +72,7 @@ public class SmsOtpEntity {
     public void setChannel(CodeChannel channel) { this.channel = channel; }
     public String getProviderMessageId() { return providerMessageId; }
     public void setProviderMessageId(String providerMessageId) { this.providerMessageId = providerMessageId; }
+    public CodeDeliveryStatus getDeliveryStatus() { return deliveryStatus; }
+    public Integer getDeliveryErrorCode() { return deliveryErrorCode; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }
