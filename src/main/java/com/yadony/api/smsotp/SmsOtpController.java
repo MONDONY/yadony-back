@@ -37,8 +37,8 @@ public class SmsOtpController {
 
     @PostMapping("/send")
     public ResponseEntity<SmsOtpSendResponse> send(@Valid @RequestBody SmsOtpSendRequest request) {
-        var expiresAt = smsOtpService.sendOtp(request.phoneNumber(), signedInUid(), deviceKey());
-        return ResponseEntity.ok(new SmsOtpSendResponse(expiresAt));
+        SentCode sent = smsOtpService.sendOtp(request.phoneNumber(), signedInUid(), deviceKey());
+        return ResponseEntity.ok(new SmsOtpSendResponse(sent.expiresAt(), sent.channel()));
     }
 
     @PostMapping("/verify")

@@ -1334,7 +1334,7 @@ class SmsOtpServiceTest {
             service.setPlatformSettings(settings(1, 1000));
             when(smsService.isEnabled()).thenReturn(true);
             when(smsOtpRepository.countByPhoneSince(eq(PHONE), any())).thenReturn(0L);
-            when(smsOtpRepository.countAllSince(any())).thenReturn(1L);
+            when(smsOtpRepository.countByChannelSince(eq(CodeChannel.SMS), any())).thenReturn(1L);
 
             assertThatThrownBy(() -> service.sendOtp(PHONE))
                     .isInstanceOf(YadonyBusinessException.class)
@@ -1350,7 +1350,7 @@ class SmsOtpServiceTest {
             service.setPlatformSettings(settings(1000, 10000));
             when(smsService.isEnabled()).thenReturn(true);
             when(smsOtpRepository.countByPhoneSince(eq(PHONE), any())).thenReturn(0L);
-            when(smsOtpRepository.countAllSince(any())).thenReturn(40L);
+            when(smsOtpRepository.countByChannelSince(eq(CodeChannel.SMS), any())).thenReturn(40L);
             when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$hashed");
             when(smsOtpRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 

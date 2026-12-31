@@ -103,7 +103,7 @@ class SmsOtpHardeningTest {
     @DisplayName("budget horaire global atteint → 503 sms-otp-budget-exceeded")
     void send_hourlyBudgetExceeded() {
         properties.setMaxSendsPerHourGlobal(10);
-        when(repository.countAllSince(any())).thenReturn(10L);
+        when(repository.countByChannelSince(eq(CodeChannel.SMS), any())).thenReturn(10L);
 
         assertThatThrownBy(() -> service.sendOtp(PHONE))
                 .isInstanceOfSatisfying(YadonyBusinessException.class, e -> {
@@ -119,7 +119,7 @@ class SmsOtpHardeningTest {
         properties.setMaxSendsPerHourGlobal(100);
         properties.setMaxSendsPerDayGlobal(500);
         // Premier appel : dernière heure (5) ; second : dernières 24 h (500).
-        when(repository.countAllSince(any())).thenReturn(5L, 500L);
+        when(repository.countByChannelSince(eq(CodeChannel.SMS), any())).thenReturn(5L, 500L);
 
         assertThatThrownBy(() -> service.sendOtp(PHONE))
                 .isInstanceOfSatisfying(YadonyBusinessException.class,

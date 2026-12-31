@@ -52,8 +52,9 @@ public class DeclaredPhoneService {
     }
 
     /**
-     * Déclare (ou remplace) le numéro du compte. Refusé (409) hors des indicatifs bloqués : le
-     * compte doit alors passer par le SMS, sans quoi cette route contournerait la vérification.
+     * Déclare (ou remplace) le numéro du compte. Refusé (409) hors des indicatifs bloqués ou servis par
+     * WhatsApp : le compte doit alors passer par le SMS, sans quoi cette route contournerait la
+     * vérification. Un pays servi par WhatsApp reste ouvert à la déclaration : tout le monde ne l'a pas.
      * Un autre numéro remet le niveau à {@code DECLARED} et efface la validation d'un administrateur ;
      * le même numéro la conserve. La garde « numéro SMS déjà là » lit Firebase sans cache et échoue
      * fermée (503 si la lecture rate). Le même numéro déjà en place (empreinte, niveau ET claim) ne
@@ -69,7 +70,7 @@ public class DeclaredPhoneService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY,
                     "phone-country-not-supported", "problem.phone-country-not-supported");
         }
-        if (smsOtpService.blockedCallingCode(e164).isEmpty()) {
+        if (smsOtpService.blockedCallingCode(e164).isEmpty() && !smsOtpService.servedByWhatsApp(e164)) {
             throw YadonyBusinessException.localized(HttpStatus.CONFLICT,
                     "phone-declare-not-allowed", "problem.phone-declare-not-allowed");
         }

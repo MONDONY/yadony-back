@@ -4,6 +4,7 @@ import com.yadony.api.admin.account.AdminPrincipal;
 import com.yadony.api.auth.AuthService;
 import com.yadony.api.smsotp.dto.SmsOtpSendRequest;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -11,11 +12,14 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Demandeur transmis à {@link SmsOtpService#sendOtp(String, String)} : seul un vrai compte
@@ -28,6 +32,11 @@ class SmsOtpControllerSendCallerTest {
 
     private final SmsOtpService service = mock(SmsOtpService.class);
     private final SmsOtpController controller = new SmsOtpController(service, mock(AuthService.class), mock(DeclaredPhoneService.class));
+
+    @BeforeEach
+    void codeSent() {
+        when(service.sendOtp(any(), any(), any())).thenReturn(new SentCode(Instant.now(), CodeChannel.SMS));
+    }
 
     @AfterEach
     void clear() {

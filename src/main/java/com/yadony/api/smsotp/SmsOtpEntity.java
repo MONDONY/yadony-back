@@ -28,6 +28,14 @@ public class SmsOtpEntity {
     @Column(nullable = false)
     private int attempts = 0;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    private CodeChannel channel = CodeChannel.SMS;
+
+    /** Identifiant du message chez Meta ({@code wamid…}), pour relier ses avis de livraison. */
+    @Column(name = "provider_message_id", length = 128)
+    private String providerMessageId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -47,5 +55,9 @@ public class SmsOtpEntity {
     public void setUsedAt(LocalDateTime usedAt) { this.usedAt = usedAt; }
     public int getAttempts() { return attempts; }
     public void setAttempts(int attempts) { this.attempts = attempts; }
+    public CodeChannel getChannel() { return channel; }
+    public void setChannel(CodeChannel channel) { this.channel = channel; }
+    public String getProviderMessageId() { return providerMessageId; }
+    public void setProviderMessageId(String providerMessageId) { this.providerMessageId = providerMessageId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

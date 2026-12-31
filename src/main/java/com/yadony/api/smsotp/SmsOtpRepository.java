@@ -38,9 +38,9 @@ public interface SmsOtpRepository extends JpaRepository<SmsOtpEntity, UUID> {
     @Query("UPDATE SmsOtpEntity s SET s.attempts = s.attempts + 1 WHERE s.id = :id")
     int incrementAttempts(@Param("id") UUID id);
 
-    /** Envois toutes adresses confondues : budget global du canal (coût, réputation d'envoi). */
-    @Query("SELECT COUNT(s) FROM SmsOtpEntity s WHERE s.createdAt > :since")
-    long countAllSince(@Param("since") LocalDateTime since);
+    /** Envois tous numéros confondus sur ce canal : chacun a son budget global (coût, réputation d'envoi). */
+    @Query("SELECT COUNT(s) FROM SmsOtpEntity s WHERE s.channel = :channel AND s.createdAt > :since")
+    long countByChannelSince(@Param("channel") CodeChannel channel, @Param("since") LocalDateTime since);
 
     /**
      * Numéros différents, hors {@code phone}, qui commencent par {@code prefix} (« +225 ») et ont

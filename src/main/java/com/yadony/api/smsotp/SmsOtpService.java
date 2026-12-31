@@ -15,6 +15,9 @@ import com.yadony.api.notifications.SmsDeliveryException;
 import com.yadony.api.notifications.SmsService;
 import com.yadony.api.notifications.TwilioVerifyService;
 import com.yadony.api.notifications.TwilioVerifyService.VerifyUnavailableException;
+import com.yadony.api.notifications.WhatsAppCodeSender;
+import com.yadony.api.notifications.WhatsAppDeliveryException;
+import com.yadony.api.notifications.WhatsAppRecipientException;
 import com.google.firebase.auth.AuthErrorCode;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthException;
@@ -84,6 +87,19 @@ public class SmsOtpService {
         this.platformSettings = platformSettings;
     }
 
+    /** Injecté par setter, comme les réglages. Absent (tests unitaires) : tout part par SMS. */
+    private WhatsAppCodeSender whatsAppCodeSender;
+
+    @Autowired(required = false)
+    void setWhatsAppCodeSender(WhatsAppCodeSender whatsAppCodeSender) {
+        this.whatsAppCodeSender = whatsAppCodeSender;
+    }
+
+    /** Vrai si le code de ce numéro part par WhatsApp (pays réglés dans le back-office). */
+    boolean servedByWhatsApp(String phoneNumber) {
+        return whatsAppCodeSender != null && whatsAppCodeSender.handles(phoneNumber);
+    }
+
     /** Lu à chaque envoi : une bascule depuis le back-office s'applique sans redémarrage. */
     private boolean registeredNumbersOnly() {
         return platformSettings != null
@@ -92,17 +108,24 @@ public class SmsOtpService {
     }
 
     /**
-     * Plafond global des SMS de code sur 1 h, réglé dans le back-office
-     * ({@code sms_otp_max_sends_per_hour_global}) ; la propriété prend le relais sans lui.
+     * Plafond global des codes de ce canal sur 1 h, réglé dans le back-office
+     * ({@code sms_otp_max_sends_per_hour_global}, {@code whatsapp_otp_max_sends_per_hour_global}).
+     * Sans le back-office, la propriété prend le relais.
      */
-    private int maxSendsPerHourGlobal() {
+    private int maxSendsPerHourGlobal(CodeChannel channel) {
+        if (channel == CodeChannel.WHATSAPP && platformSettings != null) {
+            return platformSettings.whatsappOtpMaxSendsPerHourGlobal();
+        }
         return platformSettings != null
                 ? platformSettings.smsOtpMaxSendsPerHourGlobal()
                 : properties.getMaxSendsPerHourGlobal();
     }
 
-    /** Même plafond sur 24 h ({@code sms_otp_max_sends_per_day_global}). */
-    private int maxSendsPerDayGlobal() {
+    /** Même plafond sur 24 h ({@code sms_otp_max_sends_per_day_global}, {@code whatsapp_otp_…}). */
+    private int maxSendsPerDayGlobal(CodeChannel channel) {
+        if (channel == CodeChannel.WHATSAPP && platformSettings != null) {
+            return platformSettings.whatsappOtpMaxSendsPerDayGlobal();
+        }
         return platformSettings != null
                 ? platformSettings.smsOtpMaxSendsPerDayGlobal()
                 : properties.getMaxSendsPerDayGlobal();
@@ -159,7 +182,7 @@ public class SmsOtpService {
      * aucun plafond par pays. La recherche Firebase n'a lieu qu'une fois le plafond atteint.
      */
     private void guardAgainstCountryBurst(String phoneNumber, String signedInUid, boolean reviewAccount,
-                                          LocalDateTime now) {
+                                          CodeChannel channel, LocalDateTime now) {
         String callingCode = CallingCodeList.match(properties.getAllowedCountryCodes(), phoneNumber).orElse(null);
         if (reviewAccount || callingCode == null) {
             return;
@@ -172,16 +195,24 @@ public class SmsOtpService {
         if (burst == null || mayReceiveCode(phoneNumber, signedInUid)) {
             return;
         }
-        log.warn("Code SMS refusé vers {} : {} nouveaux numéros +{} sans code validé en {} h (plafond {})",
-                maskPhone(phoneNumber), burst.unverifiedNumbers(), callingCode, burst.windowHours(),
+        log.warn("Code {} refusé vers {} : {} nouveaux numéros +{} sans code validé en {} h (plafond {})",
+                channel, maskPhone(phoneNumber), burst.unverifiedNumbers(), callingCode, burst.windowHours(),
                 burst.threshold());
         if (eventPublisher != null) {
             eventPublisher.publishEvent(burst);
         }
-        // Même code que les SMS coupés : l'app l'affiche déjà, avec l'accès à l'email, Google ou Apple.
-        throw new YadonyBusinessException(
+        throw deliveryFailed(channel);
+    }
+
+    /**
+     * Code non parti. Même code d'erreur que les SMS coupés, WhatsApp compris : les versions
+     * installées de l'app l'affichent déjà, avec l'accès à l'email, Google ou Apple.
+     */
+    private YadonyBusinessException deliveryFailed(CodeChannel channel) {
+        return new YadonyBusinessException(
                 HttpStatus.SERVICE_UNAVAILABLE, "sms-otp-disabled", "SMS OTP Unavailable",
-                messagesResolver.forRequest().get("sms.otp.delivery-failed"));
+                messagesResolver.forRequest().get(channel == CodeChannel.WHATSAPP
+                        ? "whatsapp.otp.delivery-failed" : "sms.otp.delivery-failed"));
     }
 
     /** La rafale en cours vers ce pays sur la fenêtre, {@code null} sous le plafond. */
@@ -302,7 +333,7 @@ public class SmsOtpService {
      */
     @Transactional(isolation = Isolation.SERIALIZABLE)
     public Instant sendOtp(String phoneNumber, String signedInUid) {
-        return sendOtp(phoneNumber, signedInUid, null);
+        return sendOtp(phoneNumber, signedInUid, null).expiresAt();
     }
 
     /**
@@ -312,7 +343,7 @@ public class SmsOtpService {
      *                  quand un même téléphone vise plusieurs numéros.
      */
     @Transactional(isolation = Isolation.SERIALIZABLE)
-    public Instant sendOtp(String phoneNumber, String signedInUid, String deviceKey) {
+    public SentCode sendOtp(String phoneNumber, String signedInUid, String deviceKey) {
         // En dev/test, SMS désactivé est le réglage normal (voir le relais de log
         // plus bas) : on ne bloque qu'en prod, où un flag resté à false alors que
         // l'écran est accessible (build client périgé, deep link) enverrait
@@ -336,7 +367,12 @@ public class SmsOtpService {
             throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "phone-country-not-supported", "problem.phone-country-not-supported");
         }
 
-        if (reviewCode.isEmpty()) {
+        // Le pays décide du canal. WhatsApp passe même si le pays est bloqué pour les SMS, et sans
+        // jamais de SMS de secours : ces SMS sont justement ceux qui n'arrivent pas.
+        CodeChannel channel = reviewCode.isEmpty() && servedByWhatsApp(phoneNumber)
+                ? CodeChannel.WHATSAPP : CodeChannel.SMS;
+
+        if (reviewCode.isEmpty() && channel == CodeChannel.SMS) {
             // Pays dont les SMS n'arrivent pas (Twilio les facture et les dit « Delivered ») :
             // refus avant toute écriture et tout envoi facturé.
             Optional<String> blocked = blockedCallingCode(phoneNumber);
@@ -371,15 +407,15 @@ public class SmsOtpService {
         }
         // Inutile de facturer un SMS dont le code serait refusé à la vérification.
         ensureLoginBudget(phoneNumber, now);
-        guardAgainstCountryBurst(phoneNumber, signedInUid, reviewCode.isPresent(), now);
-        int perHourGlobal = maxSendsPerHourGlobal();
-        int perDayGlobal = maxSendsPerDayGlobal();
-        if (smsOtpRepository.countAllSince(now.minusHours(1)) >= perHourGlobal
-                || smsOtpRepository.countAllSince(now.minusDays(1)) >= perDayGlobal) {
-            // ERROR → Sentry : chaque SMS est facturé. Pic légitime (relever le budget dans le
+        guardAgainstCountryBurst(phoneNumber, signedInUid, reviewCode.isPresent(), channel, now);
+        int perHourGlobal = maxSendsPerHourGlobal(channel);
+        int perDayGlobal = maxSendsPerDayGlobal(channel);
+        if (smsOtpRepository.countByChannelSince(channel, now.minusHours(1)) >= perHourGlobal
+                || smsOtpRepository.countByChannelSince(channel, now.minusDays(1)) >= perDayGlobal) {
+            // ERROR → Sentry : chaque code est facturé. Pic légitime (relever le budget dans le
             // back-office, Paramètres) ou pompage réparti sur des milliers de numéros et d'IP.
-            log.error("Budget global de SMS de code atteint ({} / h, {} / 24 h) : envois suspendus",
-                    perHourGlobal, perDayGlobal);
+            log.error("Budget global de codes {} atteint ({} / h, {} / 24 h) : envois suspendus",
+                    channel, perHourGlobal, perDayGlobal);
             throw YadonyBusinessException.localized(HttpStatus.SERVICE_UNAVAILABLE, "sms-otp-budget-exceeded", "problem.sms-otp-budget-exceeded");
         }
 
@@ -388,7 +424,7 @@ public class SmsOtpService {
 
         // Par Verify, Twilio génère le code et yadony ne le voit jamais : la ligne ne porte
         // qu'un hash aléatoire, elle sert au budget d'envois et de tentatives, pas au contrôle.
-        boolean viaVerify = usesVerify(phoneNumber);
+        boolean viaVerify = channel == CodeChannel.SMS && usesVerify(phoneNumber);
         String code = reviewCode.orElseGet(() -> viaVerify
                 ? Long.toHexString(SECURE_RANDOM.nextLong()) + Long.toHexString(SECURE_RANDOM.nextLong())
                 : String.format("%06d", SECURE_RANDOM.nextInt(1_000_000)));
@@ -399,17 +435,22 @@ public class SmsOtpService {
         entity.setPhoneNumber(phoneNumber);
         entity.setCodeHash(passwordEncoder.encode(code));
         entity.setExpiresAt(expiresAt);
+        entity.setChannel(channel);
         smsOtpRepository.save(entity);
 
         if (reviewCode.isPresent()) {
             // WARN → Sentry : une connexion sans SMS doit rester visible en prod.
             log.warn("Compte de revue {} : code fixe, aucun SMS envoyé", maskPhone(phoneNumber));
-            return expiresAt.toInstant(ZoneOffset.UTC);
+            return new SentCode(expiresAt.toInstant(ZoneOffset.UTC), channel);
         }
 
         try {
             List<String> appHashes = properties.getAndroidAppHashes();
-            if (viaVerify) {
+            if (channel == CodeChannel.WHATSAPP) {
+                // Entité suivie par la transaction : l'identifiant part en base au commit.
+                entity.setProviderMessageId(whatsAppCodeSender.send(phoneNumber, code,
+                        LocaleContextHolder.getLocale().getLanguage()));
+            } else if (viaVerify) {
                 // Verify n'accepte qu'une empreinte : la première, celle du build Play.
                 twilioVerify.start(phoneNumber, LocaleContextHolder.getLocale().getLanguage(),
                         appHashes.isEmpty() ? null : appHashes.get(0));
@@ -424,10 +465,11 @@ public class SmsOtpService {
             // 21612, panne) : 503 et le repli email, Google ou Apple, au lieu d'un « code envoyé »
             // qui n'arrive jamais (Sentry YADONY-BACK-PROD-G). Même code que les SMS coupés, que
             // l'application sait déjà afficher. L'exception fait rollback de la ligne OTP.
-            throw new YadonyBusinessException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "sms-otp-disabled",
-                    "SMS OTP Unavailable",
-                    messagesResolver.forRequest().get("sms.otp.delivery-failed"));
+            throw deliveryFailed(channel);
+        } catch (WhatsAppDeliveryException e) {
+            throw deliveryFailed(channel);
+        } catch (WhatsAppRecipientException e) {
+            throw YadonyBusinessException.localized(HttpStatus.UNPROCESSABLE_ENTITY, "phone-not-on-whatsapp", "problem.phone-not-on-whatsapp");
         } catch (InvalidSmsRecipientException e) {
             // Le transporteur refuse le numéro lui-même : 422 au client plutôt qu'un
             // « code envoyé » qui n'arrive jamais. L'exception fait rollback de la ligne OTP
@@ -441,7 +483,7 @@ public class SmsOtpService {
             log.warn("📱 [DEV] Code OTP pour {} : {}", maskPhone(phoneNumber), code);
         }
 
-        return expiresAt.toInstant(ZoneOffset.UTC);
+        return new SentCode(expiresAt.toInstant(ZoneOffset.UTC), channel);
     }
 
     public String verifyOtp(String phoneNumber, String code) {
@@ -570,7 +612,8 @@ public class SmsOtpService {
         // BCrypt appelé avant le check expiration pour éviter les timing attacks
         boolean validCode;
         try {
-            validCode = usesVerify(phoneNumber)
+            // Le canal du code, pas le réglage du moment : la liste des pays a pu changer depuis l'envoi.
+            validCode = token.getChannel() == CodeChannel.SMS && usesVerify(phoneNumber)
                     ? twilioVerify.check(phoneNumber, code)
                     : passwordEncoder.matches(code, token.getCodeHash());
         } catch (VerifyUnavailableException e) {
