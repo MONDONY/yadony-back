@@ -41,7 +41,7 @@ La fiche utilisateur rassemble tout ce qu'il faut savoir sur un compte : qui il 
 
 ### Les chiffres clés
 
-Des cartes : **Colis en cours**, **Trajets actifs**, **Argent retenu**, **Litiges ouverts**, **Signalements reçus**, **Note moyenne**. Une carte absente veut dire que vos droits ne permettent pas de la voir.
+Des cartes : **Colis en cours**, **Trajets actifs**, **Solde** (portefeuille, une ligne par devise), **Argent retenu**, **Litiges ouverts**, **Signalements reçus**, **Note moyenne**. Une carte absente veut dire que vos droits ne permettent pas de la voir.
 
 ### Les onglets
 

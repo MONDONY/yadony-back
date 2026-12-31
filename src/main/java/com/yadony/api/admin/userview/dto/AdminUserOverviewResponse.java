@@ -19,6 +19,8 @@ public record AdminUserOverviewResponse(
             Integer activeTrips,
             /** Montant BRUT des paiements retenus (commission incluse), comme le filtre « retenus » de la liste des transactions. */
             List<MoneyAmount> heldByCurrency,
+            /** Soldes du portefeuille, un par compte ouvert, jamais additionnés ; liste vide = aucun compte. */
+            List<MoneyAmount> walletBalances,
             Integer openDisputes,
             Integer totalDisputes,
             Integer reportsReceived,

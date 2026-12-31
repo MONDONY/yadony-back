@@ -5,7 +5,7 @@ category: comptes
 order: 10
 summary: Trouver un compte par nom, e-mail, téléphone ou identifiant, filtrer par statut et ouvrir sa fiche.
 permission: USER_VIEW
-keywords: utilisateurs, liste des utilisateurs, chercher un utilisateur, trouver un compte, rechercher un client, recherche par téléphone, recherche par e-mail, numéro de téléphone, identifiant utilisateur, UID Firebase, comptes suspendus, comptes bannis, suppression demandée, filtre statut, membres, voyageurs, expéditeurs, statut KYC, note moyenne, ouvrir une fiche, annuaire des comptes
+keywords: utilisateurs, liste des utilisateurs, chercher un utilisateur, trouver un compte, rechercher un client, recherche par téléphone, recherche par e-mail, numéro de téléphone, identifiant utilisateur, UID Firebase, comptes suspendus, comptes bannis, suppression demandée, filtre statut, membres, voyageurs, expéditeurs, statut KYC, note moyenne, solde, ouvrir une fiche, annuaire des comptes
 routes:
   - path: /users
     label: Ouvrir Utilisateurs
@@ -50,6 +50,7 @@ Le filtre et la recherche restent dans l'adresse de la page : vous pouvez rechar
 Le tableau affiche 20 comptes par page. Utilisez les boutons de pagination en bas pour voir la suite.
 
 - **Nom** : prénom et nom. Un tiret s'affiche si la personne ne les a pas renseignés.
+- **Solde** : l'argent du portefeuille, une ligne par devise. Un tiret veut dire qu'aucun compte n'est ouvert. La colonne est absente si vos droits ne permettent pas de voir les paiements.
 - **Email** : l'adresse e-mail. Si le compte n'en a pas (inscription par téléphone, ou compte anonymisé), vous voyez à la place le début de l'identifiant du compte, en petits caractères. Survolez-le pour voir l'identifiant complet.
 - **Téléphone** : le numéro du compte.
 - **Ville** : la ville déclarée.

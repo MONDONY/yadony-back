@@ -1,8 +1,11 @@
 package com.yadony.api.admin;
 
+import com.yadony.api.admin.account.AdminPermission;
 import com.yadony.api.admin.account.AdminPrincipal;
 import com.yadony.api.admin.dto.AdminDeleteUserRequest;
 import com.yadony.api.admin.dto.AdminUserDetailResponse;
+import com.yadony.api.admin.userview.AdminWalletBalances;
+import com.yadony.api.admin.userview.dto.AdminUserOverviewResponse.MoneyAmount;
 import com.yadony.api.payments.hold.PayoutHoldService;
 import com.yadony.api.admin.dto.AdminUserListItemResponse;
 import com.yadony.api.admin.dto.DeletionImpactResponse;
@@ -64,6 +67,14 @@ public class AdminUserController {
     void setPublishingEligibilityService(
             com.yadony.api.travelerstatus.PublishingEligibilityService publishingEligibilityService) {
         this.publishingEligibilityService = publishingEligibilityService;
+    }
+
+    /** Soldes de la liste ; injecté par setter (constructeur inchangé). */
+    private AdminWalletBalances walletBalances;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setWalletBalances(AdminWalletBalances walletBalances) {
+        this.walletBalances = walletBalances;
     }
 
     /** Parcours KYC abandonnés de la liste ; injecté par setter (constructeur inchangé). */
@@ -133,7 +144,8 @@ public class AdminUserController {
             @RequestParam(required = false) String query,
             @RequestParam(required = false) Boolean recetteTester,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "20") int size,
+            Authentication authentication) {
 
         String normalizedQuery = (query != null && !query.isBlank()) ? query.trim() : null;
         String queryLike = normalizedQuery != null ? "%" + normalizedQuery + "%" : null;
@@ -156,9 +168,18 @@ public class AdminUserController {
         Map<String, FirebaseContactService.Contact> contacts = firebaseContact.getContacts(
                 users.getContent().stream().map(UserEntity::getFirebaseUid).toList());
         java.util.Set<UUID> abandoned = abandonedKyc(users.getContent());
+        Map<UUID, List<MoneyAmount>> balances = canViewPayments(authentication)
+                ? walletBalances.ofAll(users.getContent().stream().map(UserEntity::getId).toList()) : null;
         return users.map(u -> AdminUserListItemResponse.from(
                 u, contacts.getOrDefault(u.getFirebaseUid(), FirebaseContactService.Contact.EMPTY),
-                abandoned.contains(u.getId())));
+                abandoned.contains(u.getId()),
+                balances == null ? null : balances.getOrDefault(u.getId(), List.of())));
+    }
+
+    /** Les soldes relèvent de {@code PAYMENT_VIEW} : sans ce droit, la liste reste lisible, sans eux. */
+    private boolean canViewPayments(Authentication authentication) {
+        return walletBalances != null && authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> AdminPermission.PAYMENT_VIEW.name().equals(a.getAuthority()));
     }
 
     /** Une seule requête pour la page : seuls les comptes à NOT_STARTED peuvent être « abandonnés ». */

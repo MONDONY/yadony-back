@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +40,9 @@ public interface WalletAccountRepository extends JpaRepository<WalletAccountEnti
     Optional<WalletAccountEntity> findByUserIdAndCurrency(UUID userId, String currency);
 
     List<WalletAccountEntity> findAllByUserId(UUID userId);
+
+    /** Portefeuilles de plusieurs utilisateurs en une requête (liste des utilisateurs de l'admin). */
+    List<WalletAccountEntity> findAllByUserIdIn(Collection<UUID> userIds);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT w FROM WalletAccountEntity w WHERE w.userId = :userId AND w.currency = :currency")

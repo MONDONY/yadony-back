@@ -218,7 +218,7 @@ class AdminUserControllerTest {
                 java.util.Map.of("uid-awa", new com.yadony.api.auth.FirebaseContactService.Contact(
                         "+221701234567", "awa@example.com")));
 
-        var page = controller.listUsers(null, null, null, null, null, "awa@example.com", null, 0, 20);
+        var page = controller.listUsers(null, null, null, null, null, "awa@example.com", null, 0, 20, adminAuth());
 
         // L'UID résolu est passé à la requête, qui l'apparie exactement
         verify(userRepository).findAdminFiltered(
@@ -258,7 +258,7 @@ class AdminUserControllerTest {
         when(kycRepository.findAbandonedUserIds(java.util.List.of(left.getId(), fresh.getId())))
                 .thenReturn(java.util.List.of(left.getId()));
 
-        var page = controller.listUsers(null, null, null, null, null, null, null, 0, 20);
+        var page = controller.listUsers(null, null, null, null, null, null, null, 0, 20, adminAuth());
 
         assertThat(page.getContent()).extracting(com.yadony.api.admin.dto.AdminUserListItemResponse::kycAbandoned)
                 .containsExactly(true, false, false);
@@ -271,7 +271,7 @@ class AdminUserControllerTest {
         when(userRepository.findAdminFiltered(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
-        controller.listUsers(null, null, null, null, null, "+221701234567", null, 0, 20);
+        controller.listUsers(null, null, null, null, null, "+221701234567", null, 0, 20, adminAuth());
 
         // Un terme en E.164 ne déclenche que le lookup téléphone : le lookup email
         // était un aller-retour réseau voué à échouer.
@@ -285,7 +285,7 @@ class AdminUserControllerTest {
         when(userRepository.findAdminFiltered(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
-        controller.listUsers(null, null, null, null, null, "Dupont", null, 0, 20);
+        controller.listUsers(null, null, null, null, null, "Dupont", null, 0, 20, adminAuth());
 
         // Cas dominant d'une liste admin : aucun appel Firebase ne doit partir.
         verify(firebaseContact, org.mockito.Mockito.never()).findUidByEmail(any());
@@ -300,7 +300,7 @@ class AdminUserControllerTest {
         when(userRepository.findAdminFiltered(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
-        controller.listUsers(null, null, null, null, null, "+224621234567", null, 0, 20);
+        controller.listUsers(null, null, null, null, null, "+224621234567", null, 0, 20, adminAuth());
 
         verify(userRepository).findAdminFiltered(
                 any(), any(), any(), any(), any(),
@@ -315,7 +315,7 @@ class AdminUserControllerTest {
         when(userRepository.findAdminFiltered(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
-        controller.listUsers(null, null, null, null, null, "ghost@example.com", null, 0, 20);
+        controller.listUsers(null, null, null, null, null, "ghost@example.com", null, 0, 20, adminAuth());
 
         verify(userRepository).findAdminFiltered(
                 any(), any(), any(), any(), any(),
@@ -336,7 +336,7 @@ class AdminUserControllerTest {
         when(userRepository.findAdminFiltered(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
-        controller.listUsers(null, null, null, null, null, "  " + id + "  ", null, 0, 20);
+        controller.listUsers(null, null, null, null, null, "  " + id + "  ", null, 0, 20, adminAuth());
 
         verify(userRepository).findAdminFiltered(
                 org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
@@ -357,8 +357,8 @@ class AdminUserControllerTest {
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
         // UUID.fromString accepterait « 1-1-1-1-1 » : seule la forme canonique compte.
-        controller.listUsers(null, null, null, null, null, "1-1-1-1-1", null, 0, 20);
-        controller.listUsers(null, null, null, null, null, "FbUidAwa123XYZ", null, 0, 20);
+        controller.listUsers(null, null, null, null, null, "1-1-1-1-1", null, 0, 20, adminAuth());
+        controller.listUsers(null, null, null, null, null, "FbUidAwa123XYZ", null, 0, 20, adminAuth());
 
         verify(userRepository).findAdminFiltered(
                 any(), any(), any(), any(), any(), any(),
@@ -376,7 +376,7 @@ class AdminUserControllerTest {
         when(userRepository.findAdminFiltered(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(org.springframework.data.domain.Page.empty());
 
-        controller.listUsers(null, null, null, null, null, "   ", null, 0, 20);
+        controller.listUsers(null, null, null, null, null, "   ", null, 0, 20, adminAuth());
 
         verify(firebaseContact, org.mockito.Mockito.never()).findUidByEmail(any());
         verify(phoneLookup, org.mockito.Mockito.never()).findAllByPhone(any());
@@ -541,7 +541,7 @@ class AdminUserControllerTest {
         when(firebaseContact.getContacts(any())).thenReturn(java.util.Map.of());
 
         var page = newController().listUsers(com.yadony.api.auth.UserStatus.PENDING_DELETION,
-                null, null, null, null, null, null, 0, 20);
+                null, null, null, null, null, null, 0, 20, adminAuth());
 
         var item = page.getContent().get(0);
         assertThat(item.status()).isEqualTo("PENDING_DELETION");

@@ -1,10 +1,12 @@
 package com.yadony.api.admin.dto;
 
+import com.yadony.api.admin.userview.dto.AdminUserOverviewResponse.MoneyAmount;
 import com.yadony.api.auth.FirebaseContactService;
 import com.yadony.api.auth.UserEntity;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 public record AdminUserListItemResponse(
@@ -33,7 +35,12 @@ public record AdminUserListItemResponse(
          * {@code NOT_STARTED}. {@code kycStatus} seul ne le distingue pas d'un compte qui n'a rien
          * commence.
          */
-        boolean kycAbandoned
+        boolean kycAbandoned,
+        /**
+         * Soldes du portefeuille, un par compte ouvert (centièmes, jamais additionnés entre devises) ; liste
+         * vide = aucun compte, {@code null} (absent du JSON) = l'appelant n'a pas {@code PAYMENT_VIEW}.
+         */
+        List<MoneyAmount> walletBalances
 ) {
     /** Le téléphone et l'email proviennent de Firebase : ils ne sont plus stockés en base. */
     public static AdminUserListItemResponse from(UserEntity u, FirebaseContactService.Contact contact) {
@@ -42,6 +49,11 @@ public record AdminUserListItemResponse(
 
     public static AdminUserListItemResponse from(UserEntity u, FirebaseContactService.Contact contact,
                                                  boolean kycAbandoned) {
+        return from(u, contact, kycAbandoned, null);
+    }
+
+    public static AdminUserListItemResponse from(UserEntity u, FirebaseContactService.Contact contact,
+                                                 boolean kycAbandoned, List<MoneyAmount> walletBalances) {
         return new AdminUserListItemResponse(
                 u.getId(),
                 u.getFirstName(),
@@ -60,7 +72,8 @@ public record AdminUserListItemResponse(
                 toUtc(u.getDeletionRequestedAt()),
                 toUtc(com.yadony.api.auth.AccountDeletionScheduler.scheduledFinalization(u.getDeletionRequestedAt())),
                 u.isRecetteTester(),
-                kycAbandoned
+                kycAbandoned,
+                walletBalances
         );
     }
 

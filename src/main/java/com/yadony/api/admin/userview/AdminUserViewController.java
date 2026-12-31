@@ -3,6 +3,7 @@ package com.yadony.api.admin.userview;
 import com.yadony.api.admin.dto.AdminAnnouncementListItemResponse;
 import com.yadony.api.admin.userview.dto.AdminUserAuditRow;
 import com.yadony.api.admin.userview.dto.AdminUserCancellationRow;
+import com.yadony.api.admin.userview.dto.AdminUserCashSettlementRow;
 import com.yadony.api.admin.userview.dto.AdminUserDisputeRow;
 import com.yadony.api.admin.userview.dto.AdminUserOverviewResponse;
 import com.yadony.api.admin.userview.dto.AdminUserParcelRow;
@@ -70,6 +71,15 @@ public class AdminUserViewController {
                                               @RequestParam(defaultValue = "20") int size) {
         requireUser(userId);
         return listingService.payments(userId, page, size);
+    }
+
+    @GetMapping("/cash-settlements")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PAYMENT_VIEW')")
+    public Page<AdminUserCashSettlementRow> cashSettlements(@PathVariable UUID userId,
+                                                            @RequestParam(defaultValue = "0") int page,
+                                                            @RequestParam(defaultValue = "20") int size) {
+        requireUser(userId);
+        return listingService.cashSettlements(userId, page, size);
     }
 
     @GetMapping("/disputes")
