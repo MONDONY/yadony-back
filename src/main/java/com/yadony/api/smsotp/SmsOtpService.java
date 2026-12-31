@@ -188,9 +188,9 @@ public class SmsOtpService {
             return;
         }
         int perHour = maxNewNumbersPerCountryPerHour();
-        SmsOtpCountryBurstEvent burst = countryBurst(callingCode, phoneNumber, now, perHour, 1);
+        SmsOtpCountryBurstEvent burst = countryBurst(callingCode, phoneNumber, channel, now, perHour, 1);
         if (burst == null) {
-            burst = countryBurst(callingCode, phoneNumber, now, perHour * COUNTRY_BURST_DAY_FACTOR, 24);
+            burst = countryBurst(callingCode, phoneNumber, channel, now, perHour * COUNTRY_BURST_DAY_FACTOR, 24);
         }
         if (burst == null || mayReceiveCode(phoneNumber, signedInUid)) {
             return;
@@ -216,13 +216,14 @@ public class SmsOtpService {
     }
 
     /** La rafale en cours vers ce pays sur la fenêtre, {@code null} sous le plafond. */
-    private SmsOtpCountryBurstEvent countryBurst(String callingCode, String phoneNumber, LocalDateTime now,
+    private SmsOtpCountryBurstEvent countryBurst(String callingCode, String phoneNumber, CodeChannel channel,
+                                                 LocalDateTime now,
                                                  int threshold, int windowHours) {
         long unverified = smsOtpRepository.countOtherUnverifiedNumbersSince(
                 "+" + callingCode, phoneNumber, now.minusHours(windowHours));
         return unverified < threshold
                 ? null
-                : new SmsOtpCountryBurstEvent(callingCode, unverified, threshold, windowHours);
+                : new SmsOtpCountryBurstEvent(callingCode, unverified, threshold, windowHours, channel);
     }
 
     /** Seuil de suspension, lu à chaque envoi comme {@link #registeredNumbersOnly()}. */

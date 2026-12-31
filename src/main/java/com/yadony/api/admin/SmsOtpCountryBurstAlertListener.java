@@ -1,5 +1,6 @@
 package com.yadony.api.admin;
 
+import com.yadony.api.smsotp.CodeChannel;
 import com.yadony.api.smsotp.SmsOtpCountryBurstEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,18 +35,23 @@ class SmsOtpCountryBurstAlertListener {
 
     @EventListener
     public void onCountryBurst(SmsOtpCountryBurstEvent event) {
-        String detail = "Pompage de SMS probable vers l'indicatif +" + event.callingCode() + " : "
+        // WhatsApp passe outre « Pays sans SMS » : y ajouter l'indicatif n'arrêterait rien.
+        boolean whatsApp = event.channel() == CodeChannel.WHATSAPP;
+        String remedy = whatsApp ? "retirez l'indicatif de « Pays servis par WhatsApp » dans Paramètres"
+                : "ajoutez l'indicatif à « Pays sans SMS » dans Paramètres";
+        String detail = "Pompage de " + (whatsApp ? "codes WhatsApp" : "SMS") + " probable vers l'indicatif +" + event.callingCode() + " : "
                 + event.unverifiedNumbers() + " nouveaux numéros en " + event.windowHours()
                 + " h sans aucun code validé (plafond " + event.threshold() + "). Les numéros sans compte de "
                 + "ce pays ne reçoivent plus de code et sont invités à passer par email, Google ou Apple ; les "
                 + "inscrits et les autres pays ne sont pas touchés. L'envoi reprend tout seul quand la rafale "
-                + "cesse. Si l'attaque dure, bloquez l'indicatif dans Paramètres ; si ce sont de vrais "
+                + "cesse. Si l'attaque dure, " + remedy + " ; si ce sont de vrais "
                 + "inscrits, relevez-y le nombre de nouveaux numéros par pays et par heure.";
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("callingCode", event.callingCode());
         context.put("unverifiedNumbers", event.unverifiedNumbers());
         context.put("threshold", event.threshold());
         context.put("windowHours", event.windowHours());
+        context.put("channel", event.channel().name());
         try {
             alerts.raiseOnce(ALERT_PREFIX + event.callingCode() + "_" + LocalDate.now(ZoneOffset.UTC),
                     "CRITICAL", detail, context);

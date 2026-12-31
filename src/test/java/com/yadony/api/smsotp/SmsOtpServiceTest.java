@@ -1423,7 +1423,7 @@ class SmsOtpServiceTest {
 
             assertRefused(() -> service.sendOtp(CI_PHONE));
 
-            verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 5, 5, 1));
+            verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 5, 5, 1, CodeChannel.SMS));
         }
 
         @Test
@@ -1434,7 +1434,7 @@ class SmsOtpServiceTest {
 
             assertRefused(() -> service.sendOtp(CI_PHONE));
 
-            verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 20, 20, 24));
+            verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 20, 20, 24, CodeChannel.SMS));
         }
 
         @Test

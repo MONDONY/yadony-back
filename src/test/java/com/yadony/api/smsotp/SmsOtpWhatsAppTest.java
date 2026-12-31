@@ -224,7 +224,7 @@ class SmsOtpWhatsAppTest {
                     assertThat(e.getErrorCode()).isEqualTo("sms-otp-disabled");
                     assertThat(e.getMessage()).contains("WhatsApp").doesNotContain("SMS");
                 });
-        verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 5, 5, 1));
+        verify(publisher).publishEvent(new SmsOtpCountryBurstEvent("225", 5, 5, 1, CodeChannel.WHATSAPP));
         verify(whatsApp, never()).send(any(), any(), any());
     }
 
