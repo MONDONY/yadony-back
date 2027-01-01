@@ -137,7 +137,16 @@ public enum PlatformSettingKey {
     DAC7_REMINDERS_ENABLED("dac7_reminders_enabled", PlatformSettingType.BOOLEAN),
     SUPPORT_WHATSAPP_NUMBER("support_whatsapp_number", PlatformSettingType.PHONE_E164),
     ADMIN_HELP_ASSISTANT_ENABLED("admin_help_assistant_enabled", PlatformSettingType.BOOLEAN),
-    ADMIN_HELP_DAILY_QUOTA("admin_help_daily_quota", PlatformSettingType.INTEGER);
+    ADMIN_HELP_DAILY_QUOTA("admin_help_daily_quota", PlatformSettingType.INTEGER),
+    NEARBY_PACKAGE_MATCH_ENABLED("nearby_package_match_enabled", PlatformSettingType.BOOLEAN);
+
+    /**
+     * {@code NEARBY_PACKAGE_MATCH_ENABLED} : prévenir un voyageur d'une demande dont une seule ville est celle de son
+     * trajet, l'autre étant dans le même pays (Paris vers Thiès pour un trajet Paris vers Dakar). Commande tout :
+     * la notification, l'offre avec un tel trajet et les pays servis à l'app pour le proposer. Faux par défaut, aucune
+     * property, réglé depuis le panel admin. À n'allumer qu'une fois l'app qui le gère publiée et adoptée : les versions
+     * d'avant cachent ce trajet au voyageur et n'avertissent pas l'expéditeur que la ville diffère.
+     */
 
     /**
      * Centre d'aide de la console admin : {@code ADMIN_HELP_ASSISTANT_ENABLED} allume l'assistant de la console

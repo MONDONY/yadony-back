@@ -145,13 +145,15 @@ class PackageRequestServiceTest {
      * Le feature flag PRO decide si les quotas des comptes standard s'appliquent : offre
      * ouverte par defaut ici (comportement historique), fermee pour les tests dedies.
      */
+    private com.yadony.api.config.PlatformSettingsService settings;
+
     private PackageRequestService serviceWithProEnabled(PackageRequestSearchMapper mapper, boolean proEnabled) {
         return new PackageRequestService(
                 repository, userRepository, eventPublisher, auditService, config,
                 threadRepository, cityRepository, storageService, photoService, favoriteRepository, activeCurrencyResolver,
                 exchangeRateService, mapper, matchingService,
                 yadonyConfig, announcementRepository, commissionRateResolver,
-                com.yadony.api.config.PlatformSettingsTestFactory.withProEnabled(proEnabled),
+                settings = com.yadony.api.config.PlatformSettingsTestFactory.withProEnabled(proEnabled),
                 blockVisibility, TestMessages.resolver(), insightService, negotiationLookup,
                 commissionGridService, transportModeGuard,
                 // Vraie règle de valeur du colis (seuil 500 €), branchée sur un taux de change bouchonné.
@@ -163,6 +165,26 @@ class PackageRequestServiceTest {
 
     @Nested @DisplayName("create() — happy path")
     class CreateHappyPath {
+        @Test @DisplayName("création : le pays choisi est enregistré, un code inexploitable est ignoré")
+        void create_storesTheChosenCountry() {
+            when(config.maxOpenRequestsPerSender()).thenReturn(10);
+            when(userRepository.findById(SENDER_ID)).thenReturn(Optional.of(sender));
+            when(repository.save(any(PackageRequestEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            service.create(SENDER_ID, new PackageRequestCreateRequest(
+                "Saint-Denis", "Dakar", LocalDate.now().plusDays(10), 3,
+                new BigDecimal("8"), "electronique", "desc", new BigDecimal("56.00"), null, null, null, true,
+                EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.CASH), List.of(), null, null, null, null, null,
+                null, null, null, null, null, null, "fr", "Sénégal"));
+
+            org.mockito.ArgumentCaptor<PackageRequestEntity> captor =
+                org.mockito.ArgumentCaptor.forClass(PackageRequestEntity.class);
+            verify(repository).save(captor.capture());
+            PackageRequestEntity saved = captor.getValue();
+            assertThat(saved.getDepartureCountryCode()).isEqualTo("FR");
+            assertThat(saved.getArrivalCountryCode()).isNull();
+        }
+
         @Test @DisplayName("création valide → persist + event PackageRequestCreatedEvent + audit log")
         void create_valid_persistsAndPublishesEvent() {
             when(config.maxOpenRequestsPerSender()).thenReturn(10);
@@ -811,6 +833,56 @@ class PackageRequestServiceTest {
         }
 
         @Test
+        @DisplayName("le détail porte les pays des deux villes, même avec un budget converti")
+        void getById_convertedBudget_keepsCountryCodes() {
+            UUID viewer = UUID.randomUUID();
+            PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
+            entity.setDepartureCity("Paris, France");
+            entity.setArrivalCity("Thiès");
+            entity.setCurrency("XOF");
+            when(settings.nearbyPackageMatchEnabled()).thenReturn(true);
+            entity.setTargetPriceEur(new java.math.BigDecimal("65596"));
+            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+            when(announcementRepository.findCountryCodeByCityName("Paris")).thenReturn(Optional.of("FR"));
+            when(announcementRepository.findCountryCodeByCityName("Thiès")).thenReturn(Optional.of("SN"));
+            when(activeCurrencyResolver.resolveDisplay(viewer)).thenReturn("EUR");
+            when(exchangeRateService.convert(any(java.math.BigDecimal.class),
+                org.mockito.ArgumentMatchers.eq("XOF"), org.mockito.ArgumentMatchers.eq("EUR")))
+                .thenReturn(new java.math.BigDecimal("100.00"));
+
+            var resp = service.getById(viewer, entity.getId());
+
+            assertThat(resp.departureCountryCode()).isEqualTo("FR");
+            assertThat(resp.arrivalCountryCode()).isEqualTo("SN");
+            assertThat(resp.convertedDisplayPrice()).isEqualByComparingTo("100.00");
+        }
+
+        @Test
+        @DisplayName("réglage éteint : le détail ne porte pas les pays, l'app ne propose que les trajets exacts")
+        void getById_settingOff_hidesCountryCodes() {
+            PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
+            entity.setDepartureCountryCode("FR");
+            entity.setArrivalCountryCode("SN");
+            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+
+            var resp = service.getById(SENDER_ID, entity.getId());
+
+            assertThat(resp.departureCountryCode()).isNull();
+            assertThat(resp.arrivalCountryCode()).isNull();
+        }
+
+        @Test
+        @DisplayName("ville absente du référentiel : pays nul, le détail s'ouvre")
+        void getById_unknownCity_leavesCountryNull() {
+            PackageRequestEntity entity = buildEntity(SENDER_ID, PackageRequestStatus.OPEN);
+            entity.setArrivalCity("Villeinconnue");
+            when(settings.nearbyPackageMatchEnabled()).thenReturn(true);
+            when(repository.findById(entity.getId())).thenReturn(Optional.of(entity));
+
+            assertThat(service.getById(SENDER_ID, entity.getId()).arrivalCountryCode()).isNull();
+        }
+
+        @Test
         @DisplayName("voyageur EUR sur demande XOF → budget converti « environ » joint au détail")
         void getById_readerInEur_getsConvertedBudget() {
             UUID viewer = UUID.randomUUID();
@@ -1246,6 +1318,29 @@ class PackageRequestServiceTest {
             verify(eventPublisher).publishEvent(
                 new com.yadony.api.requests.event.PackageRequestDescriptionSubmittedEvent(
                     entity.getId(), SENDER_ID, "desc"));
+        }
+
+        private PackageRequestCreateRequest withCountries(String departure, String departureCountry) {
+            return new PackageRequestCreateRequest(departure, "Dakar", LocalDate.now().plusDays(10), 3,
+                new BigDecimal("8"), "electronique", "desc", new BigDecimal("56.00"), null, null, null, true,
+                EnumSet.of(PaymentMethod.STRIPE, PaymentMethod.CASH), List.of(), null, null, null, null, null,
+                null, null, null, null, null, null, departureCountry, null);
+        }
+
+        @Test @DisplayName("pays de la ville : gardé si la ville ne change pas, remplacé s'il est fourni, effacé sinon")
+        void update_countryFollowsTheCity() {
+            PackageRequestEntity entity = stubUpdatableEntity(TransportMode.PLANE);
+            entity.setDepartureCity("Saint-Denis");
+            entity.setDepartureCountryCode("FR");
+
+            service.update(SENDER_ID, entity.getId(), withCountries("saint-denis", null));
+            assertThat(entity.getDepartureCountryCode()).isEqualTo("FR");
+
+            service.update(SENDER_ID, entity.getId(), withCountries("Montréal", "ca"));
+            assertThat(entity.getDepartureCountryCode()).isEqualTo("CA");
+
+            service.update(SENDER_ID, entity.getId(), withCountries("Lyon", null));
+            assertThat(entity.getDepartureCountryCode()).isNull();
         }
 
         private PackageRequestEntity stubUpdatableEntity(TransportMode current) {

@@ -211,6 +211,11 @@ public class PlatformSettingsService {
         return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.FLIGHTS_ENABLED.key()));
     }
 
+    /** Colis d'une ville voisine, voir {@link PlatformSettingKey#NEARBY_PACKAGE_MATCH_ENABLED}. */
+    public boolean nearbyPackageMatchEnabled() {
+        return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.NEARBY_PACKAGE_MATCH_ENABLED.key()));
+    }
+
     /** Partage de numéro dans le chat — voir {@link PlatformSettingKey#CHAT_PHONE_SHARING_ENABLED}. */
     public boolean chatPhoneSharingEnabled() {
         return Boolean.parseBoolean(cache.all().get(PlatformSettingKey.CHAT_PHONE_SHARING_ENABLED.key()));
@@ -472,6 +477,7 @@ public class PlatformSettingsService {
             case SUPPORT_WHATSAPP_NUMBER -> supportWhatsappNumber().orElse("");
             case ADMIN_HELP_ASSISTANT_ENABLED -> String.valueOf(adminHelpAssistantEnabled());
             case ADMIN_HELP_DAILY_QUOTA -> String.valueOf(adminHelpDailyQuota());
+            case NEARBY_PACKAGE_MATCH_ENABLED -> String.valueOf(nearbyPackageMatchEnabled());
         };
     }
 
@@ -683,6 +689,8 @@ public class PlatformSettingsService {
                     "L'activation de l'assistant de la console attend true ou false");
             case ADMIN_HELP_DAILY_QUOTA -> boundedInt(value, MIN_ASSISTANT_QUOTA, MAX_ASSISTANT_QUOTA,
                     "Le quota de questions à l'assistant de la console doit être un entier entre 1 et 1000");
+            case NEARBY_PACKAGE_MATCH_ENABLED -> strictBoolean(value,
+                    "L'activation des colis d'une ville voisine attend true ou false");
         };
     }
 

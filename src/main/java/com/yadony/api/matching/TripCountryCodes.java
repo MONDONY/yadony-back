@@ -58,6 +58,14 @@ public final class TripCountryCodes {
         return fromCity(newCity, lookup);
     }
 
+    /**
+     * Pays choisi pour une ville de demande de colis : le code fourni, sinon celui déjà enregistré tant que la
+     * ville ne change pas, sinon null. Jamais déduit du nom : une déduction passerait pour un choix.
+     */
+    public static String chosen(String provided, String newCity, String currentCity, String currentCode) {
+        return resolveOnUpdate(provided, newCity, currentCity, currentCode, city -> Optional.empty());
+    }
+
     static String normalize(String code) {
         if (code == null) {
             return null;

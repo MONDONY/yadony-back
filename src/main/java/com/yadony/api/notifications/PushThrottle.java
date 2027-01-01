@@ -44,7 +44,9 @@ public class PushThrottle {
          * couvrent, une alerte et un abonnement au voyageur, un colis compatible) : une seule
          * sonnerie, les autres restent dans le feed.
          */
-        SAME_SUBJECT(Duration.ofHours(24));
+        SAME_SUBJECT(Duration.ofHours(24)),
+        /** Colis d'une ville voisine : une sonnerie par personne et par jour, toutes demandes confondues. */
+        NEARBY(Duration.ofHours(24));
 
         final Duration window;
 
@@ -59,6 +61,13 @@ public class PushThrottle {
     /** Découverte d'un trajet ou d'une demande : alertes, abonnements, colis compatibles. */
     static final Set<String> DISCOVERY_TYPES = Set.of("CORRIDOR_ALERT", "TRAVELER_NEW_ANNOUNCEMENT", "PACKAGE_MATCH",
             "SEARCH_SUGGESTION");
+
+    /**
+     * Donnée d'un {@code PACKAGE_MATCH} élargi : le trajet du voyageur n'a qu'une ville en commun avec la
+     * demande, l'autre est dans le même pays.
+     */
+    public static final String MATCH_KEY = "match";
+    public static final String MATCH_NEARBY = "NEARBY";
 
     /** Conversation dont au moins un message a été retenu pour {@code recipientId}. */
     public record HeldConversation(UUID recipientId, UUID conversationId) {}
@@ -97,16 +106,39 @@ public class PushThrottle {
         if (userId == null || type == null || NotificationTypes.isCritical(type)) {
             return false;
         }
+        // La sonnerie du jour se prend AVANT d'ouvrir le délai de la demande : prise après, une demande qui
+        // la trouve épuisée aurait déjà fait taire une alerte de route sur cette même demande.
+        boolean nearby = isNearbyMatch(type, data);
+        if (nearby && recent.get(Rule.NEARBY).asMap().putIfAbsent(userId.toString(), Boolean.TRUE) != null) {
+            return true;
+        }
         return streamFor(type, data == null ? Map.of() : data)
                 .map(stream -> {
                     String key = userId + "|" + stream.key();
                     boolean held = recent.get(stream.rule()).asMap().putIfAbsent(key, Boolean.TRUE) != null;
+                    if (nearby && held) {
+                        release(userId, type, data); // la demande a déjà sonné : la sonnerie du jour reste due
+                    }
                     if ("NEW_MESSAGE".equals(type)) {
                         trackConversation(key, userId, data, held);
                     }
                     return held;
                 })
                 .orElse(false);
+    }
+
+    /**
+     * Le push laissé passer par {@link #hold} n'est finalement pas parti (heures calmes, plafond du jour) :
+     * rend la sonnerie du jour des colis d'une ville voisine. Les autres délais ne changent pas.
+     */
+    public void release(UUID userId, String type, Map<String, String> data) {
+        if (userId != null && isNearbyMatch(type, data)) {
+            recent.get(Rule.NEARBY).invalidate(userId.toString());
+        }
+    }
+
+    private static boolean isNearbyMatch(String type, Map<String, String> data) {
+        return "PACKAGE_MATCH".equals(type) && data != null && MATCH_NEARBY.equals(data.get(MATCH_KEY));
     }
 
     /** Message retenu : relance à prévoir. Message qui sonne : il annonce aussi les précédents. */

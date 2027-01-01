@@ -130,6 +130,71 @@ class PushThrottleTest {
         assertThat(throttle.hold(user, "CORRIDOR_ALERT", digest)).isFalse();
     }
 
+    private Map<String, String> nearby(String requestId) {
+        return Map.of("type", "PACKAGE_MATCH", PushThrottle.MATCH_KEY, PushThrottle.MATCH_NEARBY,
+                "requestId", requestId);
+    }
+
+    /** Colis d'une ville voisine : une seule sonnerie par personne et par jour, les autres restent dans le feed. */
+    @Test
+    void nearbyMatch_ringsOncePerDay_andPerUser() {
+        String second = UUID.randomUUID().toString();
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()))).isFalse();
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(second))).isTrue();
+        assertThat(throttle.hold(UUID.randomUUID(), "PACKAGE_MATCH", nearby(second))).isFalse();
+        advance(Duration.ofHours(25));
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(second))).isFalse();
+    }
+
+    /** Retenue par la limite du jour, elle n'a pas sonné : l'alerte de route sur la même demande doit sonner. */
+    @Test
+    void heldNearbyMatch_doesNotSilenceTheAlertOnTheSameRequest() {
+        String second = UUID.randomUUID().toString();
+        throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(second))).isTrue();
+        assertThat(throttle.hold(user, "CORRIDOR_ALERT", Map.of("requestId", second))).isFalse();
+    }
+
+    /** L'alerte a déjà sonné pour cette demande : la notification élargie se tait sans user la sonnerie du jour. */
+    @Test
+    void nearbyMatchAfterAnAlert_isHeld_andKeepsTheDailyRing() {
+        String first = UUID.randomUUID().toString();
+        throttle.hold(user, "CORRIDOR_ALERT", Map.of("requestId", first));
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(first))).isTrue();
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()))).isFalse();
+    }
+
+    /** Heures calmes ou plafond du jour : rien n'a sonné, la prochaine demande proche doit pouvoir sonner. */
+    @Test
+    void releasedNearbyRing_isAvailableAgain() {
+        throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        throttle.release(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()))).isFalse();
+    }
+
+    @Test
+    void release_ofAnotherType_keepsTheNearbyRing() {
+        throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        throttle.release(user, "PACKAGE_MATCH", Map.of("requestId", UUID.randomUUID().toString()));
+        throttle.release(user, "NEW_MESSAGE", Map.of());
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()))).isTrue();
+    }
+
+    @Test
+    void exactMatch_isNotLimitedByTheNearbyRing() {
+        throttle.hold(user, "PACKAGE_MATCH", nearby(UUID.randomUUID().toString()));
+
+        assertThat(throttle.hold(user, "PACKAGE_MATCH",
+                Map.of("requestId", UUID.randomUUID().toString()))).isFalse();
+    }
+
     // ── Fils dont un message a été retenu : relance à la fin du silence ─────
 
     private Map<String, String> message(String conversationId) {

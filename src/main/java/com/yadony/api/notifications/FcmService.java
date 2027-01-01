@@ -106,6 +106,7 @@ public class FcmService {
                     if (pushQuietHours.hold(user, notifType)) {
                         log.debug("[FCM] Push retenu (heures calmes ou plafond du jour) user={} type={}",
                                 userId, notifType);
+                        pushThrottle.release(userId, notifType, data);
                         return false;
                     }
                     // Un utilisateur peut être connecté sur plusieurs appareils (iPhone +

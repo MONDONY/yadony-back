@@ -1,6 +1,7 @@
 package com.yadony.api.matching;
 
 import com.yadony.api.common.i18n.TestMessages;
+import com.yadony.api.config.PlatformSettingsService;
 import com.yadony.api.notifications.NotificationDispatcher;
 import com.yadony.api.notifications.NotificationPrefsService;
 import com.yadony.api.requests.event.PackageRequestCreatedEvent;
@@ -32,6 +33,7 @@ class PackageMatchTravelerNotifyListenerTest {
     @Mock MatchingService matchingService;
     @Mock NotificationPrefsService notificationPrefsService;
     @Mock NotificationDispatcher notificationDispatcher;
+    @Mock PlatformSettingsService platformSettingsService;
     @InjectMocks PackageMatchTravelerNotifyListener listener;
 
     final UUID requestId = UUID.randomUUID();
@@ -99,5 +101,72 @@ class PackageMatchTravelerNotifyListenerTest {
         verify(notificationDispatcher).notifyUnlessBlocked(
                 eq(travelerId), eq(senderId), any(), any(), anyMap());
         verify(notificationDispatcher, never()).notifyUser(any(), any(), any(), anyMap());
+    }
+
+    // ── Colis d'une ville voisine ───────────────────────────────────────────
+
+    @Test
+    void nearbyOff_neverLooksForNearbyTravelers() {
+        when(matchingService.findTravelersMatchingPackage(requestId)).thenReturn(List.of());
+
+        listener.onPackageRequestCreated(event());
+
+        verify(matchingService, never()).findNearbyTravelers(any());
+    }
+
+    /** Aucune correspondance exacte : la recherche élargie se fait quand même. */
+    @Test
+    void nearbyOn_notifiesWithTheNearbyFlag() {
+        when(platformSettingsService.nearbyPackageMatchEnabled()).thenReturn(true);
+        when(matchingService.findTravelersMatchingPackage(requestId)).thenReturn(List.of());
+        when(matchingService.findNearbyTravelers(requestId)).thenReturn(List.of(travelerId));
+        when(notificationPrefsService.isPackageMatchEnabled(travelerId)).thenReturn(true);
+
+        listener.onPackageRequestCreated(event());
+
+        verify(notificationDispatcher).notifyUnlessBlocked(
+                eq(travelerId), eq(senderId), eq("Un colis sur votre route"),
+                eq("Paris vers Bamako : proposez votre trajet."),
+                argThat(d -> "PACKAGE_MATCH".equals(d.get("type"))
+                        && "NEARBY".equals(d.get("match"))
+                        && requestId.toString().equals(d.get("requestId"))));
+    }
+
+    @Test
+    void nearbyOn_exactMatchKeepsTheCurrentNotification() {
+        when(platformSettingsService.nearbyPackageMatchEnabled()).thenReturn(true);
+        when(matchingService.findTravelersMatchingPackage(requestId)).thenReturn(List.of(travelerId));
+        when(matchingService.findNearbyTravelers(requestId)).thenReturn(List.of());
+        when(notificationPrefsService.isPackageMatchEnabled(travelerId)).thenReturn(true);
+
+        listener.onPackageRequestCreated(event());
+
+        verify(notificationDispatcher).notifyUnlessBlocked(
+                eq(travelerId), eq(senderId), contains("colis pour votre trajet"), any(),
+                argThat(d -> !d.containsKey("match")));
+    }
+
+    @Test
+    void nearbyOn_bellOff_doesNotNotify() {
+        when(platformSettingsService.nearbyPackageMatchEnabled()).thenReturn(true);
+        when(matchingService.findNearbyTravelers(requestId)).thenReturn(List.of(travelerId));
+        when(notificationPrefsService.isPackageMatchEnabled(travelerId)).thenReturn(false);
+
+        listener.onPackageRequestCreated(event());
+
+        verify(notificationDispatcher, never()).notifyUnlessBlocked(any(), any(), any(), any(), anyMap());
+    }
+
+    @Test
+    void oneFailure_doesNotStopTheOthers() {
+        UUID other = UUID.randomUUID();
+        when(platformSettingsService.nearbyPackageMatchEnabled()).thenReturn(true);
+        when(matchingService.findNearbyTravelers(requestId)).thenReturn(List.of(travelerId, other));
+        when(notificationPrefsService.isPackageMatchEnabled(travelerId)).thenThrow(new IllegalStateException("panne"));
+        when(notificationPrefsService.isPackageMatchEnabled(other)).thenReturn(true);
+
+        listener.onPackageRequestCreated(event());
+
+        verify(notificationDispatcher).notifyUnlessBlocked(eq(other), eq(senderId), any(), any(), anyMap());
     }
 }

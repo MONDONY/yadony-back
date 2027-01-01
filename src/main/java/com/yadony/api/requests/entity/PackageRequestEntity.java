@@ -31,6 +31,13 @@ public class PackageRequestEntity extends BaseEntity {
     @Column(name = "arrival_city", nullable = false, length = 100)
     private String arrivalCity;
 
+    /** Pays ISO-2 choisi avec la ville (V452) ; null = inconnu, déduit du nom à la lecture. */
+    @Column(name = "departure_country_code", length = 2)
+    private String departureCountryCode;
+
+    @Column(name = "arrival_country_code", length = 2)
+    private String arrivalCountryCode;
+
     @Column(name = "desired_date")
     private LocalDate desiredDate;
 
@@ -189,6 +196,8 @@ public class PackageRequestEntity extends BaseEntity {
     public String getDepartureCity() { return departureCity; }
 
     public String getArrivalCity() { return arrivalCity; }
+    public String getDepartureCountryCode() { return departureCountryCode; }
+    public String getArrivalCountryCode() { return arrivalCountryCode; }
 
     public LocalDate getDesiredDate() { return desiredDate; }
 
@@ -278,6 +287,8 @@ public class PackageRequestEntity extends BaseEntity {
     public void setDepartureCity(String departureCity) { this.departureCity = departureCity; }
 
     public void setArrivalCity(String arrivalCity) { this.arrivalCity = arrivalCity; }
+    public void setDepartureCountryCode(String departureCountryCode) { this.departureCountryCode = departureCountryCode; }
+    public void setArrivalCountryCode(String arrivalCountryCode) { this.arrivalCountryCode = arrivalCountryCode; }
 
     public void setDesiredDate(LocalDate desiredDate) { this.desiredDate = desiredDate; }
 

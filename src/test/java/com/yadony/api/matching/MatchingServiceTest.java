@@ -1075,6 +1075,127 @@ class MatchingServiceTest {
         }
     }
 
+    /** Demande Paris → Thiès, trajet Paris → Dakar : une ville identique, l'autre dans le même pays. */
+    @Nested
+    @DisplayName("findNearbyTravelers")
+    class FindNearbyTravelers {
+
+        private PackageRequestEntity request;
+
+        @BeforeEach
+        void nearbyRequest() throws Exception {
+            request = buildRequest(5, LocalDate.now().plusDays(10), 3);
+            request.setArrivalCity("Thiès");
+            activeAnnouncement.setDepartureCountryCode("FR");
+            activeAnnouncement.setArrivalCountryCode("SN");
+            lenient().when(packageRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+            lenient().when(announcementRepository.findCountryCodeByCityName("Paris")).thenReturn(Optional.of("FR"));
+            lenient().when(announcementRepository.findCountryCodeByCityName("Thiès")).thenReturn(Optional.of("SN"));
+            trips(activeAnnouncement);
+        }
+
+        private void trips(AnnouncementEntity... trips) {
+            lenient().when(announcementRepository.findActiveByCountries("FR", "SN", LocalDate.now()))
+                    .thenReturn(List.of(trips));
+        }
+
+        private List<UUID> nearby() {
+            return matchingService.findNearbyTravelers(REQUEST_ID);
+        }
+
+        @Test
+        void tripToAnotherCityOfTheCountry_isFound() {
+            assertThat(nearby()).containsExactly(TRAVELER_ID);
+        }
+
+        @Test
+        void bothCitiesDiffer_isNotFound() {
+            activeAnnouncement.setDepartureCity("Lyon");
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void requestNoLongerOpen_isEmpty() {
+            request.setStatus(PackageRequestStatus.CANCELLED);
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void unknownCity_neverQueriesTrips() {
+            request.setArrivalCity("Villeinconnue");
+
+            assertThat(nearby()).isEmpty();
+            verify(announcementRepository, never()).findActiveByCountries(any(), any(), any());
+        }
+
+        /** Il reçoit déjà la notification « deux villes identiques ». */
+        @Test
+        void travelerWhoAlsoHasTheExactTrip_isExcluded() {
+            AnnouncementEntity exact = new AnnouncementEntity();
+            exact.setTravelerId(TRAVELER_ID);
+            exact.setDepartureCity("Paris");
+            exact.setArrivalCity("Thiès");
+            exact.setDepartureDate(LocalDate.now().plusDays(10));
+            exact.setAvailableKg(BigDecimal.valueOf(20));
+            when(announcementRepository.findActiveByCorridor("Paris", "Thiès")).thenReturn(List.of(exact));
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void senderOwnTrip_isExcluded() {
+            activeAnnouncement.setTravelerId(SENDER_ID);
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        /** L'offre serait refusée (announcement/currency-mismatch). */
+        @Test
+        void otherCurrency_isExcluded() {
+            activeAnnouncement.setCurrency("XOF");
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void hiddenTrip_isExcluded() {
+            activeAnnouncement.setHidden(true);
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void handoverDeadlinePassed_isExcluded() {
+            activeAnnouncement.setHandoverDeadline(
+                    java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(1));
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void parcelTooHeavy_isExcluded() {
+            activeAnnouncement.setAvailableKg(BigDecimal.valueOf(4));
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void outsideTheDateWindow_isExcluded() {
+            activeAnnouncement.setDepartureDate(LocalDate.now().plusDays(14));
+
+            assertThat(nearby()).isEmpty();
+        }
+
+        @Test
+        void twoNearbyTripsOfOneTraveler_giveOneLine() {
+            trips(activeAnnouncement, activeAnnouncement);
+
+            assertThat(nearby()).containsExactly(TRAVELER_ID);
+        }
+    }
+
     // ---- Helpers ----
 
     private PackageRequestEntity buildRequest(int weightKg, LocalDate desiredDate, int toleranceDays)

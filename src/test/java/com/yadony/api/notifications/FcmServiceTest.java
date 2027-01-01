@@ -208,6 +208,28 @@ class FcmServiceTest {
         verifyNoInteractions(userDeviceRepository);
     }
 
+    /** Retenue la nuit, une notification élargie n'a pas sonné : celle du matin sonne. */
+    @Test
+    void nearbyMatch_heldByQuietHours_doesNotSpendTheDailyRing() throws Exception {
+        UserEntity user = stubUserWithToken();
+        NotificationPrefsJpaRepository prefsRepository = mock(NotificationPrefsJpaRepository.class);
+        when(pushQuietHours.hold(user, "PACKAGE_MATCH")).thenReturn(true, false);
+        FcmService real = realChain(prefsRepository, pushQuietHours);
+        FirebaseMessaging messaging = mock(FirebaseMessaging.class);
+        when(messaging.send(any(Message.class))).thenReturn("id");
+
+        try (MockedStatic<FirebaseMessaging> fcm = mockStatic(FirebaseMessaging.class)) {
+            fcm.when(FirebaseMessaging::getInstance).thenReturn(messaging);
+            assertThat(real.sendToUser(USER_ID, "T", "C", nearbyMatch())).isFalse();
+            assertThat(real.sendToUser(USER_ID, "T", "C", nearbyMatch())).isTrue();
+        }
+    }
+
+    private static Map<String, String> nearbyMatch() {
+        return Map.of("type", "PACKAGE_MATCH", PushThrottle.MATCH_KEY, PushThrottle.MATCH_NEARBY,
+                "requestId", UUID.randomUUID().toString());
+    }
+
     /** Flux qui se répète : la clé de remplacement part pour Android, iOS et l'app. */
     @Test
     void sendToUser_repeatedStream_carriesTheCollapseKey() throws Exception {
