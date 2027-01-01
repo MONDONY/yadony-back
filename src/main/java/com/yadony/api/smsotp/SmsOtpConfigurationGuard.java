@@ -1,6 +1,8 @@
 package com.yadony.api.smsotp;
 
+import com.yadony.api.config.PlatformSettingsService;
 import com.yadony.api.notifications.SmsService;
+import com.yadony.api.notifications.WhatsAppCodeSender;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +34,8 @@ public class SmsOtpConfigurationGuard implements HealthIndicator {
     private static final Logger log = LoggerFactory.getLogger(SmsOtpConfigurationGuard.class);
 
     private final SmsService smsService;
+    private final WhatsAppCodeSender whatsAppCodeSender;
+    private final PlatformSettingsService settings;
     private final List<String> activeProfiles;
 
     @Value("${app.sms.africastalking.api-key:}")
@@ -40,8 +44,11 @@ public class SmsOtpConfigurationGuard implements HealthIndicator {
     @Value("${app.sms.twilio.account-sid:}")
     private String twilioAccountSid;
 
-    public SmsOtpConfigurationGuard(SmsService smsService, Environment environment) {
+    public SmsOtpConfigurationGuard(SmsService smsService, WhatsAppCodeSender whatsAppCodeSender,
+                                    PlatformSettingsService settings, Environment environment) {
         this.smsService = smsService;
+        this.whatsAppCodeSender = whatsAppCodeSender;
+        this.settings = settings;
         this.activeProfiles = Arrays.asList(environment.getActiveProfiles());
     }
 
@@ -55,6 +62,12 @@ public class SmsOtpConfigurationGuard implements HealthIndicator {
 
     @PostConstruct
     void reportConfigurationAtStartup() {
+        if (!whatsAppCodeSender.isConfigured() && !settings.whatsappOtpCountryCodes().isEmpty()) {
+            log.warn("⚠️  Pays servis par WhatsApp ({}) mais clés Meta absentes : leurs codes suivent les règles "
+                    + "des SMS. Vérifier WHATSAPP_ACCESS_TOKEN et WHATSAPP_PHONE_NUMBER_ID.",
+                    settings.whatsappOtpCountryCodes());
+        }
+
         boolean smsEnabled = smsService.isEnabled();
         boolean configured = isTwilioConfigured() || isAfricasTalkingConfigured();
 
@@ -90,6 +103,7 @@ public class SmsOtpConfigurationGuard implements HealthIndicator {
                 .withDetail("smsEnabled", smsService.isEnabled())
                 .withDetail("twilioConfigured", isTwilioConfigured())
                 .withDetail("africasTalkingConfigured", isAfricasTalkingConfigured())
+                .withDetail("whatsAppConfigured", whatsAppCodeSender.isConfigured())
                 .build();
     }
 }

@@ -36,17 +36,18 @@ class SmsOtpControllerIntegrationTest {
     // ─── POST /auth/sms-otp/send ──────────────────────────────────────────────
 
     @Test
-    @DisplayName("send 200 — retourne expiresAt")
+    @DisplayName("send 200 — retourne expiresAt et le canal")
     void send_success() throws Exception {
         Instant expiry = Instant.parse("2026-05-19T10:15:00Z");
         // Sans jeton : aucun compte connecté transmis (SmsOtpController#signedInUid).
-        when(smsOtpService.sendOtp("+221701234567", null, null)).thenReturn(expiry);
+        when(smsOtpService.sendOtp("+221701234567", null, null)).thenReturn(new SentCode(expiry, CodeChannel.WHATSAPP));
 
         mockMvc.perform(post("/auth/sms-otp/send")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new SmsOtpSendRequest("+221701234567"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.expiresAt").value("2026-05-19T10:15:00Z"));
+                .andExpect(jsonPath("$.expiresAt").value("2026-05-19T10:15:00Z"))
+                .andExpect(jsonPath("$.channel").value("WHATSAPP"));
     }
 
     @Test

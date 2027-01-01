@@ -213,6 +213,12 @@ public class PlatformSettingsInitializer {
         // Amorcé une seule fois depuis YADONY_SMS_BLOCKED_COUNTRY_CODES, comme les réglages SMS
         // ci-dessus : le back-office fait ensuite autorité.
         defaults.put(PlatformSettingKey.SMS_BLOCKED_COUNTRY_CODES, smsBlockedCountryCodesProperty);
+        // Vide : WhatsApp reste coupé tant qu'aucun pays n'est choisi dans le back-office.
+        defaults.put(PlatformSettingKey.WHATSAPP_OTP_COUNTRY_CODES, "");
+        defaults.put(PlatformSettingKey.WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL,
+                String.valueOf(PlatformSettingKey.DEFAULT_WHATSAPP_OTP_MAX_SENDS_PER_HOUR_GLOBAL));
+        defaults.put(PlatformSettingKey.WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL,
+                String.valueOf(PlatformSettingKey.DEFAULT_WHATSAPP_OTP_MAX_SENDS_PER_DAY_GLOBAL));
         defaults.put(PlatformSettingKey.PRO_ENABLED,
                 String.valueOf(proEnabledProperty));
         defaults.put(PlatformSettingKey.KYC_DIDIT_ENABLED,

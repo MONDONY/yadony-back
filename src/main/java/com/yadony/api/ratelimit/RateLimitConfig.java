@@ -29,6 +29,7 @@ class RateLimitConfig implements WebMvcConfigurer {
             "/pawapay/return/**",
             "/admin/sentry-webhook",
             "/calls/webhook",
+            "/notifications/whatsapp/webhook",
             "/internal/**",
             "/actuator/**",
             // Redispatch d'erreur de Boot : la requête d'origine a déjà été comptée.

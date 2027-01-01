@@ -34,7 +34,8 @@ class NotificationPrefsClassificationTest {
             "VOICE",    // type d'un message vocal Firestore (FirestoreService, YADO-2249)
             "MMO",      // type de partie pawaPay (PawapayClient)
             "payments", // type de ressource d'une réponse admin (AdminPaymentController)
-            "json_object" // format de réponse JSON d'un fournisseur LLM (OpenAiCompatibleClient)
+            "json_object", // format de réponse JSON d'un fournisseur LLM (OpenAiCompatibleClient)
+            "template", "body", "button", "text" // message de l'API WhatsApp de Meta (WhatsAppCodeSender)
     );
 
     @Test

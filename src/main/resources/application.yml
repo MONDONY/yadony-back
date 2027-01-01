@@ -1035,6 +1035,15 @@ app:
       # tous les numéros gardent la route SMS classique.
       verify-service-sid: ${TWILIO_VERIFY_SERVICE_SID:}
       verify-calling-codes: ${TWILIO_VERIFY_CALLING_CODES:1}
+  # Codes de connexion par WhatsApp (API Cloud de Meta). Les pays servis se règlent dans le
+  # back-office (whatsapp_otp_country_codes, vide au départ) : sans pays ou sans clés, rien ne change.
+  whatsapp:
+    access-token: ${WHATSAPP_ACCESS_TOKEN:}
+    app-secret: ${WHATSAPP_APP_SECRET:}
+    webhook-verify-token: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:}
+    phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    otp-template: ${WHATSAPP_OTP_TEMPLATE:yadony_code_connexion}
+    graph-version: ${WHATSAPP_GRAPH_VERSION:v27.0}
   places:
     api-key: ${GOOGLE_PLACES_API_KEY}
     # Autocomplétion mondiale : la liste blanche de pays est levée. L'ancienne

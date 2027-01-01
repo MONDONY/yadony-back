@@ -45,11 +45,11 @@ La page **Paramètres plateforme** (menu **Système**) regroupe les réglages gl
 
 > **Attention :** désactiver les SMS empêche les utilisateurs de se connecter par code SMS. Bloquer un pays coupe aussi ses notifications SMS.
 
-## Alerte « Pompage de SMS probable »
+## Alerte « Pompage de SMS (ou de codes WhatsApp) probable »
 
 Trop de nouveaux numéros d'un même pays ont demandé un code SMS sans le valider : 5 en une heure, ou 20 en 24 h, avec le réglage de départ. Les numéros sans compte de ce pays ne reçoivent plus de code et sont invités à passer par e-mail, Google ou Apple. Les inscrits et les autres pays ne sont pas touchés, et l'envoi reprend tout seul quand la rafale cesse.
 
-- **L'attaque dure** : ajoutez l'indicatif dans **Pays sans SMS (indicatifs bloqués)**.
+- **L'attaque dure** : ajoutez l'indicatif dans **Pays sans SMS (indicatifs bloqués)**. Si l'alerte parle de codes WhatsApp, retirez plutôt l'indicatif du réglage `whatsapp_otp_country_codes` : WhatsApp ne tient pas compte des pays sans SMS.
 - **Ce sont de vrais inscrits** (campagne, par exemple) : relevez le réglage `sms_otp_max_new_numbers_per_country_per_hour`, entre 1 et 500.
 
 ## Stockage photos

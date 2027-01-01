@@ -56,6 +56,20 @@ class SmsOtpRepositoryLimitsTest {
     }
 
     @Test
+    @DisplayName("countByChannelSince : chaque canal a son propre compte, SMS par défaut")
+    void countsEachChannelApart() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        token(PHONE, now.plusMinutes(5), null);
+        SmsOtpEntity whatsApp = token("+2250700000001", now.plusMinutes(5), null);
+        whatsApp.setChannel(CodeChannel.WHATSAPP);
+        em.flush();
+
+        assertThat(repository.countByChannelSince(CodeChannel.SMS, now.minusDays(2))).isEqualTo(1);
+        assertThat(repository.countByChannelSince(CodeChannel.WHATSAPP, now.minusDays(2))).isEqualTo(1);
+        assertThat(repository.countByChannelSince(CodeChannel.WHATSAPP, now.plusDays(2))).isZero();
+    }
+
+    @Test
     @DisplayName("countSuccessfulSince : seuls les codes consommés dans la fenêtre comptent, pas les invalidés")
     void countsOnlyConsumedCodes() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);

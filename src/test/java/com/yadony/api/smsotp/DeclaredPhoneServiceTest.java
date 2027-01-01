@@ -93,6 +93,18 @@ class DeclaredPhoneServiceTest {
     }
 
     @Test
+    void declare_countryServedByWhatsAppOnly_allowed() {
+        // Sans WhatsApp sur son téléphone, l'utilisateur doit pouvoir enregistrer son numéro.
+        when(smsOtpService.blockedCallingCode(PHONE)).thenReturn(Optional.empty());
+        when(smsOtpService.servedByWhatsApp(PHONE)).thenReturn(true);
+
+        service.declare(UID, PHONE);
+
+        assertThat(user.getDeclaredPhoneLevel()).isEqualTo(DeclaredPhoneLevel.DECLARED);
+        verify(firebaseContact).setDeclaredPhone(UID, PHONE);
+    }
+
+    @Test
     void declare_countryNotServed_422() {
         when(properties.isCountryAllowed(PHONE)).thenReturn(false);
 

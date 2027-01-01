@@ -116,6 +116,7 @@ class RateLimitIntegrationTest {
         // survivre à l'ajout d'une règle plus large que celles d'aujourd'hui.
         org.assertj.core.api.Assertions.assertThat(RateLimitConfig.EXCLUDED).contains(
                 "/payments/webhook", "/kyc/webhook", "/kyc/webhook/**", "/billing/webhook",
-                "/pawapay/callbacks/**", "/admin/sentry-webhook", "/calls/webhook", "/internal/**");
+                "/pawapay/callbacks/**", "/admin/sentry-webhook", "/calls/webhook",
+                "/notifications/whatsapp/webhook", "/internal/**");
     }
 }

@@ -58,6 +58,7 @@ public class MaintenanceFilter extends OncePerRequestFilter {
             "/pawapay/callbacks/",
             "/pawapay/return/",
             "/calls/webhook",
+            "/notifications/whatsapp/webhook",
             "/public/",
             "/annonce/",
             "/demande/",
