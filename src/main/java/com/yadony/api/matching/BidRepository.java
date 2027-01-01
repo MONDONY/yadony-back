@@ -23,6 +23,27 @@ import java.util.UUID;
 public interface BidRepository extends JpaRepository<BidEntity, UUID> {
 
     /**
+     * Fiche admin d'un utilisateur : règlements en espèces où il est expéditeur OU voyageur. Un colis en
+     * espèces ne crée aucune ligne {@code payments} ; il compte dès qu'il a été accepté ({@code settled})
+     * ou que sa commission a un statut (accepté puis annulé, commission prélevée ou rendue).
+     */
+    @Query(value = """
+        SELECT b FROM BidEntity b LEFT JOIN AnnouncementEntity a ON b.announcementId = a.id
+        WHERE (b.senderId = :userId OR a.travelerId = :userId)
+          AND b.paymentMethod = com.yadony.api.payments.cash.PaymentMethod.CASH
+          AND (b.status IN :settled OR b.commissionStatus IS NOT NULL)
+        ORDER BY b.createdAt DESC, b.id DESC
+        """,
+        countQuery = """
+        SELECT COUNT(b) FROM BidEntity b LEFT JOIN AnnouncementEntity a ON b.announcementId = a.id
+        WHERE (b.senderId = :userId OR a.travelerId = :userId)
+          AND b.paymentMethod = com.yadony.api.payments.cash.PaymentMethod.CASH
+          AND (b.status IN :settled OR b.commissionStatus IS NOT NULL)
+        """)
+    Page<BidEntity> findAdminCashByParty(@Param("userId") UUID userId,
+                                         @Param("settled") Collection<BidStatus> settled, Pageable pageable);
+
+    /**
      * Fiche admin d'un utilisateur : colis où il est expéditeur OU voyageur (voyageur = celui de
      * l'annonce). Aucun filtre {@code deletedBy*} : ces drapeaux ne concernent que l'utilisateur.
      */

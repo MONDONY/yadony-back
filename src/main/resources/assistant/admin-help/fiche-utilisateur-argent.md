@@ -3,9 +3,9 @@ id: fiche-utilisateur-argent
 title: Voir le solde, le portefeuille et les paiements d'un utilisateur
 category: comptes
 order: 31
-summary: "L'onglet Argent de la fiche : soldes par devise, gels, journal des mouvements, correction du solde et liste des paiements."
+summary: "L'onglet Argent de la fiche : soldes par devise, gels, journal des mouvements, correction du solde, paiements et règlements en espèces."
 permission: PAYMENT_VIEW
-keywords: solde utilisateur, portefeuille, wallet, argent du compte, solde par devise, remboursable, devise gelée, gel du portefeuille, lever le gel, corriger le solde, crédit manuel, débit manuel, journal des mouvements, recharge, remboursement, commission prélevée, paiements d'un utilisateur, versement retenu, carte bancaire, mobile money, onglet argent
+keywords: solde utilisateur, portefeuille, wallet, argent du compte, solde par devise, remboursable, devise gelée, gel du portefeuille, lever le gel, corriger le solde, crédit manuel, débit manuel, journal des mouvements, recharge, remboursement, commission prélevée, paiements d'un utilisateur, versement retenu, carte bancaire, mobile money, espèces, cash, règlement en espèces, onglet argent
 routes:
   - path: /users
     label: Chercher un utilisateur
@@ -22,7 +22,7 @@ L'onglet **Argent** de la fiche utilisateur montre l'argent que la personne dét
 
 1. Ouvrez la fiche de la personne depuis [Utilisateurs](/users).
 2. Cliquez sur l'onglet **Argent**.
-3. Lisez le bloc **Soldes**, puis le **Journal** et le bloc **Paiements**.
+3. Lisez le bloc **Soldes**, puis le **Journal**, le bloc **Paiements** et le bloc **Règlements en espèces**.
 
 ### Filtrer le journal
 
@@ -51,10 +51,12 @@ L'onglet **Argent** de la fiche utilisateur montre l'argent que la personne dét
 - **Soldes** : une carte par devise avec le solde et la part **Remboursable**. La pastille **Gelé** veut dire que la devise ne peut pas être dépensée (remboursement en cours, contestation bancaire ou recharge remboursée hors de l'app). Aucune correction n'est possible sur une devise gelée.
 - **Journal** : chaque mouvement avec son type (**Recharge**, **Paiement d'une demande**, **Commission prélevée**, **Remboursement**, **Récompense de parrainage**, **Crédit manuel par un admin**, **Débit manuel par un admin**, **Code de recharge**, **Recharge contestée (litige carte)**...), le montant en vert ou en rouge, la date et le solde après. Pour une correction manuelle, le motif et l'administrateur sont indiqués.
 - **Paiements** : **Date**, **Rôle** (**Payeur** ou **Bénéficiaire**), **Moyen** (**Carte bancaire** ou **Mobile money**), **Statut** (**En attente**, **Sous séquestre**, **Libéré**, **Échoué**, **Remboursé**, **Annulé**), **Montant**, **Commission** et **Versement** (**Retenu** si le versement au voyageur est bloqué). Le lien **Ouvrir** mène au paiement.
+- **Règlements en espèces** : les colis payés de la main à la main, dès qu'ils ont été acceptés. L'argent ne passe pas par Yadony : ils n'apparaissent donc jamais dans **Paiements**. Chaque ligne donne la **Référence**, le **Trajet**, le **Rôle**, le statut du colis, le **Montant** reçu par le voyageur, la **Commission** prélevée au voyageur et comment elle l'a été (portefeuille ou carte). Un tiret veut dire que le montant n'est pas connu. Le lien **Ouvrir** mène au colis.
 - Les liens **Tous ses paiements** et **Son portefeuille** ouvrent la page Transactions filtrée sur cette personne.
 
 ## Bon à savoir
 
+- Le solde se lit aussi sans ouvrir l'onglet : colonne **Solde** de la liste [Utilisateurs](/users) et carte **Solde** en haut de la fiche.
 - « Aucun compte ouvert pour cet utilisateur » : la personne n'a jamais eu de portefeuille.
 - « Portefeuille indisponible pour le moment » : réessayez plus tard.
 

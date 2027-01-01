@@ -17,7 +17,11 @@ import com.yadony.api.payments.PaymentEntity;
 import com.yadony.api.payments.PaymentRail;
 import com.yadony.api.payments.PaymentRepository;
 import com.yadony.api.payments.PaymentStatus;
+import com.yadony.api.payments.cash.CommissionChargedVia;
+import com.yadony.api.payments.cash.CommissionStatus;
 import com.yadony.api.payments.cash.PaymentMethod;
+import com.yadony.api.payments.wallet.WalletAccountEntity;
+import com.yadony.api.payments.wallet.WalletAccountRepository;
 import com.yadony.api.requests.entity.NegotiationThreadEntity;
 import com.yadony.api.requests.entity.NegotiationThreadStatus;
 import com.yadony.api.requests.entity.PackageRequestEntity;
@@ -66,6 +70,7 @@ class AdminUserPaymentsIT {
     @Autowired PackageRequestRepository packageRequestRepository;
     @Autowired NegotiationThreadRepository negotiationThreadRepository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired WalletAccountRepository walletAccountRepository;
 
     private UserEntity traveler;
     private UserEntity sender;
@@ -309,5 +314,114 @@ class AdminUserPaymentsIT {
         overview(traveler, authWith("USER_VIEW", "BID_VIEW"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.kpis.heldByCurrency").doesNotExist());
+    }
+
+    private BidEntity cashBid(AnnouncementEntity a, UserEntity from, BidStatus status, CommissionStatus commission) {
+        BidEntity b = bid(a, from);
+        b.setPaymentMethod(PaymentMethod.CASH);
+        b.setStatus(status);
+        b.setCommissionStatus(commission);
+        return bidRepository.save(b);
+    }
+
+    private void wallet(UserEntity owner, String currency, String balance) {
+        WalletAccountEntity w = new WalletAccountEntity();
+        w.setUserId(owner.getId());
+        w.setCurrency(currency);
+        w.setBalance(new BigDecimal(balance));
+        walletAccountRepository.save(w);
+    }
+
+    private ResultActions cashSettlements(UserEntity u, UsernamePasswordAuthenticationToken auth) throws Exception {
+        return mockMvc.perform(get("/admin/users/{id}/cash-settlements", u.getId()).with(authentication(auth)));
+    }
+
+    /** Colis livré en espèces, commission prélevée par carte : ni paiement, ni mouvement de portefeuille. */
+    @Test
+    void cashSettlements_showsDeliveredCashParcelToBothParties() throws Exception {
+        BidEntity b = cashBid(announcement(traveler), sender, BidStatus.COMPLETED, CommissionStatus.CHARGED);
+        b.setCommissionChargedVia(CommissionChargedVia.CARD);
+        b.setCashCommissionChargedAmount(new BigDecimal("2.88"));
+        bidRepository.save(b);
+
+        mockMvc.perform(get("/admin/users/{id}/payments", traveler.getId()).with(authentication(fullAuth())))
+                .andExpect(jsonPath("$.totalElements").value(0));
+        cashSettlements(traveler, fullAuth())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(b.getId().toString()))
+                .andExpect(jsonPath("$.content[0].trackingNumber").value(b.getTrackingNumber()))
+                .andExpect(jsonPath("$.content[0].role").value("TRAVELER"))
+                .andExpect(jsonPath("$.content[0].status").value("COMPLETED"))
+                .andExpect(jsonPath("$.content[0].amount.amountCents").value(2400))
+                .andExpect(jsonPath("$.content[0].amount.currency").value("EUR"))
+                .andExpect(jsonPath("$.content[0].commissionCents").value(288))
+                .andExpect(jsonPath("$.content[0].commissionStatus").value("CHARGED"))
+                .andExpect(jsonPath("$.content[0].chargedVia").value("CARD"));
+        cashSettlements(sender, fullAuth())
+                .andExpect(jsonPath("$.content[0].role").value("SENDER"));
+    }
+
+    @Test
+    void cashSettlements_keepsCancelledOnceCharged_andIgnoresNeverAcceptedOrCardParcels() throws Exception {
+        AnnouncementEntity trip = announcement(traveler);
+        BidEntity refunded = cashBid(trip, sender, BidStatus.CANCELLED, CommissionStatus.REFUNDED);
+        cashBid(trip, saveUser(), BidStatus.PENDING, null);
+        cashBid(trip, saveUser(), BidStatus.REJECTED, null);
+        cashBid(trip, saveUser(), BidStatus.CANCELLED, null);
+        BidEntity card = bid(trip, saveUser());
+        card.setStatus(BidStatus.COMPLETED);
+        bidRepository.save(card);
+        cashBid(announcement(saveUser()), saveUser(), BidStatus.COMPLETED, CommissionStatus.CHARGED);
+
+        cashSettlements(traveler, fullAuth())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(refunded.getId().toString()))
+                // Montant prélevé inconnu : absent, jamais zéro.
+                .andExpect(jsonPath("$.content[0].commissionCents").doesNotExist());
+    }
+
+    @Test
+    void cashSettlements_withoutPaymentView_returns403_andUnknownUser404() throws Exception {
+        cashSettlements(traveler, authWith("USER_VIEW", "BID_VIEW")).andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/users/{id}/cash-settlements", UUID.randomUUID()).with(authentication(fullAuth())))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void overview_walletBalances_onePerCurrency_emptyWithoutAccount_absentWithoutPermission() throws Exception {
+        wallet(traveler, "XOF", "68603.00");
+        wallet(traveler, "EUR", "100.00");
+
+        overview(traveler, fullAuth())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kpis.walletBalances.length()").value(2))
+                .andExpect(jsonPath("$.kpis.walletBalances[0].currency").value("EUR"))
+                .andExpect(jsonPath("$.kpis.walletBalances[0].amountCents").value(10000))
+                .andExpect(jsonPath("$.kpis.walletBalances[1].amountCents").value(6860300));
+        overview(sender, fullAuth())
+                .andExpect(jsonPath("$.kpis.walletBalances.length()").value(0));
+        overview(traveler, authWith("USER_VIEW", "BID_VIEW"))
+                .andExpect(jsonPath("$.kpis.walletBalances").doesNotExist());
+    }
+
+    @Test
+    void userList_carriesWalletBalances_onlyWithPaymentView() throws Exception {
+        wallet(traveler, "EUR", "12.50");
+
+        mockMvc.perform(get("/admin/users").param("query", traveler.getId().toString())
+                        .with(authentication(fullAuth())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].walletBalances[0].currency").value("EUR"))
+                .andExpect(jsonPath("$.content[0].walletBalances[0].amountCents").value(1250));
+        mockMvc.perform(get("/admin/users").param("query", sender.getId().toString())
+                        .with(authentication(fullAuth())))
+                .andExpect(jsonPath("$.content[0].walletBalances.length()").value(0));
+        mockMvc.perform(get("/admin/users").param("query", traveler.getId().toString())
+                        .with(authentication(authWith("USER_VIEW"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(traveler.getId().toString()))
+                .andExpect(jsonPath("$.content[0].walletBalances").doesNotExist());
     }
 }

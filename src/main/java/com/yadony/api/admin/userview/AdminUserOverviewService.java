@@ -63,6 +63,7 @@ public class AdminUserOverviewService {
     private final DisputeRepository disputeRepository;
     private final ReportRepository reportRepository;
     private final AdminUserTimelineAssembler timelineAssembler;
+    private final AdminWalletBalances walletBalances;
     private Clock clock = Clock.systemUTC();
 
     public AdminUserOverviewService(BidRepository bidRepository,
@@ -71,7 +72,9 @@ public class AdminUserOverviewService {
                                     AdminPaymentInsights paymentInsights,
                                     DisputeRepository disputeRepository,
                                     ReportRepository reportRepository,
-                                    AdminUserTimelineAssembler timelineAssembler) {
+                                    AdminUserTimelineAssembler timelineAssembler,
+                                    AdminWalletBalances walletBalances) {
+        this.walletBalances = walletBalances;
         this.timelineAssembler = timelineAssembler;
         this.reportRepository = reportRepository;
         this.disputeRepository = disputeRepository;
@@ -98,6 +101,7 @@ public class AdminUserOverviewService {
                 bids ? (int) bidRepository.countAdminByPartyAndStatusIn(userId, IN_PROGRESS_PARCEL_STATUSES) : null,
                 bids ? (int) announcementRepository.countByTravelerIdAndStatusIn(userId, ACTIVE_TRIP_STATUSES) : null,
                 payments ? heldByCurrency(userId) : null,
+                payments ? walletBalances.of(userId) : null,
                 disputes ? (int) disputeRepository.countByPartyAndStatus(userId, DisputeTypes.STATUS_OPEN) : null,
                 disputes ? (int) disputeRepository.countByPartyAndStatus(userId, null) : null,
                 reports ? (int) reportRepository.countReceivedByUser(userId) : null,

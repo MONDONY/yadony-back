@@ -9,6 +9,7 @@ import com.yadony.api.admin.dto.AdminPaymentListItemResponse;
 import com.yadony.api.admin.dto.AdminWalletResponse;
 import com.yadony.api.admin.userview.dto.AdminUserAuditRow;
 import com.yadony.api.admin.userview.dto.AdminUserCancellationRow;
+import com.yadony.api.admin.userview.dto.AdminUserCashSettlementRow;
 import com.yadony.api.admin.userview.dto.AdminUserDisputeRow;
 import com.yadony.api.admin.userview.dto.AdminUserOverviewResponse.MoneyAmount;
 import com.yadony.api.admin.userview.dto.AdminUserParcelRow;
@@ -142,6 +143,27 @@ public class AdminUserListingService {
                     p.amountCents(), p.commissionCents(),
                     p.currency(), toInstant(p.createdAt()), toInstant(p.payoutHeldAt()), hold != null && hold.held(),
                     beneficiary ? "BENEFICIARY" : "PAYER");
+        });
+    }
+
+    /**
+     * Règlements en espèces de l'utilisateur, expéditeur ou voyageur, du plus récent au plus ancien : ils
+     * n'ont pas de ligne dans {@link #payments}, et une commission prélevée par carte n'est pas non plus dans
+     * le journal du portefeuille.
+     */
+    public Page<AdminUserCashSettlementRow> cashSettlements(UUID userId, int page, int size) {
+        Page<BidEntity> bids = bidRepository.findAdminCashByParty(userId, BidStatus.ACCEPTED_OR_BEYOND,
+                pageable(page, size));
+        Map<UUID, AdminUserParcelRow> parcels = toRows(bids.getContent(), userId).stream()
+                .collect(Collectors.toMap(AdminUserParcelRow::id, Function.identity()));
+        return bids.map(b -> {
+            AdminUserParcelRow parcel = parcels.get(b.getId());
+            BigDecimal commission = b.getCashCommissionChargedAmount();
+            return new AdminUserCashSettlementRow(b.getId(), parcel.trackingNumber(), parcel.corridor(),
+                    parcel.role(), parcel.status(), parcel.createdAt(), parcel.amount(),
+                    commission == null ? null : AdminWalletResponse.toCents(commission),
+                    b.getCommissionStatus() == null ? null : b.getCommissionStatus().name(),
+                    b.getCommissionChargedVia() == null ? null : b.getCommissionChargedVia().name());
         });
     }
 
